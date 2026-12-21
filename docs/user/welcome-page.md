@@ -13,12 +13,13 @@ Claude Code, Codex, and Antigravity are always listed first. Other agents on the
 
 **Set up** opens one agent and walks you through numbered steps. Only one agent is open at a time.
 
-1. **Install**: Installs the official CLI with the vendor's own installer. **Show command** shows what runs. Skipped when the CLI is already installed.
+1. **Install**: Installs the official CLI with the vendor's own installer. **Show command** shows what runs. Skipped when the CLI is already installed. If that installer does not work for Claude Code or Codex, N9 downloads the vendor's package from npm instead.
 2. **Sign in**: Press **Open** to open the vendor's sign-in page in a new tab. Nothing opens until you press it.
 3. **Paste the code**: When the page shows a code, paste it and press **Finish**. On the same computer the page finishes the sign-in by itself, so there is no third step.
 
 Codex on another device shows a code instead: copy it, then enter it on the page that **Open** shows. **Other ways to sign in** lists other methods, such as an API key, and a terminal. **Cancel** stops the agent's install or sign-in.
 
+- **First run**: The desktop app starts installing Claude Code and Codex by itself when they are missing. **Cancel** stops one. N9 does this once per computer and never reinstalls an agent you remove. Turn it off under **Settings → Maintenance → Install agents on first run**.
 - **Set up all**: Installs every agent that is not ready at the same time, then opens them one by one. When one is ready, the next one opens.
 - **Older servers**: When the computer cannot install or sign in for you, the step opens a terminal with the command typed in.
 - **Outdated or other agents**: **Update** or selecting the agent opens its page in **Settings → Providers**. **Browse** opens the ACP Registry.
@@ -33,7 +34,7 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to N9 Con
 
 ## Projects and conversation import
 
-N9 scans directories used by Claude Code, Codex, and Pi (turn on Pi under **Add more agents** to include Pi sessions).
+N9 scans directories used by Claude Code, Codex, and Pi (unless you turned Pi off).
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects, Codex scratch directories, and `Downloads`). Use **Review all** to customize the selection.
 - Conversations active in the last 30 days are imported so you can continue them in N9.

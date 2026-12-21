@@ -70,30 +70,28 @@ mirror-r2:
 
 ## 中国大陆用户下载与边缘缓存优化
 
-### 1. 必配：Cloudflare Edge Cache 规则（消灭 `DYNAMIC` 直连北美源站）
+### 1. Cloudflare Edge Cache 与静态下载页 Rewrite（已上线）
 
-实测 R2 自定义域名默认对 `.exe`、`.dmg`、`.zip`、`.AppImage`、`.tar.gz`、`SHA256SUMS` 均返回 `cf-cache-status: DYNAMIC`（即使对象已带 `Cache-Control: public, max-age=31536000, immutable`），每次下载都会穿透回 R2 WNAM 源站。
+实测 R2 自定义域名默认对 `.exe`、`.dmg`、`.zip`、`.AppImage`、`.tar.gz`、`SHA256SUMS` 返回 `cf-cache-status: DYNAMIC`。当前已在 `berserkapi.com` 上线以下规则（`cf-cache-status: HIT` 已验证，所有安装包均 ≤ 272 MB，低于 Free 计划 512 MB 单文件缓存上限）：
 
-在 `berserkapi.com` 新增一条 Cache Rule（所有安装包均 ≤ 272 MB，低于 Free 计划 512 MB 单文件缓存上限）：
-
-- **表达式**：`(http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v"))`
+- **Cache Rule 表达式**：`(http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v"))`
 - **Cache Eligibility**：**Eligible for cache**
 - **Edge TTL**：**Use cache-control header if present, bypass cache if not**（遵守 1 年 immutable）
-- 同时在 **Caching → Tiered Cache** 开启 **Smart Tiered Cache**，让亚太节点（香港/新加坡/东京/台北）命中边缘缓存。
+- **Tiered Cache**：已开启 **Smart Tiered Cache**，亚太节点（香港/新加坡/东京/台北）命中边缘缓存。
+- **静态下载页 Rewrite（已上线）**：镜像为每个版本生成无 JS 静态页 `/v<版本>/index.html`，通过 Rewrite Rule 将 `http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v") and ends_with(http.request.uri.path, "/")` 动态重写为 `concat(http.request.uri.path, "index.html")`。
 
-### 2. 静态下载页 Rewrite（可选）
+### 2. 默认 R2 优先与 GitHub 回退行为
 
-镜像会为每个版本生成无 JS 静态页 `/v<版本>/index.html`。若希望访问 `/v0.3.4/` 直接打开下载页，可在 Cloudflare **Rules → Transform Rules → Rewrite URL** 添加：
-
-- **匹配**：`http.host eq "download.berserkapi.com" and starts_with(http.request.uri.path, "/v") and ends_with(http.request.uri.path, "/")`
-- **重写路径（Dynamic）**：`concat(http.request.uri.path, "index.html")`
-
-### 3. 中国大陆服务器安装与更新命令
-
-`download.berserkapi.com` 已加入客户端与安装脚本的受信白名单：
+- **`release-fork.yml`**：在 `kwannz/N9` 下默认将 `https://download.berserkapi.com` 写入 `app-update.yml`；未配置 R2 变量的第三方 fork 自动使用自身 `https://github.com/<owner>/<repo>/releases/latest/download`。当 `mirror-r2` 成功且配置了 R2 Feed 变量时，`verify-live-feed` 会同时校验 GitHub Release 与 R2 镜像的线上清单。
+- **桌面端稳定版更新**：当 `app-update.yml` 指向内置默认源（`download.berserkapi.com` 或 `github.com/kwannz/N9/releases`）且通道为 `latest` 时，优先走 R2 镜像，检查或下载失败时切换并回退至 GitHub Releases 重试一次；`nightly` 与自定义 Feed 保持单源。
+- **macOS `manualInstall` 下载页**：未签名构建无法自替换时，菜单对话框提示手动打开下载页；默认稳定版优先打开 `https://download.berserkapi.com/v<版本>/`。
+- **CLI 安装脚本**：默认安装稳定版时先尝试 `https://download.berserkapi.com`，元数据、下载或 SHA256 校验失败自动回退至 `https://github.com/kwannz/N9/releases`；显式设置 `N9_RELEASE_BASE_URL` 或 `N9CODE_RELEASE_BASE_URL` 时保持严格单源（禁用自动回退，非受信 URL 直接 fail-closed）。
 
 ```bash
-# Linux / macOS
+# 默认（R2 镜像优先，失败自动回退 GitHub Releases）
+curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh
+
+# 显式指定单一来源（禁用自动回退）
 curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh \
   | N9_RELEASE_BASE_URL=https://download.berserkapi.com sh
 
@@ -102,12 +100,15 @@ N9_RELEASE_BASE_URL=https://download.berserkapi.com n9 update
 ```
 
 ```powershell
-# Windows
+# 默认（R2 镜像优先，失败自动回退 GitHub Releases）
+irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
+
+# 显式指定单一来源（禁用自动回退）
 $env:N9_RELEASE_BASE_URL='https://download.berserkapi.com'
 irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 ```
 
-### 4. 关于境内节点与合规边界
+### 3. 关于境内节点与合规边界
 
 - 无 ICP 备案域名无法使用 Cloudflare China Network 或大陆境内 CDN（腾讯云/阿里云境内加速）。
 - 当前最优零备案方案为 **R2 + Cloudflare Edge Cache（亚太边缘命中）+ GitHub Release 备用源**。

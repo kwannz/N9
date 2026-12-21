@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ComposerContextId, GuestMessageId } from "@n9tools/contracts";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import * as fc from "fast-check";
+import {
+  automationPromptSummary,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -89,5 +94,86 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+
+  it("never shows a prompt a workflow built as the user's own words", () => {
+    let asked = 0;
+    fc.assert(
+      fc.property(
+        fc.string({ minLength: 1 }),
+        fc.option(fc.string({ minLength: 1 }), { nil: undefined }),
+        (brief, originalTask) => {
+          const text =
+            originalTask === undefined ? brief : `User task:\n${originalTask}\n\n${brief}`;
+          const shown = resolveUserMessagePresentation({
+            role: "user",
+            createdBy: "system",
+            creationSource: "server",
+            text,
+            originalTask,
+          });
+          if (originalTask === undefined) {
+            expect(shown).toMatchObject({ text, attribution: "automation" });
+            return;
+          }
+          asked += 1;
+          expect(shown).toEqual({
+            text: originalTask,
+            attribution: null,
+            scheduledTaskId: undefined,
+            fullPrompt: text,
+          });
+        },
+      ),
+    );
+    expect(asked).toBeGreaterThan(0);
+  });
+
+  it("folds system-authored legacy workflow prompts as automation and summarizes the task line", () => {
+    const prompt =
+      "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/a.md\n\n# Multi-agent";
+    const shown = resolveUserMessagePresentation({
+      role: "user",
+      createdBy: "system",
+      text: prompt,
+    });
+    expect(shown).toEqual({
+      text: prompt,
+      attribution: "automation",
+      scheduledTaskId: undefined,
+    });
+    expect(automationPromptSummary(shown.text)).toBe("User task: 你可以多个agent合作吗");
+  });
+
+  it("∀ non-system message starting with User task:: keeps raw text and original attribution", () => {
+    const nonBlankQuestion = fc
+      .string({ minLength: 1 })
+      .filter((value) => value.trim() !== "" && !/\r?\n\r?\nApproved specification:/.test(value));
+    const specPath = fc
+      .string({ minLength: 1 })
+      .filter((value) => value.trim() !== "" && !/\s/u.test(value));
+    fc.assert(
+      fc.property(
+        nonBlankQuestion,
+        specPath,
+        fc.string(),
+        fc.constantFrom("user" as const, "agent" as const, undefined),
+        fc.constantFrom("\n", "\r\n"),
+        (question, path, rest, createdBy, eol) => {
+          const text = `User task:${eol}${question}${eol}${eol}Approved specification: ${path}${rest}`;
+          expect(
+            resolveUserMessagePresentation({
+              role: "user",
+              ...(createdBy === undefined ? {} : { createdBy }),
+              text,
+            }),
+          ).toEqual({
+            text,
+            attribution: createdBy === "agent" ? "agent" : null,
+            scheduledTaskId: undefined,
+          });
+        },
+      ),
+    );
   });
 });

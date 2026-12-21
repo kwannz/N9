@@ -1045,6 +1045,13 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "install-agents-on-first-run",
+    title: msg("Install agents on first run"),
+    to: "/settings/maintenance",
+    searchTerms: [msg("automatic install claude code codex cli setup download")],
+    scope: "environment-defaults",
+  },
+  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",
@@ -1188,6 +1195,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/about",
     searchTerms: [msg("release channel stable latest nightly prerelease")],
     releaseChannelOnly: true,
+  },
+  {
+    id: "automatic-updates",
+    title: msg("Automatic updates"),
+    to: "/settings/about",
+    searchTerms: [msg("background download install on quit auto update upgrade")],
+    desktopOnly: true,
   },
   {
     id: "cli-command",

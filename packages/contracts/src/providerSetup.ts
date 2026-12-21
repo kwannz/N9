@@ -171,6 +171,8 @@ export const ProviderInstallState = Schema.Struct({
   source: Schema.optionalKey(Schema.NullOr(Schema.Literals(["managed", "local"]))),
   canRemove: Schema.Boolean,
   message: Schema.NullOr(Schema.String),
+  /** N9 started this install itself on first run, so any client may follow and cancel it. */
+  automatic: Schema.optionalKey(Schema.Boolean),
 });
 export type ProviderInstallState = typeof ProviderInstallState.Type;
 

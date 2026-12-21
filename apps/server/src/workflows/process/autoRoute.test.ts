@@ -23,6 +23,7 @@ import {
   type PostNoticeInput,
   type StartProcessInput,
   appendProcessContext,
+  personTaskOf,
   autoRouteMessage,
   formatMessageContextForProcess,
   isOrdinaryHumanDispatch,
@@ -972,6 +973,16 @@ describe("message context serialization", () => {
     expect(formatMessageContextForProcess(undefined)).toBe("");
     expect(formatMessageContextForProcess({ version: 1, records: [] } as never)).toBe("");
     expect(appendProcessContext("fix it", { version: 1, records: [] } as never)).toBe("fix it");
+  });
+
+  it("gives back the words the person typed, without the context appended to them", () => {
+    fc.assert(
+      fc.property(fc.string({ minLength: 1 }), fc.boolean(), (task, attached) => {
+        const sent = appendProcessContext(task, attached ? followUpContext() : undefined);
+        expect(sent !== task).toBe(attached);
+        expect(personTaskOf(sent)).toBe(task);
+      }),
+    );
   });
 
   it("formats every known context kind and unknown payloads deterministically", () => {

@@ -220,6 +220,8 @@ const formatContextRecord = (value: unknown): string | undefined => {
   }
 };
 
+const CONTEXT_HEADER = "Attached context:\n";
+
 /** 把 composer 上下文确定性序列化成流程任务可读的文本段落；空记录返回空串。 */
 export const formatMessageContextForProcess = (
   context: OrchestrationMessageContext | undefined,
@@ -229,7 +231,13 @@ export const formatMessageContextForProcess = (
   const lines = records
     .map(formatContextRecord)
     .filter((line): line is string => line !== undefined && line !== "");
-  return lines.length === 0 ? "" : `Attached context:\n${lines.join("\n")}`;
+  return lines.length === 0 ? "" : `${CONTEXT_HEADER}${lines.join("\n")}`;
+};
+
+/** 流程任务里用户亲手写的部分：去掉 `appendProcessContext` 附上的上下文，只供聊天展示。 */
+export const personTaskOf = (task: string): string => {
+  const context = task.lastIndexOf(`\n\n${CONTEXT_HEADER}- [`);
+  return context === -1 ? task : task.slice(0, context);
 };
 
 export const appendProcessContext = (

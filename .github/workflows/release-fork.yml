@@ -2,7 +2,7 @@ name: Release fork update feed
 
 # 职责：仅由 vX.Y.Z 稳定 tag 触发的极简三架构单轨发版（macOS arm64 / Linux x64 / Windows x64）。
 # 边界：只用标准 GitHub-hosted runner，产出 Generic HTTPS 静态 Feed 目录（latest-release.json + latest*.yml + 三端产物 + v<ver>/SHA256SUMS），并发布为本仓库的 GitHub Release。
-# 桌面端默认从 https://github.com/<repo>/releases/latest/download 读取 latest*.yml 自动更新（electron-updater 跟随下载重定向）。
+# 桌面端更新源按 vars.N9CODE_DESKTOP_UPDATE_FEED_URL -> vars.N9_DOWNLOAD_BASE_URL -> 本仓库 GitHub Releases 解析，避免未配置 R2 时烘入未同步镜像地址。
 # 不变量：零 PAT（仅用 GITHUB_TOKEN）；Linux Desktop 仅 AppImage；macOS Desktop 无 CSC_LINK 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
 on:
   push:
@@ -122,7 +122,7 @@ jobs:
       - name: Build desktop artifact
         shell: bash
         env:
-          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
+          N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || vars.N9_DOWNLOAD_BASE_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
           N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
           N9CODE_TELEMETRY_HOST: ${{ vars.N9CODE_TELEMETRY_HOST }}
           N9CODE_TELEMETRY_KEY: ${{ vars.N9CODE_TELEMETRY_KEY }}
@@ -153,6 +153,11 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
           fi
           vp run dist:desktop:artifact "${args[@]}"
+
+      # The new version's manifests are not live yet, so only the packed URL's shape can be checked here.
+      - name: Check the packed update feed URL
+        shell: bash
+        run: node scripts/verify-release-feed.ts artifacts release
 
       - name: Build CLI archive
         shell: bash
@@ -316,3 +321,43 @@ jobs:
       tag: ${{ needs.validate.outputs.tag }}
       prune_dry_run: true
     secrets: inherit
+
+  verify-live-feed:
+    name: Check the published update feed
+    needs: [validate, publish-feed, mirror-r2]
+    if: always() && needs.publish-feed.result == 'success' && (needs.mirror-r2.result == 'success' || needs.mirror-r2.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n9tools/scripts...
+
+      - name: Parse the live GitHub Release manifests
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          node scripts/verify-release-feed.ts live \
+            --feed-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download" \
+            --version "$VERSION"
+
+      - name: Parse the live R2 mirror manifests
+        if: needs.mirror-r2.outputs.mirrored == 'true'
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+          R2_FEED_URL: ${{ vars.N9_DOWNLOAD_BASE_URL }}
+        run: |
+          node scripts/verify-release-feed.ts live \
+            --feed-url "$R2_FEED_URL" \
+            --version "$VERSION"

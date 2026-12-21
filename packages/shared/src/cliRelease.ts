@@ -4,17 +4,24 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { readN9Env } from "./n9Env.ts";
 import { compareSemverVersions } from "./semver.ts";
 
 const RELEASE_FEED_REPOSITORY = "kwannz/N9";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
+export const CLI_RELEASE_BASE_URL_ALIAS_ENV = "N9_RELEASE_BASE_URL";
 export const N9CODE_DESKTOP_UPDATE_FEED_URL_ENV = "N9CODE_DESKTOP_UPDATE_FEED_URL";
 /** The fork's release-fork.yml publishes each vX.Y.Z tag as a flat GitHub Release, read as a feed. */
 export const DEFAULT_RELEASE_FEED_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
 /** Own-domain Cloudflare R2 mirror used as the preferred feed for Mainland China and direct downloads. */
 export const DEFAULT_MIRROR_RELEASE_FEED_URL = "https://download.berserkapi.com";
+/** Built-in default candidate order: R2 mirror first, then GitHub Releases. */
+export const DEFAULT_RELEASE_FEED_CANDIDATES = [
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
+] as const;
 const TRUSTED_RELEASE_FEED_HOSTS = [
   "n9.codes",
   "releases.n9.codes",
@@ -118,6 +125,15 @@ export function latestReleaseFileUrl(baseUrl: string, fileName: string): string 
   return releaseAssetUrl(baseUrl, fileName);
 }
 
+/**
+ * The base URL electron-updater's generic provider needs: it appends `latest*.yml` itself, and
+ * GitHub answers `/releases/latest.yml` with an HTML page and status 200.
+ */
+export function desktopUpdaterFeedUrl(baseUrl: string): string {
+  const github = githubReleaseFeedBase(baseUrl);
+  return github === undefined ? baseUrl : `${github}/latest/download`;
+}
+
 export function latestReleaseManifestUrl(baseUrl: string): string {
   return latestReleaseFileUrl(baseUrl, LATEST_RELEASE_MANIFEST_FILE);
 }
@@ -206,7 +222,26 @@ export function resolveTrustedReleaseFeedUrl(
 }
 
 export function resolveDefaultReleaseFeedCandidates(): ReadonlyArray<string> {
-  return [DEFAULT_MIRROR_RELEASE_FEED_URL, DEFAULT_RELEASE_FEED_URL];
+  return DEFAULT_RELEASE_FEED_CANDIDATES;
+}
+
+/** `N9_RELEASE_BASE_URL` overrides `N9CODE_RELEASE_BASE_URL` (matching `applyN9EnvAliases`, including blank); untrusted values pass through to fail closed. */
+export function resolveReleaseBaseUrlEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  return readN9Env(env, "RELEASE_BASE_URL")?.trim() || undefined;
+}
+
+/** Explicit non-empty URLs stay single-candidate (or `undefined` when untrusted); blank values fall back to default mirror order. */
+export function resolveTrustedReleaseFeedCandidates(
+  configuredBaseUrl?: string | null,
+): ReadonlyArray<string> | undefined {
+  const trimmed = configuredBaseUrl?.trim();
+  if (trimmed !== undefined && trimmed !== "") {
+    const trusted = resolveTrustedReleaseFeedUrl(trimmed);
+    return trusted === undefined ? undefined : [trusted];
+  }
+  return resolveDefaultReleaseFeedCandidates();
 }
 
 export function isTrustedReleaseFeedUrl(
@@ -289,6 +324,48 @@ export function resolveServerReleaseFeed(input: {
     };
   }
   return { ok: true, url, origin: releaseFeedOriginOf(url)!, configuredByPolicy: false };
+}
+
+export type ServerReleaseFeedCandidatesResolution =
+  | {
+      readonly ok: true;
+      readonly urls: ReadonlyArray<string>;
+      readonly configuredByPolicy: boolean;
+      readonly isDefault: boolean;
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Resolves ordered server release feed candidates. Explicit policy or env values stay single-source
+ * (failing closed when untrusted); unset/blank values return `DEFAULT_RELEASE_FEED_CANDIDATES`.
+ */
+export function resolveServerReleaseFeedCandidates(input: {
+  readonly policyFeedUrl?: string | undefined;
+  readonly envFeedUrl?: string | undefined;
+}): ServerReleaseFeedCandidatesResolution {
+  const policyRaw = input.policyFeedUrl?.trim();
+  const envRaw = input.envFeedUrl?.trim();
+  const resolved = resolveServerReleaseFeed({
+    policyFeedUrl: policyRaw,
+    envFeedUrl: envRaw,
+  });
+  if (!resolved.ok) return resolved;
+  const hasExplicitFeed =
+    (policyRaw !== undefined && policyRaw !== "") || (envRaw !== undefined && envRaw !== "");
+  if (hasExplicitFeed) {
+    return {
+      ok: true,
+      urls: [resolved.url],
+      configuredByPolicy: resolved.configuredByPolicy,
+      isDefault: false,
+    };
+  }
+  return {
+    ok: true,
+    urls: DEFAULT_RELEASE_FEED_CANDIDATES,
+    configuredByPolicy: false,
+    isDefault: true,
+  };
 }
 
 export function parseChecksums(text: string): ReadonlyMap<string, string> {

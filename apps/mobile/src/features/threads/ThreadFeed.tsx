@@ -75,6 +75,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  automationPromptSummary,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@n9tools/client-runtime/user-message";
@@ -1875,7 +1876,7 @@ function ThreadAutomationMessageRow(props: {
       : null,
   );
   const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
-  const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  const summary = taskTitle ?? automationPromptSummary(props.text);
 
   return (
     <View className="mb-2 items-end">
@@ -2515,6 +2516,7 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
+      const fullPromptExpanded = props.expandedWorkRows[`full-prompt:${message.id}`] ?? false;
       const intentBadge = props.userMessageGrouping.continuesSteer
         ? null
         : resolveUserMessageIntentBadge(
@@ -2628,7 +2630,7 @@ function renderFeedEntry(
                   ? null
                   : hasReviewCommentContext
                     ? { width: props.reviewCommentBubbleWidth }
-                    : hasWideBlock || foldExpanded
+                    : hasWideBlock || foldExpanded || fullPromptExpanded
                       ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
                       : null),
               }}
@@ -2747,6 +2749,37 @@ function renderFeedEntry(
                           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
                         />
                       </CollapsibleUserMessageBody>
+                      {/* What the agent received, built around the question above. */}
+                      {presentation.fullPrompt === undefined ? null : (
+                        <View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded: fullPromptExpanded }}
+                            onPress={() =>
+                              props.onToggleUserMessage(`full-prompt:${message.id}`, entry.id)
+                            }
+                            className="min-h-11 items-end justify-center active:opacity-70"
+                          >
+                            <Text className="font-n9-medium text-xs text-user-bubble-foreground-muted">
+                              {fullPromptExpanded
+                                ? m(msg("Hide full prompt"))
+                                : m(msg("Show full prompt"))}
+                            </Text>
+                          </Pressable>
+                          {fullPromptExpanded ? (
+                            <UserMessageContent
+                              text={presentation.fullPrompt}
+                              environmentId={props.environmentId}
+                              markdownStyles={styles}
+                              reviewCommentColors={props.reviewCommentColors}
+                              skills={props.skills}
+                              linkHandlers={props.markdownLinkHandlers}
+                              renderImage={props.renderMarkdownImage}
+                              onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+                            />
+                          ) : null}
+                        </View>
+                      )}
                     </MarkdownImageAvailableWidthContext>
                   ) : null}
                 </View>

@@ -96,6 +96,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "N9CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
   "N9CODE_FEATURE_FLAGS",
+  "N9CODE_RELEASE_BASE_URL",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
   "N9CODE_OTEL_SDK_DISABLED",
   "OTEL_SDK_DISABLED",

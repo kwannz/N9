@@ -5,12 +5,17 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { ServerNpmReleaseError, type ManagedPolicyDocument } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import {
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
+} from "@n9tools/shared/cliRelease";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as NpmRelease from "./npmRelease.ts";
@@ -39,13 +44,15 @@ const makeService = Effect.fnUntraced(
   function* (options: {
     readonly httpClient: HttpClient.HttpClient;
     readonly envFeedUrl?: string;
+    readonly env?: Record<string, string | undefined>;
     readonly policy?: ManagedPolicyDocument;
   }) {
     const effect = NpmRelease.make().pipe(
       Effect.provideService(HttpClient.HttpClient, options.httpClient),
-      Effect.provideService(HostProcess.Environment, {
-        N9CODE_RELEASE_BASE_URL: options.envFeedUrl ?? feedBaseUrl,
-      }),
+      Effect.provideService(
+        HostProcess.Environment,
+        options.env ?? { N9CODE_RELEASE_BASE_URL: options.envFeedUrl ?? feedBaseUrl },
+      ),
     );
     if (options.policy === undefined) return yield* effect;
     return yield* effect.pipe(Effect.provide(ManagedPolicy.layerTest(options.policy)));
@@ -277,4 +284,205 @@ it.effect.each(["--registry=https://example.com"])(
       expect(Result.isFailure(yield* service.get({ spec }).pipe(Effect.result))).toBe(true);
       expect(urls).toEqual([]);
     }),
+);
+
+it.effect(
+  "prefers N9_RELEASE_BASE_URL over N9CODE_RELEASE_BASE_URL and fails closed when untrusted",
+  () =>
+    Effect.gen(function* () {
+      const requested: string[] = [];
+      const overridden = yield* makeService({
+        env: {
+          N9_RELEASE_BASE_URL: "http://127.0.0.1:4200/preferred",
+          N9CODE_RELEASE_BASE_URL: feedBaseUrl,
+        },
+        httpClient: HttpClient.make((request) => {
+          requested.push(request.url);
+          return Effect.succeed(responseJson(request, { version: "0.2.0", databaseMigration: 50 }));
+        }),
+      });
+      expect(yield* overridden.get({ spec: "latest" })).toEqual({
+        version: "0.2.0",
+        databaseMigration: 50,
+      });
+      expect(requested).toEqual(["http://127.0.0.1:4200/preferred/latest-release.json"]);
+
+      const evilRequested: string[] = [];
+      const rejected = yield* makeService({
+        env: {
+          N9_RELEASE_BASE_URL: "https://evil.example/n9",
+          N9CODE_RELEASE_BASE_URL: feedBaseUrl,
+        },
+        httpClient: HttpClient.make((request) => {
+          evilRequested.push(request.url);
+          return Effect.die("untrusted N9_RELEASE_BASE_URL must fail closed");
+        }),
+      });
+      const failed = yield* rejected.get({ spec: "latest" }).pipe(Effect.result);
+      expect(Result.isFailure(failed)).toBe(true);
+      if (Result.isFailure(failed)) {
+        expect(failed.failure.reason).toContain("trusted HTTPS");
+      }
+      expect(evilRequested).toEqual([]);
+    }),
+);
+
+it.effect("uses R2 mirror first by default and falls back to GitHub on non-security errors", () =>
+  Effect.gen(function* () {
+    const mirrorUrl = `${DEFAULT_MIRROR_RELEASE_FEED_URL}/latest-release.json`;
+    const githubUrl = `${DEFAULT_RELEASE_FEED_URL}/latest/download/latest-release.json`;
+    const stableFeed = { version: "0.1.6", databaseMigration: 42 };
+    const nightlyFeed = { version: "0.1.6-nightly.20261214.1", databaseMigration: 43 };
+
+    const seenR2 = { ok: false, mismatch: false, notFound: false, error: false, redirect: false };
+    const cases = fc.sample(
+      fc.tuple(
+        fc.constantFrom("latest", "nightly", "0.1.6"),
+        fc.constantFrom("ok-match", "ok-mismatch", "404", "503", "redirect-hijack"),
+      ),
+      { numRuns: 50 },
+    );
+    for (const [spec, mode] of cases) {
+      const urls: string[] = [];
+      const service = yield* makeService({
+        env: {},
+        httpClient: HttpClient.make((request) => {
+          urls.push(request.url);
+          const isMirror = request.url === mirrorUrl;
+          if (isMirror) {
+            if (mode === "ok-match") {
+              seenR2.ok = true;
+              return Effect.succeed(
+                responseJson(request, spec === "nightly" ? nightlyFeed : stableFeed),
+              );
+            }
+            if (mode === "ok-mismatch") {
+              seenR2.mismatch = true;
+              return Effect.succeed(
+                responseJson(
+                  request,
+                  spec === "nightly" ? stableFeed : { version: "0.1.5", databaseMigration: 41 },
+                ),
+              );
+            }
+            if (mode === "404") {
+              seenR2.notFound = true;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+              );
+            }
+            if (mode === "503") {
+              seenR2.error = true;
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+              );
+            }
+            seenR2.redirect = true;
+            return Effect.succeed(
+              responseJson(request, stableFeed, 200, "https://evil.example/latest-release.json"),
+            );
+          }
+          return Effect.succeed(
+            responseJson(request, spec === "nightly" ? nightlyFeed : stableFeed),
+          );
+        }),
+      });
+      const result = yield* service.get({ spec }).pipe(Effect.result);
+      if (mode === "ok-match") {
+        expect(Result.isSuccess(result)).toBe(true);
+        expect(urls).toEqual([mirrorUrl]);
+      } else if (mode === "redirect-hijack") {
+        expect(Result.isFailure(result)).toBe(true);
+        if (Result.isFailure(result)) {
+          expect(result.failure.reason).toContain("untrusted host");
+        }
+        expect(urls).toEqual([mirrorUrl]);
+      } else if (mode === "ok-mismatch" && spec === "latest") {
+        expect(Result.isSuccess(result)).toBe(true);
+        expect(urls).toEqual([mirrorUrl]);
+      } else {
+        expect(Result.isSuccess(result)).toBe(true);
+        expect(urls).toEqual([mirrorUrl, githubUrl]);
+      }
+    }
+    expect(seenR2).toEqual({
+      ok: true,
+      mismatch: true,
+      notFound: true,
+      error: true,
+      redirect: true,
+    });
+
+    const timeoutUrls: string[] = [];
+    const timeoutService = yield* makeService({
+      env: {},
+      httpClient: HttpClient.make((request) => {
+        timeoutUrls.push(request.url);
+        if (request.url === mirrorUrl) return Effect.never;
+        return Effect.succeed(responseJson(request, stableFeed));
+      }),
+    });
+    const timeoutFiber = yield* timeoutService.get({ spec: "latest" }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("15 seconds");
+    expect(yield* Fiber.join(timeoutFiber)).toEqual(stableFeed);
+    expect(timeoutUrls).toEqual([mirrorUrl, githubUrl]);
+
+    const ghErrorService = yield* makeService({
+      env: {},
+      httpClient: HttpClient.make((request) =>
+        request.url === mirrorUrl
+          ? Effect.succeed(responseJson(request, stableFeed))
+          : Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+            ),
+      ),
+    });
+    const ghError = yield* ghErrorService.get({ spec: "nightly" }).pipe(Effect.result);
+    expect(Result.isFailure(ghError)).toBe(true);
+
+    const gh404Service = yield* makeService({
+      env: {},
+      httpClient: HttpClient.make((request) =>
+        request.url === mirrorUrl
+          ? Effect.succeed(
+              HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+            )
+          : Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 404 }))),
+      ),
+    });
+    expect(yield* gh404Service.get({ spec: "latest" })).toBeNull();
+  }),
+);
+
+it.effect("reflects environment feed updates arriving after service startup", () =>
+  Effect.gen(function* () {
+    const env: Record<string, string | undefined> = {
+      N9CODE_RELEASE_BASE_URL: "http://127.0.0.1:4100/n9",
+    };
+    const requested: string[] = [];
+    const service = yield* makeService({
+      env,
+      httpClient: HttpClient.make((request) => {
+        requested.push(request.url);
+        return Effect.succeed(
+          responseJson(
+            request,
+            request.url.startsWith("http://127.0.0.1:4200/")
+              ? { version: "2.0.0" }
+              : { version: "1.0.0" },
+          ),
+        );
+      }),
+    });
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version: "1.0.0" });
+    env.N9CODE_RELEASE_BASE_URL = "http://127.0.0.1:4200/n9";
+    expect(yield* service.get({ spec: "latest" })).toEqual({ version: "2.0.0" });
+    env.N9CODE_RELEASE_BASE_URL = "https://evil.example/n9";
+    const rejected = yield* service.get({ spec: "latest" }).pipe(Effect.result);
+    expect(Result.isFailure(rejected)).toBe(true);
+    expect(requested).toEqual([
+      "http://127.0.0.1:4100/n9/latest-release.json",
+      "http://127.0.0.1:4200/n9/latest-release.json",
+    ]);
+  }),
 );

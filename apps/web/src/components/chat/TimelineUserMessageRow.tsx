@@ -14,6 +14,7 @@ import {
 } from "@n9tools/contracts";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
+  automationPromptSummary,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@n9tools/client-runtime/user-message";
@@ -413,8 +414,7 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
   const summary =
     useScheduledTaskTitle(ctx.activeThreadEnvironmentId, scheduledTaskId) ??
-    text.trim().split(/\r?\n/, 1)[0] ??
-    "";
+    automationPromptSummary(text);
 
   const revertTurnCount = row.revertTurnCount;
   const promptLink = promptLinkFor(text);
@@ -1243,6 +1243,9 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 />
               </div>
             )}
+            {userMessage.fullPrompt === undefined ? null : (
+              <FullPrompt text={userMessage.fullPrompt} />
+            )}
           </div>
         ) : null}
         {floatActions ? (
@@ -1266,6 +1269,38 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           )}
         >
           {messageActions}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The prompt built around the question above it: what the agent received. */
+function FullPrompt({ text }: { readonly text: string }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  return (
+    // Find counts the question only, which this repeats.
+    <div className="mt-1.5" data-thread-find-ignore>
+      <div className="flex items-center justify-end gap-0.5">
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={expanded}
+          data-scroll-anchor-ignore
+          onClick={() => setExpanded((value) => !value)}
+        >
+          {expanded ? <T>Hide full prompt</T> : <T>Show full prompt</T>}
+        </Button>
+        {expanded ? (
+          <MessageCopyButton text={text} label={gt`Copy full prompt`} variant="ghost" />
+        ) : null}
+      </div>
+      {expanded ? (
+        <div className="mt-1.5 max-h-96 overflow-auto border-t border-foreground/10 pt-2">
+          <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
         </div>
       ) : null}
     </div>

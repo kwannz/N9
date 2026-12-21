@@ -41,6 +41,14 @@ describe("recallableComposerPrompt", () => {
 
 describe("buildComposerPromptHistoryEntries", () => {
   it("skips messages sent by automations, agents, and N9", () => {
+    // A process carries what the person asked on the prompt it built; its later prompts do not.
+    const step = { role: "user", createdBy: "system", creationSource: "server" } as const;
+    expect(
+      buildComposerPromptHistoryEntries([
+        { ...step, id: "asked", text: "User task:\nFix it\n\nReproduce.", originalTask: "Fix it" },
+        { ...step, id: "later", text: "Now verify." },
+      ]).map(({ id, prompt }) => ({ id, prompt })),
+    ).toEqual([{ id: "asked", prompt: "Fix it" }]);
     const typed = buildComposerPromptHistoryEntries([
       { id: "m1", role: "user", text: "typed" },
       { id: "m2", role: "user", text: "scheduled", scheduledTaskId: ScheduledTaskId.make("task") },

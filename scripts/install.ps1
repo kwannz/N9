@@ -1,5 +1,5 @@
-# Installs the N9 CLI from N9's GitHub releases or a trusted HTTPS update feed on Windows.
-# Needs only PowerShell 5.1+; no Node, npm, or compiler.
+# Installs the N9 CLI from N9's Cloudflare R2 mirror (with GitHub Releases fallback) or an
+# explicit trusted HTTPS update feed on Windows. Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
 #   irm https://n9.codes/install.ps1 | iex
 #
@@ -9,9 +9,11 @@
 #   N9_VERSION           exact version to install (overrides N9_CHANNEL)
 #   N9_HOME              N9 home directory (default: ~\.n9)
 #   N9_INSTALL_BIN_DIR   where n9.cmd goes (default: ~\.local\bin)
-#   N9_RELEASE_BASE_URL  trusted update feed: N9's GitHub releases, or a Generic Feed with
-#                        v<version>/ folders (default: https://github.com/kwannz/N9/releases;
-#                        loopback allowed for local tests)
+#   N9_RELEASE_BASE_URL  explicit trusted update feed (disables automatic R2->GitHub fallback):
+#                        N9's GitHub releases, download.berserkapi.com, or a Generic Feed with
+#                        v<version>/ folders (default for stable: https://download.berserkapi.com
+#                        with fallback to https://github.com/kwannz/N9/releases; loopback allowed
+#                        for local tests)
 #
 # The archive is unpacked into $N9_HOME\runtime\versions\<version>, the
 # same layout `n9 service install` uses, so the service reuses this download.
@@ -25,22 +27,85 @@ foreach ($suffix in "CHANNEL", "VERSION", "HOME", "INSTALL_BIN_DIR", "RELEASE_BA
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $repo = "kwannz/N9"
+$mirrorFeed = "https://download.berserkapi.com"
 $githubFeed = "https://github.com/$repo/releases"
-$baseUrl = if ($env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.TrimEnd("/") } else { $githubFeed }
+$rawBaseUrl = if ($null -ne $env:N9CODE_RELEASE_BASE_URL) { $env:N9CODE_RELEASE_BASE_URL.Trim() } else { "" }
+$explicitBaseUrl = $rawBaseUrl -ne ""
+$baseUrl = if ($explicitBaseUrl) { $rawBaseUrl.TrimEnd("/") } else { $githubFeed }
+function Get-NormalizedGitHubFeed([string] $candidate) {
+  if ($candidate.Contains("#") -or $candidate -match '^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]*@') { return $null }
+  $parsed = $null
+  if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $null }
+  if ($parsed.UserInfo -ne "" -or $parsed.Fragment -ne "" -or $parsed.Query -ne "") { return $null }
+  if ($parsed.Scheme.ToLowerInvariant() -ne "https" -or -not $parsed.IsDefaultPort) { return $null }
+  if ($parsed.Host.ToLowerInvariant() -ne "github.com") { return $null }
+  $path = $parsed.AbsolutePath.TrimEnd("/").ToLowerInvariant()
+  if ($path -eq "/kwannz/n9/releases" -or $path -eq "/kwannz/n9/releases/latest/download") {
+    return $githubFeed
+  }
+  return $null
+}
+$normalizedGitHub = Get-NormalizedGitHubFeed $baseUrl
+if ($null -ne $normalizedGitHub) { $baseUrl = $normalizedGitHub }
 # A GitHub feed keeps each release's files on its tag; a Generic Feed has v<version>/ folders.
 $githubLayout = $baseUrl -ceq $githubFeed
 $latestUrl = if ($githubLayout) { "$baseUrl/latest/download" } else { $baseUrl }
 $latestReleaseUrl = if ($githubLayout) { "$baseUrl/latest" } else { "$baseUrl/$repo/releases/latest" }
 $apiUrl = if ($githubLayout) { "https://api.github.com" } else { $baseUrl }
 function Test-TrustedFeedUrl([string] $candidate) {
-  if ($candidate -ceq $githubFeed) { return $true }
+  if ($null -ne (Get-NormalizedGitHubFeed $candidate)) { return $true }
+  if ($candidate.Contains("#") -or $candidate -match '^[a-zA-Z][a-zA-Z0-9+.-]*://[^/?#\\]*@') { return $false }
   $parsed = $null
   if (-not [Uri]::TryCreate($candidate, [UriKind]::Absolute, [ref]$parsed)) { return $false }
-  if ($parsed.UserInfo -ne "") { return $false }
+  if ($parsed.UserInfo -ne "" -or $parsed.Fragment -ne "") { return $false }
+  $scheme = $parsed.Scheme.ToLowerInvariant()
   $hostName = $parsed.Host.ToLowerInvariant()
-  if ($parsed.Scheme -eq "https" -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes" -or $hostName -eq "download.berserkapi.com")) { return $true }
-  if (($parsed.Scheme -eq "http" -or $parsed.Scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1")) { return $true }
+  if ($scheme -eq "https" -and $parsed.IsDefaultPort -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes" -or $hostName -eq "download.berserkapi.com")) { return $true }
+  if (($scheme -eq "http" -or $scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1" -or $hostName -eq "[::1]")) { return $true }
   return $false
+}
+function Get-NormalizedUrlOrigin([Uri] $uri) {
+  $scheme = $uri.Scheme.ToLowerInvariant()
+  $hostName = $uri.Host.ToLowerInvariant()
+  if ($hostName -eq "::1") { $hostName = "[::1]" }
+  if ($uri.IsDefaultPort) { return "${scheme}://${hostName}" }
+  return "${scheme}://${hostName}:$($uri.Port)"
+}
+function Test-TrustedRedirectUri([Uri] $initialUri, [Uri] $candidateUri) {
+  if ($candidateUri.UserInfo -ne "" -or $candidateUri.Fragment -ne "" -or $candidateUri.OriginalString.Contains("#")) { return $false }
+  $candScheme = $candidateUri.Scheme.ToLowerInvariant()
+  if ($candScheme -ne "http" -and $candScheme -ne "https") { return $false }
+  $initScheme = $initialUri.Scheme.ToLowerInvariant()
+  $initHost = $initialUri.Host.ToLowerInvariant()
+  $initPath = $initialUri.AbsolutePath.ToLowerInvariant()
+  $candHost = $candidateUri.Host.ToLowerInvariant()
+  $candPath = $candidateUri.AbsolutePath.ToLowerInvariant()
+  if ($initScheme -eq "https" -and $initialUri.IsDefaultPort -and $initHost -eq "github.com" -and $initPath.StartsWith("/kwannz/n9/releases/")) {
+    if ($candScheme -ne "https" -or -not $candidateUri.IsDefaultPort) { return $false }
+    if ($candHost -eq "release-assets.githubusercontent.com" -or $candHost -eq "objects.githubusercontent.com") { return $true }
+    return ($candHost -eq "github.com" -and $candPath.StartsWith("/kwannz/n9/releases/"))
+  }
+  if ($initScheme -eq "https" -and $initialUri.IsDefaultPort -and $initHost -eq "api.github.com") {
+    return ($candScheme -eq "https" -and $candidateUri.IsDefaultPort -and $candHost -eq "api.github.com")
+  }
+  return ((Get-NormalizedUrlOrigin $candidateUri) -ceq (Get-NormalizedUrlOrigin $initialUri))
+}
+function New-FatalRedirectException([string] $message) {
+  $exception = New-Object System.InvalidOperationException($message)
+  $exception.Data["n9Fatal"] = $true
+  return $exception
+}
+function Get-HttpStatusCode($exception) {
+  if ($null -eq $exception) { return 0 }
+  if ($null -ne $exception.Data -and $exception.Data.Contains("n9StatusCode")) {
+    return [int]$exception.Data["n9StatusCode"]
+  }
+  $respProp = $exception.PSObject.Properties["Response"]
+  $resp = if ($null -ne $respProp) { $respProp.Value } else { $null }
+  if ($null -eq $resp) { return 0 }
+  $statusProp = $resp.PSObject.Properties["StatusCode"]
+  if ($null -ne $statusProp -and $null -ne $statusProp.Value) { return [int]$statusProp.Value }
+  return 0
 }
 $n9Home = if ($env:N9CODE_HOME) { $env:N9CODE_HOME } else { Join-Path $HOME ".n9" }
 $binDir = if ($env:N9CODE_INSTALL_BIN_DIR) { $env:N9CODE_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
@@ -52,7 +117,7 @@ function Fail([string] $message) {
   exit 1
 }
 if (-not (Test-TrustedFeedUrl $baseUrl)) {
-  Fail "N9CODE_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
+  Fail "N9_RELEASE_BASE_URL must be a trusted HTTPS update feed (loopback http/https is allowed for local tests)"
 }
 
 $terminal = -not [Console]::IsErrorRedirected -and $env:TERM -ne "dumb"
@@ -98,51 +163,99 @@ function Wait-Retry([int] $status, [int] $attempt) {
   Start-Sleep -Seconds ([Math]::Pow(2, $attempt - 1))
   return $true
 }
-function Invoke-Retrying([scriptblock] $request) {
-  for ($attempt = 1; ; $attempt++) {
-    try { return & $request }
-    catch { if (-not (Wait-Retry ([int]$_.Exception.Response.StatusCode) $attempt)) { throw } }
-  }
-}
-function Fetch([string] $uri, [string] $destination, [switch] $progress) {
-  if (-not $progress -or -not $interactive) {
-    $ProgressPreference = if ($progress -and $terminal) { "Continue" } else { "SilentlyContinue" }
-    Invoke-Retrying { Invoke-WebRequest -Uri $uri -OutFile $destination -UseBasicParsing }
-    return
-  }
+function Invoke-HttpRequest([string] $uri, [string] $destination, [string] $accept, [switch] $progress) {
   Add-Type -AssemblyName System.Net.Http
-  $client = New-Object System.Net.Http.HttpClient
+  $handler = New-Object System.Net.Http.HttpClientHandler
+  $handler.AllowAutoRedirect = $false
+  $client = New-Object System.Net.Http.HttpClient($handler)
+  $initialUri = New-Object System.Uri($uri)
+  $currentUri = $initialUri
+  $hops = 0
   $response = $source = $file = $null
   try {
-    for ($attempt = 1; ; $attempt++) {
-      try { $response = $client.GetAsync($uri, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult() }
-      catch { if (Wait-Retry 0 $attempt) { continue } throw }
-      if ($response.IsSuccessStatusCode -or -not (Wait-Retry ([int]$response.StatusCode) $attempt)) { break }
-      $response.Dispose()
-    }
-    $response.EnsureSuccessStatusCode() | Out-Null
-    $source = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-    $file = [IO.File]::Create($destination)
-    $buffer = New-Object byte[] 65536
-    $bytes = 0L
-    $clock = [Diagnostics.Stopwatch]::StartNew()
-    Draw-Download 0 $response.Content.Headers.ContentLength
-    while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
-      $file.Write($buffer, 0, $count)
-      $bytes += $count
-      if ($clock.ElapsedMilliseconds -ge 100) {
-        Draw-Download $bytes $response.Content.Headers.ContentLength
-        $clock.Restart()
+    while ($true) {
+      for ($attempt = 1; ; $attempt++) {
+        try {
+          $request = New-Object System.Net.Http.HttpRequestMessage([System.Net.Http.HttpMethod]::Get, $currentUri)
+          $request.Headers.TryAddWithoutValidation("User-Agent", "n9-install") | Out-Null
+          if ($accept) { $request.Headers.TryAddWithoutValidation("Accept", $accept) | Out-Null }
+          $response = $client.SendAsync($request, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+          $request.Dispose()
+        } catch {
+          if (Wait-Retry 0 $attempt) { continue }
+          throw
+        }
+        $status = [int]$response.StatusCode
+        if ($response.IsSuccessStatusCode -or $status -in 301, 302, 303, 307, 308 -or -not (Wait-Retry $status $attempt)) { break }
+        $response.Dispose()
+        $response = $null
       }
+      if ($null -ne $response.RequestMessage -and $null -ne $response.RequestMessage.RequestUri -and -not (Test-TrustedRedirectUri $initialUri $response.RequestMessage.RequestUri)) {
+        throw (New-FatalRedirectException "the update feed redirected to an untrusted host")
+      }
+      $status = [int]$response.StatusCode
+      if ($status -in 301, 302, 303, 307, 308) {
+        $hops++
+        if ($hops -gt 10) {
+          throw (New-FatalRedirectException "too many redirects from the update feed")
+        }
+        $location = $response.Headers.Location
+        $response.Dispose()
+        $response = $null
+        if ($null -eq $location) {
+          throw (New-FatalRedirectException "the update feed redirected to an untrusted host")
+        }
+        $nextUri = if ($location.IsAbsoluteUri) { $location } else { New-Object System.Uri($currentUri, $location) }
+        if (-not (Test-TrustedRedirectUri $initialUri $nextUri)) {
+          throw (New-FatalRedirectException "the update feed redirected to an untrusted host")
+        }
+        $currentUri = $nextUri
+        continue
+      }
+      if (-not $response.IsSuccessStatusCode) {
+        $httpError = New-Object System.Net.Http.HttpRequestException("GET $currentUri returned HTTP $status")
+        $httpError.Data["n9StatusCode"] = $status
+        throw $httpError
+      }
+      if (-not $destination) {
+        return $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+      }
+      $source = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+      $file = [IO.File]::Create($destination)
+      $buffer = New-Object byte[] 65536
+      $bytes = 0L
+      $showProgress = $progress -and $interactive
+      $total = if ($null -ne $response.Content.Headers.ContentLength) { [long]$response.Content.Headers.ContentLength } else { 0L }
+      $clock = [Diagnostics.Stopwatch]::StartNew()
+      if ($showProgress) { Draw-Download 0 $total }
+      while (($count = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+        $file.Write($buffer, 0, $count)
+        $bytes += $count
+        if ($showProgress -and $clock.ElapsedMilliseconds -ge 100) {
+          Draw-Download $bytes $total
+          $clock.Restart()
+        }
+      }
+      if ($showProgress) {
+        Draw-Download $bytes $bytes
+        [Console]::Error.WriteLine()
+      }
+      return
     }
-    Draw-Download $bytes $bytes
-    [Console]::Error.WriteLine()
   } finally {
     if ($file) { $file.Dispose() }
     if ($source) { $source.Dispose() }
     if ($response) { $response.Dispose() }
     $client.Dispose()
+    $handler.Dispose()
   }
+}
+function Fetch([string] $uri, [string] $destination, [switch] $progress) {
+  Invoke-HttpRequest -Uri $uri -Destination $destination -Accept "*/*" -Progress:$progress | Out-Null
+}
+function Fetch-Json([string] $uri, [string] $accept) {
+  $body = Invoke-HttpRequest -Uri $uri -Destination "" -Accept $accept
+  return ($body | ConvertFrom-Json)
 }
 if ($interactive) {
   # Block characters are constructed so this file also loads correctly in PowerShell 5.1.
@@ -172,6 +285,7 @@ $arch = switch ($rawArch) {
 
 $channel = if ($env:N9CODE_CHANNEL) { $env:N9CODE_CHANNEL } else { "stable" }
 $version = $env:N9CODE_VERSION
+$mirrorFailed = $false
 if (-not $version) {
   $tagPattern = switch ($channel) {
     "stable" { '^v\d+\.\d+\.\d+$' }
@@ -180,21 +294,48 @@ if (-not $version) {
     default { Fail "N9CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
-    # Unified Generic Feed manifest is authoritative; legacy release metadata on
-    # the same trusted origin remains only as a compatibility fallback.
     $tag = $null
-    try {
-      $manifest = Invoke-Retrying { Invoke-RestMethod -Uri "$latestUrl/latest-release.json" -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
-      if ($manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
-    } catch {}
+    if (-not $explicitBaseUrl) {
+      # Default stable installs try the R2 mirror first and fall back to GitHub Releases on failure.
+      try {
+        $manifest = Fetch-Json "$mirrorFeed/latest-release.json" "application/json"
+        if ($null -ne $manifest -and $manifest.PSObject.Properties["version"] -and $manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { Fail $_.Exception.Message }
+      }
+      if (-not $tag) {
+        $mirrorFailed = $true
+        Step "Mirror unavailable; falling back to GitHub Releases..."
+      }
+    }
     if (-not $tag) {
-      $release = Invoke-Retrying { Invoke-RestMethod -Uri $latestReleaseUrl -Headers @{ "User-Agent" = "n9-install"; "Accept" = "application/json" } }
+      # Unified Generic Feed manifest is authoritative; legacy release metadata on
+      # the same trusted origin remains only as a compatibility fallback.
+      try {
+        $manifest = Fetch-Json "$latestUrl/latest-release.json" "application/json"
+        if ($null -ne $manifest -and $manifest.PSObject.Properties["version"] -and $manifest.version -match '^\d+\.\d+\.\d+$') { $tag = "v$($manifest.version)" }
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { Fail $_.Exception.Message }
+      }
+    }
+    if (-not $tag) {
+      try {
+        $release = Fetch-Json $latestReleaseUrl "application/json"
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { Fail $_.Exception.Message }
+        throw
+      }
       $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name
     }
   } else {
     $tag = $null
     for ($page = 1; -not $tag -and $page -le 10; $page++) {
-      $releases = Invoke-Retrying { Invoke-RestMethod -Uri "$apiUrl/repos/$repo/releases?per_page=100&page=$page" -Headers @{ "User-Agent" = "n9-install" } }
+      try {
+        $releases = Fetch-Json "$apiUrl/repos/$repo/releases?per_page=100&page=$page" ""
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { Fail $_.Exception.Message }
+        throw
+      }
       $tag = ($releases | Where-Object { -not $_.draft -and $_.tag_name -match $tagPattern } | Select-Object -First 1).tag_name
       if (-not $releases) { break }
     }
@@ -222,28 +363,63 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
   $staging = Join-Path $versionsDir (".staging-" + [System.IO.Path]::GetRandomFileName())
   New-Item -ItemType Directory -Path $staging | Out-Null
   try {
+    function Install-ArchiveFromFeed([string] $candidateUrl) {
+      $checksumsPath = Join-Path $staging "SHA256SUMS"
+      $archivePath = Join-Path $staging $archive
+      Remove-Item $checksumsPath, $archivePath -Force -ErrorAction SilentlyContinue
+      try {
+        Fetch "$candidateUrl/SHA256SUMS" $checksumsPath
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { throw }
+        $status = Get-HttpStatusCode $_.Exception
+        if ($status -eq 404) {
+          return @{
+            Ok = $false
+            Error = "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+            Exception = $null
+          }
+        }
+        return @{ Ok = $false; Error = $null; Exception = $_.Exception }
+      }
+      $expectedLine = (Get-Content $checksumsPath | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
+      if (-not $expectedLine) {
+        return @{ Ok = $false; Error = "$archive is not listed in SHA256SUMS"; Exception = $null }
+      }
+      try {
+        Fetch "$candidateUrl/$archive" $archivePath -progress
+      } catch {
+        if ($null -ne $_.Exception.Data -and $_.Exception.Data.Contains("n9Fatal")) { throw }
+        return @{ Ok = $false; Error = $null; Exception = $_.Exception }
+      }
+      Step "Verifying the download..."
+      $expected = ($expectedLine -split "\s+")[0].ToLowerInvariant()
+      $actual = (Get-FileHash -Algorithm SHA256 $archivePath).Hash.ToLowerInvariant()
+      if ($actual -ne $expected) {
+        return @{ Ok = $false; Error = "checksum mismatch for $archive"; Exception = $null }
+      }
+      return @{ Ok = $true; Error = $null; Exception = $null }
+    }
+
     if ($interactive) { [Console]::Error.Write("`r$esc[2K") }
     [Console]::Error.WriteLine("  ${muted}Installing$reset N9 $bold$version$reset`n")
     Step "Downloading..."
     $versionUrl = if ($githubLayout) { "$baseUrl/download/v$version" } else { "$baseUrl/v$version" }
-    try {
-      Fetch "$versionUrl/SHA256SUMS" (Join-Path $staging "SHA256SUMS")
-    } catch {
-      $status = $_.Exception.Response.StatusCode.value__
-      if ($status -eq 404) {
-        Fail "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+    $isStrictStable = $version -match '^\d+\.\d+\.\d+$'
+    $downloadResult = if (-not $explicitBaseUrl -and -not $mirrorFailed -and $isStrictStable) {
+      $mirrorResult = Install-ArchiveFromFeed "$mirrorFeed/v$version"
+      if ($mirrorResult.Ok) {
+        $mirrorResult
+      } else {
+        Step "Mirror unavailable; falling back to GitHub Releases..."
+        Install-ArchiveFromFeed $versionUrl
       }
-      throw
+    } else {
+      Install-ArchiveFromFeed $versionUrl
     }
-    Fetch "$versionUrl/$archive" (Join-Path $staging $archive) -progress
-
-    Step "Verifying the download..."
-
-    $expected = (Get-Content (Join-Path $staging "SHA256SUMS") | Where-Object { $_ -match "\s\*?$([regex]::Escape($archive))$" } | Select-Object -First 1)
-    if (-not $expected) { Fail "$archive is not listed in SHA256SUMS" }
-    $expected = ($expected -split "\s+")[0].ToLowerInvariant()
-    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $staging $archive)).Hash.ToLowerInvariant()
-    if ($actual -ne $expected) { Fail "checksum mismatch for $archive" }
+    if (-not $downloadResult.Ok) {
+      if ($downloadResult.Error) { Fail $downloadResult.Error }
+      throw $downloadResult.Exception
+    }
 
     Step "Extracting N9..."
     # The archive module reads the global preference, not the caller's local scope.

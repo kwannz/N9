@@ -56,7 +56,10 @@ import {
 } from "@n9tools/provider-core/server/todoList";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
-import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@n9tools/provider-core/server/instanceEnvironment";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
@@ -5646,7 +5649,9 @@ export const PiAdapterV2Driver: ProviderAdapterDriver<PiSettings, PiAdapterV2Dri
       return yield* makePiAdapterV2({
         instanceId: input.instanceId,
         settings: { ...input.config, enabled: input.enabled },
-        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        environment: yield* withVendorCliInstallPath(
+          yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        ),
         continuationRequests,
       });
     },

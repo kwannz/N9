@@ -30,6 +30,106 @@ export interface WorkflowQuestionChoice {
   readonly requireReason: boolean;
 }
 
+export interface FormattedWorkflowQuestionChoice extends WorkflowQuestionChoice {
+  readonly label: string;
+}
+
+const RECOMMENDED_CHOICE_PREFIX = "(Recommended) ";
+const CUSTOM_CHOICE_DESCRIPTION = "Describe a different answer in your own words.";
+const APPROVE_SPEC_DESCRIPTION = "Approve and write this spec.";
+const REVISE_SPEC_DESCRIPTION = "Send feedback and return to clarification.";
+const CANCEL_SPEC_DESCRIPTION = "Stop without writing this spec.";
+
+const isWideCodePoint = (codePoint: number): boolean =>
+  (codePoint >= 0x1100 && codePoint <= 0x115f) ||
+  codePoint === 0x2329 ||
+  codePoint === 0x232a ||
+  (codePoint >= 0x2e80 && codePoint <= 0x303e) ||
+  (codePoint >= 0x3040 && codePoint <= 0xa4cf) ||
+  (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+  (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+  (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
+  (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
+  (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+  (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+  (codePoint >= 0x20000 && codePoint <= 0x2fffd) ||
+  (codePoint >= 0x30000 && codePoint <= 0x3fffd);
+
+const maxLineDisplayWidth = (value: string): number => {
+  let max = 0;
+  for (const line of value.split(/\r?\n/)) {
+    let width = 0;
+    for (const character of line) {
+      width += isWideCodePoint(character.codePointAt(0)!) ? 2 : 1;
+    }
+    if (width > max) max = width;
+  }
+  return max;
+};
+
+/** Counts CJK/fullwidth code points as two columns so medium Chinese choices stack instead of cramping. */
+export function isLongWorkflowQuestionChoice(
+  choice: Pick<FormattedWorkflowQuestionChoice, "label" | "description">,
+): boolean {
+  return (
+    maxLineDisplayWidth(choice.label) > 28 ||
+    (choice.description !== null && maxLineDisplayWidth(choice.description) > 64)
+  );
+}
+
+/** Localizes built-in workflow choice copy for display while callers keep raw `choice.value` on the wire. */
+export function formatWorkflowQuestionChoice<
+  T extends Pick<WorkflowQuestionChoice, "value" | "description">,
+>(
+  choice: T,
+  resolve: M = mFallback,
+): T & { readonly label: string; readonly description: string | null } {
+  let label = choice.value;
+  let description = choice.description;
+  if (choice.value === "custom") {
+    label = resolve(msg({ context: "workflow question choice: write a custom answer" })`Custom`);
+    if (description === CUSTOM_CHOICE_DESCRIPTION) {
+      description = resolve(msg("Describe a different answer in your own words."));
+    }
+  } else if (
+    choice.value === "approve" &&
+    (description === APPROVE_SPEC_DESCRIPTION || description === null)
+  ) {
+    label = resolve(msg({ context: "workflow specification decision" })`Approve`);
+    if (description === APPROVE_SPEC_DESCRIPTION) {
+      description = resolve(msg("Approve and write this spec."));
+    }
+  } else if (choice.value === "revise" && description === REVISE_SPEC_DESCRIPTION) {
+    label = resolve(msg({ context: "workflow specification decision" })`Revise`);
+    description = resolve(msg("Send feedback and return to clarification."));
+  } else if (choice.value === "cancel" && description === CANCEL_SPEC_DESCRIPTION) {
+    label = resolve(msg({ context: "workflow specification decision" })`Cancel`);
+    description = resolve(msg("Stop without writing this spec."));
+  } else if (choice.value === "reject" && description === null) {
+    label = resolve(msg({ context: "workflow gate decision" })`Reject`);
+  } else if (choice.value === "retry" && description === null) {
+    label = resolve(msg({ context: "workflow gate decision" })`Retry`);
+  } else if (choice.value === "stop" && description === null) {
+    label = resolve(msg({ context: "workflow gate decision" })`Stop`);
+  } else if (
+    choice.value.startsWith(RECOMMENDED_CHOICE_PREFIX) &&
+    choice.value.length > RECOMMENDED_CHOICE_PREFIX.length
+  ) {
+    const rest = choice.value.slice(RECOMMENDED_CHOICE_PREFIX.length);
+    label = resolve(msg`(Recommended) ${{ choice: rest }}`);
+  }
+  return { ...choice, label, description };
+}
+
+export function workflowQuestionChoiceLabel(
+  choices: ReadonlyArray<Pick<WorkflowQuestionChoice, "value" | "description">>,
+  value: string,
+  resolve: M = mFallback,
+): string {
+  const choice = choices.find((candidate) => candidate.value === value);
+  return choice === undefined ? value : formatWorkflowQuestionChoice(choice, resolve).label;
+}
+
 export interface WorkflowQuestionLink {
   readonly label: string;
   readonly url: string;

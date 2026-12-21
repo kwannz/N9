@@ -34,6 +34,19 @@ reconnected ready state to distinguish commit from rollback. Desktop updates use
 (prepare token while connected, commit after receiving it) because installing stops the bundled
 backend.
 
+## Desktop installs on quit
+
+The desktop app installs a downloaded update after a normal quit, never on its own. It owns that step
+instead of leaving electron-updater's `autoInstallOnAppQuit` on, because that flag also fires when N9
+relaunches itself, skips the install record that detects an update that did not apply, and prompts
+for a password at quit for a `.deb`.
+
+- The Windows installer starts N9 again if it finds it still running, so it may only start once
+  Electron emits `quit`, after the backends stopped.
+- Squirrel.Mac installs on quit only a build it already holds, so on macOS the flag is on for the
+  download alone. Turning the setting off later does not take that build back.
+- A managed `auto` policy means "install when a user asks", so it turns automatic installs off.
+
 ## Recovering interrupted threads
 
 - On startup, retire effects tied to the lost process before admitting new work.

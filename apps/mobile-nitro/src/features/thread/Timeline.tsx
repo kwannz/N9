@@ -18,6 +18,7 @@ import {
 } from "@n9tools/client-runtime/state/thread-subagents";
 import {
   resolveUserMessageFileCards,
+  automationPromptSummary,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@n9tools/client-runtime/user-message";
@@ -424,11 +425,12 @@ const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+  readonly promptExpanded: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, toggleRow } = useActions();
   const { message } = props.entry;
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
@@ -446,7 +448,15 @@ const UserMessage = memo(function UserMessage(props: {
       ? message.projectedItem.item.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
-  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const automation = presentation.attribution === "automation";
+  // A prompt no person typed folds to its first line, so the user's own messages stay easy to find.
+  const fullPrompt = automation ? presentation.text : presentation.fullPrompt;
+  const body = splitUserMessageFileQuotes(
+    automation && !props.promptExpanded
+      ? automationPromptSummary(presentation.text)
+      : presentation.text,
+    message.context?.records,
+  );
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
@@ -493,6 +503,15 @@ const UserMessage = memo(function UserMessage(props: {
             layout={USER_ATTRIBUTION_LAYOUT}
           >
             {m(msg("Sent by N9"))}
+          </Text>
+        ) : automation ? (
+          <Text
+            fontSize={11}
+            fontWeight="medium"
+            color={theme.muted}
+            layout={USER_ATTRIBUTION_LAYOUT}
+          >
+            {m(msg("Automation"))}
           </Text>
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
@@ -585,13 +604,30 @@ const UserMessage = memo(function UserMessage(props: {
             {body.quotes.map(({ record, start }) => (
               <FileQuoteCard key={start} record={record} />
             ))}
+            {fullPrompt === undefined ? null : (
+              <Pressable
+                onPress={() => toggleRow(props.entry.id)}
+                layout={{ minHeight: 32, alignItems: "flex-end", justifyContent: "center" }}
+              >
+                <Text fontSize={12} fontWeight="medium" color={theme.userBubbleForeground}>
+                  {props.promptExpanded ? m(msg("Hide full prompt")) : m(msg("Show full prompt"))}
+                </Text>
+              </Pressable>
+            )}
+            {presentation.fullPrompt !== undefined && props.promptExpanded ? (
+              <MessageMarkdown
+                threadRef={threadRef}
+                text={presentation.fullPrompt}
+                variant="userBubble"
+              />
+            ) : null}
           </View>
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
+          {text.length > 0 ? <CopyButton text={automation ? presentation.text : shown} /> : null}
         </View>
       </View>
     </View>
@@ -1660,7 +1696,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   switch (entry.type) {
     case "message":
       return entry.message.role === "user" ? (
-        <UserMessage entry={entry} />
+        <UserMessage entry={entry} promptExpanded={props.row.expandedRowIds.length > 0} />
       ) : (
         <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
       );

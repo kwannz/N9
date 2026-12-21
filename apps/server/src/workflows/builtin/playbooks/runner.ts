@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import type { AgentModel } from "../../WorkflowAgents.ts";
+import { personTaskOf } from "../../process/autoRoute.ts";
 import {
   ARENA_NO_WINNER_BRIEF,
   type ActiveUltracodeProfile,
@@ -115,7 +116,7 @@ export const ProcessPayloadSchema = Schema.Struct({
   baseRef: Schema.optional(Schema.NonEmptyString),
   /** 发起这次流程的用户任务；服务端从线程的最新用户消息填入。 */
   task: Schema.optional(Schema.NonEmptyString),
-  /** 自动路由没有先把任务发成聊天消息，所以每个阶段指令都自带任务原文。 */
+  /** 自动路由没有先把任务发成聊天消息，所以在目标线程首次接收时自带任务原文。 */
   taskUnposted: Schema.optional(Schema.Boolean),
   /** 换更强模型时新线程的检出；服务端按流程线程的 worktree/分支填入。 */
   workspace: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
@@ -176,6 +177,8 @@ export const PROCESS_DELIVERY = "queue" as const;
 export interface PhaseAttemptInput {
   readonly name: string;
   readonly brief: string;
+  /** 用户原话：线程第一次收到这个任务时带上，聊天里显示它而不是拼出来的指令。 */
+  readonly originalTask?: string | undefined;
   readonly returns: Schema.Codec<PhaseSubmission, unknown>;
   readonly thread: AgentThread;
   /** 升级到更强模型时新建线程；否则继续 `thread`。 */
@@ -525,6 +528,10 @@ const reportOf = (state: ProcessState, outcome: "completed" | "stopped"): Proces
   rung: state.rung,
 });
 
+/** 没有项目或澄清模型时，澄清回合就在发起线程里进行（见 makeWorkflowClarifyExecutor）。 */
+const clarifiesInProcessThread = (payload: ProcessPayload): boolean =>
+  payload.project === undefined || payload.clarifierModel === undefined;
+
 /**
  * 跑完一个 playbook。`attempt` 只会拿 `delivery: "queue"`，所以每个阶段消息都是
  * one-at-a-time 队列的一员；用户插话排在它之后，不改变待交结果。
@@ -582,12 +589,19 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
   // 通过重跑门禁的命令；崩溃重放时试着与裁决都来自 journal，重算结果相同。
   const boundCommands = new Map<string, string>();
 
+  const originalTask =
+    payload.task === undefined || payload.task.trim() === ""
+      ? undefined
+      : personTaskOf(payload.task);
+  // 发起线程是否已经显示过用户原话：显式消息本来就在对话里，自动路由则要靠第一条指令带上。
+  let taskShown = payload.taskUnposted !== true;
   let taskContext: string | undefined;
   let approvedScripts = payload.approvedScripts;
   let specApproved = false;
   if (executor.clarify !== undefined && payload.task !== undefined && payload.task.trim() !== "") {
     const approved = yield* executor.clarify(payload.task);
     specApproved = true;
+    if (clarifiesInProcessThread(payload)) taskShown = true;
     taskContext = [`Approved specification: ${approved.specPath}`, approved.specMarkdown.trim()]
       .filter((part) => part !== "")
       .join("\n\n");
@@ -646,15 +660,6 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       ...(payload.task === undefined ? {} : { task: payload.task }),
       ...(lastSubmission === undefined ? {} : { lastSubmission }),
     };
-    // 自动路由不会先把人的消息发成普通回合，所以阶段指令必须自带任务原文；
-    // 显式命令的消息已在对话里，行为保持不变。
-    const postedTaskSection =
-      payload.taskUnposted !== true || payload.task === undefined || payload.task.trim() === ""
-        ? undefined
-        : `User task:\n${payload.task}`;
-    const taskSection = [postedTaskSection, taskContext]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join("\n\n");
     const isImplementationPhase =
       implementationPhaseIds.has(phase.id) ||
       (ultracode !== undefined && phase.id === ultracode.implementation);
@@ -675,6 +680,18 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
       };
     }
+    const startedFresh = fresh !== undefined;
+    const showsPrimaryTask =
+      !startedFresh && !taskShown && thread.threadId === primaryThread.threadId;
+    const showsTask = startedFresh || showsPrimaryTask;
+    // 只在目标线程还没见到用户原话时拼上 User task；fresh 线程由 handoffSummary 自带，避免重复。
+    const postedTaskSection =
+      !showsPrimaryTask || payload.task === undefined || payload.task.trim() === ""
+        ? undefined
+        : `User task:\n${payload.task}`;
+    const taskSection = [postedTaskSection, taskContext]
+      .filter((part): part is string => part !== undefined && part.trim() !== "")
+      .join("\n\n");
     const instructionBrief =
       fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
     const baseBrief =
@@ -742,12 +759,12 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const binding = boundCommandNote(phase, boundCommands);
     const brief = binding === undefined ? withCorrection : `${withCorrection}\n\n${binding}`;
     // 用户 Stop 之后的核查重跑复用同一个阶段提交，不重新派发阶段消息。
-    const startedFresh = fresh !== undefined;
     const attempt =
       lastSubmission === undefined
         ? yield* executor.attempt({
             name,
             brief,
+            ...(showsTask && originalTask !== undefined ? { originalTask } : {}),
             returns: phase.returns,
             thread,
             fresh,
@@ -755,6 +772,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
           })
         : undefined;
     if (attempt !== undefined) {
+      if (showsPrimaryTask && attempt.outcome === "done") taskShown = true;
       if (attempt.thread.threadId !== "") thread = attempt.thread;
       // 换模型只新建一次线程；后续纠正继续这条新线程，而不是每轮再建一条。
       if (startedFresh && attempt.thread.threadId !== "") fresh = undefined;
@@ -966,6 +984,7 @@ const workflowExecutor = (
             makeWorkflowClarifyExecutor({
               runId,
               thread: { threadId: payload.thread.threadId },
+              taskPosted: payload.taskUnposted !== true,
               ...(payload.project === undefined ? {} : { project: payload.project }),
               ...(setup.workspace === undefined ? {} : { workspace: setup.workspace }),
               ...(payload.clarifierModel === undefined
@@ -990,6 +1009,7 @@ const workflowExecutor = (
                 : { runtimeMode: input.fresh.runtimeMode }),
             }),
         brief: input.brief,
+        originalTask: input.originalTask,
         returns: input.returns,
       })
       .pipe(

@@ -207,6 +207,58 @@ it.effect("the first phase brief carries the server-supplied task", () =>
   }),
 );
 
+it.effect("the process thread shows the person's task once, on an unchanged prompt", () =>
+  Effect.gen(function* () {
+    const run = Effect.fnUntraced(function* (
+      taskUnposted: boolean,
+      phases: number,
+      builder: boolean,
+    ) {
+      const { executor, state } = fake({ attempts: [verifiedAttempt()] });
+      yield* runProcess(
+        spec([
+          ...Array.from({ length: phases }, (_, index) =>
+            phase(`work${index}`, [{ kind: "schema" }]),
+          ),
+          phase("implement", [{ kind: "schema" }]),
+        ]),
+        {
+          ...payload,
+          task: "Fix the checkout loop.\n\nAttached context:\n- [mention] a.ts: src/a.ts",
+          taskUnposted,
+          ...(builder
+            ? { project: "project-1", builderModel: { instanceId: "codex", model: "gpt" } }
+            : {}),
+        },
+        "run-original-task",
+        executor,
+      );
+      return state.inputs;
+    });
+    // Every case of this small space, so none of it is left to sampling.
+    for (const taskUnposted of [true, false]) {
+      for (const builder of [true, false]) {
+        for (const phases of [1, 2, 4]) {
+          const inputs = yield* run(taskUnposted, phases, builder);
+          const carrying = inputs.filter((input) => input.originalTask !== undefined);
+          assert.deepStrictEqual(
+            carrying.map((input) => input.name),
+            [
+              ...(taskUnposted ? ["phase/work0/0"] : []),
+              // The builder's own thread has not seen the task either.
+              ...(builder ? ["phase/implement/0"] : []),
+            ],
+          );
+          for (const input of carrying) {
+            assert.strictEqual(input.originalTask, "Fix the checkout loop.");
+            assert.include(input.brief, "Attached context:");
+          }
+        }
+      }
+    }
+  }),
+);
+
 it.effect(
   "clarifies first and injects the approved spec and proposed scripts into later phases",
   () =>
@@ -244,6 +296,163 @@ it.effect(
       assert.include(phaseBrief, "# Spec A\nBuild the checkout flow.");
       assert.include(state.verifyInputs[0]?.brief ?? "", "pnpm proposed-test");
     }),
+);
+
+it.effect(
+  "omits repeated User task prefix on phase 1 when clarify already posted in the primary thread",
+  () =>
+    Effect.gen(function* () {
+      const approved: ApprovedSpec = {
+        slug: "spec-in-thread",
+        title: "Spec In Thread",
+        specMarkdown: "# Spec\nCoordinate multiple agents.",
+        specPath: "docs/spec/multi-agent.md",
+        proposedScripts: [],
+        rounds: 0,
+        qaHistory: [],
+      };
+      const task = "你可以多个agent合作吗";
+      const { executor: inThreadExec, state: inThreadState } = fake({
+        clarify: () => Effect.succeed(approved),
+        attempts: [verifiedAttempt()],
+      });
+      yield* runProcess(
+        spec([phase("design", [{ kind: "schema" }]), phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          task,
+          taskUnposted: true,
+          project: "project-1",
+          runtimeMode: "approval-required",
+        },
+        "run-clarify-in-thread",
+        inThreadExec,
+      );
+      assert.notInclude(inThreadState.inputs[0]?.brief ?? "", "User task:");
+      assert.isUndefined(inThreadState.inputs[0]?.originalTask);
+      assert.include(
+        inThreadState.inputs[0]?.brief ?? "",
+        "Approved specification: docs/spec/multi-agent.md",
+      );
+      assert.notInclude(inThreadState.inputs[1]?.brief ?? "", "User task:");
+
+      const { executor: separateExec, state: separateState } = fake({
+        clarify: () => Effect.succeed(approved),
+        attempts: [verifiedAttempt()],
+      });
+      yield* runProcess(
+        spec([phase("design", [{ kind: "schema" }]), phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          task,
+          taskUnposted: true,
+          project: "project-1",
+          clarifierModel: { instanceId: "claude", model: "sonnet" },
+          runtimeMode: "approval-required",
+        },
+        "run-clarify-separate-thread",
+        separateExec,
+      );
+      assert.include(separateState.inputs[0]?.brief ?? "", `User task:\n${task}`);
+      assert.strictEqual(separateState.inputs[0]?.originalTask, task);
+      assert.notInclude(separateState.inputs[1]?.brief ?? "", "User task:");
+      assert.isUndefined(separateState.inputs[1]?.originalTask);
+    }),
+);
+
+it("∀ process phase sequences: User task prefix appears only when the primary thread has not yet shown it", async () => {
+  const approved: ApprovedSpec = {
+    slug: "spec-prop",
+    title: "Spec Prop",
+    specMarkdown: "# Spec\nRun.",
+    specPath: "docs/spec/prop.md",
+    proposedScripts: [],
+    rounds: 0,
+    qaHistory: [],
+  };
+  await fc.assert(
+    fc.asyncProperty(
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.integer({ min: 0, max: 3 }),
+      async (
+        taskUnposted,
+        hasClarify,
+        hasProject,
+        hasClarifierModel,
+        hasBuilderModel,
+        workPhases,
+      ) => {
+        const { executor, state } = fake({
+          ...(hasClarify ? { clarify: () => Effect.succeed(approved) } : {}),
+          attempts: [verifiedAttempt()],
+        });
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop so counterexamples shrink directly.
+        await Effect.runPromise(
+          runProcess(
+            spec([
+              ...Array.from({ length: workPhases }, (_, i) =>
+                phase(`work${i}`, [{ kind: "schema" }]),
+              ),
+              phase("implement", [{ kind: "schema" }]),
+            ]),
+            {
+              ...payload,
+              task: "Coordinate multiple agents.",
+              taskUnposted,
+              ...(hasProject ? { project: "project-1" } : {}),
+              ...(hasClarifierModel
+                ? { clarifierModel: { instanceId: "claude", model: "sonnet" } }
+                : {}),
+              ...(hasBuilderModel ? { builderModel: { instanceId: "codex", model: "gpt" } } : {}),
+            },
+            "run-prop-task-prefix",
+            executor,
+          ),
+        );
+        for (const input of state.inputs) {
+          if (input.originalTask === undefined) {
+            assert.notInclude(input.brief, "User task:\n");
+          }
+          if (input.fresh === undefined && input.originalTask !== undefined) {
+            assert.include(input.brief, "User task:\nCoordinate multiple agents.");
+          }
+        }
+        const inThreadClarify = hasClarify && (!hasProject || !hasClarifierModel);
+        const alreadyShown = !taskUnposted || inThreadClarify;
+        if (alreadyShown) {
+          const primaryInputs = state.inputs.filter((input) => input.fresh === undefined);
+          for (const input of primaryInputs) {
+            assert.notInclude(input.brief, "User task:\n");
+          }
+        }
+      },
+    ),
+    { numRuns: 32 },
+  );
+});
+
+it.effect("retries posting User task prefix after a failed first primary attempt", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [
+        { outcome: "failed", reason: "provider crashed", thread: { threadId: "thread-1" } },
+        verifiedAttempt(),
+      ],
+    });
+    yield* runProcess(
+      spec([phase("implement", [{ kind: "schema" }])]),
+      { ...payload, task: "Retry task visibility.", taskUnposted: true },
+      "run-retry-task-shown",
+      executor,
+    );
+    assert.isAtLeast(state.inputs.length, 2);
+    assert.include(state.inputs[0]?.brief ?? "", "User task:\nRetry task visibility.");
+    assert.include(state.inputs[1]?.brief ?? "", "User task:\nRetry task visibility.");
+  }),
 );
 
 it.effect("stops with WorkflowStop before any phase when the spec is cancelled", () =>

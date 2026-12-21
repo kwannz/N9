@@ -188,7 +188,9 @@ const make = Effect.gen(function* () {
           message === undefined
             ? { message: "", attachments: [] }
             : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                message: isAttachmentOnlyBootstrapPrompt(message.text)
+                  ? ""
+                  : (message.originalTask ?? message.text),
                 attachments: message.attachments,
               };
       } else {

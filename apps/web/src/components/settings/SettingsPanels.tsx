@@ -76,6 +76,7 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { checkForDesktopUpdate } from "../../components/desktopUpdate.toast";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -182,6 +183,48 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+function AutomaticUpdatesSettingsRow({ managed }: { readonly managed: string | undefined }) {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const updateState = useDesktopUpdateState();
+  const automatic = updateState?.automaticUpdates;
+  const toggle = async (enabled: boolean) => {
+    try {
+      await window.desktopBridge?.setAutomaticUpdates(enabled);
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not change automatic updates`,
+          description:
+            thrownErrorMessage(error, resolveMessage) ?? gt`An unexpected error occurred.`,
+        }),
+      );
+    }
+  };
+  return (
+    <SettingsRow
+      {...setting("automatic-updates")}
+      description={
+        updateState?.manualInstall
+          ? gt`This copy of N9 isn't signed with an Apple Developer ID, so macOS won't let it replace itself. Download new versions by hand.`
+          : updateState !== null && automatic === undefined
+            ? gt`Updates on this machine install only when you ask for them.`
+            : gt`Downloads new versions in the background and installs them when you quit N9. Never restarts N9 on its own.`
+      }
+      managed={managed}
+      control={
+        <Switch
+          checked={automatic === true}
+          disabled={automatic === undefined || updateState?.enabled !== true}
+          onCheckedChange={(checked) => void toggle(checked)}
+          aria-label={gt`Automatic updates`}
+        />
+      }
+    />
+  );
+}
+
 function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -236,7 +279,7 @@ function AboutVersionSection() {
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
-    if (action === "download") {
+    if (action === "download" || action === "manual") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: false });
       return;
     }
@@ -300,34 +343,7 @@ function AboutVersionSection() {
 
     if (typeof bridge.checkForUpdate !== "function") return;
     void checkProviderUpdates();
-    void bridge
-      .checkForUpdate()
-      .then((result) => {
-        if (!result.checked) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Could not check for updates`,
-              description:
-                updatesDenial ??
-                result.state.message ??
-                gt`Automatic updates are not available in this build.`,
-            }),
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description:
-              error instanceof Error
-                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-                : gt`Update check failed.`,
-          }),
-        );
-      });
+    void checkForDesktopUpdate(bridge, updatesDenial);
   };
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
@@ -343,7 +359,11 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  const actionLabel: Record<string, string> = {
+    download: gt`Download`,
+    manual: gt`Download`,
+    install: gt`Install`,
+  };
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -353,7 +373,7 @@ function AboutVersionSection() {
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
   const description =
-    action === "download" || action === "install"
+    action !== "none"
       ? gt`Update available.`
       : (disabledReason ?? gt`Current version of the application.`);
 
@@ -487,6 +507,7 @@ function AboutVersionSection() {
           }
         />
       ) : null}
+      {hasDesktopBridge ? <AutomaticUpdatesSettingsRow managed={updatesDenial} /> : null}
       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
@@ -649,6 +670,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
       ? [gt`Provider update checks`]
       : []),
+    ...(settings.installAgentsOnFirstRun !== DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun
+      ? [gt`Install agents on first run`]
+      : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
@@ -788,6 +812,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+      installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
@@ -2610,6 +2635,35 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
               }
               aria-label={gt`Check provider versions`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["installAgentsOnFirstRun"]}
+          {...setting("install-agents-on-first-run")}
+          description={gt`The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.`}
+          resetAction={
+            settings.installAgentsOnFirstRun !==
+            DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset installing agents on first run to default`}
+                onClick={() =>
+                  updateSettings({
+                    installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["installAgentsOnFirstRun"]}
+              checked={settings.installAgentsOnFirstRun}
+              onCheckedChange={(checked) =>
+                updateSettings({ installAgentsOnFirstRun: Boolean(checked) })
+              }
+              aria-label={gt`Install agents on first run`}
             />
           }
         />

@@ -1,3 +1,6 @@
+// 职责：命令面板的纯状态归约、搜索排序与条目构建逻辑。
+// 边界：不触达 React DOM、desktop bridge 或网络请求；由 CommandPalette.tsx 与单测复用。
+// 不变量：纯函数返回新引用，不修改输入集合。
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   foldSearchQuery,

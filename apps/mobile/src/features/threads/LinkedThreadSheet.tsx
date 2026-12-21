@@ -20,6 +20,7 @@ import {
   transitionThreadHistoryAutoLoad,
   type ThreadHistoryAutoLoadState,
 } from "@n9tools/client-runtime/state/threads";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
@@ -174,8 +175,13 @@ function LinkedThreadEntry(props: {
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
+      {resolveUserMessagePresentation(entry.message).attribution === "automation" ? (
+        <Text className="font-n9-medium text-xs text-user-bubble-foreground-muted">
+          <T>Automation</T>
+        </Text>
+      ) : null}
       <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
+        {entry.message.originalTask ?? entry.message.text}
       </Text>
     </View>
   ) : (

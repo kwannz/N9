@@ -240,6 +240,20 @@ describe("DesktopSettings", () => {
     ),
   );
 
+  it.effect("keeps automatic updates off across a restart", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        assert.isTrue((yield* settings.load).automaticUpdates);
+        yield* settings.setAutomaticUpdates(false);
+        const restored = yield* Effect.gen(function* () {
+          return yield* (yield* DesktopAppSettings.DesktopAppSettings).load;
+        }).pipe(Effect.provide(DesktopAppSettings.layer));
+        assert.isFalse(restored.automaticUpdates);
+      }),
+    ),
+  );
+
   it.effect("migrates legacy implicit update channels to the runtime default", () =>
     withSettings(
       Effect.gen(function* () {
@@ -250,6 +264,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          automaticUpdates: true,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
@@ -280,6 +295,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          automaticUpdates: true,
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,

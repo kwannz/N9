@@ -20,11 +20,13 @@ import {
 import { fromYaml } from "@n9tools/shared/schemaYaml";
 import {
   N9CODE_DESKTOP_UPDATE_FEED_URL_ENV,
+  desktopUpdaterFeedUrl,
   resolveConfiguredReleaseFeedUrl,
 } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@n9tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { BUNDLED_PI_ARCHIVE } from "@n9tools/shared/vendorCliInstall";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -42,6 +44,7 @@ import {
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
+import { stageBundledPi } from "./lib/bundled-pi.ts";
 import {
   findInlinedExternalPackages,
   selectCliRuntimeExternalDependencies,
@@ -1009,6 +1012,7 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
+  `!apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -1115,6 +1119,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
+  },
+  {
+    from: `apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
+    to: BUNDLED_PI_ARCHIVE,
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2869,7 +2877,7 @@ export const resolveDesktopUpdateFeedConfig = Effect.fn("resolveDesktopUpdateFee
     if (!raw) return undefined;
     const url = resolveConfiguredReleaseFeedUrl(raw);
     if (url === undefined) return yield* new DesktopUpdateFeedUrlError({ feedUrl: raw });
-    return { provider: "generic" as const, url };
+    return { provider: "generic" as const, url: desktopUpdaterFeedUrl(url) };
   },
 );
 
@@ -2878,7 +2886,7 @@ export function renderGenericAppUpdateYml(feedUrl: string): string {
   if (url === undefined) {
     throw new DesktopUpdateFeedUrlError({ feedUrl });
   }
-  return `provider: generic\nurl: ${url}\n`;
+  return `provider: generic\nurl: ${desktopUpdaterFeedUrl(url)}\n`;
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -4134,6 +4142,11 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   // electron-builder is filtering out stageResourcesDir directory in the AppImage for production
   const stageProdResourcesDir = path.join(stageAppDir, "apps/desktop/prod-resources");
   yield* fs.copy(stageResourcesDir, stageProdResourcesDir);
+  yield* Effect.log("[desktop-artifact] Bundling Pi...");
+  const bundledPi = yield* stageBundledPi({
+    archivePath: path.join(stageProdResourcesDir, BUNDLED_PI_ARCHIVE),
+  });
+  yield* Effect.log(`[desktop-artifact] Bundled Pi ${bundledPi.version}.`);
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed

@@ -7,10 +7,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@n9tools/contracts";
 import {
   selectThreadWorkflowQuestions,
+  workflowQuestionChoiceLabel,
   type ThreadWorkflowQuestionItem,
   type WorkflowQuestionChoice,
 } from "@n9tools/client-runtime/workflows";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -20,6 +21,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { WorkflowChoiceButtons } from "../workflows/WorkflowChoiceButtons";
 
 export function ThreadWorkflowQuestionPanel({
   environmentId,
@@ -61,6 +63,7 @@ function ThreadWorkflowQuestionCard({
   readonly total: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { view, question, runId } = item;
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
@@ -73,6 +76,8 @@ function ThreadWorkflowQuestionCard({
   const [reason, setReason] = useState("");
   const [reasonMissing, setReasonMissing] = useState(false);
   const trimmedReason = reason.trim();
+  const reasonChoiceLabel =
+    reasonChoice === null ? null : workflowQuestionChoiceLabel(view.choices, reasonChoice.value, m);
   const submit = async (choice: WorkflowQuestionChoice, givenReason: string) => {
     if (busy || !canAnswer) return;
     setBusy(true);
@@ -149,32 +154,23 @@ function ThreadWorkflowQuestionCard({
         )}
       </div>
       {view.body === null ? null : (
-        <div className="max-h-72 overflow-y-auto rounded-lg border border-border/60 bg-background/40 px-3 py-2">
+        <div className="max-h-[min(--spacing(72),25dvh)] overflow-y-auto rounded-lg border border-border/60 bg-background/40 px-3 py-2">
           <ChatMarkdown text={view.body} cwd={undefined} className="text-sm" />
         </div>
       )}
-      <div className="flex flex-wrap items-start gap-2">
-        {view.choices.map((choice, index) => (
-          <div key={choice.value} className="flex flex-col items-start gap-1">
-            <Button
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={busy || !canAnswer}
-              onClick={() => choose(choice)}
-            >
-              {choice.value}
-            </Button>
-            {choice.description === null ? null : (
-              <span className="max-w-60 text-xs text-muted-foreground">{choice.description}</span>
-            )}
-          </div>
-        ))}
+      {/* Body and choices scroll apart, so long ones never push the reason or the composer away. */}
+      <div className="max-h-[min(--spacing(72),25dvh)] overflow-y-auto overscroll-contain p-px">
+        <WorkflowChoiceButtons
+          choices={view.choices}
+          disabled={busy || !canAnswer}
+          onChoose={choose}
+        />
       </div>
       {reasonChoice === null ? null : (
         <div className="flex flex-col gap-1.5 rounded-lg border border-border/60 p-2">
-          <span className="text-xs font-medium">
+          <span className="max-h-12 overflow-y-auto text-xs font-medium wrap-anywhere">
             <T>
-              Reason for <Var>{reasonChoice.value}</Var>
+              Reason for <Var>{reasonChoiceLabel}</Var>
             </T>
           </span>
           <Textarea
@@ -183,7 +179,7 @@ function ThreadWorkflowQuestionCard({
             rows={3}
             value={reason}
             disabled={busy || !canAnswer}
-            aria-label={gt`Reason for ${{ choice: reasonChoice.value }}`}
+            aria-label={gt`Reason for ${{ choice: reasonChoiceLabel ?? "" }}`}
             aria-invalid={reasonMissing && trimmedReason === "" ? true : undefined}
             placeholder={gt`Explain what should change, in a sentence.`}
             onChange={(event) => {

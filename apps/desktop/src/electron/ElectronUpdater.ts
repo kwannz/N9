@@ -7,7 +7,13 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { AppImageUpdater, autoUpdater, DebUpdater } from "electron-updater";
+import {
+  AppImageUpdater,
+  autoUpdater,
+  DebUpdater,
+  MacUpdater,
+  NsisUpdater,
+} from "electron-updater";
 
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
@@ -133,6 +139,41 @@ const installDebInBackground = async (
   }
 };
 
+// Squirrel.Mac replaces an app only when the new build meets the running one's designated
+// requirement. An ad hoc signature's requirement is its own hash, which no other build meets.
+const ownsReplaceableSignature = (codesignOutput: string) =>
+  !/^Signature=adhoc$/m.test(codesignOutput) && !codesignOutput.includes("is not signed at all");
+
+interface MacUpdaterInternals {
+  readonly nativeUpdater: {
+    listeners: (event: "update-downloaded") => Array<(...args: Array<unknown>) => void>;
+    removeListener: (
+      event: "update-downloaded",
+      listener: (...args: Array<unknown>) => void,
+    ) => void;
+  };
+  squirrelDownloadedUpdate: boolean;
+}
+
+let squirrelRefusedDownload = false;
+const noteSquirrelRefusal = () => {
+  squirrelRefusedDownload = true;
+};
+
+const forgetEarlierMacDownload = (updater: MacUpdater) => {
+  const internals = updater as unknown as MacUpdaterInternals;
+  // Left set by an earlier download, it makes quitAndInstall install that older build.
+  internals.squirrelDownloadedUpdate = false;
+  // Every quitAndInstall that waited for Squirrel leaves a listener behind the constructor's own.
+  // After a failed install it would restart the app as soon as the next download is staged.
+  for (const listener of internals.nativeUpdater.listeners("update-downloaded").slice(1)) {
+    internals.nativeUpdater.removeListener("update-downloaded", listener);
+  }
+  squirrelRefusedDownload = false;
+  updater.removeListener("error", noteSquirrelRefusal);
+  updater.once("error", noteSquirrelRefusal);
+};
+
 export type ElectronUpdaterFeedUrl = Parameters<AutoUpdater["setFeedURL"]>[0];
 
 export class ElectronUpdaterCheckForUpdatesError extends Schema.TaggedError<ElectronUpdaterCheckForUpdatesError>()(
@@ -198,6 +239,14 @@ export class ElectronUpdater extends Context.Service<
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
     }) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
+    /** Whether macOS lets an update replace this app bundle. True when that cannot be determined. */
+    readonly canReplaceApp: (bundlePath: string) => Effect.Effect<boolean>;
+    /**
+     * Installs the download once Electron quits, without starting the app again. False when this
+     * platform cannot do that unattended: a .deb asks for a password, and macOS needs a build that
+     * `setAutoInstallOnAppQuit(true)` handed to Squirrel during its download.
+     */
+    readonly installOnQuit: Effect.Effect<boolean>;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
       listener: (...args: Args) => void,
@@ -267,6 +316,7 @@ export const make = ElectronUpdater.of({
   }),
   downloadUpdate: Effect.suspend(() => {
     const channel = autoUpdater.channel;
+    if (autoUpdater instanceof MacUpdater) forgetEarlierMacDownload(autoUpdater);
     return Effect.tryPromise({
       try: () => autoUpdater.downloadUpdate(),
       catch: (cause) => new ElectronUpdaterDownloadUpdateError({ channel, cause }),
@@ -279,6 +329,10 @@ export const make = ElectronUpdater.of({
     return Effect.suspend(() => {
       const channel = autoUpdater.channel;
       if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
+      if (autoUpdater instanceof MacUpdater && squirrelRefusedDownload) {
+        // With the flag on it only waits for Squirrel, which already gave up on this download.
+        autoUpdater.autoInstallOnAppQuit = false;
+      }
       if (autoUpdater instanceof DebUpdater) {
         const updater = autoUpdater as unknown as DebUpdaterInternals;
         return Effect.tryPromise({
@@ -303,6 +357,28 @@ export const make = ElectronUpdater.of({
           }),
       });
     });
+  }),
+  canReplaceApp: Effect.fn("ElectronUpdater.canReplaceApp")(function (bundlePath) {
+    return Effect.callback<boolean>((resume) => {
+      NodeChildProcess.execFile(
+        "/usr/bin/codesign",
+        ["-dv", bundlePath],
+        { timeout: 2_000 },
+        (_error, _stdout, stderr) => resume(Effect.succeed(ownsReplaceableSignature(stderr))),
+      );
+    });
+  }),
+  installOnQuit: Effect.sync(() => {
+    if (autoUpdater instanceof MacUpdater) {
+      return (autoUpdater as unknown as MacUpdaterInternals).squirrelDownloadedUpdate;
+    }
+    if (!(autoUpdater instanceof AppImageUpdater || autoUpdater instanceof NsisUpdater)) {
+      return false;
+    }
+    // electron-updater's own handler, which it adds only for downloads that began with the flag on.
+    autoUpdater.autoInstallOnAppQuit = true;
+    (autoUpdater as unknown as { addQuitHandler: () => void }).addQuitHandler();
+    return true;
   }),
   on: Effect.fn("ElectronUpdater.on")(function (eventName, listener) {
     const eventTarget = autoUpdater as unknown as {

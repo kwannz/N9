@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Runs the generated runner in a real shell.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -12,6 +13,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NetService from "@n9tools/shared/Net";
 import * as Clock from "effect/Clock";
+import * as Digest from "effect/crypto/Digest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +24,7 @@ import * as Option from "effect/Option";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
@@ -33,6 +36,7 @@ import { captureLauncher, captureLauncherFor, runLauncher } from "./launcherTest
 import * as SshAuth from "./auth.ts";
 import { remoteStateKey } from "./command.ts";
 import { SshCommandError, SshPasswordPromptError, SshReadinessError } from "./errors.ts";
+import * as ReleaseArchive from "./releaseArchive.ts";
 import * as SshTunnel from "./tunnel.ts";
 
 const isSshCommandError = Schema.is(SshCommandError);
@@ -176,16 +180,348 @@ describe("ssh tunnel scripts", () => {
     const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
     assert.include(
       script,
-      `N9_RELEASE_DIR_URL='https://github.com/kwannz/N9/releases/download/v${ARCHIVE.archiveVersion}'`,
+      `N9_RELEASE_DIR_URL='https://download.berserkapi.com/v${ARCHIVE.archiveVersion}'`,
     );
     assert.include(
-      SshTunnel.buildRemoteN9RunnerScript({ ...ARCHIVE, releaseBaseUrl: "https://n9.codes/n9/" }),
+      script,
+      `https://github.com/kwannz/N9/releases/download/v${ARCHIVE.archiveVersion}`,
+    );
+    assert.include(script, 'if [ "$N9_LOCK_WAITED" -ge 4260 ]; then');
+    const explicitScript = SshTunnel.buildRemoteN9RunnerScript({
+      ...ARCHIVE,
+      releaseBaseUrl: "https://n9.codes/n9/",
+    });
+    assert.include(
+      explicitScript,
       `N9_RELEASE_DIR_URL='https://n9.codes/n9/v${ARCHIVE.archiveVersion}'`,
     );
+    assert.include(explicitScript, 'if [ "$N9_LOCK_WAITED" -ge 2280 ]; then');
+    assert.notInclude(explicitScript, "https://github.com/kwannz/N9/releases");
     assert.include(script, "darwin-arm64");
     assert.include(script, "linux-x64");
     assert.include(script, "win32-x64");
     assert.notInclude(script, "linux-arm64");
+  });
+
+  it("prefers R2 mirror in remote runner, falls back to GitHub on failure, and fails closed on untrusted redirects", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-mirror-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const stem = `n9-${ARCHIVE.archiveVersion}-linux-x64`;
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(NodePath.join(root, stem));
+      NodeFS.writeFileSync(NodePath.join(root, stem, "n9"), "#!/bin/sh\necho ok\n", {
+        mode: 0o755,
+      });
+      const tarball = NodePath.join(root, "ok.tar.gz");
+      NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+      const validSha = NodeChildProcess.execFileSync("shasum", ["-a", "256", tarball], {
+        encoding: "utf8",
+      })
+        .trim()
+        .split(/\s+/)[0]!;
+      NodeFS.writeFileSync(NodePath.join(root, "SHA256SUMS"), `${validSha}  ${stem}.tar.gz\n`);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-n9.sh");
+      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteN9RunnerScript(ARCHIVE));
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh
+out=""
+url=""
+write_url=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) write_url=1; shift 2 ;;
+    --connect-timeout|--speed-limit|--speed-time|--max-time) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\\n' "$url" >> "$LOG_FILE"
+case "$url" in
+  https://download.berserkapi.com/*) mode="$R2_MODE" ;;
+  https://github.com/kwannz/N9/releases/*) mode="$GH_MODE" ;;
+  *) mode="404" ;;
+esac
+case "$mode" in
+  ok)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+      *) cp "$ROOT/ok.tar.gz" "$out" ;;
+    esac
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  asset-redirect)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out"; [ "$write_url" = "1" ] && printf '%s' "$url" ;;
+      *) cp "$ROOT/ok.tar.gz" "$out"; [ "$write_url" = "1" ] && printf '%s' 'https://release-assets.githubusercontent.com/asset/1' ;;
+    esac
+    exit 0 ;;
+  redirect-gh-asset)
+    printf 'evil' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' 'https://release-assets.githubusercontent.com/asset/1'
+    exit 0 ;;
+  redirect-evil)
+    printf 'evil' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' 'https://evil.example/payload'
+    exit 0 ;;
+  block-page)
+    printf '<html>Blocked</html>' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  bad-checksum)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+      *) printf 'corrupted' > "$out" ;;
+    esac
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  stall)
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 28 ;;
+  *)
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 22 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+
+      type RemoteMode =
+        | "ok"
+        | "404"
+        | "stall"
+        | "block-page"
+        | "bad-checksum"
+        | "redirect-evil"
+        | "redirect-gh-asset";
+      type GhMode = "ok" | "asset-redirect" | "404" | "redirect-evil";
+      const witnesses = {
+        r2Only: 0,
+        fallbackOk: 0,
+        r2RedirectBlocked: 0,
+        ghRedirectBlocked: 0,
+        bothFailed: 0,
+      };
+      fc.assert(
+        fc.property(
+          fc.constantFrom<RemoteMode>(
+            "ok",
+            "404",
+            "stall",
+            "block-page",
+            "bad-checksum",
+            "redirect-evil",
+            "redirect-gh-asset",
+          ),
+          fc.constantFrom<GhMode>("ok", "asset-redirect", "404", "redirect-evil"),
+          (r2Mode, ghMode) => {
+            const caseHome = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
+            const logFile = NodePath.join(caseHome, "requests.log");
+            const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+              encoding: "utf8",
+              env: {
+                HOME: caseHome,
+                PATH: `${bin}:${process.env.PATH ?? ""}`,
+                ROOT: root,
+                LOG_FILE: logFile,
+                R2_MODE: r2Mode,
+                GH_MODE: ghMode,
+              },
+            });
+            const lines = NodeFS.existsSync(logFile)
+              ? NodeFS.readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean)
+              : [];
+            const hitR2 = lines.some((l) => l.startsWith("https://download.berserkapi.com/"));
+            const hitGh = lines.some((l) => l.startsWith("https://github.com/kwannz/N9/releases/"));
+            assert.isTrue(hitR2);
+            if (r2Mode === "ok") {
+              assert.equal(result.status, 0);
+              assert.isFalse(hitGh);
+              witnesses.r2Only += 1;
+            } else if (r2Mode === "redirect-evil" || r2Mode === "redirect-gh-asset") {
+              assert.equal(result.status, 1);
+              assert.notInclude(result.stderr, "n9-archive-download-failed");
+              assert.include(result.stderr, "untrusted host");
+              assert.isFalse(hitGh);
+              witnesses.r2RedirectBlocked += 1;
+            } else if (ghMode === "redirect-evil") {
+              assert.equal(result.status, 1);
+              assert.notInclude(result.stderr, "n9-archive-download-failed");
+              assert.include(result.stderr, "untrusted host");
+              assert.isTrue(hitGh);
+              witnesses.ghRedirectBlocked += 1;
+            } else if (ghMode === "ok" || ghMode === "asset-redirect") {
+              assert.equal(result.status, 0);
+              assert.isTrue(hitGh);
+              witnesses.fallbackOk += 1;
+            } else {
+              assert.equal(result.status, 76);
+              assert.include(result.stderr, "n9-archive-download-failed linux-x64");
+              assert.include(result.stderr, "https://download.berserkapi.com");
+              assert.include(result.stderr, "https://github.com/kwannz/N9/releases");
+              assert.isTrue(hitGh);
+              witnesses.bothFailed += 1;
+            }
+          },
+        ),
+        { numRuns: 60 },
+      );
+      assert.isAbove(witnesses.r2Only, 0);
+      assert.isAbove(witnesses.fallbackOk, 0);
+      assert.isAbove(witnesses.r2RedirectBlocked, 0);
+      assert.isAbove(witnesses.ghRedirectBlocked, 0);
+      assert.isAbove(witnesses.bothFailed, 0);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("validates redirects with wget (no curl) and handles bare-origin and uppercase GitHub URLs", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-wget-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const stem = `n9-${ARCHIVE.archiveVersion}-linux-x64`;
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(NodePath.join(root, stem));
+      NodeFS.writeFileSync(NodePath.join(root, stem, "n9"), "#!/bin/sh\necho ok\n", {
+        mode: 0o755,
+      });
+      const tarball = NodePath.join(root, "ok.tar.gz");
+      NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+      const validSha = NodeChildProcess.execFileSync("shasum", ["-a", "256", tarball], {
+        encoding: "utf8",
+      })
+        .trim()
+        .split(/\s+/)[0]!;
+      NodeFS.writeFileSync(NodePath.join(root, "SHA256SUMS"), `${validSha}  ${stem}.tar.gz\n`);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      // Symlink only non-curl utilities into a restricted bin dir so command -v curl misses.
+      for (const tool of [
+        "sh",
+        "cp",
+        "mkdir",
+        "rm",
+        "mv",
+        "cat",
+        "grep",
+        "cut",
+        "tr",
+        "tar",
+        "mktemp",
+        "printf",
+        "shasum",
+        "sha256sum",
+        "chmod",
+      ]) {
+        const found = NodeChildProcess.spawnSync("/bin/sh", ["-c", `command -v ${tool}`], {
+          encoding: "utf8",
+        }).stdout.trim();
+        if (found.startsWith("/")) {
+          const target = NodePath.join(bin, tool);
+          if (!NodeFS.existsSync(target)) NodeFS.symlinkSync(found, target);
+        }
+      }
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "wget"),
+        `#!/bin/sh
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -O) out="$2"; shift 2 ;;
+    --timeout=*|--tries=*|-S|-q) shift ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\\n' "$url" >> "$LOG_FILE"
+case "$url" in
+  */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+  *) cp "$ROOT/ok.tar.gz" "$out" ;;
+esac
+case "$WGET_MODE" in
+  bare-origin) printf '  Location: https://download.berserkapi.com\\r\\n' >&2 ;;
+  uppercase-gh) printf '  location: https://GITHUB.COM/KWANNZ/N9/RELEASES/download/v1.0.0/file\\r\\n' >&2 ;;
+  relative) printf '  Location: /v1.0.0/redirected\\r\\n' >&2 ;;
+  evil) printf '  Location: https://evil.example/payload\\r\\n' >&2 ;;
+  protocol-relative) printf '  Location: //evil.example/payload\\r\\n' >&2 ;;
+esac
+exit 0
+`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-n9.sh");
+      NodeFS.writeFileSync(
+        runner,
+        SshTunnel.buildRemoteN9RunnerScript({
+          ...ARCHIVE,
+          releaseBaseUrl: "https://github.com/kwannz/N9/releases",
+        }),
+      );
+      const runMode = (mode: string) => {
+        const caseHome = NodeFS.mkdtempSync(NodePath.join(root, `home-${mode}-`));
+        const logFile = NodePath.join(caseHome, "wget.log");
+        const result = NodeChildProcess.spawnSync("/bin/sh", [runner, "--version"], {
+          encoding: "utf8",
+          env: {
+            HOME: caseHome,
+            PATH: bin,
+            ROOT: root,
+            LOG_FILE: logFile,
+            WGET_MODE: mode,
+          },
+        });
+        const stagingEntries = NodeFS.existsSync(NodePath.join(caseHome, ".n9/runtime/versions"))
+          ? NodeFS.readdirSync(NodePath.join(caseHome, ".n9/runtime/versions"))
+          : [];
+        return { result, stagingEntries };
+      };
+      const ghRunner = NodePath.join(root, "run-r2.sh");
+      NodeFS.writeFileSync(ghRunner, SshTunnel.buildRemoteN9RunnerScript(ARCHIVE));
+      const bareOriginHome = NodeFS.mkdtempSync(NodePath.join(root, "home-bare-"));
+      const bareOrigin = NodeChildProcess.spawnSync("/bin/sh", [ghRunner, "--version"], {
+        encoding: "utf8",
+        env: {
+          HOME: bareOriginHome,
+          PATH: bin,
+          ROOT: root,
+          LOG_FILE: NodePath.join(bareOriginHome, "wget.log"),
+          WGET_MODE: "bare-origin",
+        },
+      });
+      assert.equal(bareOrigin.status, 0, bareOrigin.stderr);
+      assert.equal(runMode("uppercase-gh").result.status, 0);
+      assert.equal(runMode("relative").result.status, 0);
+      for (const badMode of ["evil", "protocol-relative"]) {
+        const bad = runMode(badMode);
+        assert.equal(bad.result.status, 1, badMode);
+        assert.include(bad.result.stderr, "untrusted host", badMode);
+        assert.deepEqual(bad.stagingEntries, [], badMode);
+      }
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("cuts off slow remote downloads after 20 seconds so desktop fallback starts sooner", () => {
+    const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
+    assert.include(script, "--connect-timeout 30");
+    assert.include(script, "--speed-limit 51200");
+    assert.include(script, "--speed-time 20");
+    assert.include(script, "--timeout=20");
+    assert.notInclude(script, "--speed-time 60");
+    assert.notInclude(script, "--timeout=60");
   });
 
   it.each([
@@ -1530,6 +1866,350 @@ const canBind = (port) =>
       assert.equal(yield* readServerVersion, "0.1.6");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  // A release feed, a remote home, and an ssh that runs remote commands in a local shell. The
+  // remote's curl and this machine's download are told apart by user agent.
+  const prepareInstall = (options: {
+    readonly remote: "serves" | "stalls" | "refuses" | "block-page";
+    readonly desktop?: "refuses" | "corrupts" | "drops-once";
+    readonly password?: string;
+    readonly cutUploadAt?: number;
+  }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-archive-install-" });
+      const [home, bin, cacheDir] = [`${root}/home`, `${root}/bin`, `${root}/cache`];
+      const stem = "n9-1.2.3-linux-x64";
+      for (const directory of [home, bin, `${root}/${stem}`]) yield* fs.makeDirectory(directory);
+      const executable = (path: string, body: string) =>
+        fs
+          .writeFileString(path, `#!/bin/sh\n${body}\n`)
+          .pipe(Effect.andThen(fs.chmod(path, 0o755)));
+      yield* executable(`${bin}/uname`, 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
+      // curl keeps the last value of a repeated option, so the stall is noticed in a second.
+      yield* executable(`${bin}/curl`, 'exec /usr/bin/curl "$@" --speed-time 1');
+      yield* executable(`${bin}/bash`, 'exec /bin/bash --noprofile "$@"');
+      yield* fs.writeFileString(`${root}/fake-n9.cjs`, FAKE_N9);
+      yield* executable(
+        `${root}/${stem}/n9`,
+        `exec '${process.execPath}' '${root}/fake-n9.cjs' 1.2.3 "$@"`,
+      );
+      NodeChildProcess.execFileSync("tar", ["-czf", `${root}/${stem}.tar.gz`, "-C", root, stem]);
+      const archive = NodeFS.readFileSync(`${root}/${stem}.tar.gz`);
+      const sha256 = yield* (yield* Digest.Digest).digestHex(Digest.sha256, archive);
+
+      const desktopRequests: string[] = [];
+      let dropped = false;
+      const server = NodeHttp.createServer((request, response) => {
+        const file = request.url?.split("/").at(-1) ?? "";
+        const body = file === "SHA256SUMS" ? Buffer.from(`${sha256}  ${stem}.tar.gz\n`) : archive;
+        if (request.headers["user-agent"]?.startsWith("curl/")) {
+          if (options.remote === "refuses") return void request.socket.destroy();
+          if (options.remote === "block-page") return void response.end("<html>Blocked</html>");
+          response.setHeader("content-length", body.length);
+          if (options.remote === "serves") return void response.end(body);
+          return void response.write(body.subarray(0, 1));
+        }
+        desktopRequests.push(`${file} ${request.headers.range ?? "whole"}`);
+        if (options.desktop === "refuses") return void response.writeHead(404).end();
+        if (file === "SHA256SUMS") return void response.end(body);
+        if (options.desktop === "corrupts") {
+          return void response.end(Buffer.alloc(archive.length));
+        }
+        if (options.desktop === "drops-once" && !dropped) {
+          dropped = true;
+          response.setHeader("content-length", body.length);
+          return void response.write(body.subarray(0, 100), () => request.socket.destroy());
+        }
+        const start = Number(/^bytes=(\d+)-$/u.exec(request.headers.range ?? "")?.[1] ?? 0);
+        if (start > 0) {
+          response.writeHead(206, {
+            "content-range": `bytes ${start}-${body.length - 1}/${body.length}`,
+          });
+        }
+        response.end(body.subarray(start));
+      });
+      yield* Effect.acquireRelease(
+        Effect.callback<void>((resume) => {
+          server.listen(0, "127.0.0.1", () => resume(Effect.void));
+        }),
+        () =>
+          Effect.sync(() => {
+            server.closeAllConnections();
+            server.close();
+          }),
+      );
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const runner = {
+        archiveVersion: "1.2.3",
+        archiveCacheDir: cacheDir,
+        releaseBaseUrl: `http://127.0.0.1:${port}/n9`,
+      };
+
+      // A remote server outlives the ssh that launched it, so its process group ends with the test.
+      const testScope = yield* Scope.Scope;
+      const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+      let uploads = 0;
+      const ssh = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (command._tag !== "StandardCommand") return yield* Effect.die("unexpected pipeline");
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const authenticated =
+            options.password === undefined ||
+            command.options.env?.N9_SSH_AUTH_SECRET === options.password;
+          if (!authenticated) {
+            return yield* real.spawn(
+              ChildProcess.make("sh", [
+                "-c",
+                "echo 'devbox: Permission denied (publickey,password).' >&2; exit 255",
+              ]),
+            );
+          }
+          const forward = args[args.indexOf("-L") + 1]?.split(":") ?? [];
+          if (args.includes("-N")) {
+            return yield* real.spawn(
+              ChildProcess.make(process.execPath, [
+                "-e",
+                "const net=require('node:net');const [l,r]=process.argv.slice(1).map(Number);net.createServer((s)=>{const c=net.connect(r,'127.0.0.1');s.pipe(c).pipe(s);s.on('error',()=>c.destroy());c.on('error',()=>s.destroy())}).listen(l,'127.0.0.1')",
+                forward[0] ?? "",
+                forward.at(-1) ?? "",
+              ]),
+            );
+          }
+          const remoteCommand = args.slice(args.indexOf("--") + 2).join(" ");
+          const uploading = remoteCommand.includes("/runtime/uploads");
+          if (uploading) uploads += 1;
+          const stdin = command.options.stdin;
+          const input =
+            typeof stdin === "object" && "stream" in stdin && Stream.isStream(stdin.stream)
+              ? stdin.stream
+              : Stream.empty;
+          const cutAt = options.cutUploadAt;
+          return yield* real
+            .spawn(
+              ChildProcess.make("/bin/sh", ["-c", remoteCommand], {
+                env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, SHELL: `${bin}/bash` },
+                stdin: {
+                  stream:
+                    uploading && cutAt !== undefined
+                      ? input.pipe(
+                          Stream.take(1),
+                          Stream.map((chunk) => chunk.subarray(0, cutAt)),
+                        )
+                      : input,
+                  endOnDone: true,
+                },
+              }),
+            )
+            .pipe(Effect.provideService(Scope.Scope, testScope));
+        }),
+      );
+      let prompts = 0;
+      const prompt = SshAuth.SshPasswordPrompt.of({
+        isAvailable: true,
+        request: () =>
+          Effect.sync(() => {
+            prompts += 1;
+            return options.password ?? null;
+          }),
+      });
+      const manager = yield* SshTunnel.SshEnvironmentManager.pipe(
+        Effect.provide(
+          yield* Layer.build(
+            SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(runner) }),
+          ),
+        ),
+      );
+      const connect = (alias: string) =>
+        Effect.gen(function* () {
+          const target = { alias, hostname: alias, username: null, port: null };
+          const stateDir = `${home}/.n9/ssh-launch/${yield* remoteStateKey(target)}`;
+          yield* fs.makeDirectory(stateDir, { recursive: true });
+          yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
+          return yield* manager.ensureEnvironment(target);
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, ssh),
+          Effect.provideService(SshAuth.SshPasswordPrompt, prompt),
+        );
+      const list = (path: string) => (NodeFS.existsSync(path) ? NodeFS.readdirSync(path) : []);
+      return {
+        connect,
+        home,
+        desktopRequests,
+        uploads: () => uploads,
+        prompts: () => prompts,
+        installed: () => NodeFS.existsSync(`${home}/.n9/runtime/versions/1.2.3/.install-complete`),
+        // Everything an install may leave behind besides the runtime itself.
+        leftovers: () => [
+          ...list(`${home}/.n9/runtime/uploads`),
+          ...list(`${home}/.n9/runtime/versions`).filter((name) => name !== "1.2.3"),
+        ],
+        cached: () => list(cacheDir),
+      };
+    });
+
+  const layerInstall = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    NetService.layer,
+    FetchHttpClient.layer,
+  );
+
+  it.live.skipIf(windowsHost)("a host that can download the release installs it by itself", () =>
+    Effect.gen(function* () {
+      const install = yield* prepareInstall({ remote: "serves" });
+      yield* install.connect("devbox");
+      assert.isTrue(install.installed());
+      assert.deepEqual(install.desktopRequests, []);
+      assert.equal(install.uploads(), 0);
+      assert.deepEqual(install.leftovers(), []);
+    }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "a host whose download stalls gets the archive from this machine with one password",
+    () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall({
+          remote: "stalls",
+          desktop: "drops-once",
+          password: "hunter2",
+        });
+        yield* install.connect("devbox");
+        assert.isTrue(install.installed());
+        assert.equal(install.prompts(), 1);
+        assert.deepEqual(install.desktopRequests, [
+          "SHA256SUMS whole",
+          "n9-1.2.3-linux-x64.tar.gz whole",
+          "n9-1.2.3-linux-x64.tar.gz bytes=100-",
+        ]);
+        assert.deepEqual(install.leftovers(), []);
+        assert.deepEqual(install.cached(), ["n9-1.2.3-linux-x64.tar.gz"]);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "a host behind a proxy block page gets the archive from this machine",
+    () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall({ remote: "block-page" });
+        yield* install.connect("devbox");
+        assert.isTrue(install.installed());
+        assert.equal(install.uploads(), 1);
+        assert.deepEqual(install.leftovers(), []);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  it.live.skipIf(windowsHost)("two connections installing at once share one archive", () =>
+    Effect.gen(function* () {
+      const install = yield* prepareInstall({ remote: "refuses" });
+      yield* Effect.all([install.connect("devbox"), install.connect("devbox-alias")], {
+        concurrency: "unbounded",
+      });
+      assert.isTrue(install.installed());
+      assert.equal(
+        install.desktopRequests.filter((entry) => entry.startsWith("n9-1.2.3")).length,
+        1,
+      );
+      assert.deepEqual(install.leftovers(), []);
+    }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+  );
+
+  for (const { name, options, message, uploads } of [
+    {
+      name: "neither side can download the release",
+      options: { remote: "refuses", desktop: "refuses" },
+      message: "Neither devbox nor this computer could download it from http://127.0.0.1:",
+      uploads: 0,
+    },
+    {
+      name: "the archive this machine downloaded fails its checksum",
+      options: { remote: "refuses", desktop: "corrupts" },
+      message: "does not match its published checksum",
+      uploads: 0,
+    },
+    {
+      name: "the upload is cut short",
+      options: { remote: "refuses", cutUploadAt: 100 },
+      message: "copying it there from this computer failed",
+      uploads: 1,
+    },
+  ] as const) {
+    it.live.skipIf(windowsHost)(`installs nothing and says why when ${name}`, () =>
+      Effect.gen(function* () {
+        const install = yield* prepareInstall(options);
+        const error = yield* install.connect("devbox").pipe(Effect.flip);
+        assert.include(error.message, "N9 1.2.3 could not be installed on devbox.");
+        assert.include(error.message, message);
+        assert.notInclude(error.message, "n9-archive-download-failed");
+        assert.isFalse(install.installed());
+        assert.equal(install.uploads(), uploads);
+        assert.deepEqual(install.leftovers(), []);
+        assert.isTrue(uploads > 0 || install.cached().length === 0);
+      }).pipe(Effect.scoped, Effect.provide(layerInstall)),
+    );
+  }
+
+  it.effect.skipIf(windowsHost)(
+    "installs an uploaded archive only when its bytes match the digest",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-upload-digest-" });
+        const stem = "n9-1.2.3-linux-x64";
+        const bin = NodePath.join(root, "bin");
+        const uploads = NodePath.join(root, ".n9/runtime/uploads");
+        for (const directory of [bin, uploads, NodePath.join(root, stem)]) {
+          NodeFS.mkdirSync(directory, { recursive: true });
+        }
+        const executable = (path: string, body: string) =>
+          NodeFS.writeFileSync(NodePath.join(root, path), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+        executable("bin/uname", 'case "$1" in -s) echo Linux ;; *) echo x86_64 ;; esac');
+        executable(`${stem}/n9`, "echo installed");
+        executable("run-n9.sh", SshTunnel.buildRemoteN9RunnerScript({ archiveVersion: "1.2.3" }));
+        const tarball = NodePath.join(root, "archive.tar.gz");
+        NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+        const archive = NodeFS.readFileSync(tarball);
+        const sha256 = yield* (yield* Digest.Digest).digestHex(Digest.sha256, archive);
+        const versions = NodePath.join(root, ".n9/runtime/versions");
+        const run = (bytes: Uint8Array) => {
+          NodeFS.rmSync(versions, { recursive: true, force: true });
+          NodeFS.writeFileSync(NodePath.join(uploads, "upload-1"), bytes);
+          const result = NodeChildProcess.spawnSync("sh", [NodePath.join(root, "run-n9.sh")], {
+            encoding: "utf8",
+            env: {
+              HOME: root,
+              PATH: `${bin}:/usr/bin:/bin`,
+              N9_UPLOADED_ARCHIVE: "upload-1",
+              N9_UPLOADED_ARCHIVE_SHA256: sha256,
+            },
+          });
+          assert.deepEqual(NodeFS.readdirSync(uploads), []);
+          return result;
+        };
+        assert.equal(run(archive).stdout, "installed\n");
+        fc.assert(
+          fc.property(
+            fc.oneof(
+              fc.nat(archive.length - 1).map((length) => archive.subarray(0, length)),
+              fc.nat(archive.length - 1).map((index) => {
+                const flipped = Uint8Array.from(archive);
+                flipped[index] = (flipped[index] ?? 0) ^ 1;
+                return flipped;
+              }),
+            ),
+            (bytes) => {
+              const result = run(bytes);
+              assert.notEqual(result.status, 0);
+              assert.include(result.stderr, "Checksum mismatch");
+              assert.deepEqual(NodeFS.readdirSync(versions), []);
+            },
+          ),
+          { numRuns: 15 },
+        );
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
 });
 
 describe("SSH launch during desktop update", () => {
@@ -1740,5 +2420,159 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       ).pipe(Effect.provide(layer));
       assert.isFalse(yield* fs.exists(`${stateDir}/pid`), "the stopped server is still on record");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("release archive throughput guard", () => {
+  it("keeps sustained transfers at or above 50 KB/s alive", () => {
+    const minBps = ReleaseArchive.MIN_DOWNLOAD_BYTES_PER_SECOND;
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 100, max: 2_000 }),
+        fc.integer({ min: minBps, max: minBps * 10 }),
+        fc.array(fc.integer({ min: 0, max: 64 * 1024 }), { minLength: 25, maxLength: 60 }),
+        (intervalMs, bytesPerSecond, extraBytes) => {
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
+          const baseChunk = Math.ceil((bytesPerSecond * intervalMs) / 1000);
+          for (let i = 0; i < extraBytes.length; i += 1) {
+            const check = tracker.record((i + 1) * intervalMs, baseChunk + extraBytes[i]!);
+            assert.isTrue(check.ok);
+          }
+        },
+      ),
+    );
+  });
+
+  it("trips within [20s, 20s + chunkInterval] when sustained speed stays below 50 KB/s", () => {
+    const windowMs = ReleaseArchive.SLOW_DOWNLOAD_WINDOW_MS;
+    const minBps = ReleaseArchive.MIN_DOWNLOAD_BYTES_PER_SECOND;
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 100, max: 2_000 }),
+        fc.double({ min: 0.01, max: 0.99, noNaN: true }),
+        (intervalMs, fractionOfSafeSlowRate) => {
+          const safeSlowBps = Math.floor((minBps * windowMs) / (windowMs + intervalMs));
+          const chunkBytes = Math.floor((safeSlowBps * fractionOfSafeSlowRate * intervalMs) / 1000);
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
+          let trippedAt: number | null = null;
+          const limit = Math.ceil((windowMs + intervalMs * 2) / intervalMs);
+          for (let i = 1; i <= limit; i += 1) {
+            const nowMs = i * intervalMs;
+            const check = tracker.record(nowMs, chunkBytes);
+            if (!check.ok) {
+              trippedAt = nowMs;
+              assert.isBelow(check.bytesPerSecond, minBps);
+              assert.isFalse(check.progressed);
+              break;
+            }
+          }
+          assert.isNotNull(trippedAt);
+          assert.isAtLeast(trippedAt!, windowMs);
+          assert.isAtMost(trippedAt!, windowMs + intervalMs);
+        },
+      ),
+    );
+  });
+
+  it("trips at exactly 20s for any sub-threshold rate on intervals dividing 20s", () => {
+    const windowMs = ReleaseArchive.SLOW_DOWNLOAD_WINDOW_MS;
+    const minBps = ReleaseArchive.MIN_DOWNLOAD_BYTES_PER_SECOND;
+    fc.assert(
+      fc.property(
+        fc.constantFrom(200, 250, 500, 1_000, 2_000, 4_000, 5_000),
+        fc.integer({ min: 1, max: minBps - 1 }),
+        (intervalMs, bytesPerSecond) => {
+          const chunkBytes = Math.floor((bytesPerSecond * intervalMs) / 1000);
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
+          let trippedAt: number | null = null;
+          for (let nowMs = intervalMs; nowMs <= windowMs; nowMs += intervalMs) {
+            const check = tracker.record(nowMs, chunkBytes);
+            if (!check.ok) {
+              trippedAt = nowMs;
+              assert.isBelow(check.bytesPerSecond, minBps);
+              assert.isFalse(check.progressed);
+              break;
+            }
+          }
+          assert.equal(trippedAt, windowMs);
+        },
+      ),
+    );
+  });
+
+  it("handles out-of-order timestamps without negative elapsed times", () => {
+    const tracker = ReleaseArchive.createDownloadThroughputTracker(1_000);
+    assert.isTrue(tracker.record(500, 10).ok);
+    const failed = tracker.record(21_000, 10);
+    assert.isFalse(failed.ok);
+    if (!failed.ok) {
+      assert.equal(failed.elapsedMs, ReleaseArchive.SLOW_DOWNLOAD_WINDOW_MS);
+      assert.isAtLeast(failed.bytesPerSecond, 0);
+      assert.isFalse(failed.progressed);
+    }
+  });
+
+  const makePacedChunkStream = (chunkBytes: number, intervalMs: number, count: number) =>
+    Stream.fromIterable(Array.from({ length: count }, () => new Uint8Array(chunkBytes))).pipe(
+      Stream.mapEffect((chunk) => Effect.sleep(Duration.millis(intervalMs)).pipe(Effect.as(chunk))),
+    );
+
+  it.effect("fails a trickling 20 KB/s download stream at 20s without retrying", () =>
+    Effect.gen(function* () {
+      const fiber = yield* makePacedChunkStream(20 * 1024, 1_000, 120).pipe(
+        ReleaseArchive.guardDownloadThroughput,
+        Stream.runDrain,
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(19));
+      assert.isUndefined(fiber.pollUnsafe());
+      yield* TestClock.adjust(Duration.seconds(1));
+      const error = yield* Fiber.join(fiber);
+      assert.equal(error._tag, "ReleaseArchiveError");
+      assert.isFalse(error.retryable);
+      assert.include(error.message, "50 KB/s");
+      assert.include(error.message, "20.0 KB/s");
+      assert.include(error.message, "proxy");
+      assert.include(error.message, "N9_RELEASE_BASE_URL");
+    }),
+  );
+
+  it.effect(
+    "marks a burst-then-crawl stream retryable so HTTP Range preserves prior progress",
+    () =>
+      Effect.gen(function* () {
+        const burst = Stream.make(new Uint8Array(2 * 1024 * 1024));
+        const crawl = makePacedChunkStream(20 * 1024, 1_000, 40);
+        const fiber = yield* burst.pipe(
+          Stream.concat(crawl),
+          ReleaseArchive.guardDownloadThroughput,
+          Stream.runDrain,
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(Duration.seconds(20));
+        assert.isUndefined(fiber.pollUnsafe());
+        yield* TestClock.adjust(Duration.seconds(1));
+        const error = yield* Fiber.join(fiber);
+        assert.equal(error._tag, "ReleaseArchiveError");
+        assert.isTrue(error.retryable);
+        assert.isAtLeast(yield* Clock.currentTimeMillis, 21_000);
+      }),
+  );
+
+  it.effect("allows a sustained 60 KB/s download stream to finish past 20s", () =>
+    Effect.gen(function* () {
+      const fiber = yield* makePacedChunkStream(60 * 1024, 1_000, 25).pipe(
+        ReleaseArchive.guardDownloadThroughput,
+        Stream.runFold(
+          () => 0,
+          (total, chunk) => total + chunk.byteLength,
+        ),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust(Duration.seconds(25));
+      assert.equal(yield* Fiber.join(fiber), 25 * 60 * 1024);
+    }),
   );
 });
