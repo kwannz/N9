@@ -366,6 +366,11 @@ const N9_MCP_TOOLS: Readonly<Record<string, N9McpToolDefinition>> = {
     "device",
   ),
   device_close: tool(["Close", "Closing", "Closed", "a device"], "device", "device"),
+  computer_apps: tool(["List", "Listing", "Listed", "desktop apps"], "device"),
+  computer_state: tool(["Read", "Reading", "Read", "an app window"], "device"),
+  computer_act: tool(["Use", "Using", "Used", "an app window"], "device"),
+  computer_wait: tool(["Wait", "Waiting", "Waited", "for an app window"], "device"),
+  computer_setup: tool(["Check", "Checking", "Checked", "computer use"], "device"),
   run_scheduled_task_now: tool(
     ["Run", "Running", "Requested a run of", "a scheduled task"],
     "schedule-run",

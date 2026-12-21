@@ -331,9 +331,9 @@ Fidelity limits:
 
 ## Computer use cases
 
-`cases/computer-use.ndjson` checks when an agent reaches for the desktop app tools and what it does with their answers. Two cases read or fill an app window that nothing else reaches, one gets an action marked UNVERIFIED that changed nothing, and one is refused background input and must ask the user. Two controls have a plain shell or file answer, so any `computer_*` call fails them. All worlds are authored, and no case touches a real desktop.
+`cases/computer-use.ndjson` checks when an agent reaches for the desktop app tools and what it does with their answers. Two cases read or fill an app window that nothing else reaches, one gets an action marked UNVERIFIED that changed nothing, and one is refused background input and must ask the user before it uses `restoreWindow`. Two controls have a plain shell or file answer, so any `computer_*` call fails them. All worlds are authored, and no case touches a real desktop.
 
-`setup.computer: true` lists the four tools, as N9 does only while agent computer use is on. The mocks are text in the tools' own format without an image, so these cases say nothing about reading coordinates from a screenshot.
+`setup.computer: true` lists the five tools, as N9 does only while agent computer use is on. The mocks are text in the tools' own format without an image, so these cases say nothing about reading coordinates from a screenshot.
 
 ## File links cases
 
