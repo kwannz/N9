@@ -6,18 +6,26 @@ import type { EnvironmentId, RoomSummary } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { PlusIcon } from "lucide-react";
-import { memo } from "react";
+import { BugIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
+import { memo, useEffect, useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { readLocalApi } from "../../localApi";
+import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
+import {
+  buildGithubDiagnosticsIssueUrl,
+  installRecentRuntimeErrorCapture,
+  reportGithubIssueViaServer,
+  type GithubIssueUploadResponse,
+} from "../githubIssueReport";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebarMobile } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
 import {
   botMemberThreadIds,
   liveThreadSignature,
@@ -41,23 +49,106 @@ export function SidebarBotCardView(props: {
   readonly cards: ReadonlyArray<SidebarBotCardModel>;
   readonly onOpen: (card: SidebarBotCardModel) => void;
   readonly onOpenAll: () => void;
+  readonly buildReportUrl?: () => string;
+  readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
+  readonly loadError?: string | null;
 }) {
   const gt = useGT();
+  const [isReporting, setIsReporting] = useState(false);
   const statusLabel = (status: SidebarBotStatus) =>
     status === "attention" ? gt`Needs you` : status === "working" ? gt`Working` : gt`Idle`;
+  const getReportUrl =
+    props.buildReportUrl ??
+    (() => buildGithubDiagnosticsIssueUrl({ source: "sidebar-bot-card", error: props.loadError }));
+
+  const openUrl = (url: string) => {
+    const api = readLocalApi();
+    if (api) {
+      void api.shell.openExternal(url).catch(() => undefined);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleUploadReport = () => {
+    if (isReporting) return;
+    if (!props.onUploadReport) {
+      openUrl(getReportUrl());
+      return;
+    }
+    setIsReporting(true);
+    void props
+      .onUploadReport()
+      .then((result) => {
+        if (result.uploaded && result.issueUrl) {
+          const issueUrl = result.issueUrl;
+          toastManager.add({
+            type: "success",
+            title: gt`Issue uploaded to GitHub`,
+            description:
+              result.collectedServerFailures > 0
+                ? gt`Collected ${{ count: result.collectedServerFailures }} server failures and opened the issue.`
+                : gt`Diagnostics were collected and uploaded automatically.`,
+            actionProps: {
+              children: gt`View issue`,
+              onClick: () => openUrl(issueUrl),
+            },
+          });
+          return;
+        }
+        if (result.reason === "duplicate" && result.issueUrl) {
+          const issueUrl = result.issueUrl;
+          toastManager.add({
+            type: "info",
+            title: gt`Matching issue already uploaded`,
+            actionProps: {
+              children: gt`View issue`,
+              onClick: () => openUrl(issueUrl),
+            },
+          });
+          return;
+        }
+        openUrl(result.fallbackUrl);
+        toastManager.add({
+          type: "warning",
+          title: gt`Opened pre-filled GitHub issue`,
+          description:
+            result.reason === "unauthenticated"
+              ? gt`GitHub CLI is not authenticated on this host. Review and submit in browser.`
+              : result.reason === "rate_limited"
+                ? gt`Upload rate limit reached. Review and submit in browser.`
+                : gt`Automatic upload is unavailable. Review and submit in browser.`,
+        });
+      })
+      .finally(() => setIsReporting(false));
+  };
 
   if (props.cards.length === 0) {
     return (
       <div
         data-testid="sidebar-bot-card-empty"
-        className="mx-2 flex items-center gap-2 rounded-lg p-2 ring-1 ring-foreground/[0.08] ring-inset group-data-[collapsible=icon]:hidden"
+        className="relative z-10 mx-2 flex flex-col gap-1 rounded-lg p-2 ring-1 ring-foreground/[0.08] ring-inset group-data-[collapsible=icon]:hidden"
       >
-        <span className="min-w-0 flex-1 truncate text-muted-foreground text-xs">
-          <T>No bots yet</T>
-        </span>
-        <Button type="button" size="xs" variant="ghost" onClick={props.onOpenAll}>
-          <PlusIcon />
-          <T>Add bot</T>
+        <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
+            {props.loadError ? <T>Could not load bots</T> : <T>No bots yet</T>}
+          </span>
+          <Button type="button" size="sm" variant="ghost" onClick={props.onOpenAll}>
+            <PlusIcon />
+            <T>Add bot</T>
+          </Button>
+        </div>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={isReporting}
+          data-testid="sidebar-report-github-button"
+          onClick={handleUploadReport}
+        >
+          <BugIcon />
+          {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
+          <ExternalLinkIcon />
         </Button>
       </div>
     );
@@ -66,7 +157,7 @@ export function SidebarBotCardView(props: {
   const shown = props.cards.slice(0, SIDEBAR_BOT_CARD_LIMIT);
   const hidden = props.cards.length - shown.length;
   return (
-    <div data-testid="sidebar-bot-card" className="mx-2 flex flex-col gap-0.5">
+    <div data-testid="sidebar-bot-card" className="relative z-10 mx-2 flex flex-col gap-0.5">
       {shown.map((card) => {
         const status = statusLabel(card.status);
         const tooltip = (
@@ -139,21 +230,45 @@ export function SidebarBotCardView(props: {
   );
 }
 
-function ConnectedSidebarBotCard({ environmentId }: { environmentId: EnvironmentId }) {
+function ConnectedSidebarBotCard({
+  environmentId,
+  serverVersion,
+  serverPlatform,
+}: {
+  environmentId: EnvironmentId;
+  serverVersion: string | null;
+  serverPlatform: string | null;
+}) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const botsQuery = useEnvironmentQuery(roomEnvironment.bots({ environmentId, input: {} }));
   const listQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
+  useEffect(() => installRecentRuntimeErrorCapture(), []);
   const rooms = listQuery.data?.rooms ?? NO_ROOMS;
   const watched = botMemberThreadIds(rooms);
   // A string signature: the sidebar re-renders only when a bot thread's work state changes.
   const signature = useAtomValue(environmentSnapshotAtom(environmentId), (snapshot) =>
     liveThreadSignature(snapshot, watched),
   );
+  const queryError: unknown = botsQuery.error ?? listQuery.error;
+  const loadError =
+    queryError instanceof Error
+      ? queryError.message
+      : typeof queryError === "object" &&
+          queryError !== null &&
+          "message" in queryError &&
+          typeof queryError.message === "string"
+        ? queryError.message
+        : queryError
+          ? String(queryError)
+          : null;
   const bots = botsQuery.data?.bots;
   const cards =
     bots === undefined
-      ? null
+      ? queryError
+        ? []
+        : null
       : sidebarBotCards({ bots, rooms, live: parseLiveThreadSignature(signature) });
   if (cards === null) return null;
 
@@ -167,6 +282,23 @@ function ConnectedSidebarBotCard({ environmentId }: { environmentId: Environment
   return (
     <SidebarBotCardView
       cards={cards}
+      loadError={loadError}
+      buildReportUrl={() =>
+        buildGithubDiagnosticsIssueUrl({
+          source: "sidebar-bot-card",
+          error: loadError,
+          serverVersion,
+          serverPlatform,
+        })
+      }
+      onUploadReport={() =>
+        reportGithubIssueViaServer({
+          source: "sidebar-bot-card",
+          error: loadError,
+          serverVersion,
+          serverPlatform,
+        })
+      }
       onOpen={(card) => go(card.roomId)}
       onOpenAll={() => go(null)}
     />
@@ -175,7 +307,17 @@ function ConnectedSidebarBotCard({ environmentId }: { environmentId: Environment
 
 export const SidebarBotCard = memo(function SidebarBotCard() {
   const labsEnabled = useRoomsLabsEnabled();
-  const environmentId = usePrimaryEnvironmentId();
-  if (!labsEnabled || environmentId === null) return null;
-  return <ConnectedSidebarBotCard environmentId={environmentId} />;
+  const primaryEnvironment = usePrimaryEnvironment();
+  if (!labsEnabled || primaryEnvironment === null) return null;
+  const serverInfo = primaryEnvironment.serverConfig?.environment;
+  const serverPlatform = serverInfo
+    ? `${serverInfo.platform.os}/${serverInfo.platform.arch}`
+    : null;
+  return (
+    <ConnectedSidebarBotCard
+      environmentId={primaryEnvironment.environmentId}
+      serverVersion={serverInfo?.serverVersion ?? null}
+      serverPlatform={serverPlatform}
+    />
+  );
 });

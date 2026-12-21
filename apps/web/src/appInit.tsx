@@ -25,6 +25,7 @@ import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPro
 import { startHostFreezeToasts } from "./components/HostFreezeToastCoordinator";
 import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
 import { startLegacyThreadMigrationToast } from "./components/LegacyThreadMigrationToast";
+import { installRecentRuntimeErrorCapture } from "./components/githubIssueReport";
 import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
 import { startPermissionUpdateNotices } from "./components/PermissionUpdateNotice";
 import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
@@ -290,6 +291,7 @@ export function startAppServices(): AppRouter {
   }
 
   syncDocumentPinchZoomAttribute();
+  installRecentRuntimeErrorCapture();
   installDesktopPasteAsText(window.desktopBridge, window);
   guardDomAgainstPageTranslation();
 

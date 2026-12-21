@@ -560,12 +560,13 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
     });
     // rust/dataplane app.rs routes only Chat Completions: no Responses (Codex), no Messages (Claude).
     expect(presetById("berserk")).toMatchObject({
-      supportsClaudeCode: false,
-      claudeBaseUrl: null,
       protocol: "openai-chat",
       defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
+      supportsClaudeCode: true,
+      claudeBaseUrl: BERSERK_GATEWAY_ORIGIN,
+      claudeDefaultModels: ["deepseek-flash"],
       codexBaseUrl: null,
-      n9DefaultModels: ["deepseek-v4.1-flash"],
+      n9DefaultModels: ["deepseek-flash"],
     });
     expect(RELAY_STATION_PRESETS[0].id).toBe("berserk");
   });

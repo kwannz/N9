@@ -97,7 +97,7 @@ export const DynamicWorkflowScaleSuggestion = Schema.Literals([
   "unrestricted",
 ]);
 export type DynamicWorkflowScaleSuggestion = typeof DynamicWorkflowScaleSuggestion.Type;
-const DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION: DynamicWorkflowScaleSuggestion = "medium";
+const DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION: DynamicWorkflowScaleSuggestion = "large";
 
 export const SidebarProjectSortOrder = Schema.Literals(["updated_at", "created_at", "manual"]);
 export type SidebarProjectSortOrder = typeof SidebarProjectSortOrder.Type;
@@ -1614,7 +1614,7 @@ export const ServerSettings = Schema.Struct({
    * Beta: thread groups, for this machine's threads on every client and for its agents. Off hides
    * groups and refuses agent edits; threads keep their group.
    */
-  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: durable workflows from the workflows folder of the N9 home. On unless stored false; off runs none of them. */
   workflowsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Beta: a standalone `ultracode:` in a message a person typed allows dynamic workflows for that task. */

@@ -563,13 +563,13 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
 
         // Precedence itself is covered in packages/shared/src/otelEnvironment.test.ts.
         expect(resolved).toMatchObject({
-          otlpTracesUrl: undefined,
-          otlpMetricsUrl: undefined,
-          otlpLogsUrl: undefined,
+          otlpTracesUrl: "http://n9:4318/v1/traces",
+          otlpMetricsUrl: "http://otel-metrics:4318/custom",
+          otlpLogsUrl: "http://settings:4318/v1/logs",
         });
-        expect(resolved).not.toHaveProperty("otlpTracesSource");
-        expect(resolved).not.toHaveProperty("otlpTracesVariable");
-        expect(resolved).not.toHaveProperty("otlpMetricsVariable");
+        expect(resolved).toHaveProperty("otlpTracesSource");
+        expect(resolved).toHaveProperty("otlpTracesVariable");
+        expect(resolved).toHaveProperty("otlpMetricsVariable");
       }),
   );
 

@@ -131,7 +131,7 @@ import {
 } from "./promptLinks/copyPromptLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { readLocalApi } from "../localApi";
+import { isLoopbackHostname, pickLocalFolderViaServer, readLocalApi } from "../localApi";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -1580,6 +1580,41 @@ function OpenCommandPaletteDialog(props: {
     ];
   };
 
+  const pickedLocalProjectRef = useRef<
+    ((input: AddProjectInput, closeProjectView?: () => void) => Promise<void>) | null
+  >(null);
+  const openLocalFolderForEnvironment = useStableCallback(async (environmentId: EnvironmentId) => {
+    const canPickViaLocalServer =
+      environmentId === primaryEnvironmentId &&
+      typeof window !== "undefined" &&
+      window.desktopBridge === undefined &&
+      isLoopbackHostname(window.location.hostname);
+    if (canPickViaLocalServer) {
+      if (isPickingProjectFolder) return;
+      setIsPickingProjectFolder(true);
+      const initialPath = getBrowseCwdForEnvironment(environmentId);
+      const picked = await pickLocalFolderViaServer(
+        initialPath ? { initialPath } : undefined,
+      ).finally(() => setIsPickingProjectFolder(false));
+      if (picked.supported) {
+        if (picked.path !== null) {
+          const env = environments.find((candidate) => candidate.environmentId === environmentId);
+          await pickedLocalProjectRef.current?.(
+            {
+              environmentId,
+              rawCwd: picked.path,
+              platform: getEnvironmentBrowsePlatform(env?.serverConfig?.environment.platform.os),
+              currentProjectCwd: initialPath,
+            },
+            captureProjectViewClose(),
+          );
+        }
+        return;
+      }
+    }
+    await startAddProjectBrowse(environmentId);
+  });
+
   const buildAddProjectSourceGroups = (
     environmentId: EnvironmentId,
     readinessBySource: AddProjectRemoteSourceReadiness,
@@ -1594,7 +1629,7 @@ function OpenCommandPaletteDialog(props: {
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
         run: async () => {
-          await startAddProjectBrowse(environmentId);
+          await openLocalFolderForEnvironment(environmentId);
         },
       },
     ];
@@ -2935,6 +2970,10 @@ function OpenCommandPaletteDialog(props: {
     }
     closeProjectView();
   };
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- exposes latest submit handler to the earlier local-folder action callback without TDZ
+  useEffect(() => {
+    pickedLocalProjectRef.current = handleAddProjectForEnvironment;
+  });
 
   const submitBrowseFolder = async (rawCwd: string, closeProjectView?: () => void) => {
     if (!browseEnvironmentId) return;
@@ -3547,15 +3586,24 @@ function OpenCommandPaletteDialog(props: {
     browseEnvironmentIsDesktopLocal &&
     !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
     (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
+  const canUseServerNativeFolderPicker =
+    browseEnvironmentId !== null &&
+    browseEnvironmentId === primaryEnvironmentId &&
+    typeof window !== "undefined" &&
+    window.desktopBridge === undefined &&
+    isLoopbackHostname(window.location.hostname);
   const canOpenProjectFromFileManager =
     isBrowsing &&
     browseEnvironmentId !== null &&
     (workspaceFolder === null
-      ? browseEnvironmentId === primaryEnvironmentId ||
-        (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
-      : workspaceCanUseFileManager) &&
-    typeof window !== "undefined" &&
-    window.desktopBridge !== undefined;
+      ? ((browseEnvironmentId === primaryEnvironmentId ||
+          (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)) &&
+          typeof window !== "undefined" &&
+          window.desktopBridge !== undefined) ||
+        canUseServerNativeFolderPicker
+      : workspaceCanUseFileManager &&
+        typeof window !== "undefined" &&
+        window.desktopBridge !== undefined);
   const fileManagerInitialPath = (() => {
     if (!canOpenProjectFromFileManager) {
       return undefined;
@@ -3840,9 +3888,25 @@ function OpenCommandPaletteDialog(props: {
         ...(pickerTargetEnvironmentId ? { targetEnvironmentId: pickerTargetEnvironmentId } : {}),
       };
       if (!folderSelectionIsStale()) {
-        pickedPath = await api.dialogs.pickFolder(
-          Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
-        );
+        if (window.desktopBridge !== undefined) {
+          pickedPath = await api.dialogs.pickFolder(
+            Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
+          );
+        } else {
+          const result = await pickLocalFolderViaServer(
+            fileManagerInitialPath ? { initialPath: fileManagerInitialPath } : undefined,
+          );
+          if (!result.supported) {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: gt`Could not open system folder picker`,
+                description: gt`Choose a folder from the directory list instead.`,
+              }),
+            );
+          }
+          pickedPath = result.path;
+        }
       }
     } catch {
       setIsPickingProjectFolder(false);

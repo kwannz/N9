@@ -44,9 +44,9 @@ describe("dynamic workflow permission settings", () => {
   it("defaults the keyword on and the scale suggestion to medium", () => {
     const settings = decodeServerSettings({});
     expect(settings.dynamicWorkflowKeywordEnabled).toBe(true);
-    expect(settings.dynamicWorkflowScaleSuggestion).toBe("medium");
+    expect(settings.dynamicWorkflowScaleSuggestion).toBe("large");
     expect(DEFAULT_SERVER_SETTINGS.dynamicWorkflowKeywordEnabled).toBe(true);
-    expect(DEFAULT_SERVER_SETTINGS.dynamicWorkflowScaleSuggestion).toBe("medium");
+    expect(DEFAULT_SERVER_SETTINGS.dynamicWorkflowScaleSuggestion).toBe("large");
   });
 
   it("accepts every scale suggestion and rejects unknown ones", () => {

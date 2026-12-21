@@ -458,7 +458,7 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(applyRelayPresetBaseUrl("", deepseek, "n9")).toBe("https://api.deepseek.com");
     expect(applyRelayPresetBaseUrl("https://api.deepseek.com", newapi, "n9")).toBe("");
     const berserk = presetById("berserk");
-    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe("");
+    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe(BERSERK_GATEWAY_ORIGIN);
     expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe(`${BERSERK_GATEWAY_ORIGIN}/v1`);
     expect(applyRelayPresetBaseUrl("https://ai.noexp.net", newapi, "claudeAgent")).toBe("");
   });

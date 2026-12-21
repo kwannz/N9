@@ -59,7 +59,7 @@ export function SidebarStageBackdrop({
   return (
     <div
       aria-hidden
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-20 select-none overflow-hidden"
+      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-48 select-none overflow-hidden"
     >
       {variant === "cycle" ? (
         <div className="n9-sidebar-sky">
@@ -67,18 +67,18 @@ export function SidebarStageBackdrop({
           <div className="n9-dusk" />
           <div className="n9-night" />
           <svg
-            viewBox="0 0 320 80"
+            viewBox="0 0 320 120"
             preserveAspectRatio="none"
             className="text-white"
             fill="currentColor"
           >
             <path
               opacity=".17"
-              d="M0 46Q20 31 41 47Q66 39 83 54Q120 42 144 58Q161 46 184 48Q197 27 225 39Q246 25 261 33Q288 14 320 28V80H0Z"
+              d="M0 78Q20 62 41 79Q66 71 83 86Q120 74 144 90Q161 78 184 80Q197 59 225 71Q246 57 261 65Q288 46 320 60V120H0Z"
             />
             <path
               opacity=".24"
-              d="M0 54Q22 43 40 58Q62 48 87 62Q138 53 160 63Q175 48 200 54Q212 40 237 47Q256 32 272 40Q293 25 320 38V80H0Z"
+              d="M0 88Q22 77 40 92Q62 82 87 96Q138 87 160 97Q175 82 200 88Q212 74 237 81Q256 66 272 74Q293 59 320 72V120H0Z"
             />
           </svg>
         </div>

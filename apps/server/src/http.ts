@@ -1,6 +1,8 @@
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as Mime from "effect/http/Mime";
 import {
+  AuthDiagnosticsReadScope,
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -26,8 +28,10 @@ import {
   desktopReadinessProof,
 } from "@n9tools/shared/desktopReadinessProof";
 import { decodeOtlpTraceRecords } from "@n9tools/shared/observability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as HttpObservability from "@n9tools/shared/httpObservability";
 import * as ByteSize from "effect/ByteSize";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -54,7 +58,16 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
+import packageJson from "../package.json" with { type: "json" };
 import * as ServerConfig from "./config.ts";
+import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import {
+  composeGithubIssueDocument,
+  LOCAL_REPORT_GITHUB_ISSUE_PATH,
+  MAX_REPORT_ISSUE_BODY_BYTES,
+  parseReportGithubIssueBody,
+  uploadGithubIssue,
+} from "./githubIssueUploader.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
 import { statMediaFile, streamMediaFile, type OpenMediaFile } from "./assets/MediaFile.ts";
@@ -83,6 +96,13 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
+import {
+  isLocalLoopbackPickRequest,
+  LOCAL_PICK_FOLDER_PATH,
+  MAX_PICK_FOLDER_BODY_BYTES,
+  parsePickFolderBody,
+  pickNativeFolder,
+} from "./nativeFolderPicker.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -551,7 +571,11 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
 const authenticateRawRouteWithScope =
   /* Request instrumentation already owns the span; keep this helper in that context. */
   Effect.fnUntraced(function* (
-    scope: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
+    scope:
+      | typeof AuthDiagnosticsReadScope
+      | typeof AuthOrchestrationReadScope
+      | typeof AuthOrchestrationOperateScope
+      | typeof AuthFilesystemReadScope,
   ) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -780,6 +804,160 @@ export const layerAssetRoute = HttpRouter.add(
     );
   }),
   SIGNED_URL_ROUTE_OPTIONS,
+);
+
+const LOCAL_PICK_FOLDER_NO_STORE = { "cache-control": "no-store" };
+
+export const layerLocalPickFolderRoute = HttpRouter.add(
+  "POST",
+  LOCAL_PICK_FOLDER_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (!isLocalLoopbackPickRequest(request)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "forbidden" },
+        { status: 403, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+
+    const contentLengthHeader = request.headers["content-length"];
+    if (contentLengthHeader !== undefined) {
+      const trimmed = contentLengthHeader.trim();
+      if (!/^\d+$/.test(trimmed) || Number(trimmed) > MAX_PICK_FOLDER_BODY_BYTES) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_request" },
+          { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+        );
+      }
+    }
+
+    const bodyText = yield* request.text.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(MAX_PICK_FOLDER_BODY_BYTES),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(bodyText)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request" },
+        { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    const parsedBody = parsePickFolderBody(bodyText.value);
+    if (!parsedBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request" },
+        { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    const platform = yield* HostProcess.Platform;
+    const result = yield* Effect.promise((signal) =>
+      pickNativeFolder({
+        platform,
+        initialPath: parsedBody.initialPath,
+        signal,
+      }),
+    );
+    return HttpServerResponse.jsonUnsafe(result, { headers: LOCAL_PICK_FOLDER_NO_STORE });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
+);
+
+export const layerLocalReportGithubIssueRoute = HttpRouter.add(
+  "POST",
+  LOCAL_REPORT_GITHUB_ISSUE_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (!isLocalLoopbackPickRequest(request)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "forbidden" },
+        { status: 403, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    yield* authenticateRawRouteWithScope(AuthDiagnosticsReadScope);
+
+    const contentLengthHeader = request.headers["content-length"];
+    if (contentLengthHeader !== undefined) {
+      const trimmed = contentLengthHeader.trim();
+      if (!/^\d+$/.test(trimmed) || Number(trimmed) > MAX_REPORT_ISSUE_BODY_BYTES) {
+        return HttpServerResponse.jsonUnsafe(
+          { error: "invalid_request" },
+          { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+        );
+      }
+    }
+
+    const bodyText = yield* request.text.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(MAX_REPORT_ISSUE_BODY_BYTES),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(bodyText)) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request" },
+        { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    const parsedBody = parseReportGithubIssueBody(bodyText.value);
+    if (!parsedBody.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        { error: "invalid_request" },
+        { status: 400, headers: LOCAL_PICK_FOLDER_NO_STORE },
+      );
+    }
+
+    const config = yield* ServerConfig.ServerConfig;
+    const platform = yield* HostProcess.Platform;
+    const arch = yield* HostProcess.Architecture;
+    const environment = yield* HostProcess.Environment;
+    const traceDiagnostics = yield* TraceDiagnostics.readTraceDiagnostics({
+      traceFilePath: config.serverTracePath,
+      maxFiles: config.traceMaxFiles,
+    }).pipe(Effect.orElseSucceed(() => null));
+
+    const document = composeGithubIssueDocument({
+      client: parsedBody.value,
+      serverVersion: packageJson.version,
+      serverPlatform: `${platform}/${arch}`,
+      traceDiagnostics,
+    });
+    const githubToken =
+      environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const result = yield* Effect.promise((signal) =>
+      uploadGithubIssue({
+        title: document.title,
+        body: document.body,
+        fingerprint: document.fingerprint,
+        collectedServerFailures: document.collectedServerFailures,
+        fallbackUrl: document.fallbackUrl,
+        githubToken,
+        nowMs,
+        signal,
+      }),
+    );
+    return HttpServerResponse.jsonUnsafe(result, { headers: LOCAL_PICK_FOLDER_NO_STORE });
+  }).pipe(
+    Effect.catchTags({
+      EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
+      EnvironmentInternalError: HttpServerRespondable.toResponse,
+      EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+    }),
+  ),
 );
 
 export const layerAttachmentUploadRoute = HttpRouter.add(

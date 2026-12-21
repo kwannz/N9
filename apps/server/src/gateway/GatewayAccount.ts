@@ -646,6 +646,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     yield* settings.updateSettings({
       ...(current.defaultModelSelection === null ? { defaultModelSelection: selection } : {}),
       ...(textGenerationUnset ? { textGenerationModelSelection: textGeneration } : {}),
+      ...(current.requirementsModelSelection === null
+        ? { requirementsModelSelection: selection }
+        : {}),
       ...(current.builderModelSelection === null ? { builderModelSelection: selection } : {}),
       ...(current.interrogateModelSelection === null
         ? { interrogateModelSelection: selection }

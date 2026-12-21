@@ -14,6 +14,45 @@ import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
 
+export function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === "127.0.0.1" ||
+    normalized === "localhost" ||
+    normalized === "::1" ||
+    normalized === "[::1]"
+  );
+}
+
+export async function pickLocalFolderViaServer(options?: {
+  readonly initialPath?: string;
+}): Promise<{ readonly supported: boolean; readonly path: string | null }> {
+  if (typeof window === "undefined" || !isLoopbackHostname(window.location.hostname)) {
+    return { supported: false, path: null };
+  }
+  try {
+    const response = await fetch("/api/local/pick-folder", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(options?.initialPath ? { initialPath: options.initialPath } : {}),
+    });
+    if (!response.ok) {
+      return { supported: false, path: null };
+    }
+    const payload = (await response.json()) as { supported?: unknown; path?: unknown };
+    if (payload.supported !== true) {
+      return { supported: false, path: null };
+    }
+    return {
+      supported: true,
+      path: typeof payload.path === "string" && payload.path.length > 0 ? payload.path : null,
+    };
+  } catch {
+    return { supported: false, path: null };
+  }
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {

@@ -276,7 +276,7 @@ describe("dual gateways", () => {
       lowBalance: null,
       balanceOnly: true,
       topUpOnPaymentRequired: true,
-      textGenerationModel: "deepseek-v4.1-flash",
+      textGenerationModel: "deepseek-flash",
     });
     expect(gatewayOfInstanceId("noexp-claude-1")).toBe("noexp");
     expect(gatewayOfInstanceId("berserk-n9-1")).toBe("berserk");

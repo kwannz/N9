@@ -60,7 +60,7 @@ export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountI
     lowBalance: null,
     balanceOnly: true,
     topUpOnPaymentRequired: true,
-    textGenerationModel: "deepseek-v4.1-flash",
+    textGenerationModel: "deepseek-flash",
   },
 };
 

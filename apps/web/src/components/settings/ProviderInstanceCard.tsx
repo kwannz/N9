@@ -24,6 +24,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   AuthProvidersManageScope,
+  isGatewayInstanceId,
   isProviderDriverKind,
   isSecretReference,
   resolveProviderInstanceEnabled,
@@ -1578,6 +1579,7 @@ export function ProviderInstanceCard({
       driverKind={driverKind ?? instance.driver}
       displayName={displayName}
       accentColor={accentColor}
+      useN9Brand={isGatewayInstanceId(instanceId)}
       acpRegistryAgentId={
         readConfigString(instance.config, "source") === "local"
           ? undefined

@@ -1201,7 +1201,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Automatic updates"),
     to: "/settings/about",
     searchTerms: [msg("background download install on quit auto update upgrade")],
-    desktopOnly: true,
   },
   {
     id: "cli-command",
