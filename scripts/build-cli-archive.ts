@@ -30,6 +30,7 @@ import {
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import { stageComputerUseScript } from "./lib/computer-use-script.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
@@ -604,6 +605,14 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  // Computer use on macOS needs the desktop app, which holds the system permissions.
+  if (input.platform !== "mac") {
+    yield* stageComputerUseScript({
+      repoRoot,
+      resourcesDir: contentDir,
+      platform: input.platform,
+    });
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,

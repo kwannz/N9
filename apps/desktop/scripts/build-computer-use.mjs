@@ -1,6 +1,6 @@
 // 职责：构建 macOS computer use 助手，封装成带图标与 Info.plist 的 "N9 Computer Use.app" 并签名。
 // 边界：源码在 native/computer-use-macos；打包由 scripts/build-desktop-artifact.ts 传 --output 调用，开发构建写入 .build/release。
-// 不变量：默认 ad-hoc 签名，正式签名由打包流程统一完成；--output 构建失败必须报错，开发构建失败只跳过；从不启动助手。
+// 不变量：打包用 ad-hoc 签名，正式签名由打包流程统一完成；开发构建优先用本机的 Apple Development 证书；--output 构建失败必须报错，开发构建失败只跳过；从不启动助手。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -90,9 +90,7 @@ if (hostPlatform !== "darwin") {
         infoPlist(deploymentTarget),
         "utf8",
       );
-      // A local Apple Development identity keeps the macOS permissions across dev rebuilds.
-      const identity = process.env.N9CODE_COMPUTER_USE_SIGN_IDENTITY ?? "-";
-      run("codesign", ["--force", "--timestamp=none", "--sign", identity, app]);
+      signHelper(app);
       NodeFS.rmSync(output, { recursive: true, force: true });
       NodeFS.renameSync(app, output);
     } catch (cause) {
@@ -107,6 +105,36 @@ if (hostPlatform !== "darwin") {
     } finally {
       NodeFS.rmSync(temporary, { recursive: true, force: true });
     }
+  }
+}
+
+function signHelper(app) {
+  const sign = (identity) =>
+    run("codesign", ["--force", "--timestamp=none", "--sign", identity, app]);
+  const explicit = process.env.N9CODE_COMPUTER_USE_SIGN_IDENTITY;
+  if (explicit !== undefined) return sign(explicit);
+  const development = required ? undefined : findDevelopmentIdentity();
+  if (development !== undefined) {
+    try {
+      return sign(development);
+    } catch {
+      console.warn(`Could not sign the computer use helper with "${development}"; signing ad hoc.`);
+    }
+  }
+  sign("-");
+}
+
+/** A certificate keeps the macOS permissions across dev rebuilds, which an ad-hoc signature loses. */
+function findDevelopmentIdentity() {
+  try {
+    const identities = NodeChildProcess.execFileSync(
+      "security",
+      ["find-identity", "-v", "-p", "codesigning"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    return /"(Apple Development:[^"]+)"/u.exec(identities)?.[1];
+  } catch {
+    return undefined;
   }
 }
 

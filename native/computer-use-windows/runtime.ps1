@@ -685,7 +685,7 @@ public static class N9DesktopWin32 {
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr hwnd, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
 
-    // Starts an app without handing it the caller's right to take the foreground:
+    // Starts an app without handing it the caller's right to take the foreground (design from agent-desktop):
     // the desktop shell is its parent, and its first ShowWindow is SW_SHOWNOACTIVATE.
     public static int LaunchWithoutForeground(string executable, string workingDirectory) {
         const uint processCreateProcess = 0x0080;
@@ -943,7 +943,7 @@ function New-N9AppRecord($Process) {
 }
 
 function Invoke-N9WindowPatternActivation($RootElement) {
-    # Why: reapplying the current visual state lets the window's provider activate it when Windows refuses our raise.
+    # Why: reapplying the current visual state lets the window's provider activate it when Windows refuses our raise (agent-desktop).
     # Only for maximized windows: re-applying Normal restores a snapped window's pre-snap size.
     try {
         $pattern = $RootElement.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)

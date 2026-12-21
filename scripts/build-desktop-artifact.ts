@@ -44,6 +44,7 @@ import {
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
+import { stageComputerUseScript } from "./lib/computer-use-script.ts";
 import { stageBundledPi } from "./lib/bundled-pi.ts";
 import {
   findInlinedExternalPackages,
@@ -2573,17 +2574,14 @@ export const stageComputerUse = Effect.fn("stageComputerUse")(function* (input: 
   readonly arch: typeof BuildArch.Type;
   readonly verbose: boolean;
 }) {
-  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const destination = path.join(input.stageResourcesDir, "computer-use");
   if (input.platform !== "mac") {
-    const script =
-      input.platform === "linux"
-        ? "computer-use-linux/runtime.py"
-        : "computer-use-windows/runtime.ps1";
-    yield* fs.makeDirectory(path.dirname(path.join(destination, script)), { recursive: true });
-    yield* fs.copyFile(path.join(input.repoRoot, "native", script), path.join(destination, script));
-    return;
+    return yield* stageComputerUseScript({
+      repoRoot: input.repoRoot,
+      resourcesDir: input.stageResourcesDir,
+      platform: input.platform,
+    });
   }
   yield* runCommand(
     ChildProcess.make(
@@ -3141,6 +3139,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         "libxss1",
         "libxtst6",
         "xdg-utils",
+        // The computer use runtime: AT-SPI through PyGObject, then X11 input and the clipboard.
+        "python3",
+        "python3-gi",
+        "gir1.2-atspi-2.0",
+        "at-spi2-core",
+        "xdotool",
+        "xclip",
       ],
     };
   }

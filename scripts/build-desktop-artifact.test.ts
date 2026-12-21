@@ -49,6 +49,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { withoutHelperEntitlements } from "./sign-macos.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -1187,6 +1188,25 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       entitlements,
       /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
     );
+  });
+
+  it("signs the macOS computer use helper without Electron's entitlements", () => {
+    const electron = {
+      entitlements: "/template/entitlements.mac.plist",
+      hardenedRuntime: true,
+      additionalArguments: [],
+    };
+    const optionsFor = (file: string) =>
+      withoutHelperEntitlements(() => electron)(`/out/mac/N9.app/Contents/${file}`, {
+        platform: "darwin",
+      });
+    const helper = "Resources/computer-use/N9 Computer Use.app";
+    for (const file of [helper, `${helper}/Contents/MacOS/n9-computer-use-macos`]) {
+      assert.deepStrictEqual(optionsFor(file), { ...electron, entitlements: [] });
+    }
+    for (const file of ["MacOS/N9", "Frameworks/N9 Helper (Renderer).app"]) {
+      assert.deepStrictEqual(optionsFor(file), electron);
+    }
   });
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>

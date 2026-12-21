@@ -102,6 +102,10 @@ struct AppDescriptor {
     let app: NSRunningApplication
 
     var needsManualAccessibilityMode: Bool {
+        // A packaged helper may read a development build's window, so this ignores which helper runs.
+        if let bundleId, TrustedN9Application.isTrusted(bundleId: bundleId, helperIsPackaged: false) {
+            return true
+        }
         // Chromium/Electron apps often need this private AX mode, but applying it
         // broadly can corrupt native Cocoa app trees into app-root-only nodes. Not every
         // Electron app either: it turns on screen-reader mode, which VS Code and its forks react to.
@@ -5650,12 +5654,17 @@ private func isSignedBySameTeam(guest attributes: [String: Any], expectedTeamId:
 /// The desktop app starts its server by running its own executable as Node, so the server has no
 /// bundle identity of its own: its parent, the running desktop app, is what identifies it.
 private func isAuthorizedAgentPeer(fd: Int32) -> Bool {
-    guard let pid = peerProcessId(fd),
-          let command = processCommand(pid),
-          command.contains("/apps/server/dist/bin.mjs")
-    else {
+    guard let pid = peerProcessId(fd), let command = processCommand(pid) else {
         return false
     }
+    if requiredPeerTeamIdentifier == nil, TrustedN9Application.isCheckoutServer(
+        command: command,
+        workingDirectory: workingDirectory(pid),
+        helperBundlePath: Bundle.main.bundleURL.path.withCString(resolvedPath)
+    ) {
+        return true
+    }
+    guard command.contains("/apps/server/dist/bin.mjs") else { return false }
     if let expectedTeamId = requiredPeerTeamIdentifier {
         guard var auditToken = peerAuditToken(fd) else {
             return false
@@ -5700,6 +5709,22 @@ private func parentProcessId(_ pid: pid_t) -> pid_t? {
         return nil
     }
     return parentPid
+}
+
+/// The kernel reports working directories without symlinks, while Foundation shortens `/private/tmp`.
+private func resolvedPath(_ path: UnsafePointer<CChar>) -> String {
+    guard let resolved = realpath(path, nil) else { return String(cString: path) }
+    defer { free(resolved) }
+    return String(cString: resolved)
+}
+
+private func workingDirectory(_ pid: pid_t) -> String? {
+    var info = proc_vnodepathinfo()
+    let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+    return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { bytes in
+        String(decoding: bytes.prefix { $0 != 0 }, as: UTF8.self)
+    }
 }
 
 private func processCommand(_ pid: pid_t) -> String? {
@@ -5871,7 +5896,7 @@ private func handleRequest(
     }
     if expectedToken != nil && !authorizedPeer {
         return RequestHandlingResult(
-            response: ["id": request.id, "ok": false, "error": ["code": "permission_denied", "message": "computer-use agent peer is not authorized"]],
+            response: ["id": request.id, "ok": false, "error": ["code": "provider_incompatible", "message": "Computer use only works with the server that the N9 desktop app starts. This server was started another way, so nothing was sent. Open the N9 desktop app and use computer use there."]],
             closeSession: false
         )
     }

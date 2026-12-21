@@ -655,8 +655,8 @@ const runRepoScript = Effect.fn("dev-runner.runRepoScript")(function* (
 
 /**
  * The first start in a worktree seeds its empty database from a small live database,
- * builds the native resource monitor, and warms the web dependency cache. Each step
- * checks for its own output, so later starts skip it.
+ * builds the native resource monitor and the macOS computer use helper, and warms the web
+ * dependency cache. Each step checks for its own output, so later starts skip it.
  */
 const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (input: {
   readonly mode: DevMode;
@@ -742,6 +742,14 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
         );
       }
     }
+  }
+
+  // The server looks for the helper once, at startup; dev:desktop builds it in the desktop package.
+  if (
+    (input.mode === "dev" || input.mode === "dev:server") &&
+    (yield* HostProcess.Platform) === "darwin"
+  ) {
+    yield* runRepoScript("apps/desktop/scripts/build-computer-use.mjs", [], input.env);
   }
 
   if (

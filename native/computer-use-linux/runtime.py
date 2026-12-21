@@ -183,7 +183,7 @@ class Placement:
     """Screen and window-relative rectangles for one window's nodes.
 
     GTK 4 reports SCREEN extents of [0, 0, w, h] for nearly every node, so its rectangles come from WINDOW
-    extents plus the X11 client origin.
+    extents plus the X11 client origin (agent-desktop probes/linux/FINDINGS.md).
     """
 
     def __init__(self, app, window):
@@ -307,7 +307,7 @@ def restore_window(app, window=None):
                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2))
             if wait_window_focused(target):
                 return
-    # Why last: GrabFocus is unsupported on GTK4 and only sometimes activates GTK3 windows.
+    # Why last: GrabFocus is unsupported on GTK4 and only sometimes activates GTK3 windows (agent-desktop).
     component = attempt(target.get_component_iface)
     if component is not None:
         attempt(lambda: Atspi.Component.grab_focus(component), False)
@@ -369,7 +369,7 @@ def wait_window_focused(window):
 
 
 def refuse_wayland_input(what):
-    # Why: XTest never reaches native Wayland windows, so it would report a false success.
+    # Why: XTest never reaches native Wayland windows (agent-desktop), so it would report a false success.
     if wayland_session():
         raise RuntimeError(f"unsupported capability: {what} on Wayland: native Wayland windows ignore synthetic input, "
                            "so nothing was sent. Click an element by elementIndex, set its value, or type with its elementIndex")
@@ -1675,12 +1675,12 @@ def popup_owner(node):
 
 
 def foreground_effect(app, node, action, activates):
-    """Why running action on node would take the foreground, or None."""
+    """Why running action on node would take the foreground, or None (port of agent-desktop actions/foreground.rs)."""
     if any(compact_action(label) == "showmenu" for label in action_names(node)):
         return "opens a menu over the user's window"
     if compact_action(action) in {"setfocus", "grabfocus"}:
         return "moves keyboard focus, which activates the window"
-    # Why: GTK 3 popovers and dialog openers stay below the user's window.
+    # Why: GTK 3 popovers and dialog openers stay below the user's window (agent-desktop).
     if toolkit_kind(app) == "gtk3":
         return None
     name = attempt(lambda: node.get_name())
@@ -1881,7 +1881,8 @@ def scroll_direction(raw):
 
 
 def scroll_without_pointer(window, node, placed, x, y, direction, pages):
-    """Scroll through scroll bar values or Component.ScrollTo, which move no pointer and raise no window."""
+    """Scroll through scroll bar values or Component.ScrollTo, which move no pointer and raise no window
+    (agent-desktop actions/scroll/scroll_bus.rs)."""
     axis, sign = scroll_direction(direction)
     pages = require_positive_number(1 if pages is None else pages, "pages")
     if node is None and x is not None and y is not None:

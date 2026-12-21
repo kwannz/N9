@@ -38,7 +38,12 @@ depends=(
   'xdg-utils'
   'zlib'
 )
-optdepends=('openai-codex: use the system-installed Codex CLI')
+optdepends=(
+  'openai-codex: use the system-installed Codex CLI'
+  'python-gobject: computer use'
+  'xclip: paste text during computer use on X11'
+  'xdotool: keyboard and pointer input during computer use on X11'
+)
 provides=("n9code=$pkgver")
 conflicts=('n9code')
 options=('!debug' '!strip')
