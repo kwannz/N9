@@ -2,6 +2,7 @@
 // 边界：只测纯函数，不触网、不依赖 React、Provider 进程或 Provider 实例配置。
 // 不变量：合并不丢非中转变量且幂等，read 与 apply 回环一致，模型操作去重保序。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
   SecretReference,
   type DiscoveredRelayModel,
@@ -557,18 +558,20 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
       defaultBaseUrl: "https://ai.noexp.net/v1",
       codexBaseUrl: "https://ai.noexp.net/v1",
     });
+    // rust/dataplane app.rs routes only Chat Completions: no Responses (Codex), no Messages (Claude).
     expect(presetById("berserk")).toMatchObject({
-      supportsClaudeCode: true,
-      claudeBaseUrl: "https://api.berserkapi.com:20898",
-      protocol: "openai-responses",
-      defaultBaseUrl: "https://api.berserkapi.com:20898/v1",
-      codexBaseUrl: "https://api.berserkapi.com:20898/v1",
+      supportsClaudeCode: false,
+      claudeBaseUrl: null,
+      protocol: "openai-chat",
+      defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
+      codexBaseUrl: null,
+      n9DefaultModels: ["deepseek-v4.1-flash"],
     });
     expect(RELAY_STATION_PRESETS[0].id).toBe("berserk");
   });
 
   it("offers Codex only presets with a fixed Responses endpoint", () => {
-    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["berserk", "noexp"]);
+    expect(codexRelayPresets().map((preset) => preset.id)).toStrictEqual(["noexp"]);
     fc.assert(
       fc.property(fc.constantFrom(...RELAY_STATION_PRESETS), (preset) => {
         const offered = codexRelayPresets().includes(preset);

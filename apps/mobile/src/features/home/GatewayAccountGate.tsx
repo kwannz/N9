@@ -95,7 +95,7 @@ function GateEnvironment(props: {
   const gt = useGT();
   const { environment } = props;
   const canManage = useAtomValue(
-    serverEnvironment.noexpLogin.permissionAtom(environment.environmentId),
+    serverEnvironment.gatewayLogin.permissionAtom(environment.environmentId),
   );
   const label = GATEWAY_ACCOUNTS[REQUIRED_GATEWAY_ACCOUNT].label;
   return (

@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const ru: Messages = {
@@ -41,10 +42,9 @@ export const ru: Messages = {
     harnessTitle: "Своя подписка или Berserk",
     harnessBody:
       "Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Нет подписки? Войдите в Berserk прямо в N9, и он сам настроит Claude Code, Codex и N9 Harness.",
-    noexpCta: "Пополнить NOEXP на ai.noexp.net",
     googleSignIn: "Вход через Google",
     harnessPoints: [
-      "Ваш тариф или предоплаченный баланс Berserk или NOEXP.",
+      "Ваш тариф или предоплаченный баланс Berserk.",
       "Меняйте модель прямо посреди треда.",
       "Новые агенты каждую неделю.",
     ],
@@ -141,7 +141,7 @@ export const ru: Messages = {
           },
           {
             q: "Сколько стоит N9?",
-            a: "Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт Berserk на api.berserkapi.com:20898 (или NOEXP на ai.noexp.net).",
+            a: `Сам N9 бесплатен. Вы по-прежнему платите своему провайдеру агента или модели либо пополняете предоплаченный аккаунт Berserk на ${BERSERK_HOST}.`,
           },
           {
             q: "Зачем N9, если у агента есть своё приложение?",
@@ -154,11 +154,7 @@ export const ru: Messages = {
         items: [
           {
             q: "Что такое Berserk?",
-            a: "Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на api.berserkapi.com:20898. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.",
-          },
-          {
-            q: "Что такое NOEXP?",
-            a: "Альтернативный предоплаченный шлюз моделей на ai.noexp.net, который работает так же, как Berserk: войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы. Пополнения, возвраты и конфиденциальность регулируются условиями NOEXP на ai.noexp.net/legal.",
+            a: `Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на ${BERSERK_HOST}. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.`,
           },
           {
             q: "Можно использовать подписку Claude Code или Codex?",

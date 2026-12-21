@@ -1,6 +1,9 @@
 // 职责：官网唯一的品牌与渠道配置——域名、发布者、源码仓库、可选外部渠道。上线前只需改这一个文件。
-// 边界：被 astro.config、vercel.ts、页面、SEO、llms.txt、robots、security.txt 读取；本文件不得 import 任何站内模块。
+// 边界：被 astro.config、vercel.ts、页面、SEO、llms.txt、robots、security.txt 读取；本文件不得 import 任何站内模块
+// （Berserk 网关地址取自 @n9tools/contracts 的唯一常量，与客户端同源）。
 // 不变量：未配置（undefined）的渠道一律不渲染、不进结构化数据、不生成重定向；禁止在别处硬编码域名或渠道 URL。
+
+import { BERSERK_GATEWAY_ORIGIN } from "@n9tools/contracts/berserk-origin";
 
 export interface SiteConfig {
   /** 正式域名，带协议、不带尾斜杠。 */
@@ -61,10 +64,7 @@ export const NPM_PACKAGE_URL = SITE.channels.npmPackage
   : undefined;
 export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_URL);
 
-export const BERSERK_URL = "https://api.berserkapi.com:20898";
-export const NOEXP_URL = "https://ai.noexp.net";
-export const NOEXP_LEGAL = {
-  terms: `${NOEXP_URL}/legal/terms.html`,
-  privacy: `${NOEXP_URL}/legal/privacy.html`,
-  refunds: `${NOEXP_URL}/legal/refunds.html`,
-} as const;
+export const BERSERK_URL = BERSERK_GATEWAY_ORIGIN;
+/** Berserk's host as copy shows it ("top up at <host>"). */
+export const BERSERK_HOST = new URL(BERSERK_GATEWAY_ORIGIN).host;
+export const BERSERK_TERMS_URL = `${BERSERK_URL}/legal/terms.html`;

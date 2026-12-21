@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   CLI_ARCHIVE_PLATFORM_KEYS,
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
   cliArchiveFileName,
   cliArchivePlatformKey,
@@ -25,6 +26,7 @@ import {
   parseChecksums,
   parseLatestReleaseMetadata,
   resolveConfiguredReleaseFeedUrl,
+  resolveDefaultReleaseFeedCandidates,
   resolveServerReleaseFeed,
   resolveTrustedReleaseFeedUrl,
 } from "./cliRelease.ts";
@@ -101,6 +103,26 @@ describe("cliRelease", () => {
   it("validates trusted HTTPS feeds and only permits explicit loopback test hosts", () => {
     expect(isTrustedReleaseFeedUrl("https://n9.codes/n9")).toBe(true);
     expect(isTrustedReleaseFeedUrl("https://releases.n9.codes/n9/")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com/")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("http://download.berserkapi.com")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com.evil.example")).toBe(false);
+    expect(resolveDefaultReleaseFeedCandidates()).toEqual([
+      DEFAULT_MIRROR_RELEASE_FEED_URL,
+      DEFAULT_RELEASE_FEED_URL,
+    ]);
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://download.berserkapi.com/v0.3.4/N9-x86_64.AppImage",
+        "https://download.berserkapi.com",
+      ),
+    ).toBe(true);
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://evil.example/v0.3.4/N9-x86_64.AppImage",
+        "https://download.berserkapi.com",
+      ),
+    ).toBe(false);
     expect(isTrustedReleaseFeedUrl("https://n9.codes.evil.example/n9")).toBe(false);
     expect(isTrustedReleaseFeedUrl("https://n9.codes@evil.example/n9")).toBe(false);
     expect(isTrustedReleaseFeedUrl("http://n9.codes/n9")).toBe(false);

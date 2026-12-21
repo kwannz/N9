@@ -270,7 +270,7 @@ import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as GatewayAccount from "./gateway/GatewayAccount.ts";
 import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2751,7 +2751,7 @@ export const layerWsRpc = (
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const sourceControlDiscovery = yield* SourceControlDiscovery.SourceControlDiscovery;
       const secretCheck = yield* SecretCheck.SecretCheck;
-      const noexpAccount = yield* NoexpAccount.NoexpAccount;
+      const gatewayAccount = yield* GatewayAccount.GatewayAccount;
       const globalInstructions = yield* GlobalInstructions.GlobalInstructions;
       const sourceControlRepositories =
         yield* SourceControlRepositoryService.SourceControlRepositoryService;
@@ -4224,16 +4224,22 @@ export const layerWsRpc = (
             "provider.instance_id": input.instanceId,
             "project.id": input.projectId,
           }).pipe(Effect.andThen(disableAcpRegistryProvider(input))),
-        [WS_METHODS.serverNoexpLogin]: (input) => noexpAccount.login(input),
-        [WS_METHODS.serverNoexpKeyLogin]: (input) => noexpAccount.keyLogin(input),
-        [WS_METHODS.serverNoexpSetCustomModels]: (input) => noexpAccount.setCustomModels(input),
-        [WS_METHODS.serverNoexpLogout]: (input) => noexpAccount.logout(input.gateway),
-        [WS_METHODS.serverNoexpStatus]: (input) => noexpAccount.status(input.gateway),
-        [WS_METHODS.serverGatewayDeviceStart]: (input) => noexpAccount.deviceStart(input),
-        [WS_METHODS.serverGatewayDevicePoll]: (input) => noexpAccount.devicePoll(input),
-        [WS_METHODS.serverGatewayRegisterOptions]: (input) => noexpAccount.registerOptions(input),
-        [WS_METHODS.serverGatewaySendVerifyCode]: (input) => noexpAccount.sendVerifyCode(input),
-        [WS_METHODS.serverGatewayRegister]: (input) => noexpAccount.register(input),
+        // Pre-rename names that shipped clients still call; same service, same NOEXP default.
+        [WS_METHODS.serverNoexpLogin]: (input) => gatewayAccount.login(input),
+        [WS_METHODS.serverNoexpKeyLogin]: (input) => gatewayAccount.keyLogin(input),
+        [WS_METHODS.serverNoexpSetCustomModels]: (input) => gatewayAccount.setCustomModels(input),
+        [WS_METHODS.serverNoexpLogout]: (input) => gatewayAccount.logout(input.gateway),
+        [WS_METHODS.serverNoexpStatus]: (input) => gatewayAccount.status(input.gateway),
+        [WS_METHODS.serverGatewayLogin]: (input) => gatewayAccount.login(input),
+        [WS_METHODS.serverGatewayKeyLogin]: (input) => gatewayAccount.keyLogin(input),
+        [WS_METHODS.serverGatewaySetCustomModels]: (input) => gatewayAccount.setCustomModels(input),
+        [WS_METHODS.serverGatewayLogout]: (input) => gatewayAccount.logout(input.gateway),
+        [WS_METHODS.serverGatewayStatus]: (input) => gatewayAccount.status(input.gateway),
+        [WS_METHODS.serverGatewayDeviceStart]: (input) => gatewayAccount.deviceStart(input),
+        [WS_METHODS.serverGatewayDevicePoll]: (input) => gatewayAccount.devicePoll(input),
+        [WS_METHODS.serverGatewayRegisterOptions]: (input) => gatewayAccount.registerOptions(input),
+        [WS_METHODS.serverGatewaySendVerifyCode]: (input) => gatewayAccount.sendVerifyCode(input),
+        [WS_METHODS.serverGatewayRegister]: (input) => gatewayAccount.register(input),
         [WS_METHODS.serverGetGlobalInstructions]: (_input) => globalInstructions.read,
         [WS_METHODS.serverWriteGlobalInstructions]: (input) =>
           Effect.annotateCurrentSpan({ "global_instructions.kind": input.which }).pipe(

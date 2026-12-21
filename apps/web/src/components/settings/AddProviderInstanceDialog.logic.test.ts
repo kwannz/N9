@@ -2,6 +2,7 @@
 // 边界：只测 AddProviderInstanceDialog.logic 与 providerRelay.logic 的纯函数，不挂载 React、不触网。
 // 不变量：n9 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；claudeAgent 预设不改写 autoCompactWindow；空中转输入不污染实例结构。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
   type CustomModelSetting,
   type DiscoveredRelayModel,
@@ -457,13 +458,9 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(applyRelayPresetBaseUrl("", deepseek, "n9")).toBe("https://api.deepseek.com");
     expect(applyRelayPresetBaseUrl("https://api.deepseek.com", newapi, "n9")).toBe("");
     const berserk = presetById("berserk");
-    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe(
-      "https://api.berserkapi.com:20898",
-    );
-    expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe("https://api.berserkapi.com:20898/v1");
-    expect(applyRelayPresetBaseUrl("https://api.berserkapi.com:20898", newapi, "claudeAgent")).toBe(
-      "",
-    );
+    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe("");
+    expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe(`${BERSERK_GATEWAY_ORIGIN}/v1`);
+    expect(applyRelayPresetBaseUrl("https://ai.noexp.net", newapi, "claudeAgent")).toBe("");
   });
 
   it("derives auto display names from hostname only while the label is untouched", () => {
@@ -471,7 +468,8 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(relayLabelFromBaseUrl("https://openrouter.ai/api")).toBe("OpenRouter");
     expect(relayLabelFromBaseUrl("https://api.siliconflow.cn/anthropic")).toBe("SiliconFlow");
     expect(relayLabelFromBaseUrl("https://ai.noexp.net/v1")).toBe("NOEXP");
-    expect(relayLabelFromBaseUrl("https://api.berserkapi.com:20898/v1")).toBe("Berserk");
+    expect(relayLabelFromBaseUrl(`${BERSERK_GATEWAY_ORIGIN}/v1`)).toBe("Berserk");
+    expect(relayLabelFromBaseUrl("https://api.berserkapi.com/v1")).toBe("Berserk");
     expect(relayLabelFromBaseUrl("https://my-relay.example.com")).toBe("my-relay.example.com");
     expect(relayLabelFromBaseUrl("not a url")).toBeNull();
     expect(

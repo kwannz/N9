@@ -52,7 +52,7 @@ export function UsageProviderSettings({
   const entries = Object.entries(sources);
   const instances = useEnvironmentSettings(environmentId).providerInstances;
   // Balances need providers:manage; without it the empty-state row still shows.
-  const canReadBalance = useAtomValue(serverEnvironment.noexpLogin.permissionAtom(environmentId));
+  const canReadBalance = useAtomValue(serverEnvironment.gatewayLogin.permissionAtom(environmentId));
   const signedIn = canReadBalance
     ? GATEWAY_ACCOUNT_IDS.filter((gateway) => isGatewaySignedIn(instances, gateway))
     : [];

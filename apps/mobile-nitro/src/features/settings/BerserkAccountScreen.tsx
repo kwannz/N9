@@ -1,3 +1,6 @@
+// 职责：Nitro 设置里的 Berserk 账号行与账号页：余额数字、充值、用量、刷新与退出。
+// 边界：只读 gatewayStatus、调用 gatewayLogout；网关调用全在服务端。
+// 不变量：余额只显示一个数字（formatGatewayBalance），不显示币种、花费或配额条。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
@@ -8,20 +11,20 @@ import {
 import { relativeTime } from "@n9tools/client-runtime/state/thread-list";
 import {
   AuthProvidersManageScope,
+  formatGatewayBalance,
   GATEWAY_ACCOUNTS,
   gatewayTopUpUrl,
-  type NoexpAccountStatus,
-  type NoexpStatusResult,
+  type GatewayAccountStatus,
+  type GatewayStatusResult,
   REQUIRED_GATEWAY_ACCOUNT,
 } from "@n9tools/contracts";
-import { formatCurrency } from "@n9tools/shared/usageFormat";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, type StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
+import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -35,10 +38,10 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { useNowMinuteMs } from "../usage/UsageLimits.tsx";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, useSettingsTarget } from "./EnvironmentPicker.tsx";
-import { gatewayQuotaFraction, gatewaySignedIn } from "./NoexpAccountSection.tsx";
+import { gatewaySignedIn } from "./NoexpAccountSection.tsx";
 
 const GATEWAY = REQUIRED_GATEWAY_ACCOUNT;
-const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
+const NO_STATUS = Atom.make(AsyncResult.initial<GatewayStatusResult>());
 
 /** The environment single-target pages edit when it is signed in, else the first one that is. */
 function useGatewayTarget(): SettingsTarget | null {
@@ -52,7 +55,7 @@ function useGatewayStatus(target: SettingsTarget) {
   const environmentId = target.environmentId;
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const statusAtom = canManage
-    ? serverEnvironment.noexpStatus({ environmentId, input: { gateway: GATEWAY } })
+    ? serverEnvironment.gatewayStatus({ environmentId, input: { gateway: GATEWAY } })
     : NO_STATUS;
   const status = useAtomValue(statusAtom);
   return {
@@ -81,13 +84,10 @@ function GatewayUserRowFor(props: {
   readonly selected: boolean;
   readonly onPress: () => void;
 }) {
-  const m = useMessages();
   const theme = useTheme();
-  const locale = useFormattingLocale();
   const { canManage, account, loading } = useGatewayStatus(props.target);
   if (!canManage) return null;
   const balance = account?.balance ?? null;
-  const low = account?.lowBalance === true;
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16 }}>
       <GroupedSection>
@@ -106,7 +106,7 @@ function GatewayUserRowFor(props: {
             style={props.selected ? { background: theme.splitSelection } : undefined}
           >
             <ProviderIcon driver={GATEWAY} size={22} />
-            <View layout={{ flex: 1, gap: 6 }}>
+            <View layout={{ flex: 1 }}>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                 <Text
                   fontSize={17}
@@ -123,22 +123,11 @@ function GatewayUserRowFor(props: {
                     …
                   </Text>
                 ) : balance === null ? null : (
-                  <Text fontSize={16} color={low ? theme.warningForeground : theme.muted}>
-                    {formatCurrency(balance, GATEWAY_ACCOUNTS[GATEWAY].currency, locale)}
+                  <Text fontSize={16} color={theme.muted}>
+                    {formatGatewayBalance(balance)}
                   </Text>
                 )}
               </View>
-              {loading || balance !== null ? (
-                <QuotaBar
-                  fraction={balance === null ? 0 : gatewayQuotaFraction(balance)}
-                  low={low}
-                />
-              ) : null}
-              {low ? (
-                <Text fontSize={13} color={theme.warningForeground}>
-                  {m(msg("Low balance"))}
-                </Text>
-              ) : null}
             </View>
             <Icon name="chevron.right" size={14} color={theme.chevron} />
           </View>
@@ -148,26 +137,7 @@ function GatewayUserRowFor(props: {
   );
 }
 
-function QuotaBar(props: { readonly fraction: number; readonly low: boolean }) {
-  const theme = useTheme();
-  return (
-    <View
-      layout={{ height: 4, flexDirection: "row", overflow: "hidden" }}
-      style={{ background: theme.subtle, cornerRadius: 2 }}
-    >
-      <View
-        layout={{ flex: props.fraction }}
-        style={{
-          background: props.low ? theme.warningForeground : theme.foreground,
-          cornerRadius: 2,
-        }}
-      />
-      <View layout={{ flex: 1 - props.fraction }} />
-    </View>
-  );
-}
-
-/** The account panel the user row opens: balance, spend, top-up, usage and sign-out. */
+/** The account panel the user row opens: the balance number, top-up, usage and sign-out. */
 export function BerserkAccountScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -207,7 +177,6 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const now = useNowMinuteMs();
-  const locale = useFormattingLocale();
   const info = GATEWAY_ACCOUNTS[GATEWAY];
   const label = info.label;
   const { environmentId } = props.target;
@@ -220,7 +189,7 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpLogout,
+      serverEnvironment.gatewayLogout,
       { environmentId, input: { gateway: GATEWAY } },
       { reportFailure: false, reportDefect: false },
     );
@@ -282,25 +251,6 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
           />
         </View>
       </GroupedSection>
-      {account !== null && account.groups.length > 0 ? (
-        <GroupedSection title={m(msg("This month by group"))}>
-          {account.groups.map((group) => (
-            <GroupedRow
-              key={group.groupId}
-              title={group.label}
-              {...(group.monthSpend === null
-                ? {}
-                : {
-                    detail: formatCurrency(
-                      group.monthSpend,
-                      GATEWAY_ACCOUNTS[GATEWAY].currency,
-                      locale,
-                    ),
-                  })}
-            />
-          ))}
-        </GroupedSection>
-      ) : null}
       <GroupedSection>
         <GroupedRow
           icon="chart.bar.xaxis"
@@ -338,50 +288,12 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
   );
 }
 
-function AccountSummary(props: { readonly account: NoexpAccountStatus }) {
-  const m = useMessages();
+function AccountSummary(props: { readonly account: GatewayAccountStatus }) {
   const theme = useTheme();
-  const locale = useFormattingLocale();
   const { account } = props;
-  const label = GATEWAY_ACCOUNTS[GATEWAY].label;
-  const spend = [
-    account.todaySpend === undefined
-      ? null
-      : m(
-          msg`Today ${{ amount: formatCurrency(account.todaySpend, GATEWAY_ACCOUNTS[GATEWAY].currency, locale) }}`,
-        ),
-    account.monthSpend === null
-      ? null
-      : m(
-          msg`This month ${{ amount: formatCurrency(account.monthSpend, GATEWAY_ACCOUNTS[GATEWAY].currency, locale) }}`,
-        ),
-  ]
-    .filter((part) => part !== null)
-    .join(" · ");
-  return (
-    <View layout={{ gap: 8 }}>
-      {account.balance === null ? null : (
-        <>
-          <Text
-            fontSize={34}
-            fontWeight="semibold"
-            color={account.lowBalance ? theme.warningForeground : theme.foreground}
-          >
-            {formatCurrency(account.balance, GATEWAY_ACCOUNTS[GATEWAY].currency, locale)}
-          </Text>
-          <QuotaBar fraction={gatewayQuotaFraction(account.balance)} low={account.lowBalance} />
-        </>
-      )}
-      {spend === "" ? null : (
-        <Text fontSize={14} color={theme.secondary}>
-          {spend}
-        </Text>
-      )}
-      {account.lowBalance ? (
-        <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
-          {m(msg`Your ${{ label }} balance is low. Top up to keep using ${{ label }} models.`)}
-        </Text>
-      ) : null}
-    </View>
+  return account.balance === null ? null : (
+    <Text fontSize={34} fontWeight="semibold" color={theme.foreground}>
+      {formatGatewayBalance(account.balance)}
+    </Text>
   );
 }

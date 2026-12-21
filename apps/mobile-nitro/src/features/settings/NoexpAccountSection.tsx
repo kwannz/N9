@@ -1,5 +1,5 @@
 // 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
-// 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / noexpLogin / noexpKeyLogin / noexpLogout / noexpSetCustomModels / noexpStatus；网关调用与实例写入都在服务端。
+// 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -12,6 +12,7 @@ import {
 import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -24,7 +25,7 @@ import {
   type NoexpLoginInput,
   type NoexpStatusResult,
 } from "@n9tools/contracts";
-import { formatCurrency } from "@n9tools/shared/usageFormat";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -58,11 +59,6 @@ export function gatewaySignedIn(
   );
 }
 
-/** Share of the bar a balance fills: full from five times the low-balance threshold up. */
-export function gatewayQuotaFraction(balance: number): number {
-  return Math.min(1, Math.max(0, balance / (GATEWAY_ACCOUNTS.berserk.lowBalance * 5)));
-}
-
 export function GatewayAccountSection(props: {
   readonly target: SettingsTarget;
   readonly gateway: GatewayAccountId;
@@ -78,6 +74,7 @@ export function GatewayAccountSection(props: {
   const { environmentId } = props.target;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [keyLeftBehind, setKeyLeftBehind] = useState<string | null>(null);
   const [originDraft, setOriginDraft] = useState<string | null>(null);
   const [device, setDevice] = useState<GatewayDeviceStartResult | null>(null);
   const deviceAbort = useRef<AbortController | null>(null);
@@ -90,7 +87,7 @@ export function GatewayAccountSection(props: {
   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const status = useAtomValue(
     signedIn && canManage
-      ? serverEnvironment.noexpStatus({ environmentId, input: { gateway } })
+      ? serverEnvironment.gatewayStatus({ environmentId, input: { gateway } })
       : NO_STATUS,
   );
   const account = signedIn ? (AsyncResult.getOrElse(status, () => null)?.account ?? null) : null;
@@ -109,6 +106,16 @@ export function GatewayAccountSection(props: {
         return m(
           msg`${{ label }} doesn't offer browser sign-in yet. Sign in with your password instead.`,
         );
+      if (failure.reason === "captcha_required")
+        return m(
+          msg`${{ label }} needs a human check for password sign-in. Use browser sign-in instead.`,
+        );
+      if (failure.reason === "account_disabled")
+        return m(msg`${{ label }} has frozen or disabled this account.`);
+      if (failure.reason === "rate_limited")
+        return failure.retryAfterSeconds === undefined
+          ? m(msg("Too many attempts. Wait a moment, then try again."))
+          : m(msg`Too many attempts. Try again in ${{ seconds: failure.retryAfterSeconds }} s.`);
       return m(msg`${{ label }} couldn’t finish signing in. Try again.`);
     }
     return failure instanceof Error
@@ -119,7 +126,7 @@ export function GatewayAccountSection(props: {
   const login = (input: NoexpLoginInput) =>
     runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpLogin,
+      serverEnvironment.gatewayLogin,
       { environmentId, input },
       COMMAND_OPTIONS,
     );
@@ -200,6 +207,7 @@ export function GatewayAccountSection(props: {
           ? { ok: true, value: result.value }
           : { ok: false, failure: squashAtomCommandFailure(result) };
       },
+      retryable: (failure) => isNoexpLoginError(failure) && failure.reason === "network_error",
     });
     if (outcome._tag === "cancelled") return;
     setDevice(null);
@@ -228,7 +236,7 @@ export function GatewayAccountSection(props: {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpKeyLogin,
+      serverEnvironment.gatewayKeyLogin,
       { environmentId, input: { gateway, ...originInput, apiKey: Redacted.make(apiKey) } },
       COMMAND_OPTIONS,
     );
@@ -256,13 +264,17 @@ export function GatewayAccountSection(props: {
   const signOut = async () => {
     setPending(true);
     setError(null);
+    // The controlplane deletes keys only for a signed-in session, which N9 ends right after
+    // sign-in, so the key N9 created stays valid until the user deletes it there.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(gateway, account.origin);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpLogout,
+      serverEnvironment.gatewayLogout,
       { environmentId, input: { gateway } },
       COMMAND_OPTIONS,
     );
     setPending(false);
+    if (result._tag === "Success") setKeyLeftBehind(keysUrl);
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
       setError(failureText(squashAtomCommandFailure(result), false));
   };
@@ -272,13 +284,15 @@ export function GatewayAccountSection(props: {
     setError(null);
     const result = await runAtomCommand(
       appAtomRegistry,
-      serverEnvironment.noexpSetCustomModels,
+      serverEnvironment.gatewaySetCustomModels,
       { environmentId, input: { gateway, groupId, models } },
       COMMAND_OPTIONS,
     );
     setPending(false);
     if (result._tag === "Success") {
-      appAtomRegistry.refresh(serverEnvironment.noexpStatus({ environmentId, input: { gateway } }));
+      appAtomRegistry.refresh(
+        serverEnvironment.gatewayStatus({ environmentId, input: { gateway } }),
+      );
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -363,6 +377,23 @@ export function GatewayAccountSection(props: {
           disabled={pending}
           onPress={() => void signOut()}
         />
+      ) : null}
+      {keyLeftBehind !== null && !signedIn ? (
+        <>
+          <TextBlock
+            lines={[
+              m(
+                msg`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`,
+              ),
+            ]}
+          />
+          <GroupedRow
+            icon="key"
+            title={m(msg("Open API keys"))}
+            chevron
+            onPress={() => openUrl(keyLeftBehind)}
+          />
+        </>
       ) : null}
       {error === null ? null : <TextBlock lines={[error]} tone="danger" />}
     </GroupedSection>
@@ -449,12 +480,12 @@ function GatewayBalanceRows(props: {
     account.balance === null
       ? null
       : m(
-          msg`Balance ${{ amount: formatCurrency(account.balance, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
+          msg`Balance ${{ amount: formatGatewayAccountBalance(props.gateway, account.balance, locale) }}`,
         ),
     account.monthSpend === null
       ? null
       : m(
-          msg`This month ${{ amount: formatCurrency(account.monthSpend, GATEWAY_ACCOUNTS[props.gateway].currency, locale) }}`,
+          msg`This month ${{ amount: formatGatewayAccountBalance(props.gateway, account.monthSpend, locale) }}`,
         ),
   ]
     .filter((part) => part !== null)

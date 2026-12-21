@@ -22,7 +22,7 @@ The card is filled in with NOEXP's usual address, [ai.noexp.net](https://ai.noex
 
 ## Berserk
 
-A [Berserk](https://api.berserkapi.com:20898) account works the same way, on its own **Berserk account** card next to the NOEXP one: sign in with your email and password or paste an API key, and change the gateway address if you need to. Its providers are named **Berserk · &lt;group&gt;** and are kept separate from NOEXP's, so you can use both accounts at once, and signing out of one leaves the other alone. Everything under [Good to know](#good-to-know) applies to Berserk too; its top-ups and billing are handled by Berserk.
+A [Berserk](./berserk.md) account sits on its own **Berserk account** card next to the NOEXP one. Its providers are named **Berserk · &lt;group&gt;** and are kept separate from NOEXP's, so you can use both accounts at once, and signing out of one leaves the other alone. Berserk works differently in a few ways: it has a single model group, rotates its key on every sign-in instead of reusing it, shows its balance as a plain number without spend or a low-balance warning, and opens its purchase page when a turn runs out of balance. See [Berserk](./berserk.md).
 
 ## Good to know
 

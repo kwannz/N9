@@ -1,1 +1,0 @@
-跨切片防撞提醒 (监督方裁决): WS-3D 已签收合入 pro-main, 其新增的 pbt_silent_accounting_corners_test.go (角落 6 支付测试) 使用了 dbent / enttest.NewClient 内存 SQLite 夹具。要求: 你在执行最后一步物理删除 backend/ent/ 之前, 必须 rebase 到最新 pro-main (当前 261ea04b3, 我即将 merge WS-3D 后会更前), 并把该测试夹具一并迁至你的新 SQL 仓储实现, 避免合流时出现孤立 ent 引用编译断层。请在最终报告中注明该夹具已迁移。

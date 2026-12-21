@@ -103,7 +103,7 @@ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as GatewayAccount from "./gateway/GatewayAccount.ts";
 import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
@@ -835,7 +835,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   FirstRunAgents.layer.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
-  NoexpAccount.layerModelRefresh,
+  GatewayAccount.layerModelRefresh,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
@@ -847,7 +847,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(Layer.merge(SecretCheck.layer, NoexpAccount.layer)),
+  Layer.provideMerge(Layer.merge(SecretCheck.layer, GatewayAccount.layer)),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),

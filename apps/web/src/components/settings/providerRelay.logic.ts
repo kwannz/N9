@@ -3,6 +3,7 @@
 // 不变量：apply 保留全部非中转环境变量及其顺序与属性，输出按 name 唯一且幂等；
 // read(apply(...)) 还原草稿意图，keepExistingSecret 为真时绝不丢弃已配置凭据。
 import {
+  BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
   type CustomModelSetting,
   type DiscoveredRelayModel,
@@ -56,21 +57,23 @@ const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = 
 };
 
 export const RELAY_STATION_PRESETS = [
+  // rust/dataplane serves only `/v1/chat/completions` (no `/v1/responses`, no `/v1/messages`),
+  // so Berserk runs on N9 Harness alone: no Claude Code, no Codex.
   {
     id: "berserk",
     displayName: "Berserk",
-    protocol: "openai-responses",
-    baseUrlPlaceholder: "https://api.berserkapi.com:20898/v1",
-    defaultBaseUrl: "https://api.berserkapi.com:20898/v1",
+    protocol: "openai-chat",
+    baseUrlPlaceholder: `${BERSERK_GATEWAY_ORIGIN}/v1`,
+    defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
     binaryPath: "pi",
-    supportsClaudeCode: true,
-    claudeBaseUrl: "https://api.berserkapi.com:20898",
-    claudeBaseUrlPlaceholder: "https://api.berserkapi.com:20898",
+    supportsClaudeCode: false,
+    claudeBaseUrl: null,
+    claudeBaseUrlPlaceholder: BERSERK_GATEWAY_ORIGIN,
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
-    codexBaseUrl: "https://api.berserkapi.com:20898/v1",
+    n9DefaultModels: ["deepseek-v4.1-flash"],
+    codexBaseUrl: null,
   },
   {
     id: "deepseek",

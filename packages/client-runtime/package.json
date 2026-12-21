@@ -825,6 +825,10 @@
       "types": "./src/gatewayDeviceLogin.ts",
       "default": "./src/gatewayDeviceLogin.ts"
     },
+    "./gateway-purchase": {
+      "types": "./src/gatewayPurchase.ts",
+      "default": "./src/gatewayPurchase.ts"
+    },
     "./provider-clients": {
       "types": "./src/providerClients.ts",
       "default": "./src/providerClients.ts"

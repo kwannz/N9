@@ -27,11 +27,15 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
-  // Signing in to NOEXP writes provider instances holding the account's gateway keys.
+  // Signing in to a gateway (NOEXP, Berserk) writes provider instances holding the account's gateway keys.
   [WS_METHODS.serverNoexpLogin]: AuthProvidersManageScope,
   [WS_METHODS.serverNoexpKeyLogin]: AuthProvidersManageScope,
   [WS_METHODS.serverNoexpSetCustomModels]: AuthProvidersManageScope,
   [WS_METHODS.serverNoexpLogout]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayKeyLogin]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewaySetCustomModels]: AuthProvidersManageScope,
+  [WS_METHODS.serverGatewayLogout]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewayDeviceStart]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewayDevicePoll]: AuthProvidersManageScope,
   [WS_METHODS.serverGatewaySendVerifyCode]: AuthProvidersManageScope,
