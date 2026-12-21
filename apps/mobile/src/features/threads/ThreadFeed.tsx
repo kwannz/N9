@@ -2139,7 +2139,12 @@ function renderFeedEntry(
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
-    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+    readonly onToggleToolRow: (
+      rowId: string,
+      anchorKey: string,
+      groupId?: string,
+      defaultExpanded?: boolean,
+    ) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -4775,9 +4780,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const toggleWorkRow = (rowId: string, groupId?: string) => {
+  const toggleWorkRow = (rowId: string, groupId?: string, defaultExpanded = false) => {
     setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
+      const expanded = !(current.expandedWorkRows[rowId] ?? defaultExpanded);
       return {
         ...current,
         expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
@@ -4793,9 +4798,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     toggleWorkRow(rowId);
   };
 
-  const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
+  const onToggleToolRow = (
+    rowId: string,
+    anchorKey: string,
+    groupId?: string,
+    defaultExpanded = false,
+  ) => {
     preserveDisclosurePosition(anchorKey, true);
-    toggleWorkRow(rowId, groupId);
+    toggleWorkRow(rowId, groupId, defaultExpanded);
   };
 
   const onToggleUserMessage = (rowId: string, anchorKey: string) => {
@@ -4868,7 +4878,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return undefined;
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent ||
+            (expandedWorkRows[activity.id] ?? activity.workEntry.itemType === "reasoning"),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);

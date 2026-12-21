@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import fc from "fast-check";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -957,3 +958,55 @@ it.effect("built-in definitions are not loaded while workflows are off", () =>
     }).pipe(Effect.scoped, Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it("extractWorkflowThreadId prefers subject_json then falls back to payload_json", () => {
+  assert.strictEqual(
+    WorkflowRuntime.extractWorkflowThreadId(
+      JSON.stringify({ threadId: "subject-thread" }),
+      JSON.stringify({ thread: { threadId: "payload-thread" } }),
+    ),
+    "subject-thread",
+  );
+  assert.strictEqual(
+    WorkflowRuntime.extractWorkflowThreadId(
+      null,
+      JSON.stringify({ thread: { threadId: "nested-thread" } }),
+    ),
+    "nested-thread",
+  );
+  assert.strictEqual(
+    WorkflowRuntime.extractWorkflowThreadId(
+      "{bad json",
+      JSON.stringify({ threadId: "flat-thread" }),
+    ),
+    "flat-thread",
+  );
+  assert.isNull(WorkflowRuntime.extractWorkflowThreadId(null, JSON.stringify({ threadId: "   " })));
+  assert.isNull(WorkflowRuntime.extractWorkflowThreadId(null, null));
+});
+
+it("formatPausedWorkflowNotice redacts secrets and bounds reason length", () => {
+  fc.assert(
+    fc.property(
+      fc.stringMatching(/^[A-Za-z0-9_-]{12,40}$/),
+      fc.string({ minLength: 0, maxLength: 100 }),
+      (secret, prefix) => {
+        const reason = `${prefix} Bearer ${secret} sk-${secret} api_key=${secret} token:${secret}`;
+        const notice = WorkflowRuntime.formatPausedWorkflowNotice({
+          workflow: "process-greenfield",
+          runId: "run-123",
+          reason,
+        });
+        assert.strictEqual(notice.title, "Workflow paused: process-greenfield");
+        assert.include(notice.text, "Run ID: run-123");
+        assert.notInclude(notice.text, secret);
+      },
+    ),
+  );
+  const longNotice = WorkflowRuntime.formatPausedWorkflowNotice({
+    workflow: "process-greenfield",
+    runId: "run-long",
+    reason: "402 ".repeat(500),
+  });
+  assert.isAtMost(longNotice.text.length, 1300);
+});

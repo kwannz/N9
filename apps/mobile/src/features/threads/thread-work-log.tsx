@@ -502,7 +502,12 @@ interface ThreadWorkLogProps {
   readonly themeAppearance: "light" | "dark";
   readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
-  readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+  readonly onToggleRow: (
+    rowId: string,
+    anchorKey: string,
+    groupId?: string,
+    defaultExpanded?: boolean,
+  ) => void;
   readonly renderImage: MarkdownImageRenderer;
   readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -530,7 +535,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       row={row}
       anchorKey={props.anchorKey}
       copied={props.copiedRowId === row.id}
-      expanded={props.expandedRows[row.id] ?? false}
+      expanded={props.expandedRows[row.id] ?? row.workEntry.itemType === "reasoning"}
       environmentId={props.environmentId}
       iconSubtleColor={props.iconSubtleColor}
       onCopyRow={handleCopyRow}
@@ -770,7 +775,8 @@ function ThreadWorkGroupList(props: {
     };
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
-    props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
+    (props.expandedRows[row.id] ?? row.workEntry.itemType === "reasoning") ||
+    props.rowSizing.fixedRowHeight === undefined
       ? undefined
       : props.rowSizing.fixedRowHeight + (index < props.activities.length - 1 ? WORK_ROW_GAP : 0);
   const renderItem = ({ item, index }: { item: ThreadFeedActivity; index: number }) => (
@@ -1356,7 +1362,12 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           }
           if (canExpand) {
             void Haptics.selectionAsync();
-            props.onToggleRow(row.id, props.anchorKey, row.groupStandIn?.groupId);
+            props.onToggleRow(
+              row.id,
+              props.anchorKey,
+              row.groupStandIn?.groupId,
+              reasoning !== null,
+            );
           }
         }}
         onLongPress={() => props.onCopyRow({ row, fetchedItem, isRead })}

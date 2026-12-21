@@ -1672,7 +1672,15 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   return (
     <View layout={entry.continuesWorkLog ? ACTIVITY_GROUP_CONT : ACTIVITY_GROUP_END}>
       {entry.activities.map((activity) => (
-        <WorkRow key={activity.id} row={activity} expanded={expanded.has(activity.id)} />
+        <WorkRow
+          key={activity.id}
+          row={activity}
+          expanded={
+            activity.workEntry.itemType === "reasoning"
+              ? !expanded.has(activity.id)
+              : expanded.has(activity.id)
+          }
+        />
       ))}
     </View>
   );
