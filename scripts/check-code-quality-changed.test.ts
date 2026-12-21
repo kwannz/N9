@@ -5066,6 +5066,72 @@ export default { lint: { plugins } };`,
     }
   });
 
+  it("closes R35 parenthesized arrow IIFE declarations and preserves R31 F3 fail-closed", () => {
+    const temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-r35-"));
+    try {
+      const write = (content: string) =>
+        NodeFS.writeFileSync(NodePath.join(temp, "vite.config.ts"), content);
+      const tail = 'const plugins = ["typescript"];\nexport default { lint: { plugins } };';
+      const badHeader = 'const plugins = ["eslint"];\nexport default { lint: { plugins } };\n';
+      const badFixtures = [
+        '(() => { let a: string\n/[/*]/.test(""); plugins.push("typescript"); })();',
+        '(() => { var a: string\n/[/*]/.test(""); plugins.push("typescript"); })();',
+        '(() => { declare const a: string\n/[/*]/.test(""); plugins.push("typescript"); })();',
+        '(function () { let a: string\n/[/*]/.test(""); plugins.push("typescript"); })();',
+        '({}).of\nclass C {}\n/[/*]/.test(""); plugins.push("typescript");',
+        '({}).as\nfunction f() {}\n/[/*]/.test(""); plugins.push("typescript");',
+      ];
+      const safeFixtures = [
+        "(() => { let a: string\n/[/*]/.test(s); })();",
+        "(() => { var a: string\n/[/*]/.test(s); })();",
+        "(() => { declare const a: string\n/[/*]/.test(s); })();",
+        "(function () { let a: string\n/[/*]/.test(s); })();",
+        "({}).of\nclass C {}\n/[/*]/.test(s);",
+        "({}).as\nfunction f() {}\n/[/*]/.test(s);",
+      ];
+      for (const content of badFixtures) {
+        write(`${badHeader}${content}`);
+        expect(() => deriveQualityConfig(temp)).toThrow(
+          /statically resolve|fail open|failed to locate|dynamic, escaped/i,
+        );
+      }
+      for (const content of safeFixtures) {
+        write(`${content}\n${tail}`);
+        expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+      }
+      const config = deriveQualityConfig(REPO_ROOT);
+      const evaluate = (lines: Array<string>) =>
+        evaluateChangedCodeQuality({
+          fileHunks: new Map([
+            [
+              "src/r35.ts",
+              [
+                {
+                  deletedLines: [],
+                  addedLines: lines.map((text, idx) => ({ line: idx + 1, text })),
+                },
+              ],
+            ],
+          ]),
+          fileContents: new Map([["src/r35.ts", lines.join("\n")]]),
+          config,
+        }).violations.map((v) => `${v.line}:${v.rule}`);
+      const arrowIIFE = [
+        "(() => { let a: string",
+        '/[/*]/.test(""); plugins.push("typescript"); })();',
+      ];
+      expect(evaluate([...arrowIIFE, "const bad: any = 1;"])).toEqual(["3:explicit-any"]);
+      expect(evaluate([...arrowIIFE, 'const ok: string = "ok";'])).toEqual([]);
+      expect(
+        evaluate(["(() => { let a: string", '/[/*]/.test("");', "const bad: any = 1;", "})();"]),
+      ).toEqual(["3:explicit-any"]);
+      write('export default { lint: { plugins: ["typescript"] } };');
+      expect(deriveQualityConfig(temp).activePlugins).toEqual(["typescript"]);
+    } finally {
+      NodeFS.rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
   it("closes R21 TSX typed for-of contract and ternary comparison reporting", () => {
     const config = deriveQualityConfig(REPO_ROOT);
     const evaluate = (source: string) => {

@@ -2905,7 +2905,6 @@ const lexJsTsFile = (content: string, isTsx = false): LexedFile => {
       if (
         !afterDot &&
         (word === "const" || word === "let" || word === "var") &&
-        parenStack.length === 0 &&
         currentToken !== undefined &&
         (isStatementKeywordPosition(currentToken) ||
           (prevToken?.kind === "ident" && ["export", "declare"].includes(prevToken.value))) &&
