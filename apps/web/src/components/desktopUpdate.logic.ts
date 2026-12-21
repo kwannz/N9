@@ -285,7 +285,7 @@ export function getDesktopUpdateCheckError(
     );
   }
   if (state.status === "error") return getDesktopUpdateButtonTooltip(state, resolve);
-  if (state.status === "available" && state.errorContext === "check" && state.message) {
+  if (state.errorContext === "check" && state.message) {
     const message = state.message.trim();
     return message.length > 0 ? message : null;
   }

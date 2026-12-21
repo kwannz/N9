@@ -25,6 +25,7 @@ import {
   workflowFlowFocus,
   processStartPlan,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
@@ -1073,6 +1074,10 @@ describe("formatWorkflowQuestionChoice", () => {
               ? "取消"
               : raw;
       }
+      if (template.context === "workflow gate decision") {
+        const raw = typeof template.tree === "string" ? template.tree : "";
+        return raw === "Reject" ? "拒绝" : raw === "Retry" ? "重试" : raw === "Stop" ? "停止" : raw;
+      }
       if (template.values !== undefined && "choice" in template.values) {
         return `（推荐）${String(template.values.choice)}`;
       }
@@ -1084,37 +1089,81 @@ describe("formatWorkflowQuestionChoice", () => {
         { value: "custom", description: "Describe a different answer in your own words." },
         zh,
       ),
-    ).toEqual({ label: "自定义", description: "用你自己的话描述其他回答。" });
+    ).toEqual({ value: "custom", label: "自定义", description: "用你自己的话描述其他回答。" });
     expect(
       formatWorkflowQuestionChoice(
         { value: "approve", description: "Approve and write this spec." },
         zh,
       ),
-    ).toEqual({ label: "批准", description: "批准并写入此规格说明。" });
+    ).toEqual({ value: "approve", label: "批准", description: "批准并写入此规格说明。" });
     expect(
       formatWorkflowQuestionChoice(
         { value: "revise", description: "Send feedback and return to clarification." },
         zh,
       ),
-    ).toEqual({ label: "修改", description: "发送反馈并返回继续澄清。" });
+    ).toEqual({ value: "revise", label: "修改", description: "发送反馈并返回继续澄清。" });
     expect(
       formatWorkflowQuestionChoice(
         { value: "cancel", description: "Stop without writing this spec." },
         zh,
       ),
-    ).toEqual({ label: "取消", description: "停止且不写入此规格说明。" });
+    ).toEqual({ value: "cancel", label: "取消", description: "停止且不写入此规格说明。" });
+    expect(formatWorkflowQuestionChoice({ value: "approve", description: null }, zh)).toEqual({
+      value: "approve",
+      label: "批准",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "reject", description: null }, zh)).toEqual({
+      value: "reject",
+      label: "拒绝",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "retry", description: null }, zh)).toEqual({
+      value: "retry",
+      label: "重试",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "stop", description: null }, zh)).toEqual({
+      value: "stop",
+      label: "停止",
+      description: null,
+    });
     expect(
       formatWorkflowQuestionChoice(
         { value: "(Recommended) 使用本地 SQLite", description: null },
         zh,
       ),
-    ).toEqual({ label: "（推荐）使用本地 SQLite", description: null });
+    ).toEqual({
+      value: "(Recommended) 使用本地 SQLite",
+      label: "（推荐）使用本地 SQLite",
+      description: null,
+    });
     expect(
       formatWorkflowQuestionChoice({ value: "approve", description: "Merge PR." }, zh),
-    ).toEqual({ label: "approve", description: "Merge PR." });
+    ).toEqual({ value: "approve", label: "approve", description: "Merge PR." });
+    expect(
+      formatWorkflowQuestionChoice({ value: "reject", description: "Keep branch." }, zh),
+    ).toEqual({ value: "reject", label: "reject", description: "Keep branch." });
     expect(
       formatWorkflowQuestionChoice({ value: "(Recommended) Postgres", description: null }),
-    ).toEqual({ label: "(Recommended) Postgres", description: null });
+    ).toEqual({
+      value: "(Recommended) Postgres",
+      label: "(Recommended) Postgres",
+      description: null,
+    });
+    expect(
+      workflowQuestionChoiceLabel(
+        [
+          { value: "approve", description: null },
+          { value: "reject", description: null },
+        ],
+        "reject",
+        zh,
+      ),
+    ).toBe("拒绝");
+    expect(
+      workflowQuestionChoiceLabel([{ value: "approve", description: null }], "other", zh),
+    ).toBe("other");
   });
 
   it("∀ non-empty choice text: (Recommended) prefix localizes while preserving the suffix verbatim", () => {
@@ -1130,10 +1179,18 @@ describe("formatWorkflowQuestionChoice", () => {
           { value: `(Recommended) ${rest}`, description: null },
           resolveRecommended,
         );
-        expect(localized).toEqual({ label: `（推荐）${rest}`, description: null });
+        expect(localized).toEqual({
+          value: `(Recommended) ${rest}`,
+          label: `（推荐）${rest}`,
+          description: null,
+        });
         expect(
           formatWorkflowQuestionChoice({ value: `(Recommended) ${rest}`, description: null }),
-        ).toEqual({ label: `(Recommended) ${rest}`, description: null });
+        ).toEqual({
+          value: `(Recommended) ${rest}`,
+          label: `(Recommended) ${rest}`,
+          description: null,
+        });
       }),
     );
   });

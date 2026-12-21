@@ -593,6 +593,14 @@ describe("Windows bundled Pi launcher", () => {
       assert.notMatch(script!, /\bchcp\b/iu);
       assert.include(
         script!,
+        `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
+      );
+      assert.include(
+        script!,
+        `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
+      );
+      assert.include(
+        script!,
         `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
       );
       assert.include(
@@ -621,15 +629,28 @@ describe("Windows bundled Pi launcher", () => {
         assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
         assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
         const script = memory.files.get(launcher)!;
-        assert.notMatch(script, /\bfor\s+\/f\b/iu);
         const fallbackIndex = script.indexOf("\r\n:fallback\r\n");
         const envRunIndex = script.indexOf(
           `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
         );
-        const chcpIndex = script.indexOf("chcp 65001 >nul 2>nul");
+        const saveCpIndex = script.indexOf(
+          'for /f "tokens=2 delims=:." %%c in (\'chcp 2^>nul\') do set "n9_cp=%%c"',
+        );
+        const chcpIndex = script.indexOf("if defined n9_cp chcp 65001 >nul 2>nul");
+        const restoreCpIndex = script.indexOf("if defined n9_cp chcp %n9_cp% >nul 2>nul");
         assert.isAbove(envRunIndex, -1);
         assert.isAbove(fallbackIndex, envRunIndex);
-        assert.isAbove(chcpIndex, fallbackIndex);
+        assert.isAbove(saveCpIndex, fallbackIndex);
+        assert.isAbove(chcpIndex, saveCpIndex);
+        assert.isAbove(restoreCpIndex, chcpIndex);
+        assert.include(
+          script,
+          `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
+        );
+        assert.include(
+          script,
+          `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
+        );
         assert.include(script, `"${executable}" "${entry}" %*`);
 
         memory.existing.delete(archive);
@@ -696,7 +717,14 @@ describe("Windows bundled Pi launcher", () => {
           assert.include(script, "DisableDelayedExpansion");
           assert.include(script, 'set "ELECTRON_RUN_AS_NODE=1"');
           assert.include(script, BUNDLED_PI_ENTRY);
-          assert.notMatch(script, /\bfor\s+\/f\b/iu);
+          assert.include(
+            script,
+            `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
+          );
+          assert.include(
+            script,
+            `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
+          );
 
           const directory = `${baseDir}\\tools\\bin`;
           const relExe = NodePath.win32.relative(directory, executable);
@@ -725,8 +753,14 @@ describe("Windows bundled Pi launcher", () => {
           }
 
           if (fallbackNeedsUtf8) {
-            const chcpIndex = script.indexOf("chcp 65001 >nul 2>nul");
-            assert.isAbove(chcpIndex, fallbackIndex);
+            const saveCpIndex = script.indexOf(
+              'for /f "tokens=2 delims=:." %%c in (\'chcp 2^>nul\') do set "n9_cp=%%c"',
+            );
+            const chcpIndex = script.indexOf("if defined n9_cp chcp 65001 >nul 2>nul");
+            const restoreCpIndex = script.indexOf("if defined n9_cp chcp %n9_cp% >nul 2>nul");
+            assert.isAbove(saveCpIndex, fallbackIndex);
+            assert.isAbove(chcpIndex, saveCpIndex);
+            assert.isAbove(restoreCpIndex, chcpIndex);
           } else {
             assert.match(script, /^[\x20-\x7e\r\n]+$/u);
             assert.notMatch(script, /\bchcp\b/iu);

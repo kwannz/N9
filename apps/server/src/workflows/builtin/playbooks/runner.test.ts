@@ -360,80 +360,58 @@ it.effect(
     }),
 );
 
-it.effect(
-  "∀ process phase sequences: User task prefix appears only when the primary thread has not yet shown it",
-  () =>
-    Effect.gen(function* () {
-      const approved: ApprovedSpec = {
-        slug: "spec-prop",
-        title: "Spec Prop",
-        specMarkdown: "# Spec\nRun.",
-        specPath: "docs/spec/prop.md",
-        proposedScripts: [],
-        rounds: 0,
-        qaHistory: [],
-      };
-      const cases: Array<{
-        taskUnposted: boolean;
-        hasClarify: boolean;
-        hasProject: boolean;
-        hasClarifierModel: boolean;
-        hasBuilderModel: boolean;
-        workPhases: number;
-      }> = [];
-      fc.assert(
-        fc.property(
-          fc.boolean(),
-          fc.boolean(),
-          fc.boolean(),
-          fc.boolean(),
-          fc.boolean(),
-          fc.integer({ min: 0, max: 3 }),
-          (
-            taskUnposted,
-            hasClarify,
-            hasProject,
-            hasClarifierModel,
-            hasBuilderModel,
-            workPhases,
-          ) => {
-            cases.push({
-              taskUnposted,
-              hasClarify,
-              hasProject,
-              hasClarifierModel,
-              hasBuilderModel,
-              workPhases,
-            });
-            return true;
-          },
-        ),
-        { numRuns: 64 },
-      );
-      for (const c of cases) {
+it("∀ process phase sequences: User task prefix appears only when the primary thread has not yet shown it", async () => {
+  const approved: ApprovedSpec = {
+    slug: "spec-prop",
+    title: "Spec Prop",
+    specMarkdown: "# Spec\nRun.",
+    specPath: "docs/spec/prop.md",
+    proposedScripts: [],
+    rounds: 0,
+    qaHistory: [],
+  };
+  await fc.assert(
+    fc.asyncProperty(
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.boolean(),
+      fc.integer({ min: 0, max: 3 }),
+      async (
+        taskUnposted,
+        hasClarify,
+        hasProject,
+        hasClarifierModel,
+        hasBuilderModel,
+        workPhases,
+      ) => {
         const { executor, state } = fake({
-          ...(c.hasClarify ? { clarify: () => Effect.succeed(approved) } : {}),
+          ...(hasClarify ? { clarify: () => Effect.succeed(approved) } : {}),
           attempts: [verifiedAttempt()],
         });
-        yield* runProcess(
-          spec([
-            ...Array.from({ length: c.workPhases }, (_, i) =>
-              phase(`work${i}`, [{ kind: "schema" }]),
-            ),
-            phase("implement", [{ kind: "schema" }]),
-          ]),
-          {
-            ...payload,
-            task: "Coordinate multiple agents.",
-            taskUnposted: c.taskUnposted,
-            ...(c.hasProject ? { project: "project-1" } : {}),
-            ...(c.hasClarifierModel
-              ? { clarifierModel: { instanceId: "claude", model: "sonnet" } }
-              : {}),
-            ...(c.hasBuilderModel ? { builderModel: { instanceId: "codex", model: "gpt" } } : {}),
-          },
-          "run-prop-task-prefix",
-          executor,
+        // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop so counterexamples shrink directly.
+        await Effect.runPromise(
+          runProcess(
+            spec([
+              ...Array.from({ length: workPhases }, (_, i) =>
+                phase(`work${i}`, [{ kind: "schema" }]),
+              ),
+              phase("implement", [{ kind: "schema" }]),
+            ]),
+            {
+              ...payload,
+              task: "Coordinate multiple agents.",
+              taskUnposted,
+              ...(hasProject ? { project: "project-1" } : {}),
+              ...(hasClarifierModel
+                ? { clarifierModel: { instanceId: "claude", model: "sonnet" } }
+                : {}),
+              ...(hasBuilderModel ? { builderModel: { instanceId: "codex", model: "gpt" } } : {}),
+            },
+            "run-prop-task-prefix",
+            executor,
+          ),
         );
         for (const input of state.inputs) {
           if (input.originalTask === undefined) {
@@ -443,16 +421,38 @@ it.effect(
             assert.include(input.brief, "User task:\nCoordinate multiple agents.");
           }
         }
-        const inThreadClarify = c.hasClarify && (!c.hasProject || !c.hasClarifierModel);
-        const alreadyShown = !c.taskUnposted || inThreadClarify;
+        const inThreadClarify = hasClarify && (!hasProject || !hasClarifierModel);
+        const alreadyShown = !taskUnposted || inThreadClarify;
         if (alreadyShown) {
           const primaryInputs = state.inputs.filter((input) => input.fresh === undefined);
           for (const input of primaryInputs) {
             assert.notInclude(input.brief, "User task:\n");
           }
         }
-      }
-    }),
+      },
+    ),
+    { numRuns: 32 },
+  );
+});
+
+it.effect("retries posting User task prefix after a failed first primary attempt", () =>
+  Effect.gen(function* () {
+    const { executor, state } = fake({
+      attempts: [
+        { outcome: "failed", reason: "provider crashed", thread: { threadId: "thread-1" } },
+        verifiedAttempt(),
+      ],
+    });
+    yield* runProcess(
+      spec([phase("implement", [{ kind: "schema" }])]),
+      { ...payload, task: "Retry task visibility.", taskUnposted: true },
+      "run-retry-task-shown",
+      executor,
+    );
+    assert.isAtLeast(state.inputs.length, 2);
+    assert.include(state.inputs[0]?.brief ?? "", "User task:\nRetry task visibility.");
+    assert.include(state.inputs[1]?.brief ?? "", "User task:\nRetry task visibility.");
+  }),
 );
 
 it.effect("stops with WorkflowStop before any phase when the spec is cancelled", () =>

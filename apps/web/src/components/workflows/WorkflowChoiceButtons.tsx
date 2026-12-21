@@ -22,14 +22,11 @@ export function WorkflowChoiceButtons({
   readonly onChoose: (choice: WorkflowQuestionChoice) => void;
 }) {
   const m = useMessages();
-  const formattedChoices = choices.map((choice) => ({
-    choice,
-    formatted: formatWorkflowQuestionChoice(choice, m),
-  }));
-  const stacked = formattedChoices.some(({ formatted }) => isLongWorkflowQuestionChoice(formatted));
+  const formattedChoices = choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const stacked = formattedChoices.some(isLongWorkflowQuestionChoice);
   return (
     <div className={cn("flex flex-wrap items-start gap-2", stacked && "flex-col items-stretch")}>
-      {formattedChoices.map(({ choice, formatted }, index) => (
+      {formattedChoices.map((choice, index) => (
         <div key={choice.value} className="flex max-w-full min-w-0 flex-col items-start gap-1">
           <Button
             size="sm-multiline"
@@ -38,12 +35,12 @@ export function WorkflowChoiceButtons({
             onClick={() => onChoose(choice)}
           >
             <span className="min-w-0 text-left wrap-anywhere whitespace-pre-wrap">
-              {formatted.label}
+              {choice.label}
             </span>
           </Button>
-          {formatted.description === null ? null : (
+          {choice.description === null ? null : (
             <span className="max-w-prose min-w-0 text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">
-              {formatted.description}
+              {choice.description}
             </span>
           )}
         </div>

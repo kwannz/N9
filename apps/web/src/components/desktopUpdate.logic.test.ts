@@ -125,19 +125,22 @@ describe("desktop update button state", () => {
     ).toBeNull();
   });
 
-  it("surfaces a check error attached to an offered update", () => {
-    expect(
-      getDesktopUpdateCheckError({
-        checked: true,
-        state: {
-          ...baseState,
-          status: "available",
-          availableVersion: "1.2.0",
-          errorContext: "check",
-          message: "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest",
-        },
-      }),
-    ).toBe("Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest");
+  it("surfaces a check error attached to an available or downloaded update", () => {
+    for (const status of ["available", "downloaded"] as const) {
+      expect(
+        getDesktopUpdateCheckError({
+          checked: true,
+          state: {
+            ...baseState,
+            status,
+            availableVersion: "1.2.0",
+            downloadedVersion: status === "downloaded" ? "1.2.0" : null,
+            errorContext: "check",
+            message: "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest",
+          },
+        }),
+      ).toBe("Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest");
+    }
   });
 
   it("property: getDesktopUpdateCheckError obeys status, checked, managedDenial, and errorContext invariants", () => {
@@ -194,12 +197,7 @@ describe("desktop update button state", () => {
 
           if (status === "error") {
             expect(result).toBe(getDesktopUpdateButtonTooltip(state));
-          } else if (
-            status === "available" &&
-            errorContext === "check" &&
-            message !== null &&
-            message.trim().length > 0
-          ) {
+          } else if (errorContext === "check" && message !== null && message.trim().length > 0) {
             expect(result).toBe(message.trim());
           } else {
             expect(result).toBeNull();

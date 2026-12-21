@@ -6,6 +6,7 @@ import {
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
@@ -70,12 +71,8 @@ function QuestionCard(props: {
   const view = readWorkflowQuestion(question);
   const gt = useGT();
   const m = useMessages();
-  const formattedChoices = view.choices.map((choice) => ({
-    choice,
-    formatted: formatWorkflowQuestionChoice(choice, m),
-  }));
-  const choiceLabel = (value: string) =>
-    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
+  const formattedChoices = view.choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const choiceLabel = (value: string) => workflowQuestionChoiceLabel(view.choices, value, m);
   const [busy, setBusy] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
@@ -132,18 +129,18 @@ function QuestionCard(props: {
         />
       ))}
       <View className="gap-2 pt-1">
-        {formattedChoices.map(({ choice, formatted }, index) => (
+        {formattedChoices.map((choice, index) => (
           <View key={choice.value} className="gap-1">
             <Button
-              label={formatted.label}
+              label={choice.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
               loading={busy === choice.value}
               onPress={() => void choose(choice)}
             />
-            {formatted.description === null ? null : (
-              <Text className="text-xs text-foreground-muted">{formatted.description}</Text>
+            {choice.description === null ? null : (
+              <Text className="text-xs text-foreground-muted">{choice.description}</Text>
             )}
           </View>
         ))}

@@ -91,7 +91,27 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
   const result = yield* updates.check("menu");
   const updateState = result.state;
 
-  if (updateState.status === "up-to-date") {
+  if (!result.checked) {
+    if (updateState.status === "downloading") {
+      yield* electronDialog.showMessageBox({
+        type: "info",
+        title: m(msg("Update downloading")),
+        message:
+          updateState.availableVersion === null
+            ? m(msg("A new version of N9 is already downloading."))
+            : m(msg`N9 ${{ version: updateState.availableVersion }} is already downloading.`),
+        buttons: [m(msg("OK"))],
+      });
+    } else {
+      yield* electronDialog.showMessageBox({
+        type: "warning",
+        title: m(msg("Update check failed")),
+        message: m(msg("Could not check for updates.")),
+        detail: updateState.message ?? m(msg("An unknown error occurred. Please try again later.")),
+        buttons: [m(msg("OK"))],
+      });
+    }
+  } else if (updateState.status === "up-to-date") {
     yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("You're up to date!")),
@@ -128,6 +148,11 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "downloaded") {
+    const checkFailure =
+      updateState.errorContext === "check" ? updateState.message?.trim() : undefined;
+    const installDetail = m(
+      msg("N9 will restart to install it. Any running tasks will be interrupted."),
+    );
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
@@ -136,7 +161,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
         version === null
           ? m(msg("A new version of N9 is ready to install."))
           : m(msg`N9 ${{ version }} is ready to install.`),
-      detail: m(msg("N9 will restart to install it. Any running tasks will be interrupted.")),
+      detail: checkFailure ? `${installDetail}\n\n${checkFailure}` : installDetail,
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,

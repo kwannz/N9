@@ -51,12 +51,22 @@ function renderBundledPiLauncher(input: {
       'set "ELECTRON_RUN_AS_NODE=1"',
       `if not defined ${BUNDLED_PI_EXECUTABLE_ENV} goto :fallback`,
       `if not defined ${BUNDLED_PI_ENTRY_ENV} goto :fallback`,
+      `if not exist "%${BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
+      `if not exist "%${BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
       `"%${BUNDLED_PI_EXECUTABLE_ENV}%" "%${BUNDLED_PI_ENTRY_ENV}%" %*`,
       "exit /b %ERRORLEVEL%",
       ":fallback",
-      ...(utf8 ? ["chcp 65001 >nul 2>nul"] : []),
-      `${fallbackExecutable} ${fallbackEntry} %*`,
-      "exit /b %ERRORLEVEL%",
+      ...(utf8
+        ? [
+            'set "n9_cp="',
+            'for /f "tokens=2 delims=:." %%c in (\'chcp 2^>nul\') do set "n9_cp=%%c"',
+            "if defined n9_cp chcp 65001 >nul 2>nul",
+            `${fallbackExecutable} ${fallbackEntry} %*`,
+            'set "n9_rc=%ERRORLEVEL%"',
+            "if defined n9_cp chcp %n9_cp% >nul 2>nul",
+            "exit /b %n9_rc%",
+          ]
+        : [`${fallbackExecutable} ${fallbackEntry} %*`, "exit /b %ERRORLEVEL%"]),
       "",
     ].join("\r\n");
   }

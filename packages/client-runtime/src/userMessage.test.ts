@@ -3,7 +3,11 @@ import { describe, expect, it } from "vite-plus/test";
 import { ComposerContextId, GuestMessageId } from "@n9tools/contracts";
 
 import * as fc from "fast-check";
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  automationPromptSummary,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -125,36 +129,23 @@ describe("resolveUserMessagePresentation", () => {
     expect(asked).toBeGreaterThan(0);
   });
 
-  it("extracts the user question from legacy persisted workflow prompts without originalTask", () => {
+  it("folds system-authored legacy workflow prompts as automation and summarizes the task line", () => {
     const prompt =
-      "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/multi-agent.md\n\n# Multi-agent";
-    expect(
-      resolveUserMessagePresentation({
-        role: "user",
-        createdBy: "user",
-        text: prompt,
-      }),
-    ).toEqual({
-      text: "你可以多个agent合作吗",
-      attribution: null,
-      scheduledTaskId: undefined,
-      fullPrompt: prompt,
+      "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/a.md\n\n# Multi-agent";
+    const shown = resolveUserMessagePresentation({
+      role: "user",
+      createdBy: "system",
+      text: prompt,
     });
-    const blankTask = "User task:\n   \n\nApproved specification: docs/spec/empty.md";
-    expect(
-      resolveUserMessagePresentation({
-        role: "user",
-        createdBy: "user",
-        text: blankTask,
-      }),
-    ).toEqual({
-      text: blankTask,
-      attribution: null,
+    expect(shown).toEqual({
+      text: prompt,
+      attribution: "automation",
       scheduledTaskId: undefined,
     });
+    expect(automationPromptSummary(shown.text)).toBe("User task: 你可以多个agent合作吗");
   });
 
-  it("∀ non-system legacy workflow prompt: extracts trimmed non-empty question and preserves fullPrompt", () => {
+  it("∀ non-system message starting with User task:: keeps raw text and original attribution", () => {
     const nonBlankQuestion = fc
       .string({ minLength: 1 })
       .filter((value) => value.trim() !== "" && !/\r?\n\r?\nApproved specification:/.test(value));
@@ -177,28 +168,12 @@ describe("resolveUserMessagePresentation", () => {
               text,
             }),
           ).toEqual({
-            text: question.trim(),
-            attribution: null,
+            text,
+            attribution: createdBy === "agent" ? "agent" : null,
             scheduledTaskId: undefined,
-            fullPrompt: text,
           });
         },
       ),
     );
-  });
-
-  it("keeps system-authored workflow prompts attributed as automation even without originalTask", () => {
-    const prompt = "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/a.md";
-    expect(
-      resolveUserMessagePresentation({
-        role: "user",
-        createdBy: "system",
-        text: prompt,
-      }),
-    ).toEqual({
-      text: prompt,
-      attribution: "automation",
-      scheduledTaskId: undefined,
-    });
   });
 });

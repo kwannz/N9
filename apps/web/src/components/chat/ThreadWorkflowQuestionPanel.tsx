@@ -7,10 +7,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@n9tools/contracts";
 import {
   selectThreadWorkflowQuestions,
+  workflowQuestionChoiceLabel,
   type ThreadWorkflowQuestionItem,
   type WorkflowQuestionChoice,
 } from "@n9tools/client-runtime/workflows";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -62,6 +63,7 @@ function ThreadWorkflowQuestionCard({
   readonly total: number;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { view, question, runId } = item;
   const canAnswer = useAtomValue(
     serverEnvironment.answerWorkflowQuestion.permissionAtom(environmentId),
@@ -74,6 +76,8 @@ function ThreadWorkflowQuestionCard({
   const [reason, setReason] = useState("");
   const [reasonMissing, setReasonMissing] = useState(false);
   const trimmedReason = reason.trim();
+  const reasonChoiceLabel =
+    reasonChoice === null ? null : workflowQuestionChoiceLabel(view.choices, reasonChoice.value, m);
   const submit = async (choice: WorkflowQuestionChoice, givenReason: string) => {
     if (busy || !canAnswer) return;
     setBusy(true);
@@ -166,7 +170,7 @@ function ThreadWorkflowQuestionCard({
         <div className="flex flex-col gap-1.5 rounded-lg border border-border/60 p-2">
           <span className="max-h-12 overflow-y-auto text-xs font-medium wrap-anywhere">
             <T>
-              Reason for <Var>{reasonChoice.value}</Var>
+              Reason for <Var>{reasonChoiceLabel}</Var>
             </T>
           </span>
           <Textarea
@@ -175,7 +179,7 @@ function ThreadWorkflowQuestionCard({
             rows={3}
             value={reason}
             disabled={busy || !canAnswer}
-            aria-label={gt`Reason for ${{ choice: reasonChoice.value }}`}
+            aria-label={gt`Reason for ${{ choice: reasonChoiceLabel ?? "" }}`}
             aria-invalid={reasonMissing && trimmedReason === "" ? true : undefined}
             placeholder={gt`Explain what should change, in a sentence.`}
             onChange={(event) => {

@@ -522,7 +522,7 @@ describe("clarifier plan mode capability", () => {
                   model: "work-b",
                   options,
                 },
-                providerInstances: { target: { driver: scenario.driver } },
+                providerInstances: { target: { driver: scenario.driver, enabled: true } },
               }),
               providerSnapshot: () =>
                 Effect.succeed({
@@ -1460,17 +1460,19 @@ describe("project-scoped process settings", () => {
 
 describe("secondary provider usability filtering", () => {
   const isUsable = (state: {
+    readonly enabled?: boolean | undefined;
     readonly installed?: boolean | undefined;
     readonly status?: string | undefined;
     readonly authStatus?: string | undefined;
   }) =>
+    state.enabled !== false &&
     state.installed !== false &&
-    state.status !== "error" &&
-    state.status !== "disabled" &&
+    (state.status === undefined || state.status === "ready") &&
     state.authStatus !== "unauthenticated";
 
   effectIt.effect.each([
     { label: "uninstalled", installed: false, status: "ready", authStatus: "authenticated" },
+    { label: "warning", installed: true, status: "warning", authStatus: "authenticated" },
     { label: "error", installed: true, status: "error", authStatus: "authenticated" },
     { label: "disabled", installed: true, status: "disabled", authStatus: "authenticated" },
     {
@@ -1667,4 +1669,45 @@ describe("secondary provider usability filtering", () => {
       { numRuns: 100, seed: 0x2f18_d4a9 },
     );
   });
+
+  effectIt.effect("fails escalation over to a healthy sibling when ownInstanceId is errored", () =>
+    Effect.gen(function* () {
+      const enriched = yield* enrichProcessStart(
+        input(),
+        lookup({
+          settings: Effect.succeed({
+            roleModels: "bug-fix: work-a, work-b high",
+            workflowsEnabled: true,
+            providerInstances: {
+              claude: { driver: "claudeAgent" },
+              pi: { driver: "pi" },
+            },
+          }),
+          providerSnapshot: (instanceId) =>
+            Effect.succeed(
+              instanceId === "claude"
+                ? {
+                    driver: "claudeAgent",
+                    installed: true,
+                    status: "error",
+                    auth: { status: "authenticated", endpoint: "https://api.anthropic.com" },
+                    models: [{ slug: "work-a" }, { slug: "work-b" }],
+                  }
+                : instanceId === "pi"
+                  ? {
+                      driver: "pi",
+                      installed: true,
+                      status: "ready",
+                      auth: { status: "authenticated", endpoint: "https://api.deepseek.com" },
+                      models: [{ slug: "work-b" }],
+                    }
+                  : null,
+            ),
+        }),
+      );
+      expect(enriched.payload).toMatchObject({
+        strongerModel: { instanceId: "pi", model: "work-b" },
+      });
+    }),
+  );
 });

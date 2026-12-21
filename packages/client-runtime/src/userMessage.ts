@@ -36,8 +36,6 @@ export const IDLE_COMPACTION_TITLES = {
 
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
-const LEGACY_WORKFLOW_TASK_PROMPT =
-  /^User task:\r?\n([\s\S]+?)\r?\n\r?\nApproved specification:\s+\S+/;
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {
   // A selection within an excerpt can have a zero-based index relative to that excerpt.
@@ -158,18 +156,6 @@ export function resolveUserMessagePresentation(message: {
   // A prompt a workflow step wrote on its own, which must not read as the user's words.
   if (message.createdBy === "system") {
     return { text: message.text, attribution: "automation", scheduledTaskId: undefined };
-  }
-  if (message.text.startsWith("User task:")) {
-    const legacyWorkflow = LEGACY_WORKFLOW_TASK_PROMPT.exec(message.text);
-    const extracted = legacyWorkflow?.[1]?.trim() ?? "";
-    if (extracted !== "") {
-      return {
-        text: extracted,
-        attribution: null,
-        scheduledTaskId: undefined,
-        fullPrompt: message.text,
-      };
-    }
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
   const legacyTaskId = legacyPrefix

@@ -26021,5 +26021,8 @@
   "57a1f8f3fbb87566": "Send feedback and return to clarification.",
   "51b31a55c19ff850": "Cancel",
   "d3acec7fd0490c29": "Stop without writing this spec.",
-  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]],
+  "c23024ff176a1113": "Reject",
+  "d6fdc5da6ffb4bd7": "Retry",
+  "ee1d03d216826c94": "Stop"
 }

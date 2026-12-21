@@ -680,11 +680,13 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
       };
     }
-    const showsTask =
-      fresh !== undefined || (!taskShown && thread.threadId === primaryThread.threadId);
+    const startedFresh = fresh !== undefined;
+    const showsPrimaryTask =
+      !startedFresh && !taskShown && thread.threadId === primaryThread.threadId;
+    const showsTask = startedFresh || showsPrimaryTask;
     // 只在目标线程还没见到用户原话时拼上 User task；fresh 线程由 handoffSummary 自带，避免重复。
     const postedTaskSection =
-      !showsTask || fresh !== undefined || payload.task === undefined || payload.task.trim() === ""
+      !showsPrimaryTask || payload.task === undefined || payload.task.trim() === ""
         ? undefined
         : `User task:\n${payload.task}`;
     const taskSection = [postedTaskSection, taskContext]
@@ -757,7 +759,6 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
     const binding = boundCommandNote(phase, boundCommands);
     const brief = binding === undefined ? withCorrection : `${withCorrection}\n\n${binding}`;
     // 用户 Stop 之后的核查重跑复用同一个阶段提交，不重新派发阶段消息。
-    const startedFresh = fresh !== undefined;
     const attempt =
       lastSubmission === undefined
         ? yield* executor.attempt({
@@ -771,7 +772,7 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
           })
         : undefined;
     if (attempt !== undefined) {
-      if (!startedFresh && showsTask) taskShown = true;
+      if (showsPrimaryTask && attempt.outcome === "done") taskShown = true;
       if (attempt.thread.threadId !== "") thread = attempt.thread;
       // 换模型只新建一次线程；后续纠正继续这条新线程，而不是每轮再建一条。
       if (startedFresh && attempt.thread.threadId !== "") fresh = undefined;

@@ -1,6 +1,6 @@
-// 职责：命令面板的纯状态归约、搜索排序与条目构建逻辑（含 SSH 连接尝试代际状态机）。
+// 职责：命令面板的纯状态归约、搜索排序与条目构建逻辑。
 // 边界：不触达 React DOM、desktop bridge 或网络请求；由 CommandPalette.tsx 与单测复用。
-// 不变量：只有匹配当前 attempt 的 settle 才能清空 connectingKey；取消后旧尝试的完成或失败不得干扰新状态。
+// 不变量：纯函数返回新引用，不修改输入集合。
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   foldSearchQuery,
@@ -1006,39 +1006,4 @@ export function newThreadNoProjectIndex(
   }
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
-}
-
-export interface SshConnectAttemptState {
-  readonly connectingKey: string | null;
-  readonly attempt: number;
-}
-
-export type SshConnectAttemptAction =
-  | { readonly type: "start"; readonly key: string }
-  | { readonly type: "cancel" }
-  | { readonly type: "settle"; readonly attempt: number };
-
-export const INITIAL_SSH_CONNECT_ATTEMPT_STATE: SshConnectAttemptState = {
-  connectingKey: null,
-  attempt: 0,
-};
-
-export function reduceSshConnectAttemptState(
-  state: SshConnectAttemptState,
-  action: SshConnectAttemptAction,
-): SshConnectAttemptState {
-  switch (action.type) {
-    case "start":
-      return { connectingKey: action.key, attempt: state.attempt + 1 };
-    case "cancel":
-      return { connectingKey: null, attempt: state.attempt + 1 };
-    case "settle":
-      return state.attempt === action.attempt
-        ? { connectingKey: null, attempt: state.attempt }
-        : state;
-  }
-}
-
-export function isSshHostChoiceDisabled(connectingKey: string | null, choiceKey: string): boolean {
-  return connectingKey !== null && connectingKey !== choiceKey;
 }

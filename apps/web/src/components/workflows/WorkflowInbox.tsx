@@ -15,6 +15,7 @@ import {
   groupWorkflowRuns,
   isLongWorkflowQuestionChoice,
   listedWorkflowRuns,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
@@ -1650,12 +1651,8 @@ function InboxPreview({
   const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
-  const formattedChoices = view.choices.map((choice) => ({
-    choice,
-    formatted: formatWorkflowQuestionChoice(choice, m),
-  }));
-  const choiceLabel = (value: string) =>
-    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
+  const formattedChoices = view.choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const choiceLabel = (value: string) => workflowQuestionChoiceLabel(view.choices, value, m);
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
@@ -1779,12 +1776,11 @@ function InboxPreview({
             <div
               className={cn(
                 "grid min-h-0 gap-2 overflow-y-auto overscroll-contain p-px",
-                !formattedChoices.some(({ formatted }) =>
-                  isLongWorkflowQuestionChoice(formatted),
-                ) && "@md:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]",
+                !formattedChoices.some(isLongWorkflowQuestionChoice) &&
+                  "@md:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]",
               )}
             >
-              {formattedChoices.map(({ choice, formatted }, index) => {
+              {formattedChoices.map((choice, index) => {
                 const isArmed = choice.value === armed;
                 const isPending = choice.value === pending;
                 return (
@@ -1805,11 +1801,11 @@ function InboxPreview({
                     <Kbd variant="outline">{index + 1}</Kbd>
                     <span className="min-w-0 flex-1 wrap-anywhere">
                       <span className="block text-sm font-medium whitespace-pre-wrap">
-                        {formatted.label}
+                        {choice.label}
                       </span>
-                      {formatted.description === null ? null : (
+                      {choice.description === null ? null : (
                         <span className="mt-0.5 block text-xs whitespace-pre-wrap text-muted-foreground">
-                          {formatted.description}
+                          {choice.description}
                         </span>
                       )}
                     </span>

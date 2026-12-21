@@ -289,10 +289,6 @@ function isInvalidUpdateInfoError(tag: string, code: string, message: string): b
   );
 }
 
-function isManualCheckReason(reason: string): boolean {
-  return reason === "manual" || reason === "menu" || reason === "web-ui";
-}
-
 function summarizeCause(cause: unknown, depth: number): string {
   if (depth >= 3) return "[truncated cause]";
   if (Cause.isCause(cause)) {
@@ -320,9 +316,10 @@ function summarizeCause(cause: unknown, depth: number): string {
     typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code)
       ? ` [${error.code}]`
       : "";
-  const redactedMessage = typeof error.message === "string" ? redactMessage(error.message) : "";
-  if (isInvalidUpdateInfoError(tag, code, redactedMessage)) {
-    const manifest = redactedMessage.match(UPDATE_MANIFEST_FILE_PATTERN)?.[1] ?? "latest.yml";
+  const rawMessage = typeof error.message === "string" ? error.message : "";
+  const redactedMessage = rawMessage === "" ? "" : redactMessage(rawMessage);
+  if (isInvalidUpdateInfoError(tag, code, rawMessage)) {
+    const manifest = rawMessage.match(UPDATE_MANIFEST_FILE_PATTERN)?.[1] ?? "latest.yml";
     const effectiveCode = code || " [ERR_UPDATER_INVALID_UPDATE_INFO]";
     return `${tag}${effectiveCode}: Could not parse update manifest ${manifest} from the update feed. An HTTP proxy, firewall, or corrupted response may have intercepted the request.`;
   }
@@ -486,6 +483,7 @@ export const make = Effect.gen(function* () {
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
+  const lastCheckErrorRef = yield* Ref.make<string | null>(null);
   const lastCheckStartedAtRef = yield* Ref.make(0);
   const manualInstallRef = yield* Ref.make(false);
   const quitRequestedRef = yield* Ref.make(false);
@@ -723,10 +721,7 @@ export const make = Effect.gen(function* () {
         Effect.andThen(
           Effect.gen(function* () {
             yield* Ref.set(lastCheckFailedRef, false);
-            const current = yield* Ref.get(updateStateRef);
-            if (current.status === "available" && current.errorContext === "check") {
-              yield* setState({ ...current, message: null, errorContext: null });
-            }
+            yield* Ref.set(lastCheckErrorRef, null);
           }),
         ),
         Effect.as(true),
@@ -737,19 +732,12 @@ export const make = Effect.gen(function* () {
             const cause = describeUpdateErrorCause(error.cause);
             const failureMessage = `${error.message} ${cause}`;
             yield* Ref.set(lastCheckFailedRef, true);
+            yield* Ref.set(lastCheckErrorRef, failureMessage);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
               current.status === "available"
-                ? isManualCheckReason(reason)
-                  ? {
-                      ...current,
-                      checkedAt: failedAt,
-                      message: failureMessage,
-                      errorContext: "check",
-                      canRetry: true,
-                    }
-                  : { ...current, checkedAt: failedAt }
+                ? { ...current, checkedAt: failedAt }
                 : reduceDesktopUpdateStateOnCheckFailure(current, failureMessage, failedAt),
             );
             yield* logUpdaterError(error.message, {
@@ -1857,9 +1845,14 @@ export const make = Effect.gen(function* () {
       if (checked && !(yield* Ref.get(lastCheckFailedRef))) {
         yield* Queue.offer(autoDownloadRequests, undefined);
       }
+      const latestState = yield* Ref.get(updateStateRef);
+      const checkError = checked ? yield* Ref.get(lastCheckErrorRef) : null;
       return {
         checked,
-        state: yield* Ref.get(updateStateRef),
+        state:
+          checkError !== null && latestState.status !== "error"
+            ? { ...latestState, errorContext: "check", message: checkError }
+            : latestState,
       };
     }),
     download: Effect.gen(function* () {

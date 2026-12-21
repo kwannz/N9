@@ -2110,8 +2110,7 @@ describe("release archive throughput guard", () => {
         fc.integer({ min: minBps, max: minBps * 10 }),
         fc.array(fc.integer({ min: 0, max: 64 * 1024 }), { minLength: 25, maxLength: 60 }),
         (intervalMs, bytesPerSecond, extraBytes) => {
-          const tracker = ReleaseArchive.createDownloadThroughputTracker();
-          tracker.start(0);
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
           const baseChunk = Math.ceil((bytesPerSecond * intervalMs) / 1000);
           for (let i = 0; i < extraBytes.length; i += 1) {
             const check = tracker.record((i + 1) * intervalMs, baseChunk + extraBytes[i]!);
@@ -2132,8 +2131,7 @@ describe("release archive throughput guard", () => {
         (intervalMs, fractionOfSafeSlowRate) => {
           const safeSlowBps = Math.floor((minBps * windowMs) / (windowMs + intervalMs));
           const chunkBytes = Math.floor((safeSlowBps * fractionOfSafeSlowRate * intervalMs) / 1000);
-          const tracker = ReleaseArchive.createDownloadThroughputTracker();
-          tracker.start(0);
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
           let trippedAt: number | null = null;
           const limit = Math.ceil((windowMs + intervalMs * 2) / intervalMs);
           for (let i = 1; i <= limit; i += 1) {
@@ -2142,6 +2140,7 @@ describe("release archive throughput guard", () => {
             if (!check.ok) {
               trippedAt = nowMs;
               assert.isBelow(check.bytesPerSecond, minBps);
+              assert.isFalse(check.progressed);
               break;
             }
           }
@@ -2162,14 +2161,14 @@ describe("release archive throughput guard", () => {
         fc.integer({ min: 1, max: minBps - 1 }),
         (intervalMs, bytesPerSecond) => {
           const chunkBytes = Math.floor((bytesPerSecond * intervalMs) / 1000);
-          const tracker = ReleaseArchive.createDownloadThroughputTracker();
-          tracker.start(0);
+          const tracker = ReleaseArchive.createDownloadThroughputTracker(0);
           let trippedAt: number | null = null;
           for (let nowMs = intervalMs; nowMs <= windowMs; nowMs += intervalMs) {
             const check = tracker.record(nowMs, chunkBytes);
             if (!check.ok) {
               trippedAt = nowMs;
               assert.isBelow(check.bytesPerSecond, minBps);
+              assert.isFalse(check.progressed);
               break;
             }
           }
@@ -2180,14 +2179,14 @@ describe("release archive throughput guard", () => {
   });
 
   it("handles out-of-order timestamps without negative elapsed times", () => {
-    const tracker = ReleaseArchive.createDownloadThroughputTracker();
-    tracker.start(1_000);
+    const tracker = ReleaseArchive.createDownloadThroughputTracker(1_000);
     assert.isTrue(tracker.record(500, 10).ok);
     const failed = tracker.record(21_000, 10);
     assert.isFalse(failed.ok);
     if (!failed.ok) {
       assert.equal(failed.elapsedMs, ReleaseArchive.SLOW_DOWNLOAD_WINDOW_MS);
       assert.isAtLeast(failed.bytesPerSecond, 0);
+      assert.isFalse(failed.progressed);
     }
   });
 
@@ -2217,25 +2216,27 @@ describe("release archive throughput guard", () => {
     }),
   );
 
-  it.effect("fails a burst-then-crawl stream once the burst exits the 20s window", () =>
-    Effect.gen(function* () {
-      const burst = Stream.make(new Uint8Array(2 * 1024 * 1024));
-      const crawl = makePacedChunkStream(20 * 1024, 1_000, 40);
-      const fiber = yield* burst.pipe(
-        Stream.concat(crawl),
-        ReleaseArchive.guardDownloadThroughput,
-        Stream.runDrain,
-        Effect.flip,
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust(Duration.seconds(20));
-      assert.isUndefined(fiber.pollUnsafe());
-      yield* TestClock.adjust(Duration.seconds(1));
-      const error = yield* Fiber.join(fiber);
-      assert.equal(error._tag, "ReleaseArchiveError");
-      assert.isFalse(error.retryable);
-      assert.isAtLeast(yield* Clock.currentTimeMillis, 21_000);
-    }),
+  it.effect(
+    "marks a burst-then-crawl stream retryable so HTTP Range preserves prior progress",
+    () =>
+      Effect.gen(function* () {
+        const burst = Stream.make(new Uint8Array(2 * 1024 * 1024));
+        const crawl = makePacedChunkStream(20 * 1024, 1_000, 40);
+        const fiber = yield* burst.pipe(
+          Stream.concat(crawl),
+          ReleaseArchive.guardDownloadThroughput,
+          Stream.runDrain,
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust(Duration.seconds(20));
+        assert.isUndefined(fiber.pollUnsafe());
+        yield* TestClock.adjust(Duration.seconds(1));
+        const error = yield* Fiber.join(fiber);
+        assert.equal(error._tag, "ReleaseArchiveError");
+        assert.isTrue(error.retryable);
+        assert.isAtLeast(yield* Clock.currentTimeMillis, 21_000);
+      }),
   );
 
   it.effect("allows a sustained 60 KB/s download stream to finish past 20s", () =>

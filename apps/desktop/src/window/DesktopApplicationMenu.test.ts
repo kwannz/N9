@@ -183,7 +183,7 @@ const configureMenu = (
     ),
   );
 
-const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
+const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>, checked = true) =>
   Effect.gen(function* () {
     const applicationMenuTemplate =
       yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
@@ -194,7 +194,7 @@ const checkForUpdatesFromMacMenu = (state: Partial<DesktopUpdateState>) =>
       { platform: "darwin" },
       {
         checkResult: {
-          checked: true,
+          checked,
           state: {
             ...createInitialDesktopUpdateState(
               "0.1.5",
@@ -417,6 +417,39 @@ describe("DesktopApplicationMenu", () => {
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
       assert.include(dialog.detail ?? "", errorMessage);
+    }),
+  );
+
+  it.effect("surfaces a check error alongside an already downloaded update", () =>
+    Effect.gen(function* () {
+      const errorMessage =
+        "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: Could not parse update manifest latest.yml.";
+      const dialog = yield* checkForUpdatesFromMacMenu({
+        status: "downloaded",
+        availableVersion: "0.1.7",
+        downloadedVersion: "0.1.7",
+        errorContext: "check",
+        message: errorMessage,
+      });
+      assert.include(`${dialog.title ?? ""} ${dialog.message}`, "0.1.7");
+      assert.include(dialog.detail ?? "", errorMessage);
+    }),
+  );
+
+  it.effect("warns instead of claiming up to date when the update check did not run", () =>
+    Effect.gen(function* () {
+      for (const status of ["up-to-date", "idle", "disabled"] as const) {
+        const dialog = yield* checkForUpdatesFromMacMenu({ status, message: null }, false);
+        assert.equal(dialog.type, "warning", status);
+        assert.equal(dialog.title, "Update check failed", status);
+        assert.notInclude(dialog.title ?? "", "up to date", status);
+      }
+      const downloading = yield* checkForUpdatesFromMacMenu(
+        { status: "downloading", availableVersion: "0.1.7" },
+        false,
+      );
+      assert.equal(downloading.type, "info");
+      assert.equal(downloading.title, "Update downloading");
     }),
   );
 

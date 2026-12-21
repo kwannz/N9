@@ -7,6 +7,7 @@ import {
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
@@ -77,12 +78,8 @@ function QuestionCard(props: {
   const m = useMessages();
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
-  const formattedChoices = view.choices.map((choice) => ({
-    choice,
-    formatted: formatWorkflowQuestionChoice(choice, m),
-  }));
-  const choiceLabel = (value: string) =>
-    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
+  const formattedChoices = view.choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const choiceLabel = (value: string) => workflowQuestionChoiceLabel(view.choices, value, m);
   const [busy, setBusy] = useState<string | null>(null);
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null || !props.canAnswer) return;
@@ -138,18 +135,18 @@ function QuestionCard(props: {
         />
       ))}
       <View layout={{ gap: 8, paddingTop: 4 }}>
-        {formattedChoices.map(({ choice, formatted }, index) => (
+        {formattedChoices.map((choice, index) => (
           <View key={choice.value} layout={{ gap: 4 }}>
             <Button
-              label={formatted.label}
+              label={choice.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
               onPress={() => void choose(choice)}
             />
-            {formatted.description === null ? null : (
+            {choice.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>
-                {formatted.description}
+                {choice.description}
               </Text>
             )}
           </View>

@@ -936,6 +936,18 @@ describe("describeUpdateErrorCause", () => {
     const uncodedSummary = DesktopUpdates.describeUpdateErrorCause(uncodedManifestError);
     assert.include(uncodedSummary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
     assert.include(uncodedSummary, "latest.yml");
+
+    const multilineUrlError = Object.assign(
+      new Error(
+        "Update manifest fetch failed\nhttps://user:secret@example.com/releases/latest-linux-arm64.yml?token=secret",
+      ),
+      { code: "ERR_UPDATER_INVALID_UPDATE_INFO" },
+    );
+    const multilineSummary = DesktopUpdates.describeUpdateErrorCause(multilineUrlError);
+    assert.include(multilineSummary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+    assert.include(multilineSummary, "latest-linux-arm64.yml");
+    assert.notInclude(multilineSummary, "secret");
+    assert.notInclude(multilineSummary, "https://");
   });
 
   it("property: preserves ERR_UPDATER_INVALID_UPDATE_INFO clarity and never leaks secrets", () => {
@@ -1012,7 +1024,7 @@ describe("concurrent manual update checks", () => {
   );
 
   it.effect(
-    "surfaces check failure while preserving an existing offer on manual check and clears it on success",
+    "returns ephemeral check failure on manual checks without polluting persistent offered state",
     () =>
       Effect.gen(function* () {
         let shouldFail = true;
@@ -1052,6 +1064,11 @@ describe("concurrent manual update checks", () => {
             assert.include(failed.state.message ?? "", "[ERR_UPDATER_INVALID_UPDATE_INFO]");
             assert.lengthOf(failed.state.releaseNotes, 1);
 
+            const persistedAvailable = yield* updates.getState;
+            assert.equal(persistedAvailable.status, "available");
+            assert.isNull(persistedAvailable.errorContext);
+            assert.isNull(persistedAvailable.message);
+
             shouldFail = false;
             const recovered = yield* updates.check("manual");
             assert.isTrue(recovered.checked);
@@ -1062,6 +1079,66 @@ describe("concurrent manual update checks", () => {
           }),
         ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
       }),
+  );
+
+  it.effect(
+    "reports check failure when a manual check joins a failing poll while available or downloaded",
+    () =>
+      Effect.forEach(["available", "downloaded"] as const, (offeredStatus) =>
+        Effect.gen(function* () {
+          const checkStarted = yield* Deferred.make<void>();
+          const releaseCheck = yield* Deferred.make<void>();
+          const harness = makeHarness({
+            checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseCheck)),
+              Effect.andThen(
+                Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel: null,
+                    cause: Object.assign(
+                      new Error("Cannot parse update info from latest-mac.yml"),
+                      { code: "ERR_UPDATER_INVALID_UPDATE_INFO" },
+                    ),
+                  }),
+                ),
+              ),
+            ),
+          });
+
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const updates = yield* DesktopUpdates.DesktopUpdates;
+              yield* updates.configure;
+              harness.emit("update-available", { version: "1.2.4" });
+              if (offeredStatus === "downloaded") {
+                harness.emit("update-downloaded", { version: "1.2.4" });
+              }
+              yield* flushCallbacks;
+
+              const pollFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+              yield* Deferred.await(checkStarted);
+              const menuFiber = yield* updates.check("menu").pipe(Effect.forkScoped);
+              yield* flushCallbacks;
+              yield* Deferred.succeed(releaseCheck, undefined);
+
+              const [pollResult, menuResult] = yield* Effect.all([
+                Fiber.join(pollFiber),
+                Fiber.join(menuFiber),
+              ]);
+              assert.isTrue(pollResult.checked);
+              assert.isTrue(menuResult.checked);
+              assert.equal(menuResult.state.status, offeredStatus);
+              assert.equal(menuResult.state.errorContext, "check");
+              assert.include(menuResult.state.message ?? "", "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+
+              const persisted = yield* updates.getState;
+              assert.equal(persisted.status, offeredStatus);
+              assert.isNull(persisted.errorContext);
+              assert.isNull(persisted.message);
+            }),
+          ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+        }),
+      ),
   );
 
   it.effect("returns checked=false when quitting cancels waiters on an active check", () =>

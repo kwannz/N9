@@ -66,6 +66,7 @@ import {
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunNow,
   workflowRunState,
@@ -1979,6 +1980,7 @@ function WorkflowQuestionCard({
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const view = readWorkflowQuestion(question);
   const drafts = useContext(AnswerDrafts);
   const [ownReason, setOwnReason] = useState<string | null>(null);
@@ -2101,7 +2103,7 @@ function WorkflowQuestionCard({
           {reasonFor === null || (reason?.trim() ?? "") !== "" ? null : (
             <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
               <T>
-                <Var>{reasonFor}</Var> needs a reason.
+                <Var>{workflowQuestionChoiceLabel(view.choices, reasonFor, m)}</Var> needs a reason.
               </T>
             </p>
           )}
