@@ -17,6 +17,7 @@ import {
 } from "../../../computerUse/modelProfile.ts";
 import type {
   ComputerActionResult,
+  ComputerObserveParams,
   ComputerSnapshotResult,
   ComputerWindowListWindow,
 } from "../../../computerUse/protocol.ts";
@@ -25,7 +26,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
-import { assertFullAccess, loadCaller } from "../../threadAccess.ts";
+import { assertFullAccess, assertLiveCaller, loadCaller } from "../../threadAccess.ts";
 import { type ComputerActionPlan, launchProblem, planComputerAction } from "./actions.ts";
 import {
   insideScreenshot,
@@ -48,6 +49,7 @@ import { computerGuide } from "./guide.ts";
 import {
   COMPUTER_USE_SETTINGS,
   computerFailure,
+  inToolWords,
   type ComputerToolFailure,
   fromComputerUseError,
 } from "./recovery.ts";
@@ -120,6 +122,7 @@ const requireComputerAccess = Effect.fn("ComputerToolkit.requireAccess")(functio
   );
   if (!settings.enableAgentComputerUse) return yield* denied(TURNED_OFF);
   const caller = yield* loadCaller();
+  yield* assertLiveCaller(caller);
   const origin = callerLinkOrigin(caller);
   if (origin !== undefined && origin.adopted !== true) {
     return yield* denied(
@@ -236,11 +239,15 @@ export const layer = McpToolAccess.toLayer(
               Math.max(image.width, image.height) > profile.screenshotMaxEdge
                 ? " It is larger than the default for your model, which may see it scaled down: read it, but take a default screenshot before you give x and y."
                 : ""
+            }${
+              profile.images.certain
+                ? ""
+                : " If you were not given the image, use element indexes, or window points with coordinateSpace=window."
             }`
           : options.screenshot === false
             ? "No screenshot was asked for."
             : screenshotStatus.state === "failed"
-              ? `No screenshot (${screenshotStatus.code}): ${screenshotStatus.message} Work with element indexes.`
+              ? `No screenshot (${screenshotStatus.code}): ${inToolWords(screenshotStatus.message)} Work with element indexes.`
               : "No screenshot was returned. Work with element indexes.";
       const head = [
         ...(options.lead === undefined ? [] : [options.lead]),
@@ -310,9 +317,28 @@ export const layer = McpToolAccess.toLayer(
       if (!/^\d+$/u.test(number)) return app;
       const computer = yield* ComputerUseService.ComputerUseService;
       const { apps } = yield* computer.listApps;
+      // Listing apps can take long enough for the user to narrow the thread.
+      yield* requireComputerAccess();
       return apps.some((listed) => listed.isRunning && String(listed.pid) === number)
         ? `pid:${number}`
         : app;
+    });
+
+    /** A read whose caller gave up can still replace the provider's snapshot, and nobody saw the new one. */
+    const readWindow = Effect.fn("ComputerToolkit.readWindow")(function* (
+      target: WindowTarget,
+      params: ComputerObserveParams & { readonly session: ThreadId },
+    ) {
+      const computer = yield* ComputerUseService.ComputerUseService;
+      return yield* computer.snapshot(params).pipe(
+        Effect.onError((cause) =>
+          Effect.sync(() => {
+            const error = Option.getOrUndefined(Cause.findErrorOption(cause));
+            if (error && (NOTHING_SENT.has(error.code) || NOT_YET.has(error.code))) return;
+            records.outdateIndexes(params.session, target);
+          }),
+        ),
+      );
     });
 
     const apps = Effect.fn("ComputerToolkit.apps")(function* (input: {
@@ -342,7 +368,6 @@ export const layer = McpToolAccess.toLayer(
     });
 
     const state = Effect.fn("ComputerToolkit.state")(function* (input: ComputerStateInput) {
-      const computer = yield* ComputerUseService.ComputerUseService;
       yield* checkWindowTarget(input);
       const { rootElementIndex, maxElements } = input;
       if (maxElements !== undefined && maxElements < 1) {
@@ -359,12 +384,16 @@ export const layer = McpToolAccess.toLayer(
                   records.find(access.threadId, { ...input, app }),
                   app,
                 );
-          const result = yield* computer.snapshot({
-            app,
-            ...(seen === undefined ? windowTarget(input) : viewTarget(seen)),
-            ...observeOptions(access, input),
-            ...(rootElementIndex === undefined ? {} : { rootElementIndex }),
-          });
+          const window = seen === undefined ? windowTarget(input) : viewTarget(seen);
+          const result = yield* readWindow(
+            { app, ...window },
+            {
+              app,
+              ...window,
+              ...observeOptions(access, input),
+              ...(rootElementIndex === undefined ? {} : { rootElementIndex }),
+            },
+          );
           return present(access, app, result, {
             selection: {
               text: input.text,
@@ -504,6 +533,8 @@ export const layer = McpToolAccess.toLayer(
             view !== undefined && view.fullTree && records.indexesAreCurrent(threadId, view)
               ? view.snapshotId
               : undefined;
+          // The reads above can take long enough for the user to narrow the thread or end its run.
+          yield* requireComputerAccess();
           const result = yield* computer
             .action(plan.method, {
               app,
@@ -522,7 +553,7 @@ export const layer = McpToolAccess.toLayer(
                 Effect.sync(() => {
                   const error = Option.getOrUndefined(Cause.findErrorOption(cause));
                   if (view === undefined || (error && NOTHING_SENT.has(error.code))) return;
-                  records.outdateIndexes(threadId, view);
+                  records.outdateIndexes(threadId, { app, ...viewTarget(view) });
                 }),
               ),
             );
@@ -584,12 +615,10 @@ export const layer = McpToolAccess.toLayer(
               } satisfies ComputerToolResult,
             };
           }
-          const read = yield* computer.snapshot({
-            app,
-            ...windowTarget(input),
-            session: access.threadId,
-            noScreenshot: true,
-          });
+          const read = yield* readWindow(
+            { ...input, app },
+            { app, ...windowTarget(input), session: access.threadId, noScreenshot: true },
+          );
           records.noteSnapshot(access.threadId, read.snapshot);
           const miss = snapshotMiss(until, text, read.snapshot);
           if (miss !== undefined) return { miss };
@@ -612,7 +641,7 @@ export const layer = McpToolAccess.toLayer(
           Effect.catchTags({
             ComputerUseError: (error) =>
               NOT_YET.has(error.code)
-                ? Effect.succeed({ miss: `${error.code}: ${error.message}` })
+                ? Effect.succeed({ miss: `${error.code}: ${inToolWords(error.message)}` })
                 : Effect.fail(error),
           }),
         );
@@ -637,13 +666,15 @@ export const layer = McpToolAccess.toLayer(
     const setup = Effect.fn("ComputerToolkit.setup")(function* (input: ComputerSetupInput) {
       const computer = yield* ComputerUseService.ComputerUseService;
       const { guide, openPermissions } = input;
-      return yield* withDesktop(() =>
+      return yield* withDesktop(({ profile }) =>
         Effect.gen(function* () {
           const status = yield* computer.status;
           const texts: Array<string> = [];
           if (status.state === "unavailable") {
             texts.push(`Computer use is not available on this machine: ${status.reason}`);
           } else if (openPermissions !== undefined && status.permissions.length > 0) {
+            // Reading the status can start the helper, which takes seconds.
+            yield* requireComputerAccess();
             const opened = yield* openPermissions === "all"
               ? computer.openPermissions(undefined)
               : computer.openPermissions(openPermissions, { skipGranted: true });
@@ -653,13 +684,18 @@ export const layer = McpToolAccess.toLayer(
               Effect.map(describeCapabilities),
               Effect.catchTags({
                 ComputerUseError: ({ code, message }) =>
-                  Effect.succeed(`The helper did not answer: ${code}: ${message}`),
+                  Effect.succeed(`The helper did not answer: ${code}: ${inToolWords(message)}`),
               }),
             );
             texts.push(capabilities, describePermissions(status));
           }
           if (guide === true) {
-            texts.push(computerGuide(status.state === "available" ? status.platform : undefined));
+            texts.push(
+              computerGuide(
+                status.state === "available" ? status.platform : undefined,
+                profile.images.readable,
+              ),
+            );
           }
           return { text: texts.join("\n\n") } satisfies ComputerToolResult;
         }),

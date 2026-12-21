@@ -2,20 +2,15 @@
 // 边界：不建 MCP 服务器；端到端的授权与执行在 mcp/McpComputerToolkit.test.ts。
 // 不变量：每条全称断言都带非空见证，避免前提不触发时假绿。
 import { expect, it } from "@effect/vitest";
-import { ComputerUseErrorCode } from "@n9tools/contracts";
+import { ComputerUseError, ComputerUseErrorCode } from "@n9tools/contracts";
 import * as Result from "effect/Result";
 import * as fc from "fast-check";
 
 import { launchProblem, planComputerAction } from "./actions.ts";
-import {
-  insideScreenshot,
-  screenshotPointToWindow,
-  windowPointToScreenshot,
-  windowSizeUnchanged,
-} from "./coordinates.ts";
+import { insideScreenshot, screenshotPointToWindow, windowSizeUnchanged } from "./coordinates.ts";
 import { describeAction } from "./format.ts";
 import { computerGuide } from "./guide.ts";
-import { computerRecoverySteps } from "./recovery.ts";
+import { computerRecoverySteps, fromComputerUseError } from "./recovery.ts";
 import { COMPUTER_ACTIONS } from "./tools.ts";
 import {
   capComputerTreeText,
@@ -44,7 +39,7 @@ const frames = fc
   });
 const unit = fc.double({ min: 0, max: 1, maxExcluded: true, noNaN: true });
 
-it("turns every screenshot pixel into a window point and back", () => {
+it("turns every screenshot pixel into the window point it shows", () => {
   let downscaled = 0;
   fc.assert(
     fc.property(frames, unit, unit, (frame, atX, atY) => {
@@ -55,9 +50,9 @@ it("turns every screenshot pixel into a window point and back", () => {
       expect(point.x).toBeLessThan(frame.windowWidth);
       expect(point.y).toBeGreaterThanOrEqual(0);
       expect(point.y).toBeLessThan(frame.windowHeight);
-      const back = windowPointToScreenshot(frame, point);
-      expect(back.x).toBeCloseTo(pixel.x, 6);
-      expect(back.y).toBeCloseTo(pixel.y, 6);
+      const scale = frame.scale || frame.width / frame.windowWidth;
+      expect(point.x * scale).toBeCloseTo(pixel.x, 6);
+      expect(point.y * (frame.scale || frame.height / frame.windowHeight)).toBeCloseTo(pixel.y, 6);
       if (frame.width < frame.windowWidth) downscaled += 1;
     }),
   );
@@ -248,6 +243,43 @@ it("gives every failure a next step that uses only N9's tools", () => {
   }
 });
 
+// Quoted from main.swift, runtime.py and runtime.ps1, which keep their own command names.
+it.each([
+  ["it has no pixels to capture. Set noScreenshot to skip the capture.", "Set screenshot=false to"],
+  ["install them or use noScreenshot", "use screenshot=false"],
+  ["retry with noScreenshot or target a smaller window", "retry with screenshot=false or"],
+  [
+    "no window matching the requested selector; run list-windows and pick a listed one",
+    "computer_apps",
+  ],
+  ["click it, then run typeText without elementIndex", "then use action=type without elementIndex"],
+  [
+    "with the field in edit mode, type the name with typeText without elementIndex and pressKey Return",
+    "with action=type without elementIndex and action=press_key with key=Return",
+  ],
+  [
+    "Use its elements instead (click with elementIndex, setValue, typeText with elementIndex).",
+    "(click with elementIndex, set_value, type with elementIndex)",
+  ],
+  ["use an element action (click with elementIndex, setValue) or wait", "elementIndex, set_value)"],
+  ["nothing was sent. Use setValue for editable elements", "Use action=set_value for"],
+  ["set the option with setValue on that element", "with action=set_value on"],
+  ["split the text or use paste_text", "use action=paste"],
+])("puts a helper's advice in the tools' own words: %s", (reason, words) => {
+  const { reason: shown } = fromComputerUseError(
+    new ComputerUseError({ code: "accessibility_error", reason }),
+  );
+  expect(shown).toContain(words);
+  expect(shown).not.toMatch(/noScreenshot|setValue|typeText|pressKey|paste_text|list-windows/u);
+});
+
+it("leaves an app's own text alone, even where it looks like a command", () => {
+  const reason = "element 4 is covered by button 'setValue' in noScreenshot Pro";
+  expect(
+    fromComputerUseError(new ComputerUseError({ code: "element_not_clickable", reason })).reason,
+  ).toBe(reason);
+});
+
 // The helper's own messages, which decide between the steps.
 const FAILURES = [
   "message",
@@ -281,9 +313,13 @@ it("never tells an agent to take the screen unasked, or to repeat an action it h
 
 it("fits the guide in every driver's text budget, with only this system's section", () => {
   for (const platform of ["darwin", "linux", "win32"] as const) {
-    expect(textBytes(computerGuide(platform))).toBeLessThanOrEqual(8_000);
-    expect(computerGuide(platform)).not.toMatch(/orca/iu);
+    expect(textBytes(computerGuide(platform, true))).toBeLessThanOrEqual(8_000);
+    expect(textBytes(computerGuide(platform, false))).toBeLessThanOrEqual(8_000);
+    expect(computerGuide(platform, true)).not.toMatch(/orca/iu);
   }
-  expect(computerGuide("linux")).toContain("On Linux");
-  expect(computerGuide("linux")).not.toContain("On macOS");
+  expect(computerGuide("linux", true)).toContain("On Linux");
+  expect(computerGuide("linux", true)).not.toContain("On macOS");
+  expect(computerGuide("darwin", false)).not.toMatch(
+    /fresh screenshot|newest screenshot|trust the/u,
+  );
 });

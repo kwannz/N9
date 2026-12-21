@@ -123,7 +123,9 @@ export const computerRecoverySteps = (
           ]
         : message.includes(" out of view")
           ? ["Scroll its container with action=scroll, then click it with a fresh index."]
-          : ["Choose a parent or child element that can be clicked, or use x and y."];
+          : [
+              "Choose a parent or child element that can be clicked, or use x and y (with coordinateSpace=window if you get no screenshots).",
+            ];
     case "element_not_enabled":
       return [
         "Nothing was sent. Do what enables the element first, such as filling required fields.",
@@ -176,5 +178,25 @@ export const computerFailure = (
   nextSteps = computerRecoverySteps(code, reason),
 ) => new ComputerToolFailure({ code, reason, nextSteps });
 
+/**
+ * The helpers name their own commands and parameters. Only these fixed phrases change, so the app
+ * names and element text in the same message stay as they are.
+ */
+const HELPER_WORDS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\brun list-windows\b/gu, "call computer_apps with this app"],
+  [/\b(set|use|with) noScreenshot\b/giu, "$1 screenshot=false"],
+  [/\brun typeText without elementIndex\b/gu, "use action=type without elementIndex"],
+  [/\bwith typeText without elementIndex\b/gu, "with action=type without elementIndex"],
+  [/\bpressKey Return\b/gu, "action=press_key with key=Return"],
+  [/\(click with elementIndex, setValue\b/gu, "(click with elementIndex, set_value"],
+  [/\bset_value, typeText with elementIndex\b/gu, "set_value, type with elementIndex"],
+  [/\b(use|with) setValue\b/giu, "$1 action=set_value"],
+  [/\buse paste_text\b/gu, "use action=paste"],
+  [/\bpaste_text requires\b/gu, "action=paste requires"],
+];
+
+export const inToolWords = (helperMessage: string) =>
+  HELPER_WORDS.reduce((text, [phrase, words]) => text.replace(phrase, words), helperMessage);
+
 export const fromComputerUseError = (error: ComputerUseError) =>
-  computerFailure(error.code, error.message);
+  computerFailure(error.code, inToolWords(error.message));

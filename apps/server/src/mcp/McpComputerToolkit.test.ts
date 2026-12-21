@@ -9,6 +9,8 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@n9tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -80,6 +82,8 @@ interface Desktop {
   /** The base a returned diff names, or no diff. */
   diffBase: string | undefined;
   failure: ComputerUseError | undefined;
+  /** Runs inside the named call, before it answers. */
+  hold: readonly [name: string, wait: Effect.Effect<void>] | undefined;
   readonly calls: Array<
     readonly [
       string,
@@ -98,6 +102,7 @@ const makeDesktop = (): Desktop => ({
   action: { path: "accessibility", delivery: "background" },
   diffBase: undefined,
   failure: undefined,
+  hold: undefined,
   calls: [],
 });
 
@@ -143,7 +148,11 @@ const makeComputerLayer = (desktop: Desktop) => {
   const answer = <A>(name: string, params: Desktop["calls"][number][1], make: () => A) =>
     Effect.suspend(() => {
       desktop.calls.push([name, params]);
-      return desktop.failure === undefined ? Effect.sync(make) : Effect.fail(desktop.failure);
+      const held = desktop.hold?.[0] === name ? desktop.hold[1] : Effect.void;
+      return Effect.andThen(
+        held,
+        desktop.failure === undefined ? Effect.sync(make) : Effect.fail(desktop.failure),
+      );
     });
   const provider: ComputerProvider = {
     platform: "darwin",
@@ -452,11 +461,24 @@ it.effect.each([
       const pixels = yield* call("computer_act", { action: "click", app: "Notes", x: 1, y: 1 });
       expect(pixels.isError).toBe(true);
       expect(pixels.text).toContain("Use elementIndex");
+      expect((yield* call("computer_setup", { guide: true })).text).toContain(
+        "This thread gets no screenshots",
+      );
       expect(desktop.calls).toHaveLength(2);
 
       const point = { action: "click", app: "Notes", x: 12, y: 34, coordinateSpace: "window" };
       expect((yield* call("computer_act", point)).isError).toBe(false);
       expect(desktop.calls.at(-1)).toEqual(["click", expect.objectContaining({ x: 12, y: 34 })]);
+    }),
+  ),
+);
+
+it.effect("tells a model it does not know how to work if the image was left out", () =>
+  withComputer({ driver: "opencode", model: "qwen/qwen3-coder" }, ({ call }) =>
+    Effect.gen(function* () {
+      const state = yield* call("computer_state", { app: "Notes" });
+      expect(state.image).toBe(PIXELS);
+      expect(state.text).toContain("If you were not given the image, use element indexes");
     }),
   ),
 );
@@ -605,7 +627,9 @@ it.effect("shows what the machine can do, opens the permission window, and retur
       expect(desktop.calls).toEqual([
         ["openPermissions", { app: "", id: "accessibility", skipGranted: true }],
       ]);
-      expect((yield* call("computer_setup", { guide: true })).text).toContain("## On macOS");
+      const { text } = yield* call("computer_setup", { guide: true });
+      expect(text).toContain("## On macOS");
+      expect(text).toContain("fresh screenshot");
     }),
   ),
 );
@@ -699,10 +723,9 @@ it.effect("returns a failure's code with steps, and names a missing field", () =
   ),
 );
 
-it.effect("waits until a control is enabled, and invalidates indexes read before", () =>
+it.effect("waits until a control is enabled", () =>
   withComputer({}, ({ desktop, call }) =>
     Effect.gen(function* () {
-      yield* call("computer_state", { app: "Notes" });
       desktop.disabled = [1];
       const waiting = yield* Effect.forkChild(
         call("computer_wait", { app: "Notes", until: "enabled", text: "Save" }),
@@ -714,7 +737,85 @@ it.effect("waits until a control is enabled, and invalidates indexes read before
       expect(waited.text).toContain("Found after 1250 ms.");
       expect(waited.text).toContain("1 button Save");
       expect(waited.text).not.toContain("text field");
-      expect(desktop.calls.length).toBeGreaterThan(4);
+    }),
+  ),
+);
+
+it.effect.each([
+  { name: "found nothing", hang: false, args: { app: "Notes" } },
+  { name: "gave up on a read", hang: true, args: { app: "Notes" } },
+  // The path of the app is a name this thread never used for it.
+  { name: "gave up on a read of another selector", hang: true, args: { app: "/Apps/Notes.app" } },
+])("asks for a fresh read after a wait that $name", ({ hang, args }) =>
+  withComputer({}, ({ desktop, call }) =>
+    Effect.gen(function* () {
+      const click = () => call("computer_act", { action: "click", app: "Notes", elementIndex: 1 });
+      yield* call("computer_state", { app: "Notes" });
+      expect((yield* click()).isError).toBe(false);
+      if (hang) desktop.hold = ["snapshot", Effect.never];
+      const waiting = yield* Effect.forkChild(
+        call("computer_wait", { ...args, until: "text", text: "Never", timeoutMs: 1_000 }),
+      );
+      yield* TestClock.adjust("3 seconds");
+      expect((yield* Fiber.join(waiting)).text).toContain("wait_timeout");
+      desktop.hold = undefined;
+      expect((yield* click()).text).toContain("may have changed since this thread last saw");
+      yield* call("computer_state", { app: "Notes" });
+      expect((yield* click()).isError).toBe(false);
+    }),
+  ),
+);
+
+const NARROWED: ReadonlyArray<{
+  readonly name: string;
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+  readonly says: string;
+}> = [
+  { name: "its run ended", shell: { activeRunId: null }, says: "no longer owns an active thread" },
+  {
+    name: "it was archived",
+    shell: { archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z") },
+    says: "no longer owns an active thread",
+  },
+  { name: "it moved to plan mode", shell: { interactionMode: "plan" }, says: "full access mode" },
+  { name: "the user turned the setting off", says: "turned off" },
+];
+
+it.effect.each(
+  NARROWED.flatMap((narrowed) => [
+    { ...narrowed, during: "another thread's action" as const },
+    { ...narrowed, during: "its own window check" as const },
+  ]),
+)("sends nothing when $name during $during", ({ shell: overrides, during, says }) =>
+  withComputer({}, ({ desktop, settings, shell, call }) =>
+    Effect.gen(function* () {
+      const own = during === "its own window check";
+      yield* call("computer_state", { app: "Notes" });
+      const release = yield* Deferred.make<void>();
+      const held = yield* Deferred.make<void>();
+      desktop.hold = [
+        own ? "listWindows" : "pressKey",
+        Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+      ];
+      const other = own
+        ? undefined
+        : yield* Effect.forkChild(
+            call("computer_act", { action: "press_key", app: "Notes", key: "Return" }, threadB),
+          );
+      const click = yield* Effect.forkChild(
+        call("computer_act", { action: "click", app: "Notes", x: 10, y: 10 }),
+      );
+      yield* Deferred.await(held);
+      yield* Effect.yieldNow;
+      if (overrides === undefined)
+        yield* settings.updateSettings({ enableAgentComputerUse: false });
+      else shell.overrides = overrides;
+      yield* Deferred.succeed(release, undefined);
+      if (other !== undefined) expect((yield* Fiber.join(other)).isError).toBe(false);
+      const refused = yield* Fiber.join(click);
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain(says);
+      expect(desktop.calls.some(([name]) => name === "click")).toBe(false);
     }),
   ),
 );
