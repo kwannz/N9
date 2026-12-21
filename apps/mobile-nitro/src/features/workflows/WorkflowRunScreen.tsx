@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  formatWorkflowQuestionChoice,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -76,6 +77,12 @@ function QuestionCard(props: {
   const m = useMessages();
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
+  const formattedChoices = view.choices.map((choice) => ({
+    choice,
+    formatted: formatWorkflowQuestionChoice(choice, m),
+  }));
+  const choiceLabel = (value: string) =>
+    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
   const [busy, setBusy] = useState<string | null>(null);
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null || !props.canAnswer) return;
@@ -131,18 +138,18 @@ function QuestionCard(props: {
         />
       ))}
       <View layout={{ gap: 8, paddingTop: 4 }}>
-        {view.choices.map((choice, index) => (
+        {formattedChoices.map(({ choice, formatted }, index) => (
           <View key={choice.value} layout={{ gap: 4 }}>
             <Button
-              label={choice.value}
+              label={formatted.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
               onPress={() => void choose(choice)}
             />
-            {choice.description === null ? null : (
+            {formatted.description === null ? null : (
               <Text fontSize={12} color={theme.muted}>
-                {choice.description}
+                {formatted.description}
               </Text>
             )}
           </View>
@@ -167,7 +174,7 @@ function QuestionCard(props: {
             </View>
             {reason.text.trim() !== "" ? null : (
               <Text fontSize={12} color={theme.muted}>
-                {m(msg`${{ choice: reason.for }} needs a reason.`)}
+                {m(msg`${{ choice: choiceLabel(reason.for) }} needs a reason.`)}
               </Text>
             )}
           </View>

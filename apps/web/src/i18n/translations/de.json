@@ -24431,5 +24431,14 @@
   "01df91d2bb93a68c": "Die Desktop-App installiert Claude Code und Codex beim ersten Start auf ihrem eigenen Computer, wenn sie fehlen. Was du entfernst, wird nie erneut installiert.",
   "c04dbb3bfdc06e68": "Installation von Agenten beim ersten Start auf Standard zurücksetzen",
   "7c9702ab0c5eae2e": "automatisch installieren claude code codex cli einrichtung download",
-  "8da91ad86db13869": "hintergrund download installieren beim beenden automatisches update upgrade"
+  "8da91ad86db13869": "hintergrund download installieren beim beenden automatisches update upgrade",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

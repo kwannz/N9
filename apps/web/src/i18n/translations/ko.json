@@ -23168,5 +23168,14 @@
   "01df91d2bb93a68c": "데스크톱 앱은 처음 실행될 때 이 컴퓨터에 Claude Code와 Codex가 없으면 설치합니다. 제거한 후에는 다시 설치하지 않습니다.",
   "c04dbb3bfdc06e68": "첫 실행 시 에이전트 설치를 기본값으로 재설정",
   "7c9702ab0c5eae2e": "자동 설치 claude code codex cli 설정 다운로드",
-  "8da91ad86db13869": "백그라운드 다운로드 종료 시 설치 자동 업데이트 업그레이드"
+  "8da91ad86db13869": "백그라운드 다운로드 종료 시 설치 자동 업데이트 업그레이드",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

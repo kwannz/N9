@@ -124,4 +124,81 @@ describe("resolveUserMessagePresentation", () => {
     );
     expect(asked).toBeGreaterThan(0);
   });
+
+  it("extracts the user question from legacy persisted workflow prompts without originalTask", () => {
+    const prompt =
+      "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/multi-agent.md\n\n# Multi-agent";
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "user",
+        text: prompt,
+      }),
+    ).toEqual({
+      text: "你可以多个agent合作吗",
+      attribution: null,
+      scheduledTaskId: undefined,
+      fullPrompt: prompt,
+    });
+    const blankTask = "User task:\n   \n\nApproved specification: docs/spec/empty.md";
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "user",
+        text: blankTask,
+      }),
+    ).toEqual({
+      text: blankTask,
+      attribution: null,
+      scheduledTaskId: undefined,
+    });
+  });
+
+  it("∀ non-system legacy workflow prompt: extracts trimmed non-empty question and preserves fullPrompt", () => {
+    const nonBlankQuestion = fc
+      .string({ minLength: 1 })
+      .filter((value) => value.trim() !== "" && !/\r?\n\r?\nApproved specification:/.test(value));
+    const specPath = fc
+      .string({ minLength: 1 })
+      .filter((value) => value.trim() !== "" && !/\s/u.test(value));
+    fc.assert(
+      fc.property(
+        nonBlankQuestion,
+        specPath,
+        fc.string(),
+        fc.constantFrom("user" as const, "agent" as const, undefined),
+        fc.constantFrom("\n", "\r\n"),
+        (question, path, rest, createdBy, eol) => {
+          const text = `User task:${eol}${question}${eol}${eol}Approved specification: ${path}${rest}`;
+          expect(
+            resolveUserMessagePresentation({
+              role: "user",
+              ...(createdBy === undefined ? {} : { createdBy }),
+              text,
+            }),
+          ).toEqual({
+            text: question.trim(),
+            attribution: null,
+            scheduledTaskId: undefined,
+            fullPrompt: text,
+          });
+        },
+      ),
+    );
+  });
+
+  it("keeps system-authored workflow prompts attributed as automation even without originalTask", () => {
+    const prompt = "User task:\n你可以多个agent合作吗\n\nApproved specification: docs/spec/a.md";
+    expect(
+      resolveUserMessagePresentation({
+        role: "user",
+        createdBy: "system",
+        text: prompt,
+      }),
+    ).toEqual({
+      text: prompt,
+      attribution: "automation",
+      scheduledTaskId: undefined,
+    });
+  });
 });

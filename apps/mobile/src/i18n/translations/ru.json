@@ -15236,5 +15236,14 @@
   "8d545d54c0a9e950": "Скрывать команды, правки и поиски, которые выполняют агенты. «Скрывать успешные» оставляет ошибки. «Дзен» показывает только итоговые ответы. Запросы подтверждения, вопросы и ошибки показываются всегда.",
   "189fdfe4f0f7d0d4": "Create an account",
   "8a54d82a9c6fcf15": "Скрыть полный промпт",
-  "143848284ffdfa6d": "Показать полный промпт"
+  "143848284ffdfa6d": "Показать полный промпт",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

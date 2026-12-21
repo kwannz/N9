@@ -14429,5 +14429,14 @@
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "189fdfe4f0f7d0d4": "Create an account",
   "8a54d82a9c6fcf15": "Masquer le prompt complet",
-  "143848284ffdfa6d": "Afficher le prompt complet"
+  "143848284ffdfa6d": "Afficher le prompt complet",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

@@ -11,7 +11,9 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  formatWorkflowQuestionChoice,
   groupWorkflowRuns,
+  isLongWorkflowQuestionChoice,
   listedWorkflowRuns,
   workflowResultLines,
   workflowRunInvolves,
@@ -29,7 +31,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@n9tools/contracts";
-import { part, plural, T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
@@ -1643,10 +1645,17 @@ function InboxPreview({
   readonly runDetail: ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const reason = useAtomValue(workflowReasonsAtom(environmentId)).get(ask.key) ?? "";
   const [reasonFocused, setReasonFocused] = useState(false);
   const { view } = ask;
   const { run } = row;
+  const formattedChoices = view.choices.map((choice) => ({
+    choice,
+    formatted: formatWorkflowQuestionChoice(choice, m),
+  }));
+  const choiceLabel = (value: string) =>
+    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
   const armedChoice = view.choices.find((choice) => choice.value === armed) ?? null;
   const needsReason = armedChoice?.requireReason === true && reason.trim() === "";
   const locked = answered !== null || closedElsewhere || pending !== null || !canAnswer;
@@ -1761,7 +1770,7 @@ function InboxPreview({
             <CheckIcon aria-hidden className="size-4 shrink-0 text-success" />
             <span className="min-w-0 wrap-anywhere">
               <T>
-                Answered <Var>{answered}</Var>. The run goes on without you.
+                Answered <Var>{choiceLabel(answered)}</Var>. The run goes on without you.
               </T>
             </span>
           </p>
@@ -1770,11 +1779,12 @@ function InboxPreview({
             <div
               className={cn(
                 "grid min-h-0 gap-2 overflow-y-auto overscroll-contain p-px",
-                !view.choices.some(isLongChoice) &&
-                  "@md:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]",
+                !formattedChoices.some(({ formatted }) =>
+                  isLongWorkflowQuestionChoice(formatted),
+                ) && "@md:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]",
               )}
             >
-              {view.choices.map((choice, index) => {
+              {formattedChoices.map(({ choice, formatted }, index) => {
                 const isArmed = choice.value === armed;
                 const isPending = choice.value === pending;
                 return (
@@ -1795,11 +1805,11 @@ function InboxPreview({
                     <Kbd variant="outline">{index + 1}</Kbd>
                     <span className="min-w-0 flex-1 wrap-anywhere">
                       <span className="block text-sm font-medium whitespace-pre-wrap">
-                        {choice.value}
+                        {formatted.label}
                       </span>
-                      {choice.description === null ? null : (
+                      {formatted.description === null ? null : (
                         <span className="mt-0.5 block text-xs whitespace-pre-wrap text-muted-foreground">
-                          {choice.description}
+                          {formatted.description}
                         </span>
                       )}
                     </span>
@@ -1828,7 +1838,7 @@ function InboxPreview({
               {pending !== null ? (
                 <span className="text-muted-foreground">
                   <T>
-                    Sending <Var>{choiceName(pending)}</Var>…
+                    Sending <Var>{choiceName(choiceLabel(pending))}</Var>…
                   </T>
                 </span>
               ) : error !== null ? (
@@ -1842,12 +1852,12 @@ function InboxPreview({
                   <span>
                     {needsReason ? (
                       <T>
-                        <Var>{choiceName(armedChoice.value)}</Var> needs a reason. Write it, then
-                        press
+                        <Var>{choiceName(choiceLabel(armedChoice.value))}</Var> needs a reason.
+                        Write it, then press
                       </T>
                     ) : (
                       <T>
-                        Answer <Var>{choiceName(armedChoice.value)}</Var>? Press
+                        Answer <Var>{choiceName(choiceLabel(armedChoice.value))}</Var>? Press
                       </T>
                     )}
                   </span>
@@ -1883,10 +1893,6 @@ function InboxPreview({
     </div>
   );
 }
-
-/** Too long for one of several columns: the choices then stack, one per line. */
-const isLongChoice = (choice: WorkflowQuestionChoice) =>
-  choice.value.length > 32 || (choice.description?.length ?? 0) > 80;
 
 /** A choice picked by its number may be out of view in a long list. */
 const scrollToArmed = (element: HTMLButtonElement | null) =>

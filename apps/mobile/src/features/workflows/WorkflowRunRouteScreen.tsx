@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
+  formatWorkflowQuestionChoice,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
@@ -68,6 +69,13 @@ function QuestionCard(props: {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const gt = useGT();
+  const m = useMessages();
+  const formattedChoices = view.choices.map((choice) => ({
+    choice,
+    formatted: formatWorkflowQuestionChoice(choice, m),
+  }));
+  const choiceLabel = (value: string) =>
+    formattedChoices.find((item) => item.choice.value === value)?.formatted.label ?? value;
   const [busy, setBusy] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
@@ -124,18 +132,18 @@ function QuestionCard(props: {
         />
       ))}
       <View className="gap-2 pt-1">
-        {view.choices.map((choice, index) => (
+        {formattedChoices.map(({ choice, formatted }, index) => (
           <View key={choice.value} className="gap-1">
             <Button
-              label={choice.value}
+              label={formatted.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
               loading={busy === choice.value}
               onPress={() => void choose(choice)}
             />
-            {choice.description === null ? null : (
-              <Text className="text-xs text-foreground-muted">{choice.description}</Text>
+            {formatted.description === null ? null : (
+              <Text className="text-xs text-foreground-muted">{formatted.description}</Text>
             )}
           </View>
         ))}
@@ -152,7 +160,7 @@ function QuestionCard(props: {
             {reason.text.trim() !== "" ? null : (
               <Text className="text-xs text-foreground-muted">
                 <T>
-                  <Var>{reason.for}</Var> needs a reason.
+                  <Var>{choiceLabel(reason.for)}</Var> needs a reason.
                 </T>
               </Text>
             )}

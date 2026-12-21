@@ -24485,5 +24485,14 @@
   "01df91d2bb93a68c": "L'application de bureau installe Claude Code et Codex sur son propre ordinateur au premier lancement s'ils sont absents. Elle ne réinstalle jamais un agent que vous avez supprimé.",
   "c04dbb3bfdc06e68": "Réinitialiser l'installation des agents au premier lancement",
   "7c9702ab0c5eae2e": "installation automatique claude code codex cli configuration téléchargement",
-  "8da91ad86db13869": "téléchargement arrière-plan installation à la fermeture mise à jour automatique"
+  "8da91ad86db13869": "téléchargement arrière-plan installation à la fermeture mise à jour automatique",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

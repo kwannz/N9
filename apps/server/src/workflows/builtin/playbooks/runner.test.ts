@@ -298,6 +298,163 @@ it.effect(
     }),
 );
 
+it.effect(
+  "omits repeated User task prefix on phase 1 when clarify already posted in the primary thread",
+  () =>
+    Effect.gen(function* () {
+      const approved: ApprovedSpec = {
+        slug: "spec-in-thread",
+        title: "Spec In Thread",
+        specMarkdown: "# Spec\nCoordinate multiple agents.",
+        specPath: "docs/spec/multi-agent.md",
+        proposedScripts: [],
+        rounds: 0,
+        qaHistory: [],
+      };
+      const task = "你可以多个agent合作吗";
+      const { executor: inThreadExec, state: inThreadState } = fake({
+        clarify: () => Effect.succeed(approved),
+        attempts: [verifiedAttempt()],
+      });
+      yield* runProcess(
+        spec([phase("design", [{ kind: "schema" }]), phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          task,
+          taskUnposted: true,
+          project: "project-1",
+          runtimeMode: "approval-required",
+        },
+        "run-clarify-in-thread",
+        inThreadExec,
+      );
+      assert.notInclude(inThreadState.inputs[0]?.brief ?? "", "User task:");
+      assert.isUndefined(inThreadState.inputs[0]?.originalTask);
+      assert.include(
+        inThreadState.inputs[0]?.brief ?? "",
+        "Approved specification: docs/spec/multi-agent.md",
+      );
+      assert.notInclude(inThreadState.inputs[1]?.brief ?? "", "User task:");
+
+      const { executor: separateExec, state: separateState } = fake({
+        clarify: () => Effect.succeed(approved),
+        attempts: [verifiedAttempt()],
+      });
+      yield* runProcess(
+        spec([phase("design", [{ kind: "schema" }]), phase("implement", [{ kind: "schema" }])]),
+        {
+          ...payload,
+          task,
+          taskUnposted: true,
+          project: "project-1",
+          clarifierModel: { instanceId: "claude", model: "sonnet" },
+          runtimeMode: "approval-required",
+        },
+        "run-clarify-separate-thread",
+        separateExec,
+      );
+      assert.include(separateState.inputs[0]?.brief ?? "", `User task:\n${task}`);
+      assert.strictEqual(separateState.inputs[0]?.originalTask, task);
+      assert.notInclude(separateState.inputs[1]?.brief ?? "", "User task:");
+      assert.isUndefined(separateState.inputs[1]?.originalTask);
+    }),
+);
+
+it.effect(
+  "∀ process phase sequences: User task prefix appears only when the primary thread has not yet shown it",
+  () =>
+    Effect.gen(function* () {
+      const approved: ApprovedSpec = {
+        slug: "spec-prop",
+        title: "Spec Prop",
+        specMarkdown: "# Spec\nRun.",
+        specPath: "docs/spec/prop.md",
+        proposedScripts: [],
+        rounds: 0,
+        qaHistory: [],
+      };
+      const cases: Array<{
+        taskUnposted: boolean;
+        hasClarify: boolean;
+        hasProject: boolean;
+        hasClarifierModel: boolean;
+        hasBuilderModel: boolean;
+        workPhases: number;
+      }> = [];
+      fc.assert(
+        fc.property(
+          fc.boolean(),
+          fc.boolean(),
+          fc.boolean(),
+          fc.boolean(),
+          fc.boolean(),
+          fc.integer({ min: 0, max: 3 }),
+          (
+            taskUnposted,
+            hasClarify,
+            hasProject,
+            hasClarifierModel,
+            hasBuilderModel,
+            workPhases,
+          ) => {
+            cases.push({
+              taskUnposted,
+              hasClarify,
+              hasProject,
+              hasClarifierModel,
+              hasBuilderModel,
+              workPhases,
+            });
+            return true;
+          },
+        ),
+        { numRuns: 64 },
+      );
+      for (const c of cases) {
+        const { executor, state } = fake({
+          ...(c.hasClarify ? { clarify: () => Effect.succeed(approved) } : {}),
+          attempts: [verifiedAttempt()],
+        });
+        yield* runProcess(
+          spec([
+            ...Array.from({ length: c.workPhases }, (_, i) =>
+              phase(`work${i}`, [{ kind: "schema" }]),
+            ),
+            phase("implement", [{ kind: "schema" }]),
+          ]),
+          {
+            ...payload,
+            task: "Coordinate multiple agents.",
+            taskUnposted: c.taskUnposted,
+            ...(c.hasProject ? { project: "project-1" } : {}),
+            ...(c.hasClarifierModel
+              ? { clarifierModel: { instanceId: "claude", model: "sonnet" } }
+              : {}),
+            ...(c.hasBuilderModel ? { builderModel: { instanceId: "codex", model: "gpt" } } : {}),
+          },
+          "run-prop-task-prefix",
+          executor,
+        );
+        for (const input of state.inputs) {
+          if (input.originalTask === undefined) {
+            assert.notInclude(input.brief, "User task:\n");
+          }
+          if (input.fresh === undefined && input.originalTask !== undefined) {
+            assert.include(input.brief, "User task:\nCoordinate multiple agents.");
+          }
+        }
+        const inThreadClarify = c.hasClarify && (!c.hasProject || !c.hasClarifierModel);
+        const alreadyShown = !c.taskUnposted || inThreadClarify;
+        if (alreadyShown) {
+          const primaryInputs = state.inputs.filter((input) => input.fresh === undefined);
+          for (const input of primaryInputs) {
+            assert.notInclude(input.brief, "User task:\n");
+          }
+        }
+      }
+    }),
+);
+
 it.effect("stops with WorkflowStop before any phase when the spec is cancelled", () =>
   Effect.gen(function* () {
     const { executor, state } = fake({

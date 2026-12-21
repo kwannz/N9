@@ -116,7 +116,7 @@ export const ProcessPayloadSchema = Schema.Struct({
   baseRef: Schema.optional(Schema.NonEmptyString),
   /** 发起这次流程的用户任务；服务端从线程的最新用户消息填入。 */
   task: Schema.optional(Schema.NonEmptyString),
-  /** 自动路由没有先把任务发成聊天消息，所以每个阶段指令都自带任务原文。 */
+  /** 自动路由没有先把任务发成聊天消息，所以在目标线程首次接收时自带任务原文。 */
   taskUnposted: Schema.optional(Schema.Boolean),
   /** 换更强模型时新线程的检出；服务端按流程线程的 worktree/分支填入。 */
   workspace: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
@@ -660,15 +660,6 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
       ...(payload.task === undefined ? {} : { task: payload.task }),
       ...(lastSubmission === undefined ? {} : { lastSubmission }),
     };
-    // 自动路由不会先把人的消息发成普通回合，所以阶段指令必须自带任务原文；
-    // 显式命令的消息已在对话里，行为保持不变。
-    const postedTaskSection =
-      payload.taskUnposted !== true || payload.task === undefined || payload.task.trim() === ""
-        ? undefined
-        : `User task:\n${payload.task}`;
-    const taskSection = [postedTaskSection, taskContext]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join("\n\n");
     const isImplementationPhase =
       implementationPhaseIds.has(phase.id) ||
       (ultracode !== undefined && phase.id === ultracode.implementation);
@@ -689,6 +680,16 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
       };
     }
+    const showsTask =
+      fresh !== undefined || (!taskShown && thread.threadId === primaryThread.threadId);
+    // 只在目标线程还没见到用户原话时拼上 User task；fresh 线程由 handoffSummary 自带，避免重复。
+    const postedTaskSection =
+      !showsTask || fresh !== undefined || payload.task === undefined || payload.task.trim() === ""
+        ? undefined
+        : `User task:\n${payload.task}`;
+    const taskSection = [postedTaskSection, taskContext]
+      .filter((part): part is string => part !== undefined && part.trim() !== "")
+      .join("\n\n");
     const instructionBrief =
       fresh === undefined ? phase.brief : handoffSummary(state, phase.brief, handoff);
     const baseBrief =
@@ -755,8 +756,6 @@ export const runProcess = Effect.fn("process.runProcess")(function* <R>(
         : `${phaseBrief}\n\nPrevious attempt did not pass:\n${correctionNote}`;
     const binding = boundCommandNote(phase, boundCommands);
     const brief = binding === undefined ? withCorrection : `${withCorrection}\n\n${binding}`;
-    const showsTask =
-      fresh !== undefined || (!taskShown && thread.threadId === primaryThread.threadId);
     // 用户 Stop 之后的核查重跑复用同一个阶段提交，不重新派发阶段消息。
     const startedFresh = fresh !== undefined;
     const attempt =

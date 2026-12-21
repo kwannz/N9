@@ -26012,5 +26012,14 @@
   "01df91d2bb93a68c": "Aplikacja desktopowa przy pierwszym uruchomieniu instaluje na swoim komputerze Claude Code i Codex, jeśli ich brakuje. Nigdy nie instaluje ponownie agenta, którego usuniesz.",
   "c04dbb3bfdc06e68": "Przywróć domyślne ustawienie instalowania agentów przy pierwszym uruchomieniu",
   "7c9702ab0c5eae2e": "automatyczna instalacja claude code codex cli konfiguracja pobieranie",
-  "8da91ad86db13869": "pobieranie w tle instalacja przy zamykaniu automatyczna aktualizacja"
+  "8da91ad86db13869": "pobieranie w tle instalacja przy zamykaniu automatyczna aktualizacja",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }

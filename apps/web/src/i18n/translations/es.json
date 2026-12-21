@@ -24367,5 +24367,14 @@
   "01df91d2bb93a68c": "La aplicación de escritorio instala Claude Code y Codex en su propio equipo la primera vez que se inicia, si faltan. Nunca vuelve a instalar uno que hayas eliminado.",
   "c04dbb3bfdc06e68": "Restablecer la instalación de agentes en el primer inicio",
   "7c9702ab0c5eae2e": "instalación automática claude code codex cli configuración descarga",
-  "8da91ad86db13869": "descarga en segundo plano instalar al salir actualización automática"
+  "8da91ad86db13869": "descarga en segundo plano instalar al salir actualización automática",
+  "b37cc0f76710edc7": "Custom",
+  "22eaf1df84de2cc3": "Describe a different answer in your own words.",
+  "f64d25cc7ad7b03d": "Approve",
+  "fc70d56ccbf1426d": "Approve and write this spec.",
+  "0f9661ab733c99ca": "Revise",
+  "57a1f8f3fbb87566": "Send feedback and return to clarification.",
+  "51b31a55c19ff850": "Cancel",
+  "d3acec7fd0490c29": "Stop without writing this spec.",
+  "8325875d3006f22d": ["(Recommended) ", ["choice"]]
 }
