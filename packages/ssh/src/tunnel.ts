@@ -85,7 +85,7 @@ const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // A download may run as long as it keeps moving. One that stalls, crawls, or outlives its ceiling
 // fails here and the desktop uploads the archive instead, so waiting longer gains nothing.
 const REMOTE_DOWNLOAD_CONNECT_SECONDS = 30;
-const REMOTE_DOWNLOAD_STALL_SECONDS = 60;
+const REMOTE_DOWNLOAD_STALL_SECONDS = 20;
 const REMOTE_DOWNLOAD_MIN_BYTES_PER_SECOND = 50 * 1024;
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 180;
 const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 1_800;

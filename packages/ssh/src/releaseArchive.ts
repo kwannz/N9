@@ -1,6 +1,6 @@
-// 职责：远端主机无法下载 n9 发行包时，在本机下载、校验并缓存「远端平台」的归档，再经既有 SSH 路径上传。
+// 职责：远端主机无法下载 n9 发行包时，在本机下载、校验并缓存「远端平台」的归档，再经既有 SSH 路径上传；含低速滑窗熔断。
 // 边界：只负责本机缓存与字节传输；远端安装（锁、校验、暂存、.install-complete）仍由 tunnel.ts 的 runner 完成。
-// 不变量：只有通过 SHA256SUMS 校验的归档才会以正式文件名出现在缓存中；归档始终流式处理，不整体载入内存。
+// 不变量：只有通过 SHA256SUMS 校验的归档才会以正式文件名出现在缓存中；归档始终流式处理，持续低于最低速率时立即失败不重试。
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
 
@@ -33,10 +33,95 @@ import { runSshCommand, shellSingleQuote } from "./command.ts";
 
 const DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const DOWNLOAD_CEILING = Duration.hours(1);
+export const SLOW_DOWNLOAD_WINDOW_MS = 20_000;
+export const MIN_DOWNLOAD_BYTES_PER_SECOND = 50 * 1024;
 // ServerAliveInterval ends a dead upload within a minute; this only bounds a live, very slow one.
 const UPLOAD_CEILING_MS = 60 * 60_000;
 const DOWNLOAD_RETRY = { times: 4, schedule: Schedule.exponential("1 second") } as const;
 const ABANDONED_PART_MS = 24 * 60 * 60_000;
+
+export interface DownloadThroughputOptions {
+  readonly windowMs?: number;
+  readonly minBytesPerSecond?: number;
+}
+
+export type DownloadThroughputCheck =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly bytes: number;
+      readonly elapsedMs: number;
+      readonly bytesPerSecond: number;
+      readonly minBytesPerSecond: number;
+    };
+
+export interface DownloadThroughputTracker {
+  readonly start: (nowMs: number) => void;
+  readonly record: (nowMs: number, chunkBytes: number) => DownloadThroughputCheck;
+}
+
+export const createDownloadThroughputTracker = (
+  options: DownloadThroughputOptions = {},
+): DownloadThroughputTracker => {
+  const windowMs = options.windowMs ?? SLOW_DOWNLOAD_WINDOW_MS;
+  const minBytesPerSecond = options.minBytesPerSecond ?? MIN_DOWNLOAD_BYTES_PER_SECOND;
+  const samples: Array<{ atMs: number; bytes: number }> = [];
+  let head = 0;
+  let windowBytes = 0;
+  let startedAtMs: number | null = null;
+  let lastAtMs = 0;
+
+  return {
+    start: (nowMs) => {
+      samples.length = 0;
+      head = 0;
+      windowBytes = 0;
+      startedAtMs = nowMs;
+      lastAtMs = nowMs;
+    },
+    record: (nowMs, chunkBytes) => {
+      if (startedAtMs === null) {
+        startedAtMs = nowMs;
+        lastAtMs = nowMs;
+      }
+      const effectiveNowMs = Math.max(nowMs, lastAtMs);
+      lastAtMs = effectiveNowMs;
+      if (chunkBytes > 0) {
+        const lastSample = samples.at(-1);
+        if (
+          lastSample !== undefined &&
+          samples.length > head &&
+          lastSample.atMs === effectiveNowMs
+        ) {
+          lastSample.bytes += chunkBytes;
+        } else {
+          samples.push({ atMs: effectiveNowMs, bytes: chunkBytes });
+        }
+        windowBytes += chunkBytes;
+      }
+      const cutoff = effectiveNowMs - windowMs;
+      while (head < samples.length && samples[head]!.atMs < cutoff) {
+        windowBytes -= samples[head]!.bytes;
+        head += 1;
+      }
+      if (head > 64 && head * 2 >= samples.length) {
+        samples.splice(0, head);
+        head = 0;
+      }
+      const elapsedMs = effectiveNowMs - startedAtMs;
+      if (elapsedMs >= windowMs && windowBytes * 1000 < minBytesPerSecond * windowMs) {
+        return {
+          ok: false,
+          bytes: windowBytes,
+          elapsedMs: windowMs,
+          bytesPerSecond: Math.round((windowBytes * 1000) / windowMs),
+          minBytesPerSecond,
+        };
+      }
+      return { ok: true };
+    },
+  };
+};
 
 export class ReleaseArchiveError extends Schema.TaggedError<ReleaseArchiveError>()(
   "ReleaseArchiveError",
@@ -57,6 +142,39 @@ const stalled = () =>
   new ReleaseArchiveError({
     message: `no data arrived for ${Duration.toSeconds(DOWNLOAD_STALL_TIMEOUT)} seconds`,
     retryable: true,
+  });
+
+const slowDownload = (failure: Extract<DownloadThroughputCheck, { readonly ok: false }>) => {
+  const minKiBps = Math.round(failure.minBytesPerSecond / 1024);
+  const rateKiBps = (failure.bytesPerSecond / 1024).toFixed(1);
+  const windowSeconds = Math.round(failure.elapsedMs / 1000);
+  return new ReleaseArchiveError({
+    message: `download speed stayed below ${minKiBps} KB/s (${rateKiBps} KB/s over ${windowSeconds} seconds); check proxy settings or set N9CODE_RELEASE_BASE_URL to a faster release mirror`,
+    retryable: false,
+  });
+};
+
+export const guardDownloadThroughput = <E, R>(
+  stream: Stream.Stream<Uint8Array, E, R>,
+  options: DownloadThroughputOptions = {},
+): Stream.Stream<Uint8Array, E | ReleaseArchiveError, R> =>
+  Stream.suspend(() => {
+    const tracker = createDownloadThroughputTracker(options);
+    return Stream.fromEffect(Clock.currentTimeMillis).pipe(
+      Stream.flatMap((startedAtMs) => {
+        tracker.start(startedAtMs);
+        return stream.pipe(
+          Stream.mapEffect((chunk) =>
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((nowMs) => {
+                const check = tracker.record(nowMs, chunk.byteLength);
+                return check.ok ? Effect.succeed(chunk) : Effect.fail(slowDownload(check));
+              }),
+            ),
+          ),
+        );
+      }),
+    );
   });
 
 const fromFileError = (cause: PlatformError.PlatformError) =>
@@ -181,6 +299,8 @@ const downloadTo = Effect.fn("ssh/releaseArchive.downloadTo")(function* (
     }
     yield* response.stream.pipe(
       Stream.mapError(fromHttpError),
+      // Keep timeoutOrElse directly before fs.sink so a chunk received right before a socket drop is flushed for resume.
+      guardDownloadThroughput,
       Stream.timeoutOrElse({
         duration: DOWNLOAD_STALL_TIMEOUT,
         orElse: () => Stream.fail(stalled()),

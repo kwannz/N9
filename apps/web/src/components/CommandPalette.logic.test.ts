@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as fc from "fast-check";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
@@ -6,11 +7,15 @@ import {
   buildProjectActionItems,
   buildThreadActionItems,
   filterCommandPaletteGroups,
+  INITIAL_SSH_CONNECT_ATTEMPT_STATE,
+  isSshHostChoiceDisabled,
   reduceCommandPaletteUiState,
+  reduceSshConnectAttemptState,
   resolveAddProjectEntry,
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  type SshConnectAttemptAction,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -370,5 +375,64 @@ describe("command palette search return", () => {
     state = reduceCommandPaletteSearchState(state, { type: "back" });
     expect(state.query).toBe(">new thread");
     expect(state.views).toHaveLength(0);
+  });
+});
+
+describe("SSH connect attempt state", () => {
+  it("invalidates superseded attempts and keeps only the connecting row clickable", () => {
+    const hostKey = fc.constantFrom("env:a", "env:b", "manual");
+    const actionArb: fc.Arbitrary<SshConnectAttemptAction> = fc.oneof(
+      hostKey.map((key) => ({ type: "start" as const, key })),
+      fc.constant({ type: "cancel" as const }),
+      fc.integer({ min: 0, max: 12 }).map((attempt) => ({ type: "settle" as const, attempt })),
+    );
+    fc.assert(
+      fc.property(fc.array(actionArb, { maxLength: 40 }), (actions) => {
+        let state = INITIAL_SSH_CONNECT_ATTEMPT_STATE;
+        for (const action of actions) {
+          const prev = state;
+          state = reduceSshConnectAttemptState(state, action);
+          if (action.type === "start") {
+            expect(state.attempt).toBe(prev.attempt + 1);
+            expect(state.connectingKey).toBe(action.key);
+          } else if (action.type === "cancel") {
+            expect(state.attempt).toBe(prev.attempt + 1);
+            expect(state.connectingKey).toBeNull();
+          } else if (action.attempt === prev.attempt) {
+            expect(state).toEqual({ connectingKey: null, attempt: prev.attempt });
+          } else {
+            expect(state).toBe(prev);
+          }
+          for (const key of ["env:a", "env:b", "manual"]) {
+            expect(isSshHostChoiceDisabled(state.connectingKey, key)).toBe(
+              state.connectingKey !== null && state.connectingKey !== key,
+            );
+          }
+        }
+      }),
+    );
+  });
+
+  it("ignores a canceled host's late settle after another host starts connecting (witness)", () => {
+    const first = reduceSshConnectAttemptState(INITIAL_SSH_CONNECT_ATTEMPT_STATE, {
+      type: "start",
+      key: "env:a",
+    });
+    expect(isSshHostChoiceDisabled(first.connectingKey, "env:a")).toBe(false);
+    expect(isSshHostChoiceDisabled(first.connectingKey, "env:b")).toBe(true);
+
+    const canceled = reduceSshConnectAttemptState(first, { type: "cancel" });
+    expect(canceled.connectingKey).toBeNull();
+    expect(isSshHostChoiceDisabled(canceled.connectingKey, "env:b")).toBe(false);
+
+    const second = reduceSshConnectAttemptState(canceled, { type: "start", key: "env:b" });
+    const afterStaleSettle = reduceSshConnectAttemptState(second, {
+      type: "settle",
+      attempt: first.attempt,
+    });
+    expect(afterStaleSettle).toEqual(second);
+
+    const afterCurrentCancel = reduceSshConnectAttemptState(afterStaleSettle, { type: "cancel" });
+    expect(afterCurrentCancel.connectingKey).toBeNull();
   });
 });

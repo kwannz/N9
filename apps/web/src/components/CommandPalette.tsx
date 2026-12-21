@@ -241,6 +241,8 @@ import {
   filterPinnedBrowseEntries,
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
+  INITIAL_SSH_CONNECT_ATTEMPT_STATE,
+  isSshHostChoiceDisabled,
   ITEM_ICON_CLASS,
   RECENT_THREAD_LIMIT,
   createCommandPaletteSearchState,
@@ -253,7 +255,9 @@ import {
   getEnvironmentBrowsePlatform,
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
+  reduceSshConnectAttemptState,
   type SearchOverlayMode,
+  type SshConnectAttemptAction,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
@@ -719,6 +723,16 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const [sshConnectingKey, setSshConnectingKey] = useState<string | null>(null);
+  const sshConnectStateRef = useRef(INITIAL_SSH_CONNECT_ATTEMPT_STATE);
+  const applySshConnectAction = useStableCallback((action: SshConnectAttemptAction) => {
+    const next = reduceSshConnectAttemptState(sshConnectStateRef.current, action);
+    sshConnectStateRef.current = next;
+    setSshConnectingKey(next.connectingKey);
+    return next;
+  });
+  const cancelSshConnect = useStableCallback((): void => {
+    applySshConnectAction({ type: "cancel" });
+  });
   // The discovery atom outlives the palette, so re-read SSH config each time the SSH view is shown.
   const refreshDesktopSshHosts = desktopSshHosts.refresh;
   const isSshDiscoveryActive = isSshHostView && canUseSshHosts;
@@ -1116,6 +1130,9 @@ function OpenCommandPaletteDialog(props: {
       browseNavigation.invalidate();
       // A replaced or closed session must not report its in-flight lookup or clone start.
       cloneLookupGeneration.current += 1;
+      sshConnectStateRef.current = reduceSshConnectAttemptState(sshConnectStateRef.current, {
+        type: "cancel",
+      });
     },
     [browseNavigation],
   );
@@ -1284,6 +1301,7 @@ function OpenCommandPaletteDialog(props: {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
     cloneLookupGeneration.current += 1;
+    cancelSshConnect();
     setIsRemoteProjectLookingUp(false);
     setAddProjectCloneFlow(null);
     setNewProjectFlow(null);
@@ -1397,7 +1415,7 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const openSshHostView = (): void => {
-    setSshConnectingKey(null);
+    cancelSshConnect();
     pushPaletteView({
       addonIcon: <ServerIcon className={ADDON_ICON_CLASS} />,
       groups: [{ value: ADD_PROJECT_SSH_GROUP, label: "", items: [] }],
@@ -1457,7 +1475,10 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const openSshHostChoice = useStableCallback(async (choice: AddProjectSshHostChoice) => {
-    if (sshConnectingKey !== null) return;
+    if (sshConnectStateRef.current.connectingKey !== null) {
+      if (sshConnectStateRef.current.connectingKey === choice.key) cancelSshConnect();
+      return;
+    }
     if (choice.kind === "environment") {
       const environment = environments.find(
         (candidate) => candidate.environmentId === choice.environment.environmentId,
@@ -1468,6 +1489,9 @@ function OpenCommandPaletteDialog(props: {
       }
     }
     const generation = viewGeneration.current;
+    const { attempt } = applySshConnectAction({ type: "start", key: choice.key });
+    const isCurrentAttempt = () =>
+      sshConnectStateRef.current.attempt === attempt && useCommandPaletteStore.getState().open;
     const fail = (error: unknown) =>
       toastManager.add(
         stackedThreadToast({
@@ -1477,9 +1501,9 @@ function OpenCommandPaletteDialog(props: {
           data: { fullDescription: true },
         }),
       );
-    setSshConnectingKey(choice.key);
     try {
       const target = await resolveSshChoiceTarget(choice);
+      if (!isCurrentAttempt()) return;
       const result = await connectSshEnvironment({
         target,
         label: "",
@@ -1487,6 +1511,7 @@ function OpenCommandPaletteDialog(props: {
           ? { expectedEnvironmentId: choice.environment.environmentId }
           : {}),
       });
+      if (!isCurrentAttempt()) return;
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) fail(squashAtomCommandFailure(result));
         return;
@@ -1495,9 +1520,10 @@ function OpenCommandPaletteDialog(props: {
       if (generation !== viewGeneration.current) return;
       await startAddProjectBrowse(result.value);
     } catch (error) {
+      if (!isCurrentAttempt()) return;
       fail(error);
     } finally {
-      setSshConnectingKey(null);
+      applySshConnectAction({ type: "settle", attempt });
     }
   });
 
@@ -1515,11 +1541,11 @@ function OpenCommandPaletteDialog(props: {
       title: choice.kind === "manual" ? gt`Connect to ${{ host: choice.address }}` : choice.label,
       description:
         sshConnectingKey === choice.key
-          ? gt`Connecting…`
+          ? `${gt`Connecting…`} · ${gt`Cancel`}`
           : choice.kind === "manual"
             ? gt`New SSH host`
             : choice.address,
-      disabled: sshConnectingKey !== null,
+      disabled: isSshHostChoiceDisabled(sshConnectingKey, choice.key),
       icon: <ServerIcon className={ITEM_ICON_CLASS} />,
       // A typed host never outranks a listed host that matches the same text.
       ...(choice.kind === "manual" ? { secondary: true } : {}),
