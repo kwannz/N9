@@ -1,6 +1,6 @@
-// 职责：远端主机无法下载 n9 发行包时，在本机下载、校验并缓存「远端平台」的归档，再经既有 SSH 路径上传；含低速滑窗熔断。
+// 职责：远端主机无法下载 n9 发行包时，在本机按受信候选顺序下载、校验并缓存「远端平台」的归档，再经既有 SSH 路径上传；含低速滑窗熔断。
 // 边界：只负责本机缓存与字节传输；远端安装（锁、校验、暂存、.install-complete）仍由 tunnel.ts 的 runner 完成。
-// 不变量：只有通过 SHA256SUMS 校验的归档才会以正式文件名出现在缓存中；归档始终流式处理，初始即持续低速时立即失败不重试，已取得实质进展后再遇抖动时允许按 Range 续传。
+// 不变量：只有通过 SHA256SUMS 校验的归档才会以正式文件名出现在缓存中；跨域重定向劫持立即 fail-closed 不回退候选源；初始即持续低速时立即失败不重试，已取得实质进展后再遇抖动时允许按 Range 续传。
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
 
@@ -23,6 +23,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -114,6 +115,7 @@ export class ReleaseArchiveError extends Schema.TaggedError<ReleaseArchiveError>
   {
     message: Schema.String,
     retryable: Schema.Boolean,
+    untrustedRedirect: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
@@ -205,6 +207,7 @@ const request = Effect.fn("ssh/releaseArchive.request")(function* (
     return yield* new ReleaseArchiveError({
       message: "the download was redirected to an untrusted host",
       retryable: false,
+      untrustedRedirect: true,
     });
   }
   // 416 on a resume means nothing follows the held bytes; the checksum decides if they are whole.
@@ -391,6 +394,51 @@ export const ensureReleaseArchive = Effect.fn("ssh/releaseArchive.ensureReleaseA
   // A mirror's query can sign the download under any name, such as a token or signature.
   HttpObservability.redactingEveryUrlParam,
 );
+
+/** Tries trusted candidate feeds in order; stops immediately on an untrusted redirect hijack. */
+export const ensureReleaseArchiveFromCandidates = Effect.fn(
+  "ssh/releaseArchive.ensureReleaseArchiveFromCandidates",
+)(function* (input: {
+  readonly version: string;
+  readonly platformKey: CliArchivePlatformKey;
+  readonly releaseBaseUrls: ReadonlyArray<string>;
+  readonly cacheDir: string;
+}): Effect.fn.Return<
+  VerifiedReleaseArchive,
+  ReleaseArchiveError,
+  FileSystem.FileSystem | HttpClient.HttpClient | Path.Path | SecureRandom.SecureRandom
+> {
+  const { version, platformKey, releaseBaseUrls, cacheDir } = input;
+  if (releaseBaseUrls.length === 0) {
+    return yield* new ReleaseArchiveError({
+      message: "no trusted release feed candidates were configured",
+      retryable: false,
+    });
+  }
+  const failures: Array<{
+    readonly releaseBaseUrl: string;
+    readonly error: ReleaseArchiveError;
+  }> = [];
+  for (const releaseBaseUrl of releaseBaseUrls) {
+    const result = yield* Effect.result(
+      ensureReleaseArchive({ version, platformKey, releaseBaseUrl, cacheDir }),
+    );
+    if (Result.isSuccess(result)) return result.success;
+    if (result.failure.untrustedRedirect === true) return yield* result.failure;
+    failures.push({ releaseBaseUrl, error: result.failure });
+  }
+  if (failures.length === 1) return yield* failures[0]!.error;
+  return yield* new ReleaseArchiveError({
+    message: failures
+      .map(
+        (entry) =>
+          `${HttpObservability.redactConfiguredUrl(entry.releaseBaseUrl)}: ${entry.error.message}`,
+      )
+      .join("; "),
+    retryable: failures.some((entry) => entry.error.retryable),
+    cause: failures.at(-1)?.error,
+  });
+}, HttpObservability.redactingEveryUrlParam);
 
 // Runs under the remote account's login shell, so it uses neither single quotes nor escapes. The
 // size check catches a dropped connection, which reaches cat as a normal end of input.

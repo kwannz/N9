@@ -6,6 +6,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   CLI_ARCHIVE_PLATFORM_KEYS,
+  CLI_RELEASE_BASE_URL_ALIAS_ENV,
+  CLI_RELEASE_BASE_URL_ENV,
   DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
   cliArchiveFileName,
@@ -27,7 +29,9 @@ import {
   parseLatestReleaseMetadata,
   resolveConfiguredReleaseFeedUrl,
   resolveDefaultReleaseFeedCandidates,
+  resolveReleaseBaseUrlEnv,
   resolveServerReleaseFeed,
+  resolveTrustedReleaseFeedCandidates,
   resolveTrustedReleaseFeedUrl,
 } from "./cliRelease.ts";
 import { N9_HOSTED_SERVICES_ENABLED, N9_SELF_UPDATE_ENABLED } from "./personalBuild.ts";
@@ -149,6 +153,103 @@ describe("cliRelease", () => {
     );
     expect(isLoopbackFeedHostname("localhost")).toBe(true);
     expect(isLoopbackFeedHostname("127.0.0.2")).toBe(false);
+    expect(resolveTrustedReleaseFeedCandidates()).toEqual([
+      DEFAULT_MIRROR_RELEASE_FEED_URL,
+      DEFAULT_RELEASE_FEED_URL,
+    ]);
+    expect(resolveTrustedReleaseFeedCandidates("   ")).toEqual([
+      DEFAULT_MIRROR_RELEASE_FEED_URL,
+      DEFAULT_RELEASE_FEED_URL,
+    ]);
+    expect(resolveTrustedReleaseFeedCandidates("https://n9.codes/n9/")).toEqual([
+      "https://n9.codes/n9",
+    ]);
+    expect(resolveTrustedReleaseFeedCandidates("http://evil.example/n9")).toBeUndefined();
+    expect(CLI_RELEASE_BASE_URL_ALIAS_ENV).toBe("N9_RELEASE_BASE_URL");
+    expect(
+      resolveReleaseBaseUrlEnv({
+        [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "http://evil.example/n9",
+        [CLI_RELEASE_BASE_URL_ENV]: DEFAULT_MIRROR_RELEASE_FEED_URL,
+      }),
+    ).toBe("http://evil.example/n9");
+    expect(
+      resolveReleaseBaseUrlEnv({
+        [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "   ",
+        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+      }),
+    ).toBe("https://n9.codes/n9");
+    expect(
+      resolveReleaseBaseUrlEnv({
+        [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "",
+        [CLI_RELEASE_BASE_URL_ENV]: "  ",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("enforces N9_RELEASE_BASE_URL precedence and fail-closed candidate resolution", () => {
+    const trustedArb = fc.constantFrom(
+      "https://download.berserkapi.com",
+      "https://n9.codes/n9/",
+      "https://github.com/kwannz/N9/releases/",
+      "http://127.0.0.1:4311/n9",
+    );
+    const untrustedArb = fc.constantFrom(
+      "http://download.berserkapi.com",
+      "https://evil.example/n9",
+      "https://github.com/evil/N9/releases",
+      "not-a-url",
+    );
+    const blankArb = fc.constantFrom<string | undefined>(undefined, "", "   ");
+    const witnesses = {
+      aliasUntrustedBlocked: 0,
+      aliasTrustedSingle: 0,
+      primaryFallback: 0,
+      defaultPair: 0,
+    };
+    fc.assert(
+      fc.property(
+        fc.oneof(trustedArb, untrustedArb, blankArb),
+        fc.oneof(trustedArb, untrustedArb, blankArb),
+        fc.constantFrom("", " "),
+        (aliasRaw, primaryRaw, pad) => {
+          const env = {
+            [CLI_RELEASE_BASE_URL_ALIAS_ENV]:
+              aliasRaw === undefined ? undefined : `${pad}${aliasRaw}${pad}`,
+            [CLI_RELEASE_BASE_URL_ENV]:
+              primaryRaw === undefined ? undefined : `${pad}${primaryRaw}${pad}`,
+          };
+          const resolved = resolveReleaseBaseUrlEnv(env);
+          const candidates = resolveTrustedReleaseFeedCandidates(resolved);
+          const aliasTrimmed = aliasRaw?.trim() || "";
+          const primaryTrimmed = primaryRaw?.trim() || "";
+          if (aliasTrimmed !== "") {
+            expect(resolved).toBe(aliasTrimmed);
+            const expected = resolveTrustedReleaseFeedUrl(aliasTrimmed);
+            if (expected === undefined) {
+              expect(candidates).toBeUndefined();
+              witnesses.aliasUntrustedBlocked += 1;
+            } else {
+              expect(candidates).toEqual([expected]);
+              witnesses.aliasTrustedSingle += 1;
+            }
+          } else if (primaryTrimmed !== "") {
+            expect(resolved).toBe(primaryTrimmed);
+            const expected = resolveTrustedReleaseFeedUrl(primaryTrimmed);
+            expect(candidates).toEqual(expected === undefined ? undefined : [expected]);
+            witnesses.primaryFallback += 1;
+          } else {
+            expect(resolved).toBeUndefined();
+            expect(candidates).toEqual([DEFAULT_MIRROR_RELEASE_FEED_URL, DEFAULT_RELEASE_FEED_URL]);
+            witnesses.defaultPair += 1;
+          }
+        },
+      ),
+      { numRuns: 150 },
+    );
+    expect(witnesses.aliasUntrustedBlocked).toBeGreaterThan(0);
+    expect(witnesses.aliasTrustedSingle).toBeGreaterThan(0);
+    expect(witnesses.primaryFallback).toBeGreaterThan(0);
+    expect(witnesses.defaultPair).toBeGreaterThan(0);
   });
 
   it("reads the fork's GitHub Releases as a flat feed and follows only GitHub asset redirects", () => {

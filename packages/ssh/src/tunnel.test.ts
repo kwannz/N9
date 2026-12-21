@@ -180,16 +180,207 @@ describe("ssh tunnel scripts", () => {
     const script = SshTunnel.buildRemoteN9RunnerScript(ARCHIVE);
     assert.include(
       script,
-      `N9_RELEASE_DIR_URL='https://github.com/kwannz/N9/releases/download/v${ARCHIVE.archiveVersion}'`,
+      `N9_RELEASE_DIR_URL='https://download.berserkapi.com/v${ARCHIVE.archiveVersion}'`,
     );
     assert.include(
-      SshTunnel.buildRemoteN9RunnerScript({ ...ARCHIVE, releaseBaseUrl: "https://n9.codes/n9/" }),
+      script,
+      `https://github.com/kwannz/N9/releases/download/v${ARCHIVE.archiveVersion}`,
+    );
+    assert.include(script, 'if [ "$N9_LOCK_WAITED" -ge 4260 ]; then');
+    const explicitScript = SshTunnel.buildRemoteN9RunnerScript({
+      ...ARCHIVE,
+      releaseBaseUrl: "https://n9.codes/n9/",
+    });
+    assert.include(
+      explicitScript,
       `N9_RELEASE_DIR_URL='https://n9.codes/n9/v${ARCHIVE.archiveVersion}'`,
     );
+    assert.include(explicitScript, 'if [ "$N9_LOCK_WAITED" -ge 2280 ]; then');
+    assert.notInclude(explicitScript, "https://github.com/kwannz/N9/releases");
     assert.include(script, "darwin-arm64");
     assert.include(script, "linux-x64");
     assert.include(script, "win32-x64");
     assert.notInclude(script, "linux-arm64");
+  });
+
+  it("prefers R2 mirror in remote runner, falls back to GitHub on failure, and fails closed on untrusted redirects", () => {
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ssh-mirror-"));
+    try {
+      const bin = NodePath.join(root, "bin");
+      const stem = `n9-${ARCHIVE.archiveVersion}-linux-x64`;
+      NodeFS.mkdirSync(bin);
+      NodeFS.mkdirSync(NodePath.join(root, stem));
+      NodeFS.writeFileSync(NodePath.join(root, stem, "n9"), "#!/bin/sh\necho ok\n", {
+        mode: 0o755,
+      });
+      const tarball = NodePath.join(root, "ok.tar.gz");
+      NodeChildProcess.execFileSync("tar", ["-czf", tarball, "-C", root, stem]);
+      const validSha = NodeChildProcess.execFileSync("shasum", ["-a", "256", tarball], {
+        encoding: "utf8",
+      })
+        .trim()
+        .split(/\s+/)[0]!;
+      NodeFS.writeFileSync(NodePath.join(root, "SHA256SUMS"), `${validSha}  ${stem}.tar.gz\n`);
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "uname"),
+        `#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-n9.sh");
+      NodeFS.writeFileSync(runner, SshTunnel.buildRemoteN9RunnerScript(ARCHIVE));
+      NodeFS.writeFileSync(
+        NodePath.join(bin, "curl"),
+        `#!/bin/sh
+out=""
+url=""
+write_url=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -w) write_url=1; shift 2 ;;
+    --connect-timeout|--speed-limit|--speed-time|--max-time) shift 2 ;;
+    -*) shift ;;
+    *) url="$1"; shift ;;
+  esac
+done
+printf '%s\\n' "$url" >> "$LOG_FILE"
+case "$url" in
+  https://download.berserkapi.com/*) mode="$R2_MODE" ;;
+  https://github.com/kwannz/N9/releases/*) mode="$GH_MODE" ;;
+  *) mode="404" ;;
+esac
+case "$mode" in
+  ok)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+      *) cp "$ROOT/ok.tar.gz" "$out" ;;
+    esac
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  asset-redirect)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out"; [ "$write_url" = "1" ] && printf '%s' "$url" ;;
+      *) cp "$ROOT/ok.tar.gz" "$out"; [ "$write_url" = "1" ] && printf '%s' 'https://release-assets.githubusercontent.com/asset/1' ;;
+    esac
+    exit 0 ;;
+  redirect-gh-asset)
+    printf 'evil' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' 'https://release-assets.githubusercontent.com/asset/1'
+    exit 0 ;;
+  redirect-evil)
+    printf 'evil' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' 'https://evil.example/payload'
+    exit 0 ;;
+  block-page)
+    printf '<html>Blocked</html>' > "$out"
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  bad-checksum)
+    case "$url" in
+      */SHA256SUMS) cp "$ROOT/SHA256SUMS" "$out" ;;
+      *) printf 'corrupted' > "$out" ;;
+    esac
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 0 ;;
+  stall)
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 28 ;;
+  *)
+    [ "$write_url" = "1" ] && printf '%s' "$url"
+    exit 22 ;;
+esac
+`,
+        { mode: 0o755 },
+      );
+
+      type RemoteMode =
+        | "ok"
+        | "404"
+        | "stall"
+        | "block-page"
+        | "bad-checksum"
+        | "redirect-evil"
+        | "redirect-gh-asset";
+      type GhMode = "ok" | "asset-redirect" | "404" | "redirect-evil";
+      const witnesses = {
+        r2Only: 0,
+        fallbackOk: 0,
+        r2RedirectBlocked: 0,
+        ghRedirectBlocked: 0,
+        bothFailed: 0,
+      };
+      fc.assert(
+        fc.property(
+          fc.constantFrom<RemoteMode>(
+            "ok",
+            "404",
+            "stall",
+            "block-page",
+            "bad-checksum",
+            "redirect-evil",
+            "redirect-gh-asset",
+          ),
+          fc.constantFrom<GhMode>("ok", "asset-redirect", "404", "redirect-evil"),
+          (r2Mode, ghMode) => {
+            const caseHome = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
+            const logFile = NodePath.join(caseHome, "requests.log");
+            const result = NodeChildProcess.spawnSync("sh", [runner, "--version"], {
+              encoding: "utf8",
+              env: {
+                HOME: caseHome,
+                PATH: `${bin}:${process.env.PATH ?? ""}`,
+                ROOT: root,
+                LOG_FILE: logFile,
+                R2_MODE: r2Mode,
+                GH_MODE: ghMode,
+              },
+            });
+            const lines = NodeFS.existsSync(logFile)
+              ? NodeFS.readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean)
+              : [];
+            const hitR2 = lines.some((l) => l.startsWith("https://download.berserkapi.com/"));
+            const hitGh = lines.some((l) => l.startsWith("https://github.com/kwannz/N9/releases/"));
+            assert.isTrue(hitR2);
+            if (r2Mode === "ok") {
+              assert.equal(result.status, 0);
+              assert.isFalse(hitGh);
+              witnesses.r2Only += 1;
+            } else if (r2Mode === "redirect-evil" || r2Mode === "redirect-gh-asset") {
+              assert.equal(result.status, 1);
+              assert.notInclude(result.stderr, "n9-archive-download-failed");
+              assert.include(result.stderr, "untrusted host");
+              assert.isFalse(hitGh);
+              witnesses.r2RedirectBlocked += 1;
+            } else if (ghMode === "redirect-evil") {
+              assert.equal(result.status, 1);
+              assert.notInclude(result.stderr, "n9-archive-download-failed");
+              assert.include(result.stderr, "untrusted host");
+              assert.isTrue(hitGh);
+              witnesses.ghRedirectBlocked += 1;
+            } else if (ghMode === "ok" || ghMode === "asset-redirect") {
+              assert.equal(result.status, 0);
+              assert.isTrue(hitGh);
+              witnesses.fallbackOk += 1;
+            } else {
+              assert.equal(result.status, 76);
+              assert.include(result.stderr, "n9-archive-download-failed linux-x64");
+              assert.include(result.stderr, "https://download.berserkapi.com");
+              assert.include(result.stderr, "https://github.com/kwannz/N9/releases");
+              assert.isTrue(hitGh);
+              witnesses.bothFailed += 1;
+            }
+          },
+        ),
+        { numRuns: 60 },
+      );
+      assert.isAbove(witnesses.r2Only, 0);
+      assert.isAbove(witnesses.fallbackOk, 0);
+      assert.isAbove(witnesses.r2RedirectBlocked, 0);
+      assert.isAbove(witnesses.ghRedirectBlocked, 0);
+      assert.isAbove(witnesses.bothFailed, 0);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("cuts off slow remote downloads after 20 seconds so desktop fallback starts sooner", () => {

@@ -1,3 +1,6 @@
+// 职责：从用户登录 shell 探测并合入桌面端所需的 PATH、CA、语言与白名单环境变量。
+// 边界：只由 Electron 主进程持有探测与缓存，并通过 fd4 通知后端；不直接校验 Feed URL 可信性。
+// 不变量：仅同步显式白名单变量（含 N9_RELEASE_BASE_URL 与 N9CODE_RELEASE_BASE_URL），绝不覆盖已显式继承的宿主值。
 import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@n9tools/contracts";
 import {
   applyShellEnvironment,
@@ -126,6 +129,7 @@ const LOGIN_SHELL_ENV_NAMES = [
   "N9CODE_TELEMETRY_ENABLED",
   "DO_NOT_TRACK",
   "N9CODE_FEATURE_FLAGS",
+  "N9_RELEASE_BASE_URL",
   "N9CODE_RELEASE_BASE_URL",
   "__MISE_DIFF",
   "JAVA_HOME",
@@ -607,6 +611,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "N9CODE_TELEMETRY_ENABLED",
       "DO_NOT_TRACK",
       "N9CODE_FEATURE_FLAGS",
+      "N9_RELEASE_BASE_URL",
       "N9CODE_RELEASE_BASE_URL",
     ] as const) {
       if (!config.env[name] && shellEnvironment[name]) {

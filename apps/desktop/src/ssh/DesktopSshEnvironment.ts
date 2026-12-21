@@ -1,10 +1,13 @@
+// 职责：封装桌面端 SSH 远程环境发现、建连、隧道管理与运行时安装参数解析。
+// 边界：连接 Electron 窗口密码提示/电源恢复与 @n9tools/ssh；不直接发起网络下载。
+// 不变量：releaseBaseUrl 通过 resolveReleaseBaseUrlEnv 解析，非空非受信值原样透传以下游 fail-closed。
 import type {
   DesktopDiscoveredSshHost,
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
 } from "@n9tools/contracts";
-import { CLI_RELEASE_BASE_URL_ENV } from "@n9tools/shared/cliRelease";
+import { resolveReleaseBaseUrlEnv } from "@n9tools/shared/cliRelease";
 import * as NetService from "@n9tools/shared/Net";
 import * as SshAuth from "@n9tools/ssh/auth";
 import { resolveSshTarget } from "@n9tools/ssh/command";
@@ -96,7 +99,7 @@ export const resolveDesktopSshCliRunner = (
       nodeEngineRange: serverPackageJson.engines.node,
     };
   }
-  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
+  const releaseBaseUrl = resolveReleaseBaseUrlEnv(env);
   return {
     archiveVersion: environment.appVersion,
     archiveCacheDir: environment.path.join(environment.stateDir, "ssh-runtime-archives"),

@@ -10,6 +10,7 @@ const RELEASE_FEED_REPOSITORY = "kwannz/N9";
 export const CLI_RELEASES_PAGE_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
+export const CLI_RELEASE_BASE_URL_ALIAS_ENV = "N9_RELEASE_BASE_URL";
 export const N9CODE_DESKTOP_UPDATE_FEED_URL_ENV = "N9CODE_DESKTOP_UPDATE_FEED_URL";
 /** The fork's release-fork.yml publishes each vX.Y.Z tag as a flat GitHub Release, read as a feed. */
 export const DEFAULT_RELEASE_FEED_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
@@ -216,6 +217,29 @@ export function resolveTrustedReleaseFeedUrl(
 
 export function resolveDefaultReleaseFeedCandidates(): ReadonlyArray<string> {
   return [DEFAULT_MIRROR_RELEASE_FEED_URL, DEFAULT_RELEASE_FEED_URL];
+}
+
+/** `N9_RELEASE_BASE_URL` wins over `N9CODE_RELEASE_BASE_URL`; untrusted non-empty values pass through to fail closed. */
+export function resolveReleaseBaseUrlEnv(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const alias = env[CLI_RELEASE_BASE_URL_ALIAS_ENV]?.trim();
+  if (alias !== undefined && alias !== "") return alias;
+  const primary = env[CLI_RELEASE_BASE_URL_ENV]?.trim();
+  if (primary !== undefined && primary !== "") return primary;
+  return undefined;
+}
+
+/** Explicit non-empty URLs stay single-candidate (or `undefined` when untrusted); blank values fall back to default mirror order. */
+export function resolveTrustedReleaseFeedCandidates(
+  configuredBaseUrl?: string | null,
+): ReadonlyArray<string> | undefined {
+  const trimmed = configuredBaseUrl?.trim();
+  if (trimmed !== undefined && trimmed !== "") {
+    const trusted = resolveTrustedReleaseFeedUrl(trimmed);
+    return trusted === undefined ? undefined : [trusted];
+  }
+  return resolveDefaultReleaseFeedCandidates();
 }
 
 export function isTrustedReleaseFeedUrl(
