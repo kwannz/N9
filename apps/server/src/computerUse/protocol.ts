@@ -4,6 +4,7 @@
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import type {
   ComputerUseError,
+  ComputerUseOpenPermissionsResult,
   ComputerUsePermission,
   ComputerUsePermissionId,
 } from "@n9tools/contracts";
@@ -274,13 +275,24 @@ export interface ComputerActionParams extends Omit<ComputerObserveParams, "rootE
 export interface ComputerProvider {
   readonly platform: "darwin" | "linux" | "win32";
   readonly capabilities: Effect.Effect<ComputerProviderCapabilities, ComputerUseError>;
-  readonly permissions: Effect.Effect<ReadonlyArray<ComputerUsePermission>, ComputerUseError>;
+  readonly permissions: Effect.Effect<
+    {
+      readonly permissions: ReadonlyArray<ComputerUsePermission>;
+      readonly sessionLocked?: boolean;
+    },
+    ComputerUseError
+  >;
   readonly openPermissions: (
     id: ComputerUsePermissionId | undefined,
-  ) => Effect.Effect<void, ComputerUseError>;
+    options?: { readonly skipGranted?: boolean },
+  ) => Effect.Effect<ComputerUseOpenPermissionsResult, ComputerUseError>;
+  /** Clears this app's OS grants so they can be given again. */
+  readonly resetPermissions: Effect.Effect<void, ComputerUseError>;
   readonly listApps: Effect.Effect<ComputerListAppsResult, ComputerUseError>;
   readonly launchApp: (params: {
     readonly app: string;
+    /** Brings the app forward and takes the keyboard. Only when the user asked for it. */
+    readonly activate?: boolean;
   }) => Effect.Effect<ComputerLaunchAppResult, ComputerUseError>;
   readonly listWindows: (params: {
     readonly app: string;

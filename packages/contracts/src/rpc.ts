@@ -450,6 +450,7 @@ import {
 import {
   ComputerUseError,
   ComputerUseOpenPermissionsInput,
+  ComputerUseOpenPermissionsResult,
   ComputerUseStatus,
 } from "./computerUse.ts";
 import {
@@ -711,6 +712,7 @@ export const WS_METHODS = {
 
   computerUseStatus: "computerUse.status",
   computerUseOpenPermissions: "computerUse.openPermissions",
+  computerUseResetPermissions: "computerUse.resetPermissions",
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -2817,6 +2819,12 @@ const WsComputerUseStatusRpc = Rpc.make(WS_METHODS.computerUseStatus, {
 
 const WsComputerUseOpenPermissionsRpc = Rpc.make(WS_METHODS.computerUseOpenPermissions, {
   payload: ComputerUseOpenPermissionsInput,
+  success: ComputerUseOpenPermissionsResult,
+  error: Schema.Union([ComputerUseError, EnvironmentAuthorizationError]),
+});
+
+const WsComputerUseResetPermissionsRpc = Rpc.make(WS_METHODS.computerUseResetPermissions, {
+  payload: Schema.Struct({}),
   error: Schema.Union([ComputerUseError, EnvironmentAuthorizationError]),
 });
 
@@ -3690,6 +3698,7 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsDeviceConfigureRpc,
   WsComputerUseStatusRpc,
   WsComputerUseOpenPermissionsRpc,
+  WsComputerUseResetPermissionsRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,

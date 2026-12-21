@@ -342,6 +342,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.previewStopLocalServer]: "preview",
   [WS_METHODS.computerUseStatus]: "computer-use",
   [WS_METHODS.computerUseOpenPermissions]: "computer-use",
+  [WS_METHODS.computerUseResetPermissions]: "computer-use",
   [WS_METHODS.deviceConfigure]: "device",
   [WS_METHODS.deviceTestHost]: "device",
   [WS_METHODS.deviceEasAccount]: "device",

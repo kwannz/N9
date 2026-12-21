@@ -18,6 +18,8 @@ export const ComputerUseStatus = Schema.Union([
     state: Schema.Literal("available"),
     platform: Schema.Literals(["darwin", "linux", "win32"]),
     permissions: Schema.Array(ComputerUsePermission),
+    /** macOS reports Accessibility as missing behind the lock screen, so a denial then says nothing. */
+    sessionLocked: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     state: Schema.Literal("unavailable"),
@@ -30,6 +32,15 @@ export const ComputerUseOpenPermissionsInput = Schema.Struct({
   id: Schema.optional(ComputerUsePermissionId),
 });
 export type ComputerUseOpenPermissionsInput = typeof ComputerUseOpenPermissionsInput.Type;
+
+export const ComputerUseOpenPermissionsResult = Schema.Struct({
+  openedSettings: Schema.Boolean,
+  launchedHelper: Schema.Boolean,
+  /** Queued behind another setup window; a newer request or a reset may replace it. */
+  launchQueued: Schema.optionalKey(Schema.Boolean),
+  nextStep: Schema.NullOr(Schema.String),
+});
+export type ComputerUseOpenPermissionsResult = typeof ComputerUseOpenPermissionsResult.Type;
 
 export const ComputerUseErrorCode = Schema.Literals([
   "app_not_found",

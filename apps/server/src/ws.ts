@@ -5343,6 +5343,7 @@ export const layerWsRpc = (
           threadViewers.watchPreviewTheme(threadId, theme),
         [WS_METHODS.computerUseStatus]: () => computerUse.status,
         [WS_METHODS.computerUseOpenPermissions]: ({ id }) => computerUse.openPermissions(id),
+        [WS_METHODS.computerUseResetPermissions]: () => computerUse.resetPermissions,
         [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),
         [WS_METHODS.deviceTestHost]: (input) => deviceService.testHost(input),
         [WS_METHODS.deviceEasAccount]: (input) => deviceService.easAccount(input),

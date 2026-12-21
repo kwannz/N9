@@ -34,6 +34,7 @@ export const make = Effect.fn("ComputerUseService.make")(function* (
       status: Effect.succeed({ state: "unavailable", reason }),
       capabilities: unavailable(),
       openPermissions: unavailable,
+      resetPermissions: unavailable(),
       listApps: unavailable(),
       launchApp: unavailable,
       listWindows: unavailable,
@@ -44,10 +45,11 @@ export const make = Effect.fn("ComputerUseService.make")(function* (
   const desktop = yield* Semaphore.make(1);
   return ComputerUseService.of({
     status: provider.permissions.pipe(
-      Effect.map((permissions): ComputerUseStatus => ({
+      Effect.map(({ permissions, sessionLocked }): ComputerUseStatus => ({
         state: "available",
         platform: provider.platform,
         permissions,
+        ...(sessionLocked === undefined ? {} : { sessionLocked }),
       })),
       Effect.catch((error) =>
         Effect.succeed<ComputerUseStatus>({ state: "unavailable", reason: error.message }),
@@ -55,6 +57,7 @@ export const make = Effect.fn("ComputerUseService.make")(function* (
     ),
     capabilities: provider.capabilities,
     openPermissions: provider.openPermissions,
+    resetPermissions: provider.resetPermissions,
     listApps: provider.listApps,
     launchApp: Effect.fn("ComputerUseService.launchApp")(
       (params) => provider.launchApp(params),
