@@ -1,3 +1,7 @@
+// oxlint-disable effecttsgo/node-builtin-import -- scans the server source tree for legacy table references
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import {
@@ -17,6 +21,7 @@ import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
 import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
 import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
 import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
+import F022_DropLegacyTables from "./ForkMigrations/F022_DropLegacyTables.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -61,12 +66,81 @@ const rollbackToPreF017 = Effect.fn("ForkMigrationsTest.rollbackToPreF017")(func
   yield* sql`DROP TABLE IF EXISTS room_member_instances`;
   yield* sql`DROP TABLE IF EXISTS room_folders`;
   yield* sql`DROP TABLE IF EXISTS rooms`;
-  yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
-  yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
-  yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
-  yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
-  yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
-  yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      host_thread_id TEXT NOT NULL,
+      reply_policy TEXT NOT NULL CHECK (reply_policy IN ('mentions', 'all')),
+      handoff_limit INTEGER NOT NULL CHECK (handoff_limit >= 0),
+      epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch >= 0),
+      paused INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      folders_json TEXT NOT NULL DEFAULT '[]',
+      archived_at TEXT
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bots (
+      bot_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      name_key TEXT NOT NULL UNIQUE,
+      persona TEXT NOT NULL DEFAULT '',
+      default_model_json TEXT NOT NULL,
+      runtime_mode_limit TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      admin INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('human', 'bot')),
+      bot_id TEXT,
+      thread_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      joined_at TEXT NOT NULL,
+      heartbeat_json TEXT,
+      PRIMARY KEY (room_id, member_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_threads (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id, project_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_sessions (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      wakes_since_rotation INTEGER NOT NULL DEFAULT 0 CHECK (wakes_since_rotation >= 0),
+      delivered_bytes_since_rotation INTEGER NOT NULL DEFAULT 0 CHECK (delivered_bytes_since_rotation >= 0),
+      rotation_count INTEGER NOT NULL DEFAULT 0 CHECK (rotation_count >= 0),
+      last_rotation_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_notes (
+      note_id TEXT PRIMARY KEY,
+      bot_id TEXT NOT NULL,
+      text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+      source TEXT NOT NULL CHECK (source IN ('person', 'bot')),
+      created_at TEXT NOT NULL
+    )
+  `;
   yield* F010_RoomTimelineSourceMessageId;
 });
 
@@ -101,6 +175,7 @@ describe("fork migrations", () => {
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
         [21, "F021_ContextHubSkillSources"],
+        [22, "F022_DropLegacyTables"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -263,6 +338,7 @@ describe("fork migrations", () => {
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
         [21, "F021_ContextHubSkillSources"],
+        [22, "F022_DropLegacyTables"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -354,6 +430,7 @@ describe("fork migrations", () => {
         [19, "F019_ContextHub"],
         [20, "F020_ContextHubSkillExpiry"],
         [21, "F021_ContextHubSkillSources"],
+        [22, "F022_DropLegacyTables"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -1654,4 +1731,94 @@ describe("fork migrations", () => {
       assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
+
+  const legacyTableNames = [
+    "_legacy_room_member_threads",
+    "_legacy_room_member_sessions",
+    "_legacy_room_members",
+    "_legacy_bot_notes",
+    "_legacy_bots",
+    "_legacy_rooms",
+  ] as const;
+
+  it.effect("F022 drops all six legacy tables after fresh migrations", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      const legacyObjects = yield* sql<{ readonly type: string; readonly name: string }>`
+        SELECT type, name FROM sqlite_master
+        WHERE name IN ${sql.in([...legacyTableNames])}
+           OR name GLOB 'sqlite_autoindex__legacy_*'
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(legacyObjects, []);
+      const canonicalTables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table'
+          AND name IN ('bot_templates', 'room_folders', 'room_member_instances', 'rooms')
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(
+        canonicalTables.map((table) => table.name),
+        ["bot_templates", "room_folders", "room_member_instances", "rooms"],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("F022 drops manually created legacy tables idempotently with foreign keys on", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`PRAGMA foreign_keys = ON`;
+      for (const name of legacyTableNames) {
+        yield* sql`CREATE TABLE ${sql(name)} (id TEXT)`;
+        yield* sql`INSERT INTO ${sql(name)} (id) VALUES ('row-1')`;
+      }
+      yield* sql`CREATE INDEX idx_legacy_rooms_manual ON _legacy_rooms (id)`;
+
+      yield* F022_DropLegacyTables;
+      const remainingObjects = yield* sql<{ readonly type: string; readonly name: string }>`
+        SELECT type, name FROM sqlite_master
+        WHERE name IN ${sql.in([...legacyTableNames])}
+           OR name = 'idx_legacy_rooms_manual'
+           OR name GLOB 'sqlite_autoindex__legacy_*'
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(remainingObjects, []);
+
+      yield* F022_DropLegacyTables;
+      yield* F022_DropLegacyTables;
+      assert.deepStrictEqual(yield* sql`PRAGMA foreign_key_check`, []);
+      const canonicalTables = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master
+        WHERE type = 'table'
+          AND name IN ('bot_templates', 'room_member_instances', 'rooms')
+        ORDER BY name
+      `;
+      assert.deepStrictEqual(
+        canonicalTables.map((table) => table.name),
+        ["bot_templates", "room_member_instances", "rooms"],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it("references legacy tables only from F017 and F022", () => {
+    const root = NodePath.resolve(import.meta.dirname, "..");
+    const legacyTableReference =
+      /_legacy_(?:rooms|room_members|room_member_threads|room_member_sessions|bots|bot_notes)\b/;
+    const collect = (directory: string): string[] =>
+      NodeFS.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+        const fullPath = NodePath.join(directory, entry.name);
+        if (entry.isDirectory()) return collect(fullPath);
+        if (!entry.name.endsWith(".ts") || entry.name.endsWith(".test.ts")) return [];
+        const source = NodeFS.readFileSync(fullPath, "utf8");
+        return legacyTableReference.test(source)
+          ? [NodePath.relative(root, fullPath).split(NodePath.sep).join("/")]
+          : [];
+      });
+    assert.deepStrictEqual(collect(root).toSorted(), [
+      "persistence/ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts",
+      "persistence/ForkMigrations/F022_DropLegacyTables.ts",
+    ]);
+  });
 });

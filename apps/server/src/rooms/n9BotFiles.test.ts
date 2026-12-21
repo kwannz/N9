@@ -356,7 +356,7 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
             const listedBefore = yield* rooms.listBots();
             assert.deepStrictEqual(listedBefore.bots, []);
 
-            // createBot / updateBot write to bot_templates only, never to disk or _legacy_bots.
+            // createBot / updateBot write to bot_templates only; F022 removed the legacy tables.
             const created = yield* rooms.createBot({
               name: "TemplateBacked",
               persona: "initial persona",
@@ -375,10 +375,23 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
             assert.deepStrictEqual(NodeFS.readdirSync(botsRoot), ["disk-only-bot"]);
 
             const sql = yield* SqlClient.SqlClient;
-            const legacyRows = yield* sql<{ readonly cnt: number }>`
-              SELECT COUNT(*) AS cnt FROM _legacy_bots
+            const legacyTables = yield* sql<{ readonly name: string }>`
+              SELECT name FROM sqlite_master
+              WHERE type = 'table' AND name IN (
+                '_legacy_room_member_threads',
+                '_legacy_room_member_sessions',
+                '_legacy_room_members',
+                '_legacy_bot_notes',
+                '_legacy_bots',
+                '_legacy_rooms'
+              )
+              ORDER BY name
             `;
-            assert.strictEqual(legacyRows[0]?.cnt, 0);
+            assert.deepStrictEqual(legacyTables, []);
+            const templateRows = yield* sql<{ readonly template_id: string }>`
+              SELECT template_id FROM bot_templates WHERE name = 'TemplateBacked'
+            `;
+            assert.strictEqual(templateRows.length, 1);
           }).pipe(
             Effect.provideService(CurrentCaller, {
               kind: "ws_session",

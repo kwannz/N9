@@ -31,6 +31,107 @@ import {
 } from "./ForkMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
+const legacyTableNames = [
+  "_legacy_room_member_threads",
+  "_legacy_room_member_sessions",
+  "_legacy_room_members",
+  "_legacy_bot_notes",
+  "_legacy_bots",
+  "_legacy_rooms",
+] as const;
+
+const createPreF017Tables = Effect.fn("SqliteTest.createPreF017Tables")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      host_thread_id TEXT NOT NULL,
+      reply_policy TEXT NOT NULL CHECK (reply_policy IN ('mentions', 'all')),
+      handoff_limit INTEGER NOT NULL CHECK (handoff_limit >= 0),
+      epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch >= 0),
+      paused INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      folders_json TEXT NOT NULL DEFAULT '[]',
+      archived_at TEXT
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bots (
+      bot_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      name_key TEXT NOT NULL UNIQUE,
+      persona TEXT NOT NULL DEFAULT '',
+      default_model_json TEXT NOT NULL,
+      runtime_mode_limit TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      admin INTEGER NOT NULL DEFAULT 0
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('human', 'bot')),
+      bot_id TEXT,
+      thread_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      joined_at TEXT NOT NULL,
+      heartbeat_json TEXT,
+      PRIMARY KEY (room_id, member_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_threads (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id, project_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_sessions (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      wakes_since_rotation INTEGER NOT NULL DEFAULT 0 CHECK (wakes_since_rotation >= 0),
+      delivered_bytes_since_rotation INTEGER NOT NULL DEFAULT 0 CHECK (delivered_bytes_since_rotation >= 0),
+      rotation_count INTEGER NOT NULL DEFAULT 0 CHECK (rotation_count >= 0),
+      last_rotation_at TEXT,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS bot_notes (
+      note_id TEXT PRIMARY KEY,
+      bot_id TEXT NOT NULL,
+      text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+      source TEXT NOT NULL CHECK (source IN ('person', 'bot')),
+      created_at TEXT NOT NULL
+    )
+  `;
+});
+
+const assertLegacyTablesDropped = Effect.fn("SqliteTest.assertLegacyTablesDropped")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const legacyObjects = yield* sql<{ readonly type: string; readonly name: string }>`
+    SELECT type, name FROM sqlite_master
+    WHERE name IN ${sql.in([...legacyTableNames])}
+       OR name GLOB 'sqlite_autoindex__legacy_*'
+    ORDER BY name
+  `;
+  assert.deepStrictEqual(legacyObjects, []);
+});
+
 const workerData = vi.hoisted((): Array<unknown> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -224,7 +325,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
 });
 
 it.effect(
-  "automatically executes pending fork migrations (F016) on a file-backed DB already at BUILD_MIGRATION_HEAD + F015",
+  "automatically executes pending fork migrations (F016–F022) on a file-backed DB already at BUILD_MIGRATION_HEAD + F015",
   () => {
     const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-sqlite-fork-f016-"));
     const dbPath = NodePath.join(tempDir, "state.sqlite");
@@ -249,12 +350,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
-        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
-        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
-        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
-        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
-        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
-        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+        yield* createPreF017Tables(sql);
         yield* sql`DROP TABLE IF EXISTS bot_template_versions`;
         yield* sql`DROP TABLE IF EXISTS bot_templates`;
         yield* sql`DROP TABLE IF EXISTS room_command_receipts`;
@@ -307,10 +403,8 @@ it.effect(
         assert.strictEqual("admin" in spec, false);
         assert.strictEqual(spec.persona, "Helpful architect");
 
-        const legacyBots = yield* sql<{ readonly bot_id: string; readonly admin: number }>`
-          SELECT bot_id, admin FROM _legacy_bots WHERE bot_id = 'bot-legacy-1'
-        `;
-        assert.deepStrictEqual(legacyBots, [{ bot_id: "bot-legacy-1", admin: 1 }]);
+        yield* assertLegacyTablesDropped(sql);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
@@ -348,12 +442,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
-        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
-        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
-        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
-        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
-        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
-        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+        yield* createPreF017Tables(sql);
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
         // Trap 1: post-F016 bots row + pre-F016 edited bot (head_version advances to 2, pinned_version = 2) + orphan bot_id.
@@ -600,6 +689,8 @@ it.effect(
         `;
         assert.strictEqual(routeRow[0]?.route_state_version, 2);
         assert.strictEqual(routeRow[0]?.pending_json, "[]");
+        yield* assertLegacyTablesDropped(sql);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
       }).pipe(
         Effect.provide(
           SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
@@ -649,12 +740,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
-        yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
-        yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
-        yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
-        yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
-        yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
-        yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+        yield* createPreF017Tables(sql);
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
         // 1. Existing template colliding with rename target 'Beta'.
@@ -745,6 +831,8 @@ it.effect(
 
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* assertLegacyTablesDropped(sql);
+        assert.strictEqual((yield* sql`PRAGMA foreign_key_check`).length, 0);
 
         const sameTsTpl = yield* sql<{
           readonly name: string;

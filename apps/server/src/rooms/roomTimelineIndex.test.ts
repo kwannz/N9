@@ -30,10 +30,10 @@ const now = "2026-12-13T00:00:00.000Z";
 const rollbackToPreF017 = Effect.fn("roomTimelineIndexTest.rollbackToPreF017")(function* (
   sql: SqlClient.SqlClient,
 ) {
-  const hasLegacy = yield* sql<{ readonly name: string }>`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = '_legacy_rooms'
+  const hasLegacySchema = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('rooms') WHERE name = 'project_id'
   `;
-  if (hasLegacy.length === 0) return;
+  if (hasLegacySchema.length > 0) return;
   yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
   yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
   yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
@@ -42,12 +42,47 @@ const rollbackToPreF017 = Effect.fn("roomTimelineIndexTest.rollbackToPreF017")(f
   yield* sql`DROP TABLE IF EXISTS room_member_instances`;
   yield* sql`DROP TABLE IF EXISTS room_folders`;
   yield* sql`DROP TABLE IF EXISTS rooms`;
-  yield* sql`ALTER TABLE _legacy_rooms RENAME TO rooms`;
-  yield* sql`ALTER TABLE _legacy_room_members RENAME TO room_members`;
-  yield* sql`ALTER TABLE _legacy_room_member_threads RENAME TO room_member_threads`;
-  yield* sql`ALTER TABLE _legacy_room_member_sessions RENAME TO room_member_sessions`;
-  yield* sql`ALTER TABLE _legacy_bots RENAME TO bots`;
-  yield* sql`ALTER TABLE _legacy_bot_notes RENAME TO bot_notes`;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      host_thread_id TEXT NOT NULL,
+      reply_policy TEXT NOT NULL CHECK (reply_policy IN ('mentions', 'all')),
+      handoff_limit INTEGER NOT NULL CHECK (handoff_limit >= 0),
+      epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch >= 0),
+      paused INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      folders_json TEXT NOT NULL DEFAULT '[]',
+      archived_at TEXT
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('human', 'bot')),
+      bot_id TEXT,
+      thread_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      joined_at TEXT NOT NULL,
+      heartbeat_json TEXT,
+      PRIMARY KEY (room_id, member_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_threads (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id, project_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
   yield* F008_RoomTimelineIndex;
 });
 
