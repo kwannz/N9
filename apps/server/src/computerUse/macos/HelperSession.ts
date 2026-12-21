@@ -83,6 +83,8 @@ export interface HelperSession {
   readonly request: (
     method: HelperMethod,
     params: object,
+    /** Runs in the same step that hands the request to the helper. */
+    onSent?: () => void,
   ) => Effect.Effect<unknown, ComputerUseError>;
   /** Fails when this helper can no longer be used. */
   readonly closed: Deferred.Deferred<never, ComputerUseError>;
@@ -218,6 +220,7 @@ export const open = Effect.fn("computerUse.macos.openHelperSession")(function* (
   const send = Effect.fn("computerUse.macos.request")(function* (
     method: HelperMethod | "handshake",
     params: object,
+    onSent?: () => void,
   ) {
     yield* Effect.annotateCurrentSpan({ "computer_use.method": method });
     if (Deferred.isDoneUnsafe(closed)) return yield* Deferred.await(closed);
@@ -234,6 +237,7 @@ export const open = Effect.fn("computerUse.macos.openHelperSession")(function* (
       ),
     );
     return yield* Effect.sync(() => {
+      onSent?.();
       pending.set(id, reply);
       socket.write(`${line}\n`);
     }).pipe(

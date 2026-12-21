@@ -15,6 +15,7 @@ import * as PermissionStatusGate from "./permissionStatusGate.ts";
 import * as SetupWindowQueue from "./setupWindowQueue.ts";
 
 const STATUS_TIMEOUT = "10 seconds";
+const STDERR_TAIL_CHARS = 1_000;
 const HELPER_BUNDLE_ID = "com.n9tools.n9.computer-use";
 
 const Grant = Schema.Literals(["granted", "not-granted"]);
@@ -30,6 +31,9 @@ const decodeStatus = Schema.decodeUnknownEffect(
 
 const permissionError = (reason: string) => (cause: unknown) =>
   new ComputerUseError({ code: "accessibility_error", reason, cause });
+
+/** The reason reaches every client and the agent, so a long crash dump is cut. */
+const stderrTail = (stderr: string) => stderr.trim().slice(-STDERR_TAIL_CHARS);
 
 const escapeExtendedRegex = (value: string) => value.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
 
@@ -53,7 +57,7 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (in
     if (code !== 0) {
       return yield* new ComputerUseError({
         code: "accessibility_error",
-        reason: `Could not check computer use permissions: ${stderr.trim() || `N9 Computer Use exited with code ${code}`}`,
+        reason: `Could not check computer use permissions: ${stderrTail(stderr) || `N9 Computer Use exited with code ${code}`}`,
       });
     }
     const { accessibility, screenshots, sessionLocked } = yield* decodeStatus(stdout);
@@ -175,7 +179,7 @@ export const make = Effect.fn("computerUse.macos.makePermissions")(function* (in
     if (reset.code !== 0) {
       return yield* new ComputerUseError({
         code: "accessibility_error",
-        reason: `${failed} ${reset.stderr.trim()}`.trim(),
+        reason: `${failed} ${stderrTail(reset.stderr)}`.trim(),
       });
     }
   });

@@ -177,21 +177,28 @@ it("resolves an element index only against what the same session last read", () 
   const sessions = fc.constantFrom(undefined, "", "default", "a", "b");
   const targets = fc.constantFrom({}, { windowId: 7 }, { windowIndex: 0 });
   fc.assert(
-    fc.property(fc.array(fc.tuple(sessions, targets), { maxLength: 20 }), (reads) => {
-      const store = new SnapshotStore();
-      const latest = new Map<string | undefined, string>();
-      for (const [read, [session, target]] of reads.entries()) {
-        const name = `read ${read}`;
-        store.remember("Notepad", window([element(1, name)]), { ...target, session }, read);
-        latest.set(session, name);
-      }
-      for (const session of [undefined, "", "default", "a", "b"]) {
-        for (const target of [{}, { windowId: 7 }, { windowIndex: 0 }]) {
-          const seen = store.current("pid:42", { ...target, session }, reads.length);
-          expect(seen?.elements?.[0]?.name).toBe(latest.get(session));
+    // The trailing reads are one session polling a window, as a wait does.
+    fc.property(
+      fc.array(fc.tuple(sessions, targets), { maxLength: 20 }),
+      fc.tuple(sessions, targets),
+      fc.nat({ max: 100 }),
+      (first, poll, polls) => {
+        const reads = [...first, ...Array.from({ length: polls }, () => poll)];
+        const store = new SnapshotStore();
+        const latest = new Map<string | undefined, string>();
+        for (const [read, [session, target]] of reads.entries()) {
+          const name = `read ${read}`;
+          store.remember("Notepad", window([element(1, name)]), { ...target, session }, read);
+          latest.set(session, name);
         }
-      }
-    }),
+        for (const session of [undefined, "", "default", "a", "b"]) {
+          for (const target of [{}, { windowId: 7 }, { windowIndex: 0 }]) {
+            const seen = store.current("pid:42", { ...target, session }, reads.length);
+            expect(seen?.elements?.[0]?.name).toBe(latest.get(session));
+          }
+        }
+      },
+    ),
   );
 });
 
@@ -365,31 +372,80 @@ describe("DesktopScriptProvider on Windows", () => {
       }),
   );
 
-  it.effect("keeps the helper when a read's caller gives up, but stops it for an action", () =>
+  it.effect(
+    "finishes what the helper already runs when its caller leaves, and drops the rest",
+    () =>
+      Effect.gen(function* () {
+        const received = yield* Queue.unbounded<{
+          readonly tool: string;
+          readonly answer: Effect.Effect<unknown>;
+        }>();
+        const fake = yield* fakeHelpers({
+          onRequest: (helper, request) =>
+            Queue.offer(received, {
+              tool: request.tool,
+              answer: answer(() => window([]))(helper, request),
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const provider = yield* DesktopScriptProvider.make;
+          const click = provider.action("click", { app: "Notepad", x: 1, y: 1 });
+          const drag = provider.action("drag", {
+            app: "Notepad",
+            fromX: 1,
+            fromY: 1,
+            toX: 2,
+            toY: 2,
+          });
+          const abandoned = yield* Effect.forkChild(provider.snapshot({ app: "Notepad" }));
+          const read = yield* Queue.take(received);
+          yield* Fiber.interrupt(abandoned);
+          const next = yield* Effect.forkChild(provider.capabilities);
+          yield* read.answer;
+          yield* (yield* Queue.take(received)).answer;
+          yield* Fiber.join(next);
+
+          // Killing the helper here would leave the user's mouse button held down.
+          const dragging = yield* Effect.forkChild(drag);
+          const sent = yield* Queue.take(received);
+          yield* Fiber.interrupt(dragging);
+          const queued = yield* Effect.forkChild(click, { startImmediately: true });
+          yield* Fiber.interrupt(queued);
+          const last = yield* Effect.forkChild(provider.listApps, { startImmediately: true });
+          expect(yield* Queue.size(received)).toBe(0);
+          yield* sent.answer;
+          yield* (yield* Queue.take(received)).answer;
+          yield* Fiber.join(last);
+          expect(fake.launches).toHaveLength(1);
+        }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
+        expect(fake.requests.map((request) => request.tool)).toEqual([
+          "get_app_state",
+          "handshake",
+          "drag",
+          "list_apps",
+        ]);
+      }),
+  );
+
+  it.effect("never runs an action whose caller left while the helper was starting", () =>
     Effect.gen(function* () {
-      const received = yield* Queue.unbounded<Effect.Effect<unknown>>();
+      const starting = yield* Queue.unbounded<FakeHelper>();
       const fake = yield* fakeHelpers({
-        onRequest: (helper, request) =>
-          Queue.offer(received, answer(() => window([]))(helper, request)),
+        onStart: (helper, launch) =>
+          launch === 1 ? Queue.offer(starting, helper) : helper.write({ ready: true }),
+        onRequest: answer(() => window([])),
       });
       yield* Effect.gen(function* () {
         const provider = yield* DesktopScriptProvider.make;
-        const abandoned = yield* Effect.forkChild(provider.snapshot({ app: "Notepad" }));
-        const answerAbandoned = yield* Queue.take(received);
-        yield* Fiber.interrupt(abandoned);
-        const next = yield* Effect.forkChild(provider.capabilities);
-        yield* answerAbandoned;
-        yield* yield* Queue.take(received);
-        yield* Fiber.join(next);
-        expect(fake.launches).toHaveLength(1);
-
-        const click = yield* Effect.forkChild(
-          provider.action("click", { app: "Notepad", x: 1, y: 1 }),
+        const launch = yield* Effect.forkChild(
+          provider.snapshot({ app: "Notepad", restoreWindow: true }),
         );
-        const _unanswered = yield* Queue.take(received);
-        yield* Fiber.interrupt(click);
-        expect(yield* Queue.take(fake.stopped)).toBe(1);
+        const helper = yield* Queue.take(starting);
+        yield* Fiber.interrupt(launch);
+        yield* helper.write({ ready: true });
+        yield* provider.capabilities;
       }).pipe(Effect.scoped, Effect.provide(layerWindows(fake.spawner)));
+      expect(fake.requests.map((request) => request.tool)).toEqual(["handshake"]);
     }),
   );
 

@@ -1,6 +1,7 @@
 // 职责：记住每个窗口最近一次快照的元素，让后续动作把元素序号解析回控件身份。
 // 边界：内存缓存，由 DesktopScriptProvider 独占；不保存截图数据。
-// 不变量：最多 32 份、最长 2 分钟；明确指定窗口的查询绝不退回到同应用的其他窗口；
+// 不变量：最多 32 份、最长 2 分钟；重读同一窗口会顶替旧快照而不占新名额，
+//         所以一个会话反复轮询不会挤掉别的会话；明确指定窗口的查询绝不退回到同应用的其他窗口；
 //         各会话的快照互不可见，因为元素序号只对读过那份快照的会话有意义。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import type { BridgeElement, BridgeSnapshot } from "./bridgeProtocol.ts";
@@ -50,7 +51,7 @@ function appRefs(query: string, snapshot: BridgeSnapshot | null): string[] {
 
 export class SnapshotStore {
   private readonly byKey = new Map<string, CachedSnapshot>();
-  private readonly entries: Array<{
+  private entries: Array<{
     readonly snapshot: CachedSnapshot;
     readonly keys: ReadonlyArray<string>;
     readonly createdAtMs: number;
@@ -69,6 +70,10 @@ export class SnapshotStore {
     ];
     this.entries.push({ snapshot: cached, keys, createdAtMs: nowMs });
     for (const key of keys) this.byKey.set(key, cached);
+    // A read that took over every alias of an older one replaces it.
+    this.entries = this.entries.filter(({ snapshot, keys }) =>
+      keys.some((key) => this.byKey.get(key) === snapshot),
+    );
     this.prune(nowMs);
   }
 
