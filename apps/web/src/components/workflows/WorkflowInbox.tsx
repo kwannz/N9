@@ -32,6 +32,7 @@ import {
 import { part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
+  ChevronDownIcon,
   CheckIcon,
   CircleDotIcon,
   ExternalLinkIcon,
@@ -1746,7 +1747,8 @@ function InboxPreview({
         {runDetail}
         {viewer}
       </div>
-      <div className="shrink-0 border-t bg-card px-4 py-3">
+      {/* Capped, with the choices scrolling inside, so long ones never push the reason off screen. */}
+      <div className="@container flex max-h-3/5 shrink-0 flex-col border-t bg-card px-4 py-3">
         {closedElsewhere ? (
           <p className="text-sm text-muted-foreground">
             <T>
@@ -1755,42 +1757,53 @@ function InboxPreview({
             </T>
           </p>
         ) : answered !== null ? (
-          <p className="flex items-center gap-2 text-sm">
-            <CheckIcon aria-hidden className="size-4 text-success" />
-            <T>
-              Answered <Var>{answered}</Var>. The run goes on without you.
-            </T>
+          <p className="flex min-h-0 items-start gap-2 overflow-y-auto text-sm">
+            <CheckIcon aria-hidden className="size-4 shrink-0 text-success" />
+            <span className="min-w-0 wrap-anywhere">
+              <T>
+                Answered <Var>{answered}</Var>. The run goes on without you.
+              </T>
+            </span>
           </p>
         ) : (
           <>
-            <div className="grid gap-2 sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]">
+            <div
+              className={cn(
+                "grid min-h-0 gap-2 overflow-y-auto overscroll-contain p-px",
+                !view.choices.some(isLongChoice) &&
+                  "@md:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))]",
+              )}
+            >
               {view.choices.map((choice, index) => {
                 const isArmed = choice.value === armed;
                 const isPending = choice.value === pending;
                 return (
                   <button
                     key={choice.value}
+                    ref={isArmed ? scrollToArmed : undefined}
                     type="button"
                     disabled={locked}
                     aria-pressed={isArmed}
                     onClick={() => onSubmit(choice)}
                     className={cn(
-                      "flex cursor-pointer flex-col items-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
+                      "flex min-w-0 cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none disabled:cursor-default disabled:opacity-60",
                       isArmed
                         ? "border-primary bg-primary/8 ring-1 ring-primary"
                         : "hover:border-foreground/25 hover:bg-accent/50",
                     )}
                   >
-                    <span className="flex w-full items-center gap-2 text-sm font-medium">
-                      <Kbd variant="outline">{index + 1}</Kbd>
-                      <span className="min-w-0 flex-1 truncate">{choice.value}</span>
-                      {isPending ? <Spinner className="size-3.5" /> : null}
-                    </span>
-                    {choice.description === null ? null : (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">
-                        {choice.description}
+                    <Kbd variant="outline">{index + 1}</Kbd>
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      <span className="block text-sm font-medium whitespace-pre-wrap">
+                        {choice.value}
                       </span>
-                    )}
+                      {choice.description === null ? null : (
+                        <span className="mt-0.5 block text-xs whitespace-pre-wrap text-muted-foreground">
+                          {choice.description}
+                        </span>
+                      )}
+                    </span>
+                    {isPending ? <Spinner className="mt-0.5 size-3.5 shrink-0" /> : null}
                   </button>
                 );
               })}
@@ -1799,7 +1812,7 @@ function InboxPreview({
               ref={reasonRef}
               size="sm"
               rows={2}
-              className="mt-2"
+              className="mt-2 shrink-0"
               value={reason}
               disabled={locked}
               aria-label={gt`Reason for ${{ title: view.title }}`}
@@ -1808,11 +1821,14 @@ function InboxPreview({
               onBlur={() => setReasonFocused(false)}
               onChange={(event) => onReason(event.currentTarget.value)}
             />
-            <div className="mt-2 flex min-h-5 items-center gap-2 text-xs" aria-live="polite">
+            <div
+              className="mt-2 flex min-h-5 shrink-0 items-center gap-2 text-xs"
+              aria-live="polite"
+            >
               {pending !== null ? (
                 <span className="text-muted-foreground">
                   <T>
-                    Sending <Var>{pending}</Var>…
+                    Sending <Var>{choiceName(pending)}</Var>…
                   </T>
                 </span>
               ) : error !== null ? (
@@ -1826,11 +1842,12 @@ function InboxPreview({
                   <span>
                     {needsReason ? (
                       <T>
-                        <Var>{armedChoice.value}</Var> needs a reason. Write it, then press
+                        <Var>{choiceName(armedChoice.value)}</Var> needs a reason. Write it, then
+                        press
                       </T>
                     ) : (
                       <T>
-                        Answer <Var>{armedChoice.value}</Var>? Press
+                        Answer <Var>{choiceName(armedChoice.value)}</Var>? Press
                       </T>
                     )}
                   </span>
@@ -1866,6 +1883,19 @@ function InboxPreview({
     </div>
   );
 }
+
+/** Too long for one of several columns: the choices then stack, one per line. */
+const isLongChoice = (choice: WorkflowQuestionChoice) =>
+  choice.value.length > 32 || (choice.description?.length ?? 0) > 80;
+
+/** A choice picked by its number may be out of view in a long list. */
+const scrollToArmed = (element: HTMLButtonElement | null) =>
+  element?.scrollIntoView({ block: "nearest" });
+
+/** A choice named inside a one-line status; the choice itself shows in full above it. */
+const choiceName = (value: string) => (
+  <span className="inline-block max-w-[24ch] truncate align-bottom">{value}</span>
+);
 
 /**
  * What a question adds above its run's own header: the way back to the decision, and the question
@@ -2079,28 +2109,46 @@ function Evidence({ steps: all }: { readonly steps: ReadonlyArray<WorkflowStep> 
       </h4>
       <ul className="mt-1.5 space-y-1 text-xs">
         {steps.map((step) => (
-          <li key={step.name} className="flex min-w-0 gap-2">
-            <span
-              className={cn(
-                "w-24 shrink-0 truncate font-medium",
-                step.status === "failed" && "text-destructive-foreground",
-              )}
-            >
-              {step.name}
-            </span>
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">
-              {(step.said ??
-                workflowResultLines(step.result)
-                  .map((line) =>
-                    line.label === null ? line.value : `${line.label}: ${line.value}`,
-                  )
-                  .join(", ")) ||
-                step.status}
-            </span>
+          <li key={step.name}>
+            <EvidenceStep step={step} />
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/** One line until clicked, then all of what the step said. */
+function EvidenceStep({ step }: { readonly step: WorkflowStep }) {
+  const [expanded, setExpanded] = useState(false);
+  const lines = workflowResultLines(step.result).map((line) =>
+    line.label === null ? line.value : `${line.label}: ${line.value}`,
+  );
+  const fit = expanded ? "whitespace-pre-wrap wrap-anywhere" : "truncate";
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      onClick={() => setExpanded((value) => !value)}
+      className="-mx-1.5 flex w-[calc(100%+--spacing(3))] min-w-0 cursor-pointer items-start gap-2 rounded-sm px-1.5 py-0.5 text-left hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+    >
+      <span
+        className={cn(
+          "w-24 shrink-0 font-medium",
+          fit,
+          step.status === "failed" && "text-destructive-foreground",
+        )}
+      >
+        {step.name}
+      </span>
+      <span className={cn("min-w-0 flex-1 text-muted-foreground", fit)}>
+        {(step.said ?? lines.join(expanded ? "\n" : ", ")) || step.status}
+      </span>
+      <ChevronDownIcon
+        aria-hidden
+        className={cn("mt-0.5 size-3 shrink-0 text-muted-foreground", expanded && "rotate-180")}
+      />
+    </button>
   );
 }
 

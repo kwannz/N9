@@ -43,6 +43,18 @@ describe("thread title context", () => {
       { role: "user", text: "/compact" },
       { role: "user", text: "Merge it when green." },
     ]);
+    expect(
+      formatThreadTitleContext([
+        {
+          role: "user",
+          text: "User task:\nFix the checkout loop\n\nReproduce it first.",
+          originalTask: "Fix the checkout loop",
+          createdBy: "system",
+          creationSource: "server",
+        },
+        { role: "user", text: "Now verify.", createdBy: "system", creationSource: "server" },
+      ]).message,
+    ).toBe("USER:\nFix the checkout loop");
     expect(result.message).not.toContain("Delegated task");
     expect(result.message).not.toContain("/compact");
     expect(

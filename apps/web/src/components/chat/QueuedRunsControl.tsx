@@ -26,7 +26,10 @@ import {
   type RunId,
   type ThreadId,
 } from "@n9tools/contracts";
-import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
+import {
+  automationPromptSummary,
+  resolveUserMessagePresentation,
+} from "@n9tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpIcon,
@@ -325,11 +328,12 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
+          const shownText = item.message?.originalTask ?? item.text;
+          const previewText = isAttachmentOnlyBootstrapPrompt(shownText)
             ? ""
             : trimMessageText(
                 composerFileLinksToPlainText(
-                  replaceComposerContextReferences(item.text, (reference) => reference.label),
+                  replaceComposerContextReferences(shownText, (reference) => reference.label),
                 ),
               );
           const lastCollapsedRow = collapsible && !showAll && position === visibleItems.length - 1;
@@ -615,7 +619,7 @@ function QueuedMessage(props: {
           icon: CalendarClockIcon,
           label: gt`Automation`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
+          summary: taskTitle ?? automationPromptSummary(summaryText),
         }
       : attribution === "agent"
         ? {

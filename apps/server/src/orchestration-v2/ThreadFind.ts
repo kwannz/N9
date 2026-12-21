@@ -89,9 +89,12 @@ function textKey(
     text:
       item.type === "proposed_plan"
         ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+        : item.type === "user_message"
+          ? // The bubble shows the task; the prompt built around it is folded away and left out.
+            (item.originalTask ?? item.text)
+          : item.type === "assistant_message"
+            ? item.text
+            : "",
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,

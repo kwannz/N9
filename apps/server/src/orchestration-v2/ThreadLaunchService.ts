@@ -96,6 +96,8 @@ export interface ThreadLaunchInitialMessage {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly text: string;
+  /** What the person asked, when `text` is a prompt built around it. */
+  readonly originalTask?: string | undefined;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: import("@n9tools/contracts").OrchestrationMessageContext | undefined;
   /** Ask the first run for a result as data matching this JSON Schema. */
@@ -1620,6 +1622,9 @@ const make = Effect.gen(function* () {
               ...(input.initialMessage.senderThreadId === undefined
                 ? {}
                 : { senderThreadId: input.initialMessage.senderThreadId }),
+              ...(input.initialMessage.originalTask === undefined
+                ? {}
+                : { originalTask: input.initialMessage.originalTask }),
               attachments: input.initialMessage.attachments,
               ...(input.initialMessage.context ? { context: input.initialMessage.context } : {}),
               ...(input.initialMessage.outputSchema === undefined

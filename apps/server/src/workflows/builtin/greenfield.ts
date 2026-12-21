@@ -14,6 +14,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { personTaskOf } from "../process/autoRoute.ts";
 import { type ApprovedSpec, runClarifySpec, type ProposedScript } from "../process/clarifySpec.ts";
 import type { ProcessStartModelSelection } from "../process/startContext.ts";
 import { reviewerVendor } from "../process/startGuards.ts";
@@ -778,6 +779,7 @@ export const bootstrapWorkspace = Effect.fn("workflow.greenfield.bootstrap")(fun
             ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
             ...(model === undefined ? {} : { model }),
             brief,
+            originalTask: personTaskOf(input.task),
             returns: BootstrapVerificationSchema,
           }
         : { thread, brief, returns: BootstrapVerificationSchema };
@@ -975,6 +977,7 @@ export const makeWorkflowGreenfieldExecutor = (
       makeWorkflowClarifyExecutor({
         runId,
         thread: { threadId: payload.thread.threadId },
+        taskPosted: payload.taskUnposted !== true,
         ...(payload.project === undefined ? {} : { project: payload.project }),
         ...(payload.workspace === undefined ? {} : { workspace: payload.workspace }),
         ...(payload.clarifierModel === undefined ? {} : { clarifierModel: payload.clarifierModel }),

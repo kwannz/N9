@@ -207,6 +207,58 @@ it.effect("the first phase brief carries the server-supplied task", () =>
   }),
 );
 
+it.effect("the process thread shows the person's task once, on an unchanged prompt", () =>
+  Effect.gen(function* () {
+    const run = Effect.fnUntraced(function* (
+      taskUnposted: boolean,
+      phases: number,
+      builder: boolean,
+    ) {
+      const { executor, state } = fake({ attempts: [verifiedAttempt()] });
+      yield* runProcess(
+        spec([
+          ...Array.from({ length: phases }, (_, index) =>
+            phase(`work${index}`, [{ kind: "schema" }]),
+          ),
+          phase("implement", [{ kind: "schema" }]),
+        ]),
+        {
+          ...payload,
+          task: "Fix the checkout loop.\n\nAttached context:\n- [mention] a.ts: src/a.ts",
+          taskUnposted,
+          ...(builder
+            ? { project: "project-1", builderModel: { instanceId: "codex", model: "gpt" } }
+            : {}),
+        },
+        "run-original-task",
+        executor,
+      );
+      return state.inputs;
+    });
+    // Every case of this small space, so none of it is left to sampling.
+    for (const taskUnposted of [true, false]) {
+      for (const builder of [true, false]) {
+        for (const phases of [1, 2, 4]) {
+          const inputs = yield* run(taskUnposted, phases, builder);
+          const carrying = inputs.filter((input) => input.originalTask !== undefined);
+          assert.deepStrictEqual(
+            carrying.map((input) => input.name),
+            [
+              ...(taskUnposted ? ["phase/work0/0"] : []),
+              // The builder's own thread has not seen the task either.
+              ...(builder ? ["phase/implement/0"] : []),
+            ],
+          );
+          for (const input of carrying) {
+            assert.strictEqual(input.originalTask, "Fix the checkout loop.");
+            assert.include(input.brief, "Attached context:");
+          }
+        }
+      }
+    }
+  }),
+);
+
 it.effect(
   "clarifies first and injects the approved spec and proposed scripts into later phases",
   () =>
