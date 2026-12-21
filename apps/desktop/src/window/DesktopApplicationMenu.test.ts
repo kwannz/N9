@@ -5,6 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as fc from "fast-check";
 
 import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@n9tools/contracts";
 import * as Electron from "electron";
@@ -402,5 +403,68 @@ describe("DesktopApplicationMenu", () => {
       });
       assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
     }),
+  );
+
+  it.effect("surfaces a manual re-check error alongside an existing available offer", () =>
+    Effect.gen(function* () {
+      const errorMessage =
+        "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: Could not parse update manifest latest.yml.";
+      const dialog = yield* checkForUpdatesFromMacMenu({
+        status: "available",
+        availableVersion: "0.1.7",
+        errorContext: "check",
+        message: errorMessage,
+      });
+      assert.include(`${dialog.title ?? ""} ${dialog.message} ${dialog.detail ?? ""}`, "0.1.7");
+      assert.include(dialog.detail ?? "", errorMessage);
+    }),
+  );
+
+  it.effect(
+    "shows feedback instead of silent no-op when menu check still sees checking status",
+    () =>
+      Effect.gen(function* () {
+        const dialog = yield* checkForUpdatesFromMacMenu({
+          status: "checking",
+          message: null,
+        });
+        assert.isString(dialog.message);
+        assert.isAbove(dialog.message.length, 0);
+      }),
+  );
+
+  it.effect("property: every reachable post-check status displays a menu dialog", () =>
+    Effect.forEach(
+      fc.sample(
+        fc.tuple(
+          fc.constantFrom(
+            "up-to-date" as const,
+            "available" as const,
+            "downloading" as const,
+            "downloaded" as const,
+            "error" as const,
+            "checking" as const,
+          ),
+          fc.option(fc.string({ minLength: 1, maxLength: 40 }), { nil: null }),
+          fc.constantFrom(null, "check" as const, "download" as const, "install" as const),
+        ),
+        { numRuns: 30 },
+      ),
+      ([status, message, errorContext]) =>
+        Effect.gen(function* () {
+          const dialog = yield* checkForUpdatesFromMacMenu({
+            status,
+            availableVersion: "0.1.7",
+            downloadedVersion: status === "downloaded" ? "0.1.7" : null,
+            message,
+            errorContext,
+          });
+          assert.isAbove(
+            dialog.message.length,
+            0,
+            JSON.stringify({ status, message, errorContext }),
+          );
+        }),
+    ),
   );
 });

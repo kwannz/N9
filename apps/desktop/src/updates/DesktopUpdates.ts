@@ -278,6 +278,21 @@ function redactMessage(message: string): string {
     .replace(/\p{Surrogate}$/u, "");
 }
 
+const UPDATE_MANIFEST_FILE_PATTERN =
+  /\b((?:latest|nightly)(?:-(?:mac|linux|win|arm64|x64))*\.ya?ml)\b/i;
+
+function isInvalidUpdateInfoError(tag: string, code: string, message: string): boolean {
+  return (
+    code === " [ERR_UPDATER_INVALID_UPDATE_INFO]" ||
+    tag === "YAMLException" ||
+    /Cannot parse update info from [\w.-]+\.ya?ml\b/i.test(message)
+  );
+}
+
+function isManualCheckReason(reason: string): boolean {
+  return reason === "manual" || reason === "menu" || reason === "web-ui";
+}
+
 function summarizeCause(cause: unknown, depth: number): string {
   if (depth >= 3) return "[truncated cause]";
   if (Cause.isCause(cause)) {
@@ -300,14 +315,21 @@ function summarizeCause(cause: unknown, depth: number): string {
     readonly code?: unknown;
     readonly cause?: unknown;
   };
+  const tag = errorTag(cause);
   const code =
     typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code)
       ? ` [${error.code}]`
       : "";
-  const message = typeof error.message === "string" ? `: ${redactMessage(error.message)}` : "";
+  const redactedMessage = typeof error.message === "string" ? redactMessage(error.message) : "";
+  if (isInvalidUpdateInfoError(tag, code, redactedMessage)) {
+    const manifest = redactedMessage.match(UPDATE_MANIFEST_FILE_PATTERN)?.[1] ?? "latest.yml";
+    const effectiveCode = code || " [ERR_UPDATER_INVALID_UPDATE_INFO]";
+    return `${tag}${effectiveCode}: Could not parse update manifest ${manifest} from the update feed. An HTTP proxy, firewall, or corrupted response may have intercepted the request.`;
+  }
+  const message = typeof error.message === "string" ? `: ${redactedMessage}` : "";
   const nested =
     error.cause === undefined ? "" : `; caused by ${summarizeCause(error.cause, depth + 1)}`;
-  return `${errorTag(cause)}${code}${message}${nested}`;
+  return `${tag}${code}${message}${nested}`;
 }
 
 export function describeUpdateErrorCause(cause: unknown): string {
@@ -698,24 +720,37 @@ export const make = Effect.gen(function* () {
       yield* logUpdaterInfo("checking for updates", { reason });
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
-        Effect.andThen(Ref.set(lastCheckFailedRef, false)),
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* Ref.set(lastCheckFailedRef, false);
+            const current = yield* Ref.get(updateStateRef);
+            if (current.status === "available" && current.errorContext === "check") {
+              yield* setState({ ...current, message: null, errorContext: null });
+            }
+          }),
+        ),
         Effect.as(true),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
+            const failureMessage = `${error.message} ${cause}`;
             yield* Ref.set(lastCheckFailedRef, true);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
               current.status === "available"
-                ? { ...current, checkedAt: failedAt }
-                : reduceDesktopUpdateStateOnCheckFailure(
-                    current,
-                    `${error.message} ${cause}`,
-                    failedAt,
-                  ),
+                ? isManualCheckReason(reason)
+                  ? {
+                      ...current,
+                      checkedAt: failedAt,
+                      message: failureMessage,
+                      errorContext: "check",
+                      canRetry: true,
+                    }
+                  : { ...current, checkedAt: failedAt }
+                : reduceDesktopUpdateStateOnCheckFailure(current, failureMessage, failedAt),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
@@ -1771,7 +1806,54 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
+      const allowDowngrade = options?.allowDowngrade === true;
+      let waitedForCheck = false;
+      let joinedCheck = false;
+      let acquiredCheck = false;
+      const checked = yield* Effect.gen(function* () {
+        const admission = yield* Effect.scoped(
+          admitAfterCheck(
+            Effect.gen(function* () {
+              if (yield* Ref.get(desktopState.quitting)) return "refused" as const;
+              if (!(yield* Ref.get(updaterConfiguredRef))) return "refused" as const;
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status === "disabled" || state.status === "downloading") {
+                return "refused" as const;
+              }
+              const activeAction = yield* Ref.get(activeUpdateActionRef);
+              if (Option.isSome(activeAction)) {
+                if (activeAction.value === "check") {
+                  waitedForCheck = true;
+                  return "wait-for-check" as const;
+                }
+                return "refused" as const;
+              }
+              if (waitedForCheck && !allowDowngrade) {
+                joinedCheck = true;
+                return "admitted" as const;
+              }
+              return yield* Effect.uninterruptible(
+                tryStartUpdateAction("check").pipe(
+                  Effect.map((started) => {
+                    if (started) acquiredCheck = true;
+                    return started ? ("admitted" as const) : ("refused" as const);
+                  }),
+                ),
+              );
+            }),
+          ),
+        );
+        if (admission === "refused") return false;
+        if (joinedCheck) return true;
+        const previousState = yield* Ref.get(updateStateRef);
+        return yield* checkForUpdates(reason, "held", allowDowngrade).pipe(
+          Effect.onInterrupt(() => setState(previousState)),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => (acquiredCheck ? finishUpdateAction("check") : Effect.void)),
+        ),
+      );
       if (checked && !(yield* Ref.get(lastCheckFailedRef))) {
         yield* Queue.offer(autoDownloadRequests, undefined);
       }

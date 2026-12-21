@@ -11,6 +11,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
@@ -907,6 +908,295 @@ describe("describeUpdateErrorCause", () => {
       "404 Not Found",
     );
   });
+
+  it("formats invalid update manifest errors with the error code and actionable proxy hint", () => {
+    const codedError = Object.assign(
+      new Error(
+        "Cannot parse update info from latest-mac.yml in the latest release artifacts: https://user:secret@example.com/latest-mac.yml",
+      ),
+      { code: "ERR_UPDATER_INVALID_UPDATE_INFO" },
+    );
+    const codedSummary = DesktopUpdates.describeUpdateErrorCause(codedError);
+    assert.include(codedSummary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+    assert.include(codedSummary, "latest-mac.yml");
+    assert.include(codedSummary.toLowerCase(), "proxy");
+    assert.notInclude(codedSummary, "secret");
+    assert.notInclude(codedSummary, "https://");
+
+    const yamlError = Object.assign(
+      new Error("end of the stream or a document separator is expected"),
+      { name: "YAMLException" },
+    );
+    const yamlSummary = DesktopUpdates.describeUpdateErrorCause(yamlError);
+    assert.include(yamlSummary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+    assert.include(yamlSummary, "latest.yml");
+    assert.include(yamlSummary.toLowerCase(), "corrupted");
+
+    const uncodedManifestError = new Error("Cannot parse update info from latest.yml");
+    const uncodedSummary = DesktopUpdates.describeUpdateErrorCause(uncodedManifestError);
+    assert.include(uncodedSummary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+    assert.include(uncodedSummary, "latest.yml");
+  });
+
+  it("property: preserves ERR_UPDATER_INVALID_UPDATE_INFO clarity and never leaks secrets", () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom("latest.yml", "latest-mac.yml", "latest-linux.yml", "nightly-mac.yml"),
+        fc.string({ minLength: 4, maxLength: 24 }).filter((value) => !value.includes("\n")),
+        fc.boolean(),
+        (manifest, secret, withCode) => {
+          const message = `Cannot parse update info from ${manifest} at https://user:${encodeURIComponent(secret)}@example.com/${manifest}?token=${encodeURIComponent(secret)}\nHeaders: cookie=${encodeURIComponent(secret)}`;
+          const error = withCode
+            ? Object.assign(new Error(message), { code: "ERR_UPDATER_INVALID_UPDATE_INFO" })
+            : new Error(message);
+          const summary = DesktopUpdates.describeUpdateErrorCause(error);
+          assert.include(summary, "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+          assert.include(summary, manifest);
+          assert.notInclude(summary, "https://");
+          assert.notInclude(summary, "Headers:");
+          assert.notInclude(summary, `token=${encodeURIComponent(secret)}`);
+          assert.notInclude(summary, `cookie=${encodeURIComponent(secret)}`);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});
+
+describe("concurrent manual update checks", () => {
+  it.effect(
+    "joins an in-flight check and returns its terminal state without running a duplicate check",
+    () =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const releaseCheck = yield* Deferred.make<void>();
+        const harness = makeHarness({
+          checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseCheck)),
+            Effect.andThen(
+              Effect.sync(() => {
+                harness.emit("update-not-available");
+              }),
+            ),
+          ),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+
+            const activeFiber = yield* updates.check("startup").pipe(Effect.forkScoped);
+            yield* Deferred.await(checkStarted);
+
+            const menuFiber = yield* updates.check("menu").pipe(Effect.forkScoped);
+            const manualFiber = yield* updates.check("manual").pipe(Effect.forkScoped);
+            yield* flushCallbacks;
+
+            yield* Deferred.succeed(releaseCheck, undefined);
+
+            const [activeResult, menuResult, manualResult] = yield* Effect.all([
+              Fiber.join(activeFiber),
+              Fiber.join(menuFiber),
+              Fiber.join(manualFiber),
+            ]);
+            assert.equal(harness.checkCount(), 1);
+            assert.isTrue(activeResult.checked);
+            assert.isTrue(menuResult.checked);
+            assert.isTrue(manualResult.checked);
+            assert.equal(menuResult.state.status, "up-to-date");
+            assert.equal(manualResult.state.status, "up-to-date");
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
+  it.effect(
+    "surfaces check failure while preserving an existing offer on manual check and clears it on success",
+    () =>
+      Effect.gen(function* () {
+        let shouldFail = true;
+        const harness = makeHarness({
+          checkForUpdates: Effect.suspend(() =>
+            shouldFail
+              ? Effect.fail(
+                  new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                    channel: null,
+                    cause: Object.assign(
+                      new Error("Cannot parse update info from latest-mac.yml"),
+                      { code: "ERR_UPDATER_INVALID_UPDATE_INFO" },
+                    ),
+                  }),
+                )
+              : Effect.sync(() => {
+                  harness.emit("update-available", { version: "1.2.4" });
+                }),
+          ),
+        });
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            harness.emit("update-available", {
+              version: "1.2.4",
+              releaseNotes: "## What's changed\n- fix: queued update",
+            });
+            yield* flushCallbacks;
+
+            const failed = yield* updates.check("manual");
+            assert.isTrue(failed.checked);
+            assert.equal(failed.state.status, "available");
+            assert.equal(failed.state.availableVersion, "1.2.4");
+            assert.equal(failed.state.errorContext, "check");
+            assert.include(failed.state.message ?? "", "[ERR_UPDATER_INVALID_UPDATE_INFO]");
+            assert.lengthOf(failed.state.releaseNotes, 1);
+
+            shouldFail = false;
+            const recovered = yield* updates.check("manual");
+            assert.isTrue(recovered.checked);
+            assert.equal(recovered.state.status, "available");
+            assert.equal(recovered.state.availableVersion, "1.2.4");
+            assert.isNull(recovered.state.errorContext);
+            assert.isNull(recovered.state.message);
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }),
+  );
+
+  it.effect("returns checked=false when quitting cancels waiters on an active check", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          const desktopState = yield* DesktopState.DesktopState;
+          yield* updates.configure;
+
+          const activeFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+          const waiterFiber = yield* updates.check("menu").pipe(Effect.forkScoped);
+          yield* flushCallbacks;
+
+          yield* Ref.set(desktopState.quitting, true);
+          yield* Deferred.succeed(releaseCheck, undefined);
+
+          assert.isTrue((yield* Fiber.join(activeFiber)).checked);
+          assert.isFalse((yield* Fiber.join(waiterFiber)).checked);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
+  it.effect("interrupting a waiter leaves the in-flight check running to completion", () =>
+    Effect.gen(function* () {
+      const checkStarted = yield* Deferred.make<void>();
+      const releaseCheck = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseCheck)),
+          Effect.andThen(Effect.sync(() => harness.emit("update-not-available"))),
+        ),
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          const activeFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+          yield* Deferred.await(checkStarted);
+          const waiterFiber = yield* updates.check("menu").pipe(Effect.forkScoped);
+          yield* flushCallbacks;
+
+          yield* Fiber.interrupt(waiterFiber);
+          yield* Deferred.succeed(releaseCheck, undefined);
+
+          const activeResult = yield* Fiber.join(activeFiber);
+          assert.isTrue(activeResult.checked);
+          assert.equal(activeResult.state.status, "up-to-date");
+          assert.equal(harness.checkCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }),
+  );
+
+  it.effect(
+    "property: all concurrent callers joining an active check observe the same single execution",
+    () =>
+      Effect.forEach(
+        fc.sample(
+          fc.tuple(
+            fc.integer({ min: 1, max: 5 }),
+            fc.constantFrom("up-to-date" as const, "available" as const, "error" as const),
+          ),
+          { numRuns: 20 },
+        ),
+        ([waiterCount, outcome]) =>
+          Effect.gen(function* () {
+            const checkStarted = yield* Deferred.make<void>();
+            const releaseCheck = yield* Deferred.make<void>();
+            const harness = makeHarness({
+              checkForUpdates: Deferred.succeed(checkStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseCheck)),
+                Effect.andThen(
+                  outcome === "error"
+                    ? Effect.fail(
+                        new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                          channel: null,
+                          cause: new Error("net::ERR_TIMED_OUT"),
+                        }),
+                      )
+                    : Effect.sync(() => {
+                        if (outcome === "available") {
+                          harness.emit("update-available", { version: "1.2.4" });
+                        } else {
+                          harness.emit("update-not-available");
+                        }
+                      }),
+                ),
+              ),
+            });
+
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const updates = yield* DesktopUpdates.DesktopUpdates;
+                yield* updates.configure;
+
+                const activeFiber = yield* updates.check("poll").pipe(Effect.forkScoped);
+                yield* Deferred.await(checkStarted);
+                const waiters = yield* Effect.forEach(
+                  Array.from({ length: waiterCount }, (_, idx) =>
+                    idx % 2 === 0 ? "menu" : "manual",
+                  ),
+                  (reason) => updates.check(reason).pipe(Effect.forkScoped),
+                );
+                yield* flushCallbacks;
+
+                yield* Deferred.succeed(releaseCheck, undefined);
+                const results = yield* Effect.all([
+                  Fiber.join(activeFiber),
+                  ...waiters.map((fiber) => Fiber.join(fiber)),
+                ]);
+
+                const label = JSON.stringify({ waiterCount, outcome });
+                assert.equal(harness.checkCount(), 1, label);
+                for (const result of results) {
+                  assert.isTrue(result.checked, label);
+                  assert.equal(result.state.status, outcome, label);
+                }
+              }),
+            ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+          }),
+      ),
+  );
 });
 
 describe("DesktopUpdates under a managed policy", () => {

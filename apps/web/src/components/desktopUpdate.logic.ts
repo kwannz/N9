@@ -275,13 +275,21 @@ export function getDesktopUpdateCheckError(
 ): string | null {
   const { checked, state } = result;
   if (!checked) {
+    if (state.status === "checking" || state.status === "downloading") {
+      return managedDenial ?? null;
+    }
     return (
       managedDenial ??
       state.message ??
       resolve(msg("Automatic updates are not available in this build."))
     );
   }
-  return state.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null;
+  if (state.status === "error") return getDesktopUpdateButtonTooltip(state, resolve);
+  if (state.status === "available" && state.errorContext === "check" && state.message) {
+    const message = state.message.trim();
+    return message.length > 0 ? message : null;
+  }
+  return null;
 }
 
 /**

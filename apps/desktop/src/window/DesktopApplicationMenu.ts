@@ -1,3 +1,6 @@
+// 职责：构建并注册桌面端原生应用菜单，处理编辑、缩放、自定义前端与手动检查更新等菜单动作。
+// 边界：只通过 DesktopWindow、DesktopUpdates 与 Electron* 服务交互，不直接管理业务状态或窗口生命周期。
+// 不变量：手动检查更新在任何可达状态后都必须弹出明确反馈对话框，禁止静默无响应。
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -98,6 +101,9 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "available") {
+    const checkFailure =
+      updateState.errorContext === "check" ? updateState.message?.trim() : undefined;
+    const versionDetail = m(msg`You're running N9 ${{ version: updateState.currentVersion }}.`);
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Update available")),
@@ -105,7 +111,7 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
         updateState.availableVersion === null
           ? m(msg("A new version of N9 is available."))
           : m(msg`N9 ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running N9 ${{ version: updateState.currentVersion }}.`),
+      detail: checkFailure ? `${versionDetail}\n\n${checkFailure}` : versionDetail,
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -136,13 +142,13 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       cancelId: 1,
     });
     if (response === 0) yield* updates.install;
-  } else if (updateState.status === "error") {
+  } else if (updateState.status === "error" || updateState.status === "checking") {
     yield* electronDialog.showMessageBox({
       type: "warning",
       title: m(msg("Update check failed")),
       message: m(msg("Could not check for updates.")),
       detail:
-        updateState.trackMismatch !== undefined
+        updateState.status === "error" && updateState.trackMismatch !== undefined
           ? m(
               msg`This ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }} build can't update from the ${{ saved: trackLabel(updateState.channel) }} track on its own. Switch the update track back to ${{ build: trackLabel(updateState.trackMismatch.buildChannel) }}, or use Review beside Update track to retry the switch to ${{ saved: trackLabel(updateState.channel) }}.`,
             )
