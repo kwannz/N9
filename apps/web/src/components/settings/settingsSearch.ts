@@ -1045,6 +1045,13 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "install-agents-on-first-run",
+    title: msg("Install agents on first run"),
+    to: "/settings/maintenance",
+    searchTerms: [msg("automatic install claude code codex cli setup download")],
+    scope: "environment-defaults",
+  },
+  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",

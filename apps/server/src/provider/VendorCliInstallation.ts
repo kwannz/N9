@@ -27,6 +27,9 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import * as ServerConfig from "../config.ts";
+import * as NpmCliInstall from "./npmCliInstall.ts";
+
 export class VendorCliInstallationError extends Schema.TaggedError<VendorCliInstallationError>()(
   "VendorCliInstallationError",
   {
@@ -62,6 +65,8 @@ export interface VendorCliInstallInput {
   /** Finds a usable CLI, or fails. It runs before the script too, so a usable CLI is never reinstalled. */
   readonly verify?: Effect.Effect<VendorCliExecutable, VendorCliInstallationError>;
   readonly fallback?: VendorCliFallback;
+  /** Marks the operation as one N9 started itself. */
+  readonly automatic?: boolean;
 }
 
 export class VendorCliInstallation extends Context.Service<
@@ -109,6 +114,8 @@ export interface VendorCliInstallationOptions {
     driver: VendorCliInstallDriver,
     platform: NodeJS.Platform,
   ) => { readonly command: string; readonly args: ReadonlyArray<string> };
+  /** Downloads Claude Code or Codex from npm when the vendor script leaves no usable CLI. */
+  readonly npmInstall?: NpmCliInstall.NpmCliInstall;
 }
 
 function defaultScriptCommand(driver: VendorCliInstallDriver, platform: NodeJS.Platform) {
@@ -322,6 +329,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           operationId,
           phase: "verifying",
           message: `Checking for ${name}.`,
+          ...(input.automatic ? { automatic: true } : {}),
         };
         const stale = followers.get(driver);
         followers.delete(driver);
@@ -380,6 +388,13 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           );
         });
 
+        const verifyInstalled = Effect.gen(function* () {
+          // Lookups remember a missing command for a while; the CLI exists now.
+          (yield* CommandResolutionCache).clear();
+          yield* update({ phase: "verifying", message: `Checking the new ${name} CLI.` });
+          return yield* verify;
+        });
+
         const run = Effect.gen(function* () {
           const existing = yield* verify.pipe(Effect.option);
           if (Option.isSome(existing)) return yield* succeed(existing.value);
@@ -395,16 +410,26 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
                     `The ${name} installer failed (exit code ${script.success}).`,
                   )
                 : undefined;
-          if (scriptFailure === undefined) {
-            // Lookups remember a missing command for a while; the CLI exists now.
-            (yield* CommandResolutionCache).clear();
-            yield* update({ phase: "verifying", message: `Checking the new ${name} CLI.` });
-            const installed = yield* verify.pipe(Effect.result);
-            if (installed._tag === "Success") return yield* succeed(installed.success);
-            if (!input.fallback) return yield* installed.failure;
-          } else if (!input.fallback) {
-            return yield* scriptFailure;
+          const installed = yield* (
+            scriptFailure === undefined ? verifyInstalled : Effect.fail(scriptFailure)
+          ).pipe(Effect.result);
+          if (installed._tag === "Success") return yield* succeed(installed.success);
+          const reason = installed.failure;
+          if (options.npmInstall && driver !== "antigravity") {
+            yield* Effect.logInfo("Vendor CLI installer did not produce a usable CLI; using npm.", {
+              driver,
+            });
+            yield* update({ phase: "downloading", message: `Downloading ${name} from npm.` });
+            yield* options
+              .npmInstall(driver, update)
+              .pipe(
+                Effect.mapError((error) =>
+                  failure(driver, "install", `${reason.detail} ${error.detail}`, error),
+                ),
+              );
+            return yield* succeed(yield* verifyInstalled);
           }
+          if (!input.fallback) return yield* reason;
           yield* Effect.logInfo(
             "Vendor CLI installer did not produce a usable CLI; using fallback.",
             {
@@ -488,4 +513,10 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
   });
 });
 
-export const layer = Layer.effect(VendorCliInstallation, make());
+export const layer = Layer.effect(
+  VendorCliInstallation,
+  Effect.gen(function* () {
+    const { baseDir } = yield* ServerConfig.ServerConfig;
+    return yield* make({ npmInstall: yield* NpmCliInstall.make({ baseDir }) });
+  }),
+);

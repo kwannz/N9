@@ -13,7 +13,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 
+import * as ServerConfig from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FirstRunAgents from "./FirstRunAgents.ts";
 import * as CodexInstallation from "./CodexInstallation.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
@@ -346,6 +349,147 @@ describe("provider installation routing", () => {
       const error = yield* Effect.flip(harness.router.start({ instanceId: id }));
       assert.include(error.detail, "custom executable");
       assert.deepEqual(harness.calls, []);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("first-run agent installs", () => {
+  /** One computer across app launches: its files, and what each launch asked to install. */
+  const makeComputer = Effect.fn("FirstRunAgents.test.makeComputer")(function* (
+    input: {
+      readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+      readonly server?: Partial<ServerConfig.ServerConfig["Service"]>;
+      readonly projects?: number;
+      readonly outcome?: ProviderInstallState["phase"];
+      readonly allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
+    } = {},
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-first-run-" });
+    const bin = `${root}/user-bin`;
+    yield* fs.makeDirectory(bin);
+    const config = yield* Effect.service(ServerConfig.ServerConfig).pipe(
+      Effect.provide(ServerConfig.layerTest(root, `${root}/base`)),
+    );
+    const started: string[] = [];
+    const launch = FirstRunAgents.run().pipe(
+      Effect.provideService(HostProcess.Environment, { HOME: root, PATH: bin }),
+      Effect.provideService(HostProcess.HomeDirectory, root),
+      Effect.provideService(ServerConfig.ServerConfig, {
+        ...config,
+        mode: "desktop",
+        desktopBootstrapToken: "token",
+        desktopTelemetryFd: 4,
+        ...input.server,
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.effect(
+            ServerSettings.ServerSettingsService,
+            Effect.service(ServerSettings.ServerSettingsService).pipe(
+              Effect.map((service) => ({
+                ...service,
+                ...(input.allowedDrivers
+                  ? {
+                      managedPolicy: {
+                        limits: { providers: { allowedDrivers: input.allowedDrivers } },
+                      } as never,
+                    }
+                  : {}),
+              })),
+            ),
+          ).pipe(Layer.provide(ServerSettings.layerTest(input.settings))),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            list: () =>
+              Effect.succeed(Array.from({ length: input.projects ?? 0 }, () => ({}) as never)),
+          }),
+          Layer.mock(ProviderInstallation.ProviderInstallation)({
+            start: (target) =>
+              Effect.sync(() => {
+                started.push(target.instanceId);
+                return { ...state, operationId: "first", phase: "verifying" as const };
+              }),
+            subscribe: () =>
+              Stream.make(
+                { ...state, operationId: "first", phase: "downloading" as const },
+                { ...state, operationId: "first", phase: input.outcome ?? "succeeded" },
+              ),
+          }),
+        ),
+      ),
+    );
+    const own = (cli: string) =>
+      fs.writeFileString(`${bin}/${cli}`, "#!/bin/sh\n", { mode: 0o755 });
+    const disown = (cli: string) => fs.remove(`${bin}/${cli}`, { force: true });
+    return { started, launch, own, disown };
+  });
+
+  // Every starting state with every ending, then launches after the user removes both CLIs.
+  const clis = { claudeAgent: "claude", codex: "codex" } as const;
+  const starts = [[], ["claudeAgent"], ["codex"], ["claudeAgent", "codex"]] as const;
+  const outcomes = ["succeeded", "failed", "cancelled"] as const;
+  it.live.each(
+    starts.flatMap((owned) => outcomes.map((outcome) => ({ owned: [...owned], outcome }))),
+  )(
+    "installs only what is missing, once, with $owned present and installs that end $outcome",
+    ({ owned, outcome }) =>
+      Effect.gen(function* () {
+        const computer = yield* makeComputer({ outcome });
+        for (const driver of owned) yield* computer.own(clis[driver]);
+        yield* computer.launch;
+        const missing = (["claudeAgent", "codex"] as const).filter(
+          (driver) => !owned.includes(driver),
+        );
+        assert.sameMembers(computer.started, missing);
+
+        for (const cli of Object.values(clis)) yield* computer.disown(cli);
+        yield* computer.launch;
+        yield* computer.launch;
+        assert.lengthOf(computer.started, missing.length);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.each([
+    { name: "a headless server", input: { server: { mode: "web" } }, expected: [] },
+    {
+      name: "a desktop-mode server without the app's pipe, such as WSL",
+      input: { server: { desktopTelemetryFd: undefined } },
+      expected: [],
+    },
+    {
+      name: "the setting off",
+      input: { settings: { installAgentsOnFirstRun: false } },
+      expected: [],
+    },
+    { name: "projects from before this feature", input: { projects: 1 }, expected: [] },
+    {
+      name: "a policy that allows only Codex",
+      input: { allowedDrivers: [ProviderDriverKind.make("codex")] },
+      expected: ["codex"],
+    },
+    {
+      name: "a custom Claude path and a ChatGPT account Codex",
+      input: {
+        settings: {
+          providerInstances: {
+            [ProviderInstanceId.make("claudeAgent")]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { binaryPath: "/opt/claude" },
+            },
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { setupMode: "managed" },
+            },
+          },
+        },
+      },
+      expected: [],
+    },
+  ] as const)("starts $expected with $name", ({ input, expected }) =>
+    Effect.gen(function* () {
+      const computer = yield* makeComputer(input);
+      yield* computer.launch;
+      assert.deepEqual(computer.started, [...expected]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

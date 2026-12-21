@@ -10,6 +10,7 @@ Configure under **Settings → Maintenance** (per environment):
 - **Keep awake while agents work**: Prevents the host OS from sleeping while an agent turn is running, or while a pull request watch waits on running checks to resume its thread.
 - **Continue threads after restarts**: Automatically resumes supported active threads after an update, crash, or reboot ([details](./updating.md#continue-threads-after-restarts)).
 - **Provider update checks**: Enables checking for newer provider CLIs and updated model catalogs.
+- **Install agents on first run**: Lets the desktop app install a missing Claude Code and Codex the first time it runs ([Welcome page](./welcome-page.md#agents)).
 - **Artifacts and logs / Delete now**: Manage disk cleanup ([Storage cleanup](./project-settings.md#storage-cleanup)) and database compaction ([Reclaim database space](./background-service.md#reclaim-database-space)).
 
 ## Diagnostics view

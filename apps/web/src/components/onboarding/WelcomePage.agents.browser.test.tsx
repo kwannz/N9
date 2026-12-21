@@ -357,7 +357,7 @@ it("starts with three closed rows, then installs every agent at once and opens t
   // Codex waits its turn, and its row still shows its install.
   expect(pageText()).toContain("Installing · 96 of 160 MB");
   await click("Show command");
-  expect(pageText()).toContain("curl -fsSL https://claude.ai/install.sh | bash");
+  expect(pageText()).toContain("https://claude.ai/install.sh | bash");
   expect(pageText()).not.toMatch(NO_CHATGPT_CONNECTION);
 });
 
@@ -580,6 +580,43 @@ it("stops an install that was still starting when setup is cancelled", async () 
       input: { instanceId: "claudeAgent", operationId: "claudeAgent-install" },
     }),
   );
+});
+
+it("follows the install the server started on first run, and Cancel stops it for good", async () => {
+  setup([agent("codex", "Codex", notInstalled), agent("claudeAgent", "Claude Code")]);
+  setInstall(
+    "codex",
+    install({ operationId: "first-run", automatic: true, downloadedBytes: 0, totalBytes: 160e6 }),
+  );
+  await using _screen = await mountWelcome();
+
+  await vi.waitFor(() => expect(pageText()).toContain("Installing · 0 of 160 MB"));
+  await act(async () =>
+    setInstall(
+      "codex",
+      install({
+        operationId: "first-run",
+        automatic: true,
+        downloadedBytes: 80e6,
+        totalBytes: 160e6,
+      }),
+    ),
+  );
+  expect(pageText()).toContain("Installing · 80 of 160 MB");
+  expect(state.startProviderInstall).not.toHaveBeenCalled();
+  await click("Cancel setup: Codex");
+  await vi.waitFor(() =>
+    expect(state.cancelProviderInstall).toHaveBeenCalledWith({
+      environmentId: primaryId,
+      input: { instanceId: "codex", operationId: "first-run" },
+    }),
+  );
+  // The stream still shows the install until the server answers; the page leaves it alone.
+  await act(async () =>
+    setInstall("codex", install({ operationId: "first-run", automatic: true })),
+  );
+  button("Set up Codex");
+  expect(state.startProviderInstall).not.toHaveBeenCalled();
 });
 
 it("shows why an install could not start, and never treats or stops another instance's install as its own", async () => {

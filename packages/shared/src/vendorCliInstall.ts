@@ -1,21 +1,35 @@
 // 职责：维护厂商 CLI 安装命令与安装目录推导，供服务端 PATH 增强与客户端引导共用。
 // 边界与依赖：纯 env 字符串逻辑，不读文件系统；Windows 变量名按大小写不敏感解析。
-// 核心不变量：目录列表去重且忽略空值；Windows 额外探测 %APPDATA%\npm 与 npm_config_prefix。
+// 核心不变量：目录列表去重且忽略空值；Windows 额外探测 %APPDATA%\npm 与 npm_config_prefix；
+// N9 自管目录永远排在最后，绝不遮蔽用户自己安装的 CLI。
+
+/**
+ * The folder holding the launchers N9 owns: the Pi bundled with the desktop app, and CLIs it
+ * downloaded from npm. The server sets it on its own environment, where a PATH entry would not
+ * last: the desktop replaces the server's PATH once the login shell answers.
+ */
+export const MANAGED_CLI_DIRECTORY_ENV = "N9CODE_MANAGED_CLI_DIR";
+
+/** The desktop app resource holding Pi, and the script in it that starts Pi. */
+export const BUNDLED_PI_ARCHIVE = "pi.asar";
+export const BUNDLED_PI_ENTRY = "n9-pi.mjs";
 
 /**
  * The vendors' own install scripts for the CLIs N9 can set up on first run. The server runs
  * these and the clients show them, so both read this one table. None needs Node or sudo.
+ * The connect timeout keeps a blocked vendor host from holding up the npm fallback.
  */
 const VENDOR_CLI_INSTALL_COMMANDS = {
   claudeAgent: {
     binary: "claude",
-    posix: "curl -fsSL https://claude.ai/install.sh | bash",
+    posix: "curl -fsSL --connect-timeout 15 https://claude.ai/install.sh | bash",
     windows: "irm https://claude.ai/install.ps1 | iex",
   },
   codex: {
     binary: "codex",
     // CODEX_NON_INTERACTIVE skips the script's "Start Codex now?" prompt.
-    posix: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+    posix:
+      "curl -fsSL --connect-timeout 15 https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
     windows: "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
   },
   antigravity: {
@@ -122,6 +136,8 @@ export function vendorCliInstallDirectories(input: InstallDirectoryInput): Reado
   const drivers = Object.keys(VENDOR_CLI_INSTALL_COMMANDS).filter(isVendorCliInstallDriver);
   const directories = drivers.map((driver) => vendorCliInstallDirectory(driver, input));
   if (input.platform === "win32") directories.push(...windowsNpmInstallDirectories(input));
+  const managed = readEnv(input, MANAGED_CLI_DIRECTORY_ENV);
+  if (managed !== undefined) directories.push(managed);
   const seen = new Set<string>();
   const unique: Array<string> = [];
   for (const directory of directories) {
