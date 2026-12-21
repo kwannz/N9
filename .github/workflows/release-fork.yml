@@ -154,6 +154,11 @@ jobs:
           fi
           vp run dist:desktop:artifact "${args[@]}"
 
+      # The new version's manifests are not live yet, so only the packed URL's shape can be checked here.
+      - name: Check the packed update feed URL
+        shell: bash
+        run: node scripts/verify-release-feed.ts artifacts release
+
       - name: Build CLI archive
         shell: bash
         env:
@@ -300,3 +305,33 @@ jobs:
             gh release create "$TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
               --verify-tag --latest --title "N9 ${VERSION}" --notes "$notes"
           fi
+
+  verify-live-feed:
+    name: Check the published update feed
+    needs: [validate, publish-feed]
+    # A custom feed is published elsewhere, after this workflow.
+    if: vars.N9CODE_DESKTOP_UPDATE_FEED_URL == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n9tools/scripts...
+
+      - name: Parse the live manifests
+        shell: bash
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          node scripts/verify-release-feed.ts live \
+            --feed-url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download" \
+            --version "$VERSION"

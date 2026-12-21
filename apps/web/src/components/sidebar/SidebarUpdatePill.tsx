@@ -25,11 +25,12 @@ import {
   getDesktopUpdateInstallConfirmationMessage,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
+  isDesktopUpdateFailed,
   resolveDesktopUpdateButtonAction,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
-import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
+import { checkForDesktopUpdate, showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -86,12 +87,14 @@ function resolveSidebarUpdatePresentation({
   showsEverything,
   run,
   isDownloading,
+  isFailed,
   showCheckIcon,
 }: {
   readonly action: ReturnType<typeof resolveDesktopUpdateButtonAction>;
   readonly showsEverything: boolean;
   readonly run: UpdateEverythingRun | null;
   readonly isDownloading: boolean;
+  readonly isFailed: boolean;
   readonly showCheckIcon: boolean;
 }) {
   const showUpdateDetails = action !== "none" || showsEverything || run !== null || isDownloading;
@@ -105,11 +108,13 @@ function resolveSidebarUpdatePresentation({
           : "everything"
         : showsEverything
           ? "everything"
-          : action === "install"
-            ? "downloaded"
-            : action === "download"
-              ? "available"
-              : "idle";
+          : isFailed
+            ? "failed"
+            : action === "install"
+              ? "downloaded"
+              : action === "none"
+                ? "idle"
+                : "available";
 
   return {
     iconStatus,
@@ -238,8 +243,9 @@ function SidebarUpdateControl() {
 
   const action = state ? resolveDesktopUpdateButtonAction(state) : "none";
   const isDownloading = state?.status === "downloading";
+  const updatesThisApp = action === "download" || action === "install";
   const localUpdateVersion =
-    state && action !== "none" ? getDesktopUpdateDownloadedVersion(state) : null;
+    state && updatesThisApp ? getDesktopUpdateDownloadedVersion(state) : null;
   const everything = useUpdateEverything(localUpdateVersion, undefined, isConfirmingEverything);
   const checkProviderUpdates = useCheckProviderUpdates();
   const runsEverything = everything.hasUpdates && !isDownloading;
@@ -261,6 +267,7 @@ function SidebarUpdateControl() {
     showsEverything: runsEverything,
     run,
     isDownloading,
+    isFailed: isDesktopUpdateFailed(state),
     showCheckIcon,
   });
   const idleTooltip =
@@ -319,7 +326,7 @@ function SidebarUpdateControl() {
     if (!bridge || !state) return;
     setIsActionPending(true);
 
-    if (action === "download") {
+    if (action === "download" || action === "manual") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
         setIsActionPending(false),
       );
@@ -356,30 +363,7 @@ function SidebarUpdateControl() {
       setIsCheckAnimationLatched(true);
       setCheckAnimationKey((key) => key + 1);
     }
-    const appCheck = bridge
-      .checkForUpdate()
-      .then((result) => {
-        if (result.checked) return;
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description:
-              updatesDenial ??
-              result.state.message ??
-              gt`Automatic updates are not available in this build.`,
-          }),
-        );
-      })
-      .catch((error) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description: thrownErrorMessage(error, m) ?? gt`Update check failed.`,
-          }),
-        );
-      });
+    const appCheck = checkForDesktopUpdate(bridge, updatesDenial);
     setProviderCheck("button");
     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
@@ -398,7 +382,7 @@ function SidebarUpdateControl() {
                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
             }
           : {}),
-        ...(bridge && action !== "none"
+        ...(bridge && updatesThisApp
           ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
           : {}),
       }),
@@ -511,6 +495,8 @@ function SidebarUpdateControl() {
                     "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                 ),
             disabled && !showUpdateIconState && "opacity-60",
+            iconStatus === "downloaded" && "text-primary ring-1 ring-primary/40 ring-inset",
+            iconStatus === "failed" && "text-destructive ring-1 ring-destructive/40 ring-inset",
           )}
           onClick={handleAction}
           onBlur={() => {

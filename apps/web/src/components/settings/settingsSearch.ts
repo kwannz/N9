@@ -1190,6 +1190,13 @@ const SETTINGS_SEARCH_ITEMS = [
     releaseChannelOnly: true,
   },
   {
+    id: "automatic-updates",
+    title: msg("Automatic updates"),
+    to: "/settings/about",
+    searchTerms: [msg("background download install on quit auto update upgrade")],
+    desktopOnly: true,
+  },
+  {
     id: "cli-command",
     title: msg("n9 command"),
     to: "/settings/about",

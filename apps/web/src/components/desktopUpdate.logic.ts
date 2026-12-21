@@ -5,6 +5,7 @@ import { desktopTrackMismatchText } from "@n9tools/client-runtime/state/server";
 import type {
   DesktopBridge,
   DesktopUpdateActionResult,
+  DesktopUpdateCheckResult,
   DesktopUpdateState,
 } from "@n9tools/contracts";
 import {
@@ -17,7 +18,8 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
-export type DesktopUpdateButtonAction = "download" | "install" | "none";
+/** `manual` opens the download page: this build cannot replace itself. */
+export type DesktopUpdateButtonAction = "download" | "install" | "manual" | "none";
 
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
@@ -78,7 +80,7 @@ export function resolveDesktopUpdateButtonAction(
     return "install";
   }
   if (state.status === "available") {
-    return "download";
+    return state.manualInstall ? "manual" : "download";
   }
   if (state.status === "error") {
     if (state.errorContext === "download" && state.availableVersion) {
@@ -90,6 +92,21 @@ export function resolveDesktopUpdateButtonAction(
 
 export function shouldShowArm64IntelBuildWarning(state: DesktopUpdateState | null): boolean {
   return state?.hostArch === "arm64" && state.appArch === "x64";
+}
+
+/** Whether the last thing the updater did for the update on screen went wrong. */
+export function isDesktopUpdateFailed(state: DesktopUpdateState | null): boolean {
+  if (state === null || !state.enabled) return false;
+  if (state.status === "error") return true;
+  return (
+    isDesktopUpdateOffered(state) &&
+    (state.errorContext !== null ||
+      state.notAppliedVersion === getDesktopUpdateDownloadedVersion(state))
+  );
+}
+
+function isDesktopUpdateOffered(state: DesktopUpdateState): boolean {
+  return state.status === "available" || state.status === "downloaded";
 }
 
 export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null): boolean {
@@ -130,9 +147,14 @@ export function getDesktopUpdateButtonTooltip(
   state: DesktopUpdateState,
   resolve: MessageResolver = m,
 ): string {
+  if (state.manualInstall && state.status === "available" && state.availableVersion !== null) {
+    return resolve(
+      msg`Update ${{ version: state.availableVersion }} is available. This copy of N9 can't replace itself, so click to open the download page.`,
+    );
+  }
   if (
     state.notAppliedVersion !== undefined &&
-    (state.status === "available" || state.status === "downloaded") &&
+    isDesktopUpdateOffered(state) &&
     getDesktopUpdateDownloadedVersion(state) === state.notAppliedVersion
   ) {
     return resolve(
@@ -210,6 +232,7 @@ export function getDesktopUpdateCardTitle(
   resolve: MessageResolver = m,
 ): string {
   if (
+    !state.manualInstall &&
     state.errorContext === null &&
     state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
   ) {
@@ -242,6 +265,23 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): 
   if (typeof result.state.message !== "string") return null;
   const message = result.state.message.trim();
   return message.length > 0 ? message : null;
+}
+
+/** Why a check the user asked for found out nothing, or `null` when it ran. */
+export function getDesktopUpdateCheckError(
+  result: DesktopUpdateCheckResult,
+  managedDenial?: string,
+  resolve: MessageResolver = m,
+): string | null {
+  const { checked, state } = result;
+  if (!checked) {
+    return (
+      managedDenial ??
+      state.message ??
+      resolve(msg("Automatic updates are not available in this build."))
+    );
+  }
+  return state.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null;
 }
 
 /**
@@ -305,9 +345,11 @@ export function getDesktopUpdateIdleTooltip(
   if (disabledReason) {
     return { title: resolve(msg("Updates unavailable")), detail: disabledReason };
   }
-  return {
-    title: resolve(msg("Check for updates")),
-    // A failed check leaves no offer to show, so the idle button says why.
-    detail: state?.status === "error" ? getDesktopUpdateButtonTooltip(state, resolve) : null,
-  };
+  // A failed check leaves no offer to show, so the idle button says why.
+  return state?.status === "error"
+    ? {
+        title: resolve(msg("Update check failed")),
+        detail: getDesktopUpdateButtonTooltip(state, resolve),
+      }
+    : { title: resolve(msg("Check for updates")), detail: null };
 }

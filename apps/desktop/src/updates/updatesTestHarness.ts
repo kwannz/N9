@@ -10,7 +10,9 @@ import * as Option from "effect/Option";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -39,6 +41,9 @@ export interface UpdatesHarnessOptions {
   readonly platform?: NodeJS.Platform;
   readonly packageType?: string | undefined;
   readonly installRecord?: string | undefined;
+  /** As for a macOS build signed ad hoc. */
+  readonly cannotReplaceApp?: boolean;
+  readonly automaticUpdates?: boolean;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
   /** Starts from in-memory settings with this track saved, as after a restart. */
@@ -51,6 +56,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   let checkCount = 0;
   let quitAndInstallCount = 0;
   let downloadCount = 0;
+  let installsOnQuit = 0;
+  const openedUrls: unknown[] = [];
   let allowDowngrade = false;
   const checkAllowedDowngrade: boolean[] = [];
   let fullChangelog = false;
@@ -107,6 +114,11 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         quitAndInstallCount += 1;
         installSteps.push("quitAndInstall");
       }).pipe(Effect.andThen(options.quitAndInstall ?? Effect.void)),
+    canReplaceApp: () => Effect.succeed(options.cannotReplaceApp !== true),
+    installOnQuit: Effect.sync(() => {
+      installsOnQuit += 1;
+      return true;
+    }),
     on: (eventName, listener) =>
       Effect.acquireRelease(
         Effect.sync(() => {
@@ -118,6 +130,21 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           }),
       ).pipe(Effect.asVoid),
   } satisfies ElectronUpdater.ElectronUpdater["Service"]);
+
+  const layerApp = Layer.mock(ElectronApp.ElectronApp, {
+    on: (eventName, listener) =>
+      Effect.acquireRelease(
+        Effect.sync(() => addListener(eventName, listener as () => void)),
+        () => Effect.sync(() => removeListener(eventName, listener as () => void)),
+      ),
+  });
+  const layerShell = Layer.mock(ElectronShell.ElectronShell, {
+    openExternal: (url) =>
+      Effect.sync(() => {
+        openedUrls.push(url);
+        return true;
+      }),
+  });
 
   const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
     onSimpleEvent: (eventName, listener) =>
@@ -214,13 +241,17 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   let testSettings: DesktopAppSettings.DesktopSettings = {
     ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+    automaticUpdates: options.automaticUpdates ?? true,
     ...(options.savedChannel === undefined
       ? {}
       : { updateChannel: options.savedChannel, updateChannelConfiguredByUser: true }),
   };
   const setUpdateChannelError = options.setUpdateChannelError;
   const layerSettings =
-    setUpdateChannelError || options.beforeSetUpdateChannel || options.savedChannel
+    setUpdateChannelError ||
+    options.beforeSetUpdateChannel ||
+    options.savedChannel ||
+    options.automaticUpdates !== undefined
       ? Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
           get: Effect.sync(() => testSettings),
           load: Effect.sync(() => testSettings),
@@ -243,6 +274,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
                     }),
                   ),
                 ),
+          setAutomaticUpdates: (automaticUpdates) =>
+            Effect.sync(() => {
+              const changed = testSettings.automaticUpdates !== automaticUpdates;
+              testSettings = { ...testSettings, automaticUpdates };
+              return { settings: testSettings, changed };
+            }),
           setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
           setWslDistro: () => Effect.die("unexpected WSL distro change"),
           setCustomFrontend: () => Effect.die("unexpected custom frontend change"),
@@ -256,6 +293,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const updateRestartMarkers = new Set<string>();
   const updateMarkerContents = new Map<string, string>();
   const installRecords = new Map<string, string>();
+  const createdDirectories = new Set<string>();
   const deletedFiles = new Set<string>();
   let previousInstallRecord = options.installRecord;
   const isInstallRecord = (path: string) =>
@@ -278,14 +316,26 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
           );
     },
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
-    makeDirectory: () => Effect.void,
+    makeDirectory: (path) => Effect.sync(() => void createdDirectories.add(path)),
+    // A machine that never ran a background server has no runtime directory yet.
     writeFileString: (path, data) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if (!createdDirectories.has(path.replace(/[\\/][^\\/]*$/, ""))) {
+          return Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "writeFileString",
+              _tag: "NotFound",
+              pathOrDescriptor: path,
+            }),
+          );
+        }
         if (isInstallRecord(path)) installRecords.set(path, data);
         else {
           if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
           updateMarkerContents.set(path, data);
         }
+        return Effect.void;
       }),
     rename: (from, to) =>
       Effect.sync(() => {
@@ -306,6 +356,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(layerFileSystem),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),
+    Layer.provideMerge(Layer.mergeAll(layerApp, layerShell)),
     Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
@@ -337,6 +388,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     deletedFiles,
     previousInstallRecord: () => previousInstallRecord,
     downloadCount: () => downloadCount,
+    installsOnQuit: () => installsOnQuit,
+    openedUrls,
     feedUrls: (): ElectronUpdater.ElectronUpdaterFeedUrl[] => feedUrls,
     fullChangelog: () => fullChangelog,
     /** Whether each feed check could offer an older release, and the flag now. */

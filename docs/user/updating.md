@@ -10,6 +10,15 @@ Click the **Update** button at the bottom of the sidebar (web or desktop) to upd
 - Confirmation dialogs show which machines are skipped (offline or manual-only) and how many active threads will pause/resume.
 - Choose **Later** on the desktop restart countdown to restart when ready.
 
+## Automatic desktop updates
+
+The desktop app downloads new versions in the background and installs them when you quit it. It never restarts on its own, so running agents are not interrupted. Click the **Update** button to restart and install right away.
+
+- Turn this off in **Settings → About → Automatic updates**. N9 then waits for you to download and install.
+- On a managed machine, updates install only when you ask for them.
+- If your Mac build isn't signed with an Apple Developer ID, macOS won't let it replace itself. The button opens the download page instead.
+- The `.deb` package downloads in the background, but installs only from the button because Linux asks for your password.
+
 ## Switch between Stable and Nightly
 
 In the desktop app, change **Settings → About → Update track** to switch connected machines together.
