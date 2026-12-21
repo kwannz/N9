@@ -448,6 +448,11 @@ import {
   PreviewSessionSnapshot,
 } from "./preview.ts";
 import {
+  ComputerUseError,
+  ComputerUseOpenPermissionsInput,
+  ComputerUseStatus,
+} from "./computerUse.ts";
+import {
   DeviceActionInput,
   DeviceCloseInput,
   DeviceConfigureInput,
@@ -704,6 +709,8 @@ export const WS_METHODS = {
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
 
+  computerUseStatus: "computerUse.status",
+  computerUseOpenPermissions: "computerUse.openPermissions",
   deviceConfigure: "device.configure",
   deviceList: "device.list",
   deviceTestHost: "device.testHost",
@@ -2802,6 +2809,17 @@ const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscov
   stream: true,
 });
 
+const WsComputerUseStatusRpc = Rpc.make(WS_METHODS.computerUseStatus, {
+  payload: Schema.Struct({}),
+  success: ComputerUseStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsComputerUseOpenPermissionsRpc = Rpc.make(WS_METHODS.computerUseOpenPermissions, {
+  payload: ComputerUseOpenPermissionsInput,
+  error: Schema.Union([ComputerUseError, EnvironmentAuthorizationError]),
+});
+
 const WsDeviceTestHostRpc = Rpc.make(WS_METHODS.deviceTestHost, {
   payload: SshDeviceHostConfig,
   success: DeviceHostSummary,
@@ -3670,6 +3688,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
+  WsComputerUseStatusRpc,
+  WsComputerUseOpenPermissionsRpc,
   WsDeviceListRpc,
   WsDeviceTestHostRpc,
   WsDeviceEasAccountRpc,
