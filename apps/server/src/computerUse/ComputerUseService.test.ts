@@ -3,6 +3,7 @@
 // 不变量：未通过校验的动作不会到达 provider；被回读否定的写入不会以成功返回。
 import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -150,25 +151,34 @@ it.effect("finds a runtime that was installed after the server started", () => {
   }).pipe(Effect.provide(ComputerUseService.layer.pipe(Layer.provideMerge(layerHost))));
 });
 
-it.effect("fails a write whose read-back shows another value", () => {
-  const { layer } = fakeProvider({
-    result: {
-      ...snapshot("after", ""),
-      action: {
-        path: "accessibility",
-        verification: { state: "unverified", reason: "value_mismatch", actualPreview: "old" },
+it.effect(
+  "fails a write whose read-back shows another value, and keeps that value out of traces",
+  () => {
+    const { layer } = fakeProvider({
+      result: {
+        ...snapshot("after", ""),
+        action: {
+          path: "accessibility",
+          verification: {
+            state: "unverified",
+            reason: "value_mismatch",
+            actualPreview: "card 4111",
+          },
+        },
       },
-    },
-  });
-  return Effect.gen(function* () {
-    const service = yield* ComputerUseService.ComputerUseService;
-    const error = yield* Effect.flip(
-      service.action("setValue", { app: "Notes", elementIndex: 1, value: "new" }),
-    );
-    expect(error.code).toBe("verification_failed");
-    expect(error.message).toContain('"old"');
-  }).pipe(Effect.provide(layer));
-});
+    });
+    return Effect.gen(function* () {
+      const service = yield* ComputerUseService.ComputerUseService;
+      const error = yield* Effect.flip(
+        service.action("setValue", { app: "Notes", elementIndex: 1, value: "new" }),
+      );
+      expect(error.code).toBe("verification_failed");
+      expect(error.screenText).toContain('"card 4111"');
+      // What a failed span records.
+      expect(Cause.pretty(Cause.fail(error))).not.toContain("4111");
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect(
   "diffs against the last full tree of the same session, not a subtree read between",

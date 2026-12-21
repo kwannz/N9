@@ -75,7 +75,10 @@ export type ComputerUseErrorCode = typeof ComputerUseErrorCode.Type;
 
 export class ComputerUseError extends Schema.TaggedError<ComputerUseError>()("ComputerUseError", {
   code: ComputerUseErrorCode,
+  /** Traces record this, so it must not quote what an app shows or what was typed into it. */
   reason: Schema.String,
+  /** What the app showed, for the agent only. Kept out of `message`. */
+  screenText: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {

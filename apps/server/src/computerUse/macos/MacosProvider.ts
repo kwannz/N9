@@ -1,7 +1,8 @@
 // 职责：用 macOS 助手实现 ComputerProvider；首次使用时才启动助手，断开、卡死或闲置后换新一代。
 // 边界：输入已由 ComputerUseService 校验；传输细节在 HelperSession.ts，权限在 MacosPermissions.ts。
 // 不变量：同一时刻最多一代可用助手，且每一代都归 provider 的 Scope 所有，服务器退出时必须一并终止；
-//         助手启动时看到的授权可能一直不变，所以新授权出现后必须换新进程，但不得打断进行中的请求。
+//         助手启动时看到的授权可能一直不变，所以新授权出现后必须换新进程，但不得打断进行中的请求；
+//         改变桌面的请求要等助手答完之前的全部请求才写入，写入前可撤销，写入后一定做完。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError, type ComputerUsePermissionId } from "@n9tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -25,6 +26,7 @@ import type {
   ComputerProviderCapabilities,
   ComputerSnapshotResult,
 } from "../protocol.ts";
+import { finishOnceSent } from "../finishOnceSent.ts";
 import * as HelperSession from "./HelperSession.ts";
 import * as MacosHelper from "./MacosHelper.ts";
 import * as MacosPermissions from "./MacosPermissions.ts";
@@ -37,6 +39,7 @@ interface HelperResults extends Record<ComputerActionMethod, ComputerActionResul
 }
 
 const IDLE_SHUTDOWN = "2 minutes";
+const MAX_PARALLEL_READS = 64;
 
 type Supports = ComputerProviderCapabilities["supports"];
 
@@ -64,6 +67,8 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   yield* resolveHelper;
 
   const startup = yield* Semaphore.make(1);
+  /** A read takes one permit, a change to the desktop all: the helper cannot take back a queued one. */
+  const turns = yield* Semaphore.make(MAX_PARALLEL_READS);
   const idle = yield* FiberHandle.make<void>();
   let current:
     | { readonly session: HelperSession.HelperSession; readonly scope: Scope.Closeable }
@@ -164,15 +169,21 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
       readonly isMet: (supports: Supports) => boolean | undefined;
     },
   ) {
-    return yield* withSession(({ capabilities, request }) =>
-      Effect.gen(function* () {
-        if (requirement !== undefined) {
-          yield* requireCapability(requirement.isMet(capabilities.supports), requirement.name);
-        }
-        // The helper ships with this server and passed the protocol handshake, so its results are trusted.
-        return (yield* request(method, params)) as HelperResults[Method];
-      }),
-    );
+    const isRead =
+      method === "listApps" ||
+      method === "listWindows" ||
+      (method === "getAppState" && !("restoreWindow" in params && params.restoreWindow === true));
+    const send = (onSent: () => void) =>
+      withSession(({ capabilities, request }) =>
+        Effect.gen(function* () {
+          if (requirement !== undefined) {
+            yield* requireCapability(requirement.isMet(capabilities.supports), requirement.name);
+          }
+          // The helper ships with this server and passed the protocol handshake, so its results are trusted.
+          return (yield* request(method, params, onSent)) as HelperResults[Method];
+        }),
+      ).pipe(turns.withPermits(isRead ? 1 : MAX_PARALLEL_READS));
+    return yield* finishOnceSent(providerScope, send);
   });
 
   // A failed capture may be a refused one, so the next status that shows the grant replaces the helper.

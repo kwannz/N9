@@ -55,6 +55,8 @@ const CAPABILITIES = {
   },
 };
 
+const SNAPSHOT = { screenshotStatus: { state: "skipped", reason: "no_screenshot_flag" } };
+
 const handle = (exitCode: Deferred.Deferred<ChildProcessSpawner.ExitCode>, stdout = "") =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
@@ -294,6 +296,36 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
       yield* Deferred.await(helper.stopped);
       expect(yield* exists(helper.directory)).toBe(false);
       yield* expectNextCallToUseANewHelper(harness);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("drops an action its caller gave up behind a slow read, but finishes a sent one", () =>
+    Effect.gen(function* () {
+      const { provider, helpers } = yield* setup();
+      const click = provider.action("click", { app: "Notes", elementIndex: 1 });
+      const read = yield* Effect.forkChild(provider.snapshot({ app: "Notes" }));
+      const helper = yield* Queue.take(helpers);
+      const slowRead = yield* Queue.take(helper.requests);
+      yield* Fiber.interrupt(read);
+
+      const queued = yield* Effect.forkChild(
+        provider.action("typeText", { app: "Notes", text: "hi" }),
+        { startImmediately: true },
+      );
+      yield* Fiber.interrupt(queued);
+      const sent = yield* Effect.forkChild(click, { startImmediately: true });
+      expect(yield* Queue.size(helper.requests)).toBe(0);
+      helper.reply(slowRead, SNAPSHOT);
+      const clicking = yield* Queue.take(helper.requests);
+      expect(clicking.method).toBe("click");
+
+      yield* Fiber.interrupt(sent);
+      const apps = yield* Effect.forkChild(provider.listApps, { startImmediately: true });
+      expect(yield* Queue.size(helper.requests)).toBe(0);
+      expect(Deferred.isDoneUnsafe(helper.stopped)).toBe(false);
+      helper.reply(clicking, SNAPSHOT);
+      helper.reply(yield* Queue.take(helper.requests), { apps: [] });
+      expect(yield* Fiber.join(apps)).toEqual({ apps: [] });
     }).pipe(Effect.provide(layerTest)),
   );
 

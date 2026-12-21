@@ -1,12 +1,12 @@
 // 职责：按需启动一个常驻 PowerShell 助手（runtime.ps1 -Serve），以逐行 JSON 串行收发操作。
 // 边界：只负责进程、排队与超时；错误码由 bridgeErrors 映射，请求内容由 provider 组装。
-// 不变量：同一时刻只有一个请求；助手宣告 ready 之后失败的请求绝不重放；超时、乱序或动作被中断都会终止助手，
-//         被中断的只读请求则照常读完；助手随 scope 结束，但只结束它自己，不波及它替用户打开的应用。
+// 不变量：同一时刻只有一个请求；请求只在助手宣告 ready 之后写入，写入后绝不重放，也不因调用方离开而中断；
+//         正在执行的助手只因超时、超长或乱序的回复与 scope 关闭而终止；终止时只结束它自己，不波及它替用户打开的应用。
 // Adapted from stablyai/orca (MIT, Copyright (c) 2026 Lovecast Inc.); see THIRD_PARTY_NOTICES.md.
 import { ComputerUseError } from "@n9tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { finishOnceSent } from "../finishOnceSent.ts";
 import { mapBridgeError } from "./bridgeErrors.ts";
 import {
   encodeBridgeRequest,
@@ -69,7 +70,7 @@ interface Helper {
   readonly scope: Scope.Closeable;
   readonly stdin: ChildProcessSpawner.ChildProcessHandle["stdin"];
   readonly responses: Queue.Queue<BridgeResponse, HelperGone | ComputerUseError>;
-  ready: boolean;
+  readonly ready: Deferred.Deferred<void>;
   gone: boolean;
 }
 
@@ -129,7 +130,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
       scope: helperScope,
       stdin: child.stdin,
       responses,
-      ready: false,
+      ready: Deferred.makeUnsafe(),
       gone: false,
     };
     const lines = new BoundedLines(MAX_RESPONSE_BYTES);
@@ -150,7 +151,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
             const response = parseBridgeResponse(line);
             if (response?.ready) {
               // Recorded here, not by the waiting request, so no exit can overtake it and allow a replay.
-              started.ready = true;
+              Deferred.doneUnsafe(started.ready, Effect.void);
               policyProven = true;
             } else if (response) {
               yield* Queue.offer(responses, response);
@@ -187,6 +188,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
       }),
       Effect.forkIn(helperScope),
     );
+    helper = started;
     return started;
   }).pipe(Effect.uninterruptible);
 
@@ -200,16 +202,23 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     });
   });
 
-  const exchange = Effect.fnUntraced(function* (request: BridgeRequest) {
+  const exchange = Effect.fnUntraced(function* (request: BridgeRequest, onWrite: () => void) {
     // A helper that ended while idle ran nothing of this request.
     if (helper?.gone) yield* stopHelper;
-    const current = (helper ??= yield* startHelper);
+    const current = helper ?? (yield* startHelper);
     const requestId = nextRequestId++;
     const payload = new TextEncoder().encode(`${encodeBridgeRequest({ ...request, requestId })}\n`);
     return yield* receive(current, requestId).pipe(
       Effect.raceFirst(
-        // A failed write means the helper is ending; its exit says why, so wait for that.
-        Stream.run(Stream.make(payload), current.stdin).pipe(
+        // Written only once the helper is ready, so a request given up before that never runs.
+        Deferred.await(current.ready).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              onWrite();
+              return Stream.run(Stream.make(payload), current.stdin);
+            }),
+          ),
+          // A failed write means the helper is ending; its exit says why, so wait for that.
           Effect.ignore,
           Effect.andThen(Effect.never),
         ),
@@ -224,7 +233,7 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
       }),
       Effect.catchTags({
         HelperGone: ({ detail }) =>
-          current.ready
+          Deferred.isDoneUnsafe(current.ready)
             ? mapBridgeError(
                 `The computer-use runtime stopped during the action, which may already have taken effect: ${detail}`,
               )
@@ -235,11 +244,11 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     );
   });
 
-  const send = Effect.fnUntraced(function* (request: BridgeRequest) {
+  const send = Effect.fnUntraced(function* (request: BridgeRequest, onWrite: () => void) {
     yield* FiberHandle.clear(idle);
     let starts = 0;
     for (;;) {
-      const result = yield* Effect.result(exchange(request));
+      const result = yield* Effect.result(exchange(request, onWrite));
       if (Result.isSuccess(result)) return result.success;
       const error = result.failure;
       if (error._tag === "ComputerUseError") return yield* error;
@@ -260,7 +269,10 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
     }
   });
 
-  const run = Effect.fnUntraced(function* (request: BridgeRequest, onSent: () => void) {
+  const run = Effect.fnUntraced(function* (
+    request: BridgeRequest,
+    on: { readonly turn?: () => void; readonly write?: () => void },
+  ) {
     let state: "waiting" | "sent" | "expired" = "waiting";
     // Waiting has its own limit, so a started operation keeps its full time.
     const expiry = Effect.sleep(REQUEST_TIMEOUT_MS).pipe(
@@ -280,8 +292,8 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
         // An expired request must never deliver input after its caller was told it failed.
         if (state === "expired") return Effect.never;
         state = "sent";
-        onSent();
-        return send(request);
+        on.turn?.();
+        return send(request, on.write ?? (() => {}));
       }).pipe(
         Effect.ensuring(
           FiberHandle.run(
@@ -295,25 +307,12 @@ export const make = Effect.fn("DesktopScript.serveBridge.make")(function* (input
   });
 
   return Effect.fn("DesktopScript.windowsRequest")(function* (request: BridgeRequest) {
-    // Restoring a window changes the desktop, so that read is stopped like an action.
-    if (!OBSERVATIONS.has(request.tool) || request.restoreWindow === true) {
-      return yield* run(request, () => {});
-    }
-    // A caller with a short deadline would otherwise kill a helper that is still compiling, every time.
-    let sent = false;
-    return yield* Effect.uninterruptibleMask((restore) =>
-      Effect.flatMap(
-        Effect.forkIn(
-          run(request, () => {
-            sent = true;
-          }),
-          scope,
-        ),
-        (reading) =>
-          restore(Fiber.join(reading)).pipe(
-            Effect.onInterrupt(() => (sent ? Effect.void : Fiber.interrupt(reading))),
-          ),
-      ),
+    // Restoring a window changes the desktop, so that read can be withdrawn until it is written.
+    const changesDesktop = !OBSERVATIONS.has(request.tool) || request.restoreWindow === true;
+    // A plain read counts as sent once it has its turn: callers with a short deadline would
+    // otherwise kill a helper that is still compiling, every time.
+    return yield* finishOnceSent(scope, (onSent) =>
+      run(request, changesDesktop ? { write: onSent } : { turn: onSent }),
     );
   });
 });
