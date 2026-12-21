@@ -13,17 +13,8 @@ import { DEFAULT_LANGUAGE, DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
 // Required on demand: Metro runs every statically imported module at startup, and only one
 // locale's catalog is ever used.
 const CATALOGS: Readonly<Record<string, () => unknown>> = {
-  es: () => require("./translations/es.json"),
   zh: () => require("./translations/zh.json"),
   "zh-Hant": () => require("./translations/zh-Hant.json"),
-  "pt-BR": () => require("./translations/pt-BR.json"),
-  fr: () => require("./translations/fr.json"),
-  de: () => require("./translations/de.json"),
-  ja: () => require("./translations/ja.json"),
-  ko: () => require("./translations/ko.json"),
-  pl: () => require("./translations/pl.json"),
-  ru: () => require("./translations/ru.json"),
-  sv: () => require("./translations/sv.json"),
 };
 
 initializeGT({
@@ -46,7 +37,7 @@ export function I18nProvider(props: { readonly children: ReactNode }) {
     // The device languages, not GT's getLocale(): that answers with the language on screen.
     getNativeLocales(),
     SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
+    DEFAULT_LANGUAGE,
   );
   return (
     <GTProvider locale={catalogLocale} fallback={<View className="flex-1 bg-screen" />}>

@@ -2,7 +2,7 @@ import { getTranslationsSnapshot } from "gt-react";
 
 import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
 import { initializeI18n } from "./initializeI18n";
-import { DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
+import { DEFAULT_LANGUAGE, DEFAULT_LOCALE, resolveWebLocaleSelection } from "./locales";
 import { setActiveLocale } from "./messages";
 
 export interface I18nSnapshot {
@@ -13,7 +13,7 @@ export interface I18nSnapshot {
 const listeners = new Set<() => void>();
 let snapshot: I18nSnapshot = { locale: DEFAULT_LOCALE, formattingLocale: undefined };
 let requestedLocale: ReturnType<typeof resolveWebLocaleSelection> = {
-  catalogLocale: DEFAULT_LOCALE,
+  catalogLocale: DEFAULT_LANGUAGE,
   formattingLocale: undefined,
 };
 

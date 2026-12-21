@@ -3,6 +3,7 @@ import { orderSupportedLocales, resolveLocale } from "@n9tools/client-runtime/lo
 import gtConfig from "../../gt.config.json";
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
+export const DEFAULT_LANGUAGE = "zh";
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = orderSupportedLocales([
   DEFAULT_LOCALE,
   ...gtConfig.locales,
@@ -18,7 +19,7 @@ export function resolveWebLocaleSelection(
     language,
     systemLocales.length > 0 ? systemLocales : browserLocales,
     SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
+    DEFAULT_LANGUAGE,
   );
   // Undefined formats with the host locale: "system", and English over a regional English browser.
   const keepEnglishRegion =

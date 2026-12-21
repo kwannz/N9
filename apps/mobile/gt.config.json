@@ -1,6 +1,6 @@
 {
   "defaultLocale": "en",
-  "locales": ["es", "zh", "zh-Hant", "pt-BR", "fr", "de", "ja", "ko", "pl", "ru", "sv"],
+  "locales": ["zh", "zh-Hant"],
   "src": [
     "src/**/*.{ts,tsx}",
     "../mobile-nitro/src/**/*.{ts,tsx}",

@@ -39,6 +39,7 @@ export function SettingsLanguageRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferencesReady = AsyncResult.isSuccess(preferencesResult) && !preferencesResult.waiting;
   const language = useLanguagePreference();
+  const selectedLanguage = SUPPORTED_LOCALES.includes(language) ? language : SYSTEM_LANGUAGE;
   const options = [
     { language: SYSTEM_LANGUAGE, label: gt`System default` },
     ...SUPPORTED_LOCALES.map((locale) => ({ language: locale, label: nativeLanguageName(locale) })),
@@ -58,7 +59,7 @@ export function SettingsLanguageRouteScreen() {
             <SettingsChoiceRow
               key={option.language}
               label={option.label}
-              selected={preferencesReady && language === option.language}
+              selected={preferencesReady && selectedLanguage === option.language}
               separated={index > 0}
               disabled={!preferencesReady}
               onPress={() => {

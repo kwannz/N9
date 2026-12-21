@@ -8,10 +8,10 @@ import {
   resolveLocaleSelection,
 } from "./locales.ts";
 
-const SUPPORTED = ["en", "pt-BR", "zh"];
-const WITH_TRADITIONAL = ["en", "de", "pt-BR", "zh", "zh-Hant"];
-const PINNED = ["zh", "en", "zh-Hant"];
-const OTHERS = ["de", "es", "fr", "ja", "ko", "pl", "pt-BR", "ru", "sv"];
+const SUPPORTED = ["en", "zh"];
+const WITH_TRADITIONAL = ["en", "zh", "zh-Hant"];
+const PINNED = ["zh", "zh-Hant", "en"];
+const OTHERS = ["de", "es", "fr"];
 
 const extension = fc.constantFrom("", "-u-nu-latn", "-u-ca-roc", "-x-private");
 const separator = fc.constantFrom("-", "_");
@@ -29,10 +29,11 @@ const simplifiedTag = fc
 
 describe("resolveLocaleSelection", () => {
   it.each([
-    [["pt-BR-u-nu-latn", "en-GB"], "pt-BR", "pt-BR-u-nu-latn"],
+    [["zh-CN-u-nu-latn", "en-GB"], "zh", "zh-CN-u-nu-latn"],
     [["zh-TW-u-nu-latn", "en-US"], "en", "en-US"],
+    [["ja-JP"], "zh", "zh"],
   ] as const)("system languages %j", (systemLocales, catalogLocale, formattingLocale) => {
-    expect(resolveLocaleSelection("system", systemLocales, SUPPORTED, "en")).toEqual({
+    expect(resolveLocaleSelection("system", systemLocales, SUPPORTED, "zh")).toEqual({
       catalogLocale,
       formattingLocale,
     });
@@ -60,7 +61,7 @@ describe("resolveLocale", () => {
 });
 
 describe("orderSupportedLocales", () => {
-  it("pins zh, en, zh-Hant first and keeps the rest in order", () => {
+  it("pins zh, zh-Hant, en first and keeps the rest in order", () => {
     fc.assert(
       fc.property(
         fc

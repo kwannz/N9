@@ -165,6 +165,9 @@ export function GeneralScreen() {
 export function LanguageScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
+  const selectedLanguage = SUPPORTED_LOCALES.includes(preferences.language)
+    ? preferences.language
+    : SYSTEM_LANGUAGE;
   const options = [
     { language: SYSTEM_LANGUAGE, label: m(msg("System default")) },
     ...SUPPORTED_LOCALES.map((locale) => ({ language: locale, label: nativeLanguageName(locale) })),
@@ -176,7 +179,7 @@ export function LanguageScreen() {
           <ChoiceRow
             key={option.language}
             title={option.label}
-            selected={preferences.language === option.language}
+            selected={selectedLanguage === option.language}
             onPress={() => void savePreferences({ language: option.language })}
           />
         ))}
