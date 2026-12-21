@@ -15530,5 +15530,23 @@
     ]
   ],
   "fff1c3d17603f394": "Ten dostawca przyjmuje identyfikator recenzenta, ale nie może wyświetlić listy kandydatów.",
-  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie."
+  "fffee9da1a1944db": "Preferencja urządzenia została zapisana. Zaktualizuj starsze serwery środowisk, aby zastosować tam to ustawienie.",
+  "e1d53e5a79790814": "Zresetuj dostęp",
+  "f82b9e072b524b3a": "Nie udało się zresetować dostępu do sterowania komputerem",
+  "3e61f2e6c2d4cbca": "Zresetowano dostęp do sterowania komputerem",
+  "88ffe12a25b4d1a9": "Resetowanie dostępu…",
+  "d41ca29da08b4323": "Dostępność",
+  "69a369f4b19909de": "Nagrywanie ekranu",
+  "1c683ad0ce1116f0": "Dozwolone",
+  "a7074e485249126d": "Nie przyznano",
+  "34ea7b44fa34ebc9": ["Otwórz: ", ["permission"]],
+  "926f0cda71219044": "Okno uprawnień otworzy się za kilka sekund, chyba że zastąpi je nowsze żądanie",
+  "3fe4a8592185526b": "Otwarto okno uprawnień",
+  "5b8d4b01fd5574df": "Uprawnienia do sterowania komputerem są już przyznane",
+  "6dcc95312aa36407": "Zresetować dostęp do sterowania komputerem?",
+  "a3d0dcdcbd94413a": [
+    "Spowoduje to usunięcie uprawnień Dostępność i Nagrywanie ekranu aplikacji N9 Computer Use na ",
+    ["environment"],
+    ". Agenci nie będą mogli tam używać aplikacji, dopóki ktoś ponownie nie zezwoli na oba przy tym komputerze."
+  ]
 }

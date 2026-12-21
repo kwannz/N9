@@ -24527,5 +24527,19 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
+  "34ea7b44fa34ebc9": [["permission"], " öffnen"],
+  "926f0cda71219044": "Das Berechtigungsfenster öffnet sich in wenigen Sekunden, sofern keine neuere Anfrage es ersetzt",
+  "3fe4a8592185526b": "Berechtigungsfenster geöffnet",
+  "5b8d4b01fd5574df": "Die Berechtigungen für die Computersteuerung sind bereits erteilt",
+  "6dcc95312aa36407": "Zugriff der Computersteuerung zurücksetzen?",
+  "a3d0dcdcbd94413a": [
+    "Dadurch werden die Berechtigungen „Bedienungshilfen“ und „Bildschirmaufnahme“ von N9 Computer Use auf ",
+    ["environment"],
+    " entfernt. Agenten können dort erst wieder Apps verwenden, wenn jemand beide an diesem Computer erneut erlaubt."
+  ],
+  "f82b9e072b524b3a": "Der Zugriff der Computersteuerung konnte nicht zurückgesetzt werden",
+  "3e61f2e6c2d4cbca": "Der Zugriff der Computersteuerung wurde zurückgesetzt",
+  "88ffe12a25b4d1a9": "Zugriff wird zurückgesetzt…",
+  "e1d53e5a79790814": "Zugriff zurücksetzen"
 }

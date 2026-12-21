@@ -99,7 +99,11 @@ import { bumpMcpGatewayRevision, mcpGatewayRevision } from "./mcpGatewayRevision
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
-export { describeComputerUseSetup } from "./computerUse.ts";
+export {
+  describeComputerUseOpenResult,
+  describeComputerUseReset,
+  describeComputerUseSetup,
+} from "./computerUse.ts";
 
 export function diagnosticsHistorySinceTimestamp(
   previous: Option.Option<{

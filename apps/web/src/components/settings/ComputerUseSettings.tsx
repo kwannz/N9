@@ -1,8 +1,12 @@
-// 职责：设备设置页里的 agent computer use 开关，以及每个环境自身的可用性与权限状态。
+// 职责：设备设置页里的 agent computer use 开关，以及每个环境自身的可用性、权限状态与重置入口。
 // 边界：环境级设置，不提供项目覆盖；状态与授权窗口都属于服务端所在机器，不是当前客户端。
-// 不变量：状态只在挂载、窗口重新获得焦点和授权请求后读取，不轮询；没有写权限时不显示授权按钮。
+// 不变量：状态只在挂载、窗口重新获得焦点和授权/重置/手动刷新后读取，不轮询；没有写权限时不显示授权与重置按钮。
 import { useAtomValue } from "@effect/atom-react";
-import { describeComputerUseSetup } from "@n9tools/client-runtime/state/server";
+import {
+  describeComputerUseOpenResult,
+  describeComputerUseReset,
+  describeComputerUseSetup,
+} from "@n9tools/client-runtime/state/server";
 import {
   type ComputerUsePermissionId,
   DEFAULT_SERVER_SETTINGS,
@@ -12,6 +16,7 @@ import { useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "../../env";
+import { ensureLocalApi } from "../../localApi";
 import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -91,7 +96,7 @@ function ComputerUseStatusLine({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { data, error, refresh } = useEnvironmentQuery(
+  const { data, error, isPending, refresh } = useEnvironmentQuery(
     serverEnvironment.computerUseStatus({ environmentId, input: {} }),
     m,
   );
@@ -101,7 +106,13 @@ function ComputerUseStatusLine({
   const openPermissions = useAtomCommand(serverEnvironment.openComputerUsePermissions, {
     reportFailure: false,
   });
-  const [opening, setOpening] = useState(false);
+  const canReset = useAtomValue(
+    serverEnvironment.resetComputerUsePermissions.permissionAtom(environmentId),
+  );
+  const resetPermissions = useAtomCommand(serverEnvironment.resetComputerUsePermissions, {
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState<"open" | "reset" | null>(null);
   const onThisComputer = useAtomValue(localEnvironmentIdAtom) === environmentId && isElectron;
   const refreshOnFocus = useEffectEvent(refresh);
 
@@ -113,9 +124,9 @@ function ComputerUseStatusLine({
   }, []);
 
   const open = async (id: ComputerUsePermissionId) => {
-    setOpening(true);
+    setBusy("open");
     const result = await openPermissions({ environmentId, input: { id } });
-    setOpening(false);
+    setBusy(null);
     refresh();
     if (result._tag === "Failure") {
       toastManager.add({
@@ -123,37 +134,84 @@ function ComputerUseStatusLine({
         title: gt`Could not open the permission window`,
         description: formatEnvironmentQueryError(result.cause, m),
       });
+      return;
     }
+    const { title, nextStep } = describeComputerUseOpenResult(result.value, m);
+    toastManager.add({ type: "info", title, description: nextStep });
   };
 
-  const setup = data === null ? null : describeComputerUseSetup(data, m);
+  const reset = async () => {
+    const { title, message } = describeComputerUseReset(label, m);
+    const confirmed = await ensureLocalApi().dialogs.confirm(`${title}\n${message}`, {
+      variant: "destructive",
+    });
+    if (!confirmed) return;
+    setBusy("reset");
+    const result = await resetPermissions({ environmentId, input: {} });
+    setBusy(null);
+    refresh();
+    if (result._tag === "Failure") {
+      toastManager.add({
+        type: "error",
+        title: gt`Could not reset computer use access`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+      return;
+    }
+    toastManager.add({ type: "success", title: gt`Computer use access was reset` });
+  };
+
+  const setup = data === null || error !== null ? null : describeComputerUseSetup(data, m);
   const message = error ?? setup?.message ?? gt`Checking computer use…`;
+  const permissions = setup?.permissions ?? [];
 
   return (
-    <div className="space-y-1.5" role="status">
-      <p>{showLabel ? `${label}: ${message}` : message}</p>
-      {error === null && setup !== null && setup.missing.length > 0 ? (
-        <>
-          {onThisComputer ? null : (
-            <p>{gt`The permission window opens on the computer that runs ${{ environment: label }}, not on this device.`}</p>
-          )}
-          {canOpen ? (
-            <div className="flex flex-wrap gap-2">
-              {setup.missing.map(({ id, grantLabel }) => (
+    <div className="space-y-1.5">
+      <p role="status">{showLabel ? `${label}: ${message}` : message}</p>
+      {permissions.length > 0 ? (
+        <ul className="space-y-1.5">
+          {permissions.map(({ id, granted, label: permission, stateLabel, openLabel }) => (
+            <li key={id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-medium text-foreground">{permission}</span>
+              <span className={granted ? "text-success" : undefined}>{stateLabel}</span>
+              {canOpen ? (
                 <Button
-                  key={id}
-                  size="sm"
+                  className="ml-auto"
+                  size="xs"
                   variant="outline"
-                  disabled={opening}
+                  disabled={busy !== null}
                   onClick={() => void open(id)}
                 >
-                  {grantLabel}
+                  {openLabel}
                 </Button>
-              ))}
-            </div>
-          ) : null}
-        </>
+              ) : null}
+            </li>
+          ))}
+        </ul>
       ) : null}
+      {permissions.length > 0 && canOpen && !onThisComputer ? (
+        <p>{gt`The permission window opens on the computer that runs ${{ environment: label }}, not on this device.`}</p>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={isPending || busy !== null}
+          onClick={() => refresh()}
+        >
+          {gt`Refresh`}
+        </Button>
+        {setup?.canReset === true && canReset ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={isPending || busy !== null}
+            onClick={() => void reset()}
+          >
+            {busy === "reset" ? gt`Resetting access…` : gt`Reset access`}
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }

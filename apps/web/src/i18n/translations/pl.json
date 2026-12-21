@@ -26108,5 +26108,19 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "34ea7b44fa34ebc9": ["Otwórz: ", ["permission"]],
+  "926f0cda71219044": "Okno uprawnień otworzy się za kilka sekund, chyba że zastąpi je nowsze żądanie",
+  "3fe4a8592185526b": "Otwarto okno uprawnień",
+  "5b8d4b01fd5574df": "Uprawnienia do sterowania komputerem są już przyznane",
+  "6dcc95312aa36407": "Zresetować dostęp do sterowania komputerem?",
+  "a3d0dcdcbd94413a": [
+    "Spowoduje to usunięcie uprawnień Dostępność i Nagrywanie ekranu aplikacji N9 Computer Use na ",
+    ["environment"],
+    ". Agenci nie będą mogli tam używać aplikacji, dopóki ktoś ponownie nie zezwoli na oba przy tym komputerze."
+  ],
+  "f82b9e072b524b3a": "Nie udało się zresetować dostępu do sterowania komputerem",
+  "3e61f2e6c2d4cbca": "Zresetowano dostęp do sterowania komputerem",
+  "88ffe12a25b4d1a9": "Resetowanie dostępu…",
+  "e1d53e5a79790814": "Zresetuj dostęp"
 }

@@ -14409,5 +14409,23 @@
     ]
   ],
   "fff1c3d17603f394": "Este provedor aceita um ID de revisor, mas não consegue listar candidatos.",
-  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles."
+  "fffee9da1a1944db": "A preferência do dispositivo foi salva. Atualize os servidores de ambientes antigos para aplicar a configuração neles.",
+  "e1d53e5a79790814": "Redefinir acesso",
+  "f82b9e072b524b3a": "Não foi possível redefinir o acesso de uso do computador",
+  "3e61f2e6c2d4cbca": "O acesso de uso do computador foi redefinido",
+  "88ffe12a25b4d1a9": "Redefinindo o acesso…",
+  "d41ca29da08b4323": "Acessibilidade",
+  "69a369f4b19909de": "Gravação de Tela",
+  "1c683ad0ce1116f0": "Permitido",
+  "a7074e485249126d": "Não concedido",
+  "34ea7b44fa34ebc9": ["Abrir ", ["permission"]],
+  "926f0cda71219044": "A janela de permissões abrirá em alguns segundos, a menos que uma solicitação mais recente a substitua",
+  "3fe4a8592185526b": "Janela de permissões aberta",
+  "5b8d4b01fd5574df": "As permissões de uso do computador já foram concedidas",
+  "6dcc95312aa36407": "Redefinir o acesso de uso do computador?",
+  "a3d0dcdcbd94413a": [
+    "Isso remove as permissões de Acessibilidade e Gravação de Tela do N9 Computer Use em ",
+    ["environment"],
+    ". Os agentes não poderão usar apps lá até que alguém permita ambas novamente nesse computador."
+  ]
 }
