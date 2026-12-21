@@ -1848,7 +1848,7 @@ function Get-N9BoundedScreenshotPayload([System.Drawing.Bitmap]$Bitmap, $Request
     [pscustomobject]@{
         error = [pscustomobject]@{
             code = "screenshot_failed"
-            message = "screenshot exceeded the computer-use payload cap after downscaling; retry with noScreenshot or target a smaller window"
+            message = "screenshot exceeded the computer-use payload cap after downscaling; retry with screenshot=false or target a smaller window"
         }
     }
 }

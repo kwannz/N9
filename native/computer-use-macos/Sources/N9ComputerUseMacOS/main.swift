@@ -260,12 +260,6 @@ enum ScreenshotStatus {
     case failed(String)
 }
 
-private struct CachedSnapshotEntry {
-    let snapshotId: String
-    let keys: [String]
-    let createdAt: Date
-}
-
 private struct OtherSpaceLookups {
     var elements: [CGWindowID: AXUIElement] = [:]
     var misses: [CGWindowID: Date] = [:]
@@ -286,8 +280,7 @@ private struct ScrollDirectionCacheKey: Hashable {
 }
 
 final class Provider {
-    private var snapshots: [String: Snapshot] = [:]
-    private var snapshotEntries: [CachedSnapshotEntry] = []
+    private var snapshots = ComputerSnapshotCache<Snapshot>()
     /// Per app, window elements already read (valid while the window lives) for when a window moves to another Space,
     /// and when a remote-token lookup last missed, since a window becomes findable only once some client reads it.
     private var otherSpaceLookups: [pid_t: OtherSpaceLookups] = [:]
@@ -446,7 +439,7 @@ final class Provider {
         let windowId = try requestedWindowId(params) ?? cached?.windowId ?? byIndex
         let target = windowId.flatMap { id in windows.first { $0.candidate.windowId == id } }
         if let requested = try requestedWindowId(params), target == nil {
-            throw ProviderError.coded("window_not_found", "window \(Int(requested)) of \(app.name) is closed or cannot be read, so nothing was raised; run list-windows and pick a listed window")
+            throw ProviderError.coded("window_not_found", "window \(Int(requested)) of \(app.name) is closed or cannot be read, so nothing was raised; call computer_apps with this app and pick a listed window")
         }
         recoverWindow(app, windowId: windowId, windowBounds: target?.candidate.bounds ?? cached?.windowBounds, fallback: target?.element)
         guard let windowId else { return params }
@@ -580,7 +573,7 @@ final class Provider {
         let windowIndex = try requestedWindowIndex(params)
         let app = try resolveApp(query)
         let namespace = snapshotNamespace(params)
-        pruneSnapshotCache()
+        snapshots.prune()
         let subtree = try requestedSubtree(params: params, app: app)
         let snapshot = try buildSnapshot(
             app: app,
@@ -619,82 +612,27 @@ final class Provider {
     private func rememberSnapshot(
         query: String,
         app: AppDescriptor,
-        snapshot cachedSnapshot: Snapshot,
+        snapshot: Snapshot,
         params: [String: JSONValue],
         windowIndex: Int?
     ) {
-        let keys = [query, app.name, app.bundleId ?? "", "pid:\(app.pid)"]
+        let refs = [query, app.name, app.bundleId ?? "", "pid:\(app.pid)"]
             .filter { !$0.isEmpty }
             .map { $0.lowercased() }
+        var keys = [snapshotCanonicalWindowIdKey(snapshot.windowId)]
+        if let windowIndex { keys.append(snapshotCanonicalWindowIndexKey(windowIndex)) }
+        for ref in refs {
+            keys.append(ref)
+            keys.append(snapshotWindowKey(ref, snapshot.windowId))
+            if let windowIndex { keys.append(snapshotWindowIndexKey(ref, windowIndex)) }
+        }
         let namespace = snapshotNamespace(params)
-        var storedKeys: [String] = []
-        let canonicalWindowKey = snapshotCanonicalWindowIdKey(cachedSnapshot.windowId)
-        if !isExplicitSnapshotNamespace(namespace) {
-            snapshots[canonicalWindowKey.lowercased()] = cachedSnapshot
-            storedKeys.append(canonicalWindowKey.lowercased())
-        }
-        snapshots[namespacedSnapshotKey(namespace, canonicalWindowKey)] = cachedSnapshot
-        storedKeys.append(namespacedSnapshotKey(namespace, canonicalWindowKey))
-        if let windowIndex {
-            let canonicalWindowIndexKey = snapshotCanonicalWindowIndexKey(windowIndex)
-            if !isExplicitSnapshotNamespace(namespace) {
-                snapshots[canonicalWindowIndexKey.lowercased()] = cachedSnapshot
-                storedKeys.append(canonicalWindowIndexKey.lowercased())
-            }
-            snapshots[namespacedSnapshotKey(namespace, canonicalWindowIndexKey)] = cachedSnapshot
-            storedKeys.append(namespacedSnapshotKey(namespace, canonicalWindowIndexKey))
-        }
-        for key in keys {
-            if !isExplicitSnapshotNamespace(namespace) {
-                snapshots[key] = cachedSnapshot
-                storedKeys.append(key)
-                snapshots[snapshotWindowKey(key, cachedSnapshot.windowId)] = cachedSnapshot
-                storedKeys.append(snapshotWindowKey(key, cachedSnapshot.windowId))
-                if let windowIndex {
-                    snapshots[snapshotWindowIndexKey(key, windowIndex)] = cachedSnapshot
-                    storedKeys.append(snapshotWindowIndexKey(key, windowIndex))
-                }
-            }
-            snapshots[namespacedSnapshotKey(namespace, key)] = cachedSnapshot
-            storedKeys.append(namespacedSnapshotKey(namespace, key))
-            let namespacedWindowKey = namespacedSnapshotKey(
-                namespace,
-                snapshotWindowKey(key, cachedSnapshot.windowId)
-            )
-            snapshots[namespacedWindowKey] = cachedSnapshot
-            storedKeys.append(namespacedWindowKey)
-            if let windowIndex {
-                let namespacedWindowIndexKey = namespacedSnapshotKey(
-                    namespace,
-                    snapshotWindowIndexKey(key, windowIndex)
-                )
-                snapshots[namespacedWindowIndexKey] = cachedSnapshot
-                storedKeys.append(namespacedWindowIndexKey)
-            }
-        }
-        snapshotEntries.append(
-            CachedSnapshotEntry(snapshotId: cachedSnapshot.id, keys: storedKeys, createdAt: Date())
-        )
-        pruneSnapshotCache()
-    }
-
-    private func pruneSnapshotCache() {
-        let now = Date()
-        while let oldest = snapshotEntries.first,
-              ComputerSnapshotCachePolicy.shouldPrune(
-                  entryCount: snapshotEntries.count,
-                  createdAt: oldest.createdAt,
-                  now: now
-              ) {
-            let expired = snapshotEntries.removeFirst()
-            for key in expired.keys where snapshots[key]?.id == expired.snapshotId {
-                snapshots.removeValue(forKey: key)
-            }
-        }
+        let shared = isExplicitSnapshotNamespace(namespace) ? [] : keys.map { $0.lowercased() }
+        snapshots.remember(snapshot, keys: shared + keys.map { namespacedSnapshotKey(namespace, $0) })
     }
 
     private func currentSnapshot(params: [String: JSONValue], needsFocus: Bool = false) throws -> Snapshot {
-        pruneSnapshotCache()
+        snapshots.prune()
         let cached = try cachedSnapshot(params: params)
         let requestedIndexes = try requestedElementIndexes(params)
         let observeParams = params.merging(["noScreenshot": .bool(true)]) { _, replacement in replacement }
@@ -1095,7 +1033,7 @@ final class Provider {
             if let windowId, inventory.unreadableOtherSpace.contains(windowId) {
                 throw unreadableOtherSpaceError(app)
             }
-            let reason = windowId != nil || windowIndex != nil ? "no window matching the requested selector; run list-windows and pick a listed one" : "no window to observe"
+            let reason = windowId != nil || windowIndex != nil ? "no window matching the requested selector; call computer_apps with this app and pick a listed one" : "no window to observe"
             throw ProviderError.coded("window_not_found", "app '\(app.name)' has \(reason)")
         }
         let target = observable.first { $0.candidate.windowId == capture.windowId }
@@ -1144,11 +1082,11 @@ final class Provider {
         let screenshotStatus: ScreenshotStatus = if screenshot != nil {
             .captured
         } else if includeScreenshot && !canCaptureScreenshot {
-            .failed("Screen Recording permission is required for N9 Computer Use; grant permission or set noScreenshot to inspect accessibility state only.")
+            .failed("Screen Recording permission is required for N9 Computer Use; grant permission or use screenshot=false to inspect accessibility state only.")
         } else if includeScreenshot && visibility != .onScreen {
-            .failed("the window \(visibility.reason), so it has no pixels to capture; the accessibility tree is still current. Set noScreenshot to skip the capture.")
+            .failed("the window \(visibility.reason), so it has no pixels to capture; the accessibility tree is still current. Use screenshot=false to skip the capture.")
         } else if includeScreenshot {
-            .failed("window screenshot capture returned no image; retry with noScreenshot if accessibility state is sufficient.")
+            .failed("window screenshot capture returned no image; retry with screenshot=false if accessibility state is sufficient.")
         } else {
             .skipped
         }
@@ -1480,12 +1418,12 @@ final class Provider {
         try requireNotFileNameField(record)
         // Why: typing at focus instead would put the text in whatever field has focus, not the requested one.
         if BackgroundInputTransport.isChromiumNode(record.element) {
-            throw ProviderError.coded("value_not_settable", "element \(record.index) is web content, which ignores accessibility text insertion; click it, then run typeText without elementIndex")
+            throw ProviderError.coded("value_not_settable", "element \(record.index) is web content, which ignores accessibility text insertion; click it, then use action=type without elementIndex")
         }
         guard isSettable(record.element, kAXValueAttribute as String),
               rawStringAttribute(record.element, kAXValueAttribute as String) != nil
         else {
-            throw ProviderError.coded("value_not_settable", "element \(record.index) text is not settable; click it, then run typeText without elementIndex")
+            throw ProviderError.coded("value_not_settable", "element \(record.index) text is not settable; click it, then use action=type without elementIndex")
         }
         guard let verification = try TextInput.replaceSelection(record.element, with: text, property: "elementText") else {
             throw ProviderError.coded("accessibility_error", "text insertion into element \(record.index) did not confirm; take a new snapshot to check the field before retrying")
@@ -2356,7 +2294,7 @@ private func requireTargetWindowFocused(_ snapshot: Snapshot, restoreWindowReque
     }
     switch failure {
     case .targetNotFocused:
-        throw ProviderError.coded("window_not_focused", "keyboard input requires the target \(snapshot.app.name) window to be focused; nothing was sent. Use setValue for editable elements, or ask the user before retrying with restoreWindow.")
+        throw ProviderError.coded("window_not_focused", "keyboard input requires the target \(snapshot.app.name) window to be focused; nothing was sent. Use action=set_value for editable elements, or ask the user before retrying with restoreWindow.")
     case .targetNotFocusedAfterRestore:
         throw ProviderError.coded("window_not_focused", "keyboard input requires the target \(snapshot.app.name) window to be focused; restoreWindow was requested but the target is still not focused, so nothing was sent; ask the user to bring it forward or check Accessibility permissions")
     }
@@ -2370,7 +2308,7 @@ private func isForegroundRequest(_ params: [String: JSONValue]) -> Bool {
 private func requireBackgroundInputReachable(_ snapshot: Snapshot, input: String, isKeyInput: Bool = false) throws {
     let visibility = snapshot.windowVisibility
     guard !(isKeyInput ? visibility.takesBackgroundKeys : visibility.takesBackgroundPointer) else { return }
-    throw ProviderError.coded("background_unavailable", "window \(Int(snapshot.windowId)) of \(snapshot.app.name) \(snapshot.windowVisibility.reason), so background \(input) cannot reach it without bringing it forward; nothing was sent. Use its elements instead (click with elementIndex, setValue, typeText with elementIndex). Ask the user before retrying with restoreWindow.")
+    throw ProviderError.coded("background_unavailable", "window \(Int(snapshot.windowId)) of \(snapshot.app.name) \(snapshot.windowVisibility.reason), so background \(input) cannot reach it without bringing it forward; nothing was sent. Use its elements instead (action=click, set_value or type with elementIndex). Ask the user before retrying with restoreWindow.")
 }
 
 private func frontmostObservation(of app: AppDescriptor) -> ForegroundDelivery.Observation {
@@ -2398,7 +2336,7 @@ private func withTransportErrors<T>(_ body: () throws -> T) throws -> T {
         case .eventCreationFailed:
             throw ProviderError.coded("accessibility_error", "failed to create input event")
         case .targetWindowNotKey:
-            throw ProviderError.coded("background_unavailable", "this app is in front and the target window is not its key window, so input to it would move the user's typing there; nothing was sent; use an element action (click with elementIndex, setValue) or wait until the user leaves the app. Ask the user before retrying with restoreWindow.")
+            throw ProviderError.coded("background_unavailable", "this app is in front and the target window is not its key window, so input to it would move the user's typing there; nothing was sent; use an element action (action=click or set_value with elementIndex) or wait until the user leaves the app. Ask the user before retrying with restoreWindow.")
         case let .focusRecordFailed(status):
             throw ProviderError.coded("window_not_focused", "background key-window focus record failed (status \(status)); input may already have been delivered, so inspect current state before retrying")
         }
@@ -2474,7 +2412,7 @@ private func requireNoForegroundEffect(_ effect: ForegroundEffect?) throws {
     case nil:
         return
     case .showsMenu:
-        throw ProviderError.coded("background_unavailable", "this would open a menu over the user's screen and take their keyboard, so nothing was sent; for a popup menu, native combo box or web <select>, set the option with setValue on that element. Ask the user before retrying with restoreWindow.")
+        throw ProviderError.coded("background_unavailable", "this would open a menu over the user's screen and take their keyboard, so nothing was sent; for a popup menu, native combo box or web <select>, set the option with action=set_value on that element. Ask the user before retrying with restoreWindow.")
     case .opensDialog:
         throw ProviderError.coded("background_unavailable", "this button's title ends in an ellipsis, so it most likely opens a dialog or sheet that brings the app to the front; nothing was sent. Ask the user before retrying with restoreWindow.")
     }
@@ -2870,7 +2808,7 @@ private func isFileNameField(_ element: AXUIElement) -> Bool {
 
 private func requireNotFileNameField(_ record: ElementRecord) throws {
     guard isFileNameField(record.element) else { return }
-    throw ProviderError.coded("value_not_settable", "element \(record.index) shows a file's name; an accessibility write changes what it shows but does not rename the file, so nothing was written; with the field in edit mode, type the name with typeText without elementIndex and pressKey Return, or rename the file on disk")
+    throw ProviderError.coded("value_not_settable", "element \(record.index) shows a file's name; an accessibility write changes what it shows but does not rename the file, so nothing was written; with the field in edit mode, type the name with action=type without elementIndex, then use action=press_key with key=Return, or rename the file on disk")
 }
 
 private func isSettable(_ element: AXUIElement, _ attribute: String) -> Bool {

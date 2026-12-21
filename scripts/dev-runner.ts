@@ -744,7 +744,8 @@ const prepareFirstStart = Effect.fn("dev-runner.prepareFirstStart")(function* (i
     }
   }
 
-  // The server looks for the helper once, at startup; dev:desktop builds it in the desktop package.
+  // Built before the server starts, so the server never runs a helper that is older than its source.
+  // dev:desktop builds it in the desktop package.
   if (
     (input.mode === "dev" || input.mode === "dev:server") &&
     (yield* HostProcess.Platform) === "darwin"

@@ -869,7 +869,7 @@ KWIN_QUERY_SECONDS = 2
 PORTAL_ANSWER_SECONDS = 10
 MAX_WAYLAND_PNG_BYTES = 64_000_000
 UNSUPPORTED_WAYLAND_SCREENSHOT = ("Wayland screenshots are supported on KDE Plasma, Hyprland and Sway; this desktop "
-                                  "does not tell apps where windows are. Use noScreenshot or an X11 session")
+                                  "does not tell apps where windows are. Use screenshot=false or an X11 session")
 # One-shot KWin script: KWin is the only process on KDE Wayland that knows where windows are and what covers them.
 KWIN_LAYOUT_SCRIPT = """(function (target) {
     function rect(value) {
@@ -1063,7 +1063,7 @@ def capture_wayland_png(bounds, request, app, window):
         return capture_kwin_png(bounds, request, app, window)
     grim = shutil.which("grim")
     if grim is None or GdkPixbuf is None:
-        return screenshot_failure("Wayland screenshots require grim and GdkPixbuf; install them or use noScreenshot")
+        return screenshot_failure("Wayland screenshots require grim and GdkPixbuf; install them or use screenshot=false")
     # AT-SPI often reports (0, 0) on Wayland, which would capture an unrelated desktop region.
     rect, error = wayland_window_rect(backend, app, window)
     if rect is None:
@@ -1242,7 +1242,7 @@ def portal_screenshot_png(bus):
             if Gio.DBusError.get_remote_error(error) in ("org.freedesktop.DBus.Error.ServiceUnknown",
                                                          "org.freedesktop.DBus.Error.UnknownInterface",
                                                          "org.freedesktop.DBus.Error.UnknownMethod"):
-                raise ValueError("KDE Wayland screenshots need xdg-desktop-portal and xdg-desktop-portal-kde; install them or use noScreenshot")
+                raise ValueError("KDE Wayland screenshots need xdg-desktop-portal and xdg-desktop-portal-kde; install them or use screenshot=false")
             raise
         portal = bus_name_owner(bus, PORTAL_SERVICE)
         mine = lambda: next((answer for sender, path, answer in answers if path == handle and sender == portal), None)
@@ -1297,7 +1297,7 @@ def crop_workspace_png(data, rect, workspace):
 
 def capture_kwin_png(bounds, request, app, window):
     if GdkPixbuf is None:
-        return screenshot_failure("KDE Wayland screenshots require GdkPixbuf; install it or use noScreenshot")
+        return screenshot_failure("KDE Wayland screenshots require GdkPixbuf; install it or use screenshot=false")
     pid, title = pid_of(app), name_of(window)
     try:
         bus = session_bus()
@@ -1384,7 +1384,7 @@ def bounded_screenshot_payload(pixbuf, request):
     return {
         "error": {
             "code": "screenshot_failed",
-            "message": "screenshot exceeded the computer-use payload cap after downscaling; retry with noScreenshot or target a smaller window",
+            "message": "screenshot exceeded the computer-use payload cap after downscaling; retry with screenshot=false or target a smaller window",
         }
     }
 
@@ -1498,7 +1498,7 @@ def make_snapshot(query, screenshot_request, window_id=None, window_index=None, 
     screenshot = capture_png(bounds, screenshot_request, app, window) if screenshot_request is not None else None
     if screenshot_request is not None and bounds is None and placement.window_coords:
         screenshot = screenshot_failure("GTK 4 screenshot skipped: N9 can't tell where this window sits on screen; "
-                                        "use noScreenshot and trust the tree")
+                                        "use screenshot=false and trust the tree")
     geometry = GeometryReader()
     for item in records:
         node = geometry_nodes[id(item)]
@@ -2307,10 +2307,10 @@ def locked_x11_keymap(value, read_receipt):
         missing = [key for key in needed if key not in available]
         free = [code for code, row in rows.items() if not any(row) and code not in modifier_codes]
         if len(missing) > len(free) or 0 in missing:
-            raise RuntimeError("unsupported capability: insufficient unused X11 keycodes; split the text or use paste_text")
+            raise RuntimeError("unsupported capability: insufficient unused X11 keycodes; split the text or use action=paste")
         receipt = read_receipt() if missing else None
         if missing and receipt is None:
-            raise RuntimeError("unsupported capability: synthetic Unicode mapping requires readable focused text; use paste_text")
+            raise RuntimeError("unsupported capability: synthetic Unicode mapping requires readable focused text; use action=paste")
         for code, key in zip(free, missing):
             changed.append(code)
             binding = (symbol * width.value)(key)
@@ -2404,7 +2404,7 @@ def type_text(value, window=None):
         raise RuntimeError("unsupported capability: synthetic Unicode text requires xdotool on X11")
     # Keep normal typing below both the child and provider watchdogs.
     if len(text) > 600:
-        raise RuntimeError("unsupported capability: synthetic text is limited to 600 characters; split the text or use paste_text")
+        raise RuntimeError("unsupported capability: synthetic text is limited to 600 characters; split the text or use action=paste")
     Atspi.set_timeout(ATSPI_METHOD_TIMEOUT_MS, ATSPI_STARTUP_TIMEOUT_MS)
     stopped = None
     with temporary_x11_keymap(text, lambda: synthetic_text_receipt(window, text)) as receipt:
@@ -2515,7 +2515,7 @@ def insert_element_text(node, saved, value):
     action = insert_text(node, value, "elementText")
     # Why: typing at focus instead would put the text in whatever field has focus, not the requested one.
     if action is None:
-        raise RuntimeError(f"element {index} text is not settable; click it, then type without elementIndex")
+        raise RuntimeError(f"element {index} text is not settable; click it, then use action=type without elementIndex")
     return action
 
 
@@ -2589,7 +2589,7 @@ def write_clipboard(value):
         if process.poll() not in (None, 0):
             raise RuntimeError(f"{command[0]} failed to set clipboard")
         return
-    raise RuntimeError("paste_text requires wl-copy, xclip, or xsel")
+    raise RuntimeError("unsupported capability: action=paste requires wl-copy, xclip, or xsel")
 
 
 def set_value(node, value):
