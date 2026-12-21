@@ -27,9 +27,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
+import * as Electron from "electron";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -97,6 +99,7 @@ export const resolveDesktopSshCliRunner = (
   const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   return {
     archiveVersion: environment.appVersion,
+    archiveCacheDir: environment.path.join(environment.stateDir, "ssh-runtime-archives"),
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
   };
 };
@@ -217,10 +220,25 @@ export const make = Effect.gen(function* () {
   });
 });
 
+// Chromium's network stack follows the system proxy, as app updates do. Archives have their own
+// verified cache, so the HTTP cache must not keep a second copy.
+const layerArchiveHttpClient = FetchHttpClient.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      // Read per request: net.fetch needs a ready app.
+      Layer.succeed(FetchHttpClient.Fetch, (url, init) =>
+        Electron.net.fetch(url instanceof URL ? url.toString() : url, init),
+      ),
+      Layer.succeed(FetchHttpClient.RequestInit, { cache: "no-store", credentials: "omit" }),
+    ),
+  ),
+);
+
 export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
   Layer.effect(DesktopSshEnvironment, make).pipe(
     Layer.provide(
       SshTunnel.SshEnvironmentManager.layer({
+        archiveHttpClient: layerArchiveHttpClient,
         ...(options.resolveCliRunner === undefined
           ? {}
           : { resolveCliRunner: options.resolveCliRunner }),
