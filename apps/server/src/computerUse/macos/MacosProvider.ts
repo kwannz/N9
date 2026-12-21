@@ -50,7 +50,7 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
   host: HelperSession.HelperHost = HelperSession.defaultHost,
 ) {
   const helper = yield* MacosHelper.resolve();
-  const { permissions, openPermissions } = yield* MacosPermissions.make(helper);
+  const { permissions, openPermissions, resetPermissions } = yield* MacosPermissions.make(helper);
   const providerScope = yield* Effect.scope;
   const services = yield* Effect.context<
     | FileSystem.FileSystem
@@ -112,6 +112,7 @@ export const make = Effect.fn("computerUse.macos.make")(function* (
     capabilities: Effect.map(session, ({ capabilities }) => capabilities),
     permissions,
     openPermissions,
+    resetPermissions,
     listApps: call("listApps", {}),
     launchApp: (params) =>
       call("launchApp", params, {

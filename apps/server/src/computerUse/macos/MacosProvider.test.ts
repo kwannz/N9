@@ -342,11 +342,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
       const missing = yield* setup({
         permissionStatus: { accessibility: "granted", screenshots: "not-granted" },
       });
-      expect(yield* missing.provider.permissions).toEqual([
-        { id: "accessibility", granted: true },
-        { id: "screenshots", granted: false },
-      ]);
-      yield* missing.provider.openPermissions("screenshots");
+      expect(yield* missing.provider.permissions).toEqual({
+        permissions: [
+          { id: "accessibility", granted: true },
+          { id: "screenshots", granted: false },
+        ],
+      });
+      expect(
+        yield* missing.provider.openPermissions("accessibility", { skipGranted: true }),
+      ).toMatchObject({ launchedHelper: false });
+      expect(yield* missing.provider.openPermissions("screenshots")).toMatchObject({
+        launchedHelper: true,
+        nextStep: "Grant Screen Recording to N9 Computer Use, then retry.",
+      });
       expect(missing.commands.map(([command]) => command)).toEqual([
         "n9-computer-use-macos",
         "pkill",
@@ -368,10 +376,29 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("MacosProvider"
           sessionLocked: true,
         },
       });
+      expect(yield* locked.provider.permissions).toMatchObject({ sessionLocked: true });
       expect(yield* Effect.flip(locked.provider.openPermissions(undefined))).toMatchObject({
         code: "screen_locked",
       });
       expect(locked.commands).toEqual([["n9-computer-use-macos", "--permission-status"]]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("reads permissions afresh after clearing both grants", () =>
+    Effect.gen(function* () {
+      const { provider, commands } = yield* setup({
+        permissionStatus: { accessibility: "granted", screenshots: "granted" },
+      });
+      yield* provider.permissions;
+      yield* provider.resetPermissions;
+      yield* provider.permissions;
+      const bundleId = "com.n9tools.n9.computer-use";
+      expect(commands.filter(([command]) => command !== "pkill")).toEqual([
+        ["n9-computer-use-macos", "--permission-status"],
+        ["tccutil", "reset", "Accessibility", bundleId],
+        ["tccutil", "reset", "ScreenCapture", bundleId],
+        ["n9-computer-use-macos", "--permission-status"],
+      ]);
     }).pipe(Effect.provide(layerTest)),
   );
 });

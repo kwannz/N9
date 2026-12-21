@@ -160,8 +160,9 @@ export const make = Effect.gen(function* () {
     platform,
     capabilities,
     // Nothing to grant here, but a fresh handshake makes the status show a missing package or desktop session.
-    permissions: Effect.as(handshake, []),
+    permissions: Effect.as(handshake, { permissions: [] }),
     openPermissions: () => unsupported("This system has no computer-use permissions to grant."),
+    resetPermissions: unsupported("This system has no computer-use permissions to reset."),
     listApps: call({ tool: "list_apps" }).pipe(
       Effect.map(({ apps = [] }) => ({
         apps: apps.map((app) => ({
@@ -172,12 +173,12 @@ export const make = Effect.gen(function* () {
         })),
       })),
     ),
-    launchApp: Effect.fn("DesktopScriptProvider.launchApp")(function* ({ app }) {
+    launchApp: Effect.fn("DesktopScriptProvider.launchApp")(function* ({ app, activate }) {
       const { provider, supports } = yield* capabilities;
       if (supports.apps.launch !== true) {
         return yield* unsupported(`${provider} cannot launch apps. Ask the user to open it.`);
       }
-      const response = yield* call({ tool: "launch_app", app });
+      const response = yield* call({ tool: "launch_app", app, activate: activate === true });
       return {
         app: renderApp(response.app ?? (yield* missing("app"))),
         launched: response.launched === true,

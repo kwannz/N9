@@ -100,6 +100,7 @@ export interface BridgeResponse {
 export interface BridgeRequest {
   readonly tool: string;
   readonly app?: string;
+  readonly activate?: boolean;
   readonly element?: BridgeElement | undefined;
   /** get_app_state renders only this element's subtree. */
   readonly root?: BridgeElement;

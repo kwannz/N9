@@ -18,6 +18,7 @@ import {
   validateObserveParams,
 } from "./actionContracts/actionValidation.ts";
 import { TreeBaselines } from "./actionContracts/snapshotTreeDiff.ts";
+import * as DesktopScriptProvider from "./desktopScript/DesktopScriptProvider.ts";
 import * as MacosProvider from "./macos/MacosProvider.ts";
 import type {
   ComputerActionMethod,
@@ -138,18 +139,13 @@ const toSelection = <R>(
     Effect.catch((error) => Effect.succeed({ reason: error.message })),
   );
 
-/** Integration point: replace with `toSelection(DesktopScriptProvider.make)`. */
-const selectDesktopScriptProvider = Effect.succeed<ComputerProviderSelection>({
-  reason: "Computer use is not available on this platform yet.",
-});
-
 const selectProvider = Effect.gen(function* () {
   switch (yield* HostProcess.Platform) {
     case "darwin":
       return yield* toSelection(MacosProvider.make());
     case "linux":
     case "win32":
-      return yield* selectDesktopScriptProvider;
+      return yield* toSelection(DesktopScriptProvider.make);
     default: {
       const unsupported: ComputerProviderSelection = {
         reason: "Computer use is not supported on this operating system.",

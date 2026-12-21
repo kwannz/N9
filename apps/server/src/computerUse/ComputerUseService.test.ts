@@ -77,8 +77,9 @@ const fakeProvider = (options: {
   const provider: ComputerProvider = {
     platform: "darwin",
     capabilities: Effect.succeed(CAPABILITIES),
-    permissions: Effect.succeed([]),
+    permissions: Effect.succeed({ permissions: [] }),
     openPermissions: () => unused,
+    resetPermissions: unused,
     listApps: unused,
     launchApp: () => unused,
     listWindows: () => unused,
