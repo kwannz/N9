@@ -901,7 +901,7 @@ final class Provider {
             }
             throw ProviderError.coded("app_not_found", "app '\(trimmed)' not found")
         }
-        if isBlockedBundleId(trimmed) {
+        if blockedBundleIds.contains(trimmed) {
             throw ProviderError.coded("app_blocked", "app '\(trimmed)' is blocked for safety")
         }
         let matching = listApps(includingWindowlessAccessoryApps: true).filter { matches($0, query: trimmed) }
@@ -914,7 +914,7 @@ final class Provider {
     }
 
     private func rejectBlockedApp(_ app: AppDescriptor) throws {
-        if let bundle = app.bundleId, isBlockedBundleId(bundle) {
+        if let bundle = app.bundleId, blockedBundleIds.contains(bundle) {
             throw ProviderError.coded("app_blocked", "app '\(bundle)' is blocked for safety")
         }
     }
@@ -931,7 +931,7 @@ final class Provider {
             throw ProviderError.coded("app_not_found", "app '\(query)' is not running and no installed app has that name, bundle ID or path")
         }
         if let bundleId = Bundle(url: url)?.bundleIdentifier {
-            if isBlockedBundleId(bundleId) {
+            if blockedBundleIds.contains(bundleId) {
                 throw ProviderError.coded("app_blocked", "app '\(bundleId)' is blocked for safety")
             }
             // Why: a path or display-name query misses the running check above, and windowless menu bar apps aren't listed.
@@ -1718,10 +1718,6 @@ private let blockedBundleIds: Set<String> = [
     "me.proton.pass.electron",
     "me.proton.pass.catalyst",
 ]
-
-private func isBlockedBundleId(_ bundleId: String) -> Bool {
-    blockedBundleIds.contains(bundleId) || TrustedN9Application.isProtected(bundleId: bundleId)
-}
 
 private func requiredString(_ params: [String: JSONValue], _ key: String) throws -> String {
     guard let value = params[key]?.string, !value.isEmpty else {

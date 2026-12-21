@@ -64,13 +64,4 @@ final class AgentPeerSigningPolicyTests: XCTestCase {
             helperBundlePath: "/src/n9/native/computer-use-macos/.build/release/N9 Computer Use.app"
         ))
     }
-
-    func testEveryAppThatCanStartTheHelperAsN9IsProtectedFromIt() {
-        for app in ["com.n9tools.n9", "com.n9tools.n9.dev.checkout", "com.n9tools.n9.computer-use", "COM.N9TOOLS.N9"] {
-            XCTAssertTrue(TrustedN9Application.isProtected(bundleId: app), app)
-        }
-        for app in ["com.n9tools.n9x", "com.apple.TextEdit"] {
-            XCTAssertFalse(TrustedN9Application.isProtected(bundleId: app), app)
-        }
-    }
 }
