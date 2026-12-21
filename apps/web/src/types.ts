@@ -86,6 +86,7 @@ export interface ChatMessage {
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly idleCompaction?: import("@n9tools/contracts").OrchestrationV2IdleCompaction;
+  readonly originalTask?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;

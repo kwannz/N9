@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { personTaskOf } from "../process/autoRoute.ts";
 import {
   type ApprovedSpec,
   type ClarificationQAEntry,
@@ -254,6 +255,8 @@ const exploreWorkspaceSummary = Effect.fn("workflow.clarify.exploreWorkspace")(f
 export const makeWorkflowClarifyExecutor = (input: {
   readonly runId: string;
   readonly thread: AgentThread;
+  /** 用户原话已经在 `thread` 的对话里；澄清若在该线程进行就不再显示一遍。 */
+  readonly taskPosted?: boolean;
   readonly project?: string;
   readonly runtimeMode?: RuntimeMode;
   readonly clarifierModel?: ProcessStartModelSelection;
@@ -295,11 +298,16 @@ export const makeWorkflowClarifyExecutor = (input: {
                   : {}),
                 ...(input.workspace === undefined ? {} : { workspace: input.workspace }),
                 brief,
+                // 只有线程的第一条评估消息显示用户原话，之后的轮次是流程自己的消息。
+                originalTask: personTaskOf(evalInput.task),
                 returns: ClarificationAgentOutputSchema,
               }
             : {
                 thread: input.thread,
                 brief,
+                ...(input.taskPosted === true
+                  ? {}
+                  : { originalTask: personTaskOf(evalInput.task) }),
                 returns: ClarificationAgentOutputSchema,
               };
       return agent.try(`clarify/evaluate/${evalInput.qaHistory.length}`, options).pipe(

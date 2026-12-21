@@ -111,6 +111,7 @@ export function resolveUserMessagePresentation(message: {
   readonly id?: string;
   readonly role: string;
   readonly text: string;
+  readonly originalTask?: string | undefined;
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId | undefined;
@@ -121,6 +122,8 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** What the agent received, when `text` is only the task a person gave. */
+  readonly fullPrompt?: string;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -141,6 +144,18 @@ export function resolveUserMessagePresentation(message: {
       attribution: "automation",
       scheduledTaskId: message.scheduledTaskId,
     };
+  }
+  if (message.originalTask !== undefined) {
+    return {
+      text: message.originalTask,
+      attribution: null,
+      scheduledTaskId: undefined,
+      ...(message.originalTask === message.text ? {} : { fullPrompt: message.text }),
+    };
+  }
+  // A prompt a workflow step wrote on its own, which must not read as the user's words.
+  if (message.createdBy === "system") {
+    return { text: message.text, attribution: "automation", scheduledTaskId: undefined };
   }
   const legacyPrefix = LEGACY_AUTOMATION_PREFIX.exec(message.text);
   const legacyTaskId = legacyPrefix
@@ -164,6 +179,15 @@ export function resolveUserMessagePresentation(message: {
           : "agent",
     scheduledTaskId: undefined,
   };
+}
+
+/** The line a folded automation prompt shows. A heading such as "User task:" takes its next line. */
+export function automationPromptSummary(text: string): string {
+  const [first = "", ...rest] = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
+  return first.endsWith(":") && rest[0] !== undefined ? `${first} ${rest[0]}` : first;
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {

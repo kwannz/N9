@@ -4320,7 +4320,8 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           key: "origin/run/agent/1",
           origin: { runId: "origin-run", workflow: "dynamic:audit", step: "agent:1" },
           title: "audit: agent",
-          prompt: "Do the thing.",
+          prompt: "User task:\nThe thing\n\nDo the thing.",
+          originalTask: "The thing",
           outputSchema: undefined,
           model: { instanceId: modelSelection.instanceId, model: modelSelection.model },
           project: String(projectId),
@@ -4329,9 +4330,57 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           launch: { workspace: { type: "root" }, runtimeMode: "full-access" },
         });
       }).pipe(Effect.provide(layerWorkflowAgentThreads));
-      const projection = yield* orchestrator.getThreadProjection(ThreadId.make(turn.threadId));
+      const childId = ThreadId.make(turn.threadId);
+      const projection = yield* orchestrator.getThreadProjection(childId);
       const first = projection.messages[0];
-      assert.equal(first?.text, "Do the thing.");
+      // The agent's text is stored whole; what the person asked rides beside it for display.
+      assert.equal(first?.text, "User task:\nThe thing\n\nDo the thing.");
+      assert.equal(first?.originalTask, "The thing");
+      const firstItem = projection.turnItems.find((item) => item.type === "user_message");
+      assert.equal(
+        firstItem?.type === "user_message" ? firstItem.originalTask : undefined,
+        "The thing",
+      );
+      const followUp = Effect.fn("test.followUp")(function* (
+        key: string,
+        originalTask: string | undefined,
+      ) {
+        const agents = yield* WorkflowAgents;
+        const sent = yield* agents.start({
+          key,
+          origin: { runId: "origin-run", workflow: "dynamic:audit", step: key },
+          title: "audit: agent",
+          prompt: `Prompt of ${key}.`,
+          originalTask,
+          outputSchema: undefined,
+          model: undefined,
+          project: undefined,
+          environment: undefined,
+          thread: String(childId),
+        });
+        const { messages } = yield* orchestrator.getThreadProjection(childId);
+        return { sent, message: messages.find((entry) => entry.text === `Prompt of ${key}.`) };
+      });
+      const [asked, plain] = yield* Effect.all([
+        followUp("origin/asked", "The next thing"),
+        followUp("origin/plain", undefined),
+      ]).pipe(Effect.provide(layerWorkflowAgentThreads));
+      assert.equal(asked.message?.originalTask, "The next thing");
+      assert.isDefined(plain.message);
+      assert.notProperty(plain.message, "originalTask");
+      // An edited prompt is no longer the one built around the task.
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("workflow-origin:edit"),
+        threadId: childId,
+        runId: RunId.make(asked.sent.turnId),
+        text: "Edited by hand.",
+      });
+      const edited = (yield* orchestrator.getThreadProjection(childId)).messages.find(
+        (entry) => entry.text === "Edited by hand.",
+      );
+      assert.isDefined(edited);
+      assert.notProperty(edited, "originalTask");
       assert.equal(first?.createdBy, "system");
       assert.equal(first?.creationSource, "server");
       assert.equal(projection.thread.workflowRun?.runId, "origin-run");

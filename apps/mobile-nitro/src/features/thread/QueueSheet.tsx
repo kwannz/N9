@@ -216,7 +216,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
           !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
-        const displayText = queuedDisplayText(text);
+        const displayText = queuedDisplayText(message?.originalTask ?? text);
         const title =
           displayText ||
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
@@ -237,9 +237,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 }}
               >
                 <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "n9code" ? (
+                  {attribution === "n9code" || attribution === "automation" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
-                      {m(msg("Sent by N9"))}
+                      {attribution === "n9code" ? m(msg("Sent by N9")) : m(msg("Automation"))}
                     </Text>
                   ) : null}
                   <Text

@@ -10,6 +10,7 @@ import { isAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContext
 export type ThreadTitleMessage = {
   readonly role: "user" | "assistant" | "system" | "reasoning";
   readonly text: string;
+  readonly originalTask?: string | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
@@ -17,7 +18,11 @@ export type ThreadTitleMessage = {
 
 const isAutomatedNotice = (message: ThreadTitleMessage) =>
   isCompactionCommandMessage(message) ||
-  (message.role === "user" && message.createdBy === "agent" && message.creationSource === "server");
+  (message.role === "user" &&
+    message.creationSource === "server" &&
+    (message.createdBy === "agent" ||
+      // A workflow step's own prompt says nothing of the subject; the task a person gave does.
+      (message.createdBy === "system" && message.originalTask === undefined)));
 
 const MAX_CONTEXT = 8_000;
 const MAX_MESSAGE = 2_000;
@@ -41,7 +46,8 @@ export function limitTitleMessage(text: string, budget: number): string {
 
 export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMessage>) {
   const sections = messages.flatMap((source, index) => {
-    const message = isAttachmentOnlyBootstrapPrompt(source.text) ? { ...source, text: "" } : source;
+    const text = source.originalTask ?? source.text;
+    const message = { ...source, text: isAttachmentOnlyBootstrapPrompt(text) ? "" : text };
     // Thinking traces dwarf answers without identifying the thread subject.
     if (
       message.role === "system" ||

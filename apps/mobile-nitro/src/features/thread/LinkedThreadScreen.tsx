@@ -5,6 +5,7 @@ import {
   type LinkedThreadTarget,
   linkedThreadFailure,
 } from "@n9tools/client-runtime/linked-thread";
+import { resolveUserMessagePresentation } from "@n9tools/client-runtime/user-message";
 import {
   buildThreadFeed,
   createThreadFeedCache,
@@ -33,6 +34,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 /** One feed entry, reading rows only: what needs the thread's environment is left out. */
 function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
   const theme = useTheme();
+  const m = useMessages();
   const { entry } = props;
   if (entry.type === "activity-group") {
     return (
@@ -65,8 +67,13 @@ function LinkedThreadEntry(props: { readonly entry: ThreadFeedEntry }) {
       }}
       style={{ background: theme.userBubble, cornerRadius: 18 }}
     >
+      {resolveUserMessagePresentation(entry.message).attribution === "automation" ? (
+        <Text fontSize={11} fontWeight="medium" color={theme.userBubbleForeground}>
+          {m(msg("Automation"))}
+        </Text>
+      ) : null}
       <Text fontSize={14} color={theme.userBubbleForeground} numberOfLines={0}>
-        {entry.message.text}
+        {entry.message.originalTask ?? entry.message.text}
       </Text>
     </View>
   ) : (

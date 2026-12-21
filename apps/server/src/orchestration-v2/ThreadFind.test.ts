@@ -315,6 +315,11 @@ describe("V2 thread find", () => {
         item("assistant", 2, "check the build twice: check the build"),
         item("plan-item", 3, "# Check the build\nShip it", "proposed_plan"),
         item("url", 4, "[documentation](https://hidden.example/needle)"),
+        // The prompt built around the task repeats it and is folded away, so it adds no matches.
+        {
+          ...item("phase", 5, "User task:\nship the needle\n\nCheck the build.", "user_message"),
+          originalTask: "ship the needle",
+        } as OrchestrationV2TurnItem,
       ]);
       const matches = [];
       for (let index = 0; index < 4; index++) {
@@ -335,6 +340,10 @@ describe("V2 thread find", () => {
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "hidden.example" })).totalMatches,
         0,
+      );
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "ship the needle" })).totalMatches,
+        1,
       );
       assert.equal(
         (yield* projection.searchThread({ threadId, query: "check", index: 99 })).activeIndex,

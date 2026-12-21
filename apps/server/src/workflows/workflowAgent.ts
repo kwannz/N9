@@ -41,6 +41,11 @@ const DEFAULT_CORRECTIONS = 2;
 
 export interface AgentOptions<A, I> extends AgentLaunch {
   readonly brief: string;
+  /**
+   * What the person asked, when `brief` was built around it. The thread shows it as theirs, with
+   * the brief behind a disclosure; the agent still receives only `brief`.
+   */
+  readonly originalTask?: string | undefined;
   /** The new thread's title. `<workflow>: <step>` by default. */
   readonly title?: string;
   readonly returns?: Schema.Codec<A, I>;
@@ -72,6 +77,7 @@ type Attempt<A> =
 
 const AGENT_OPTIONS = [
   "brief",
+  "originalTask",
   "returns",
   "model",
   "project",
@@ -250,7 +256,12 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         };
   // What the agent's thread touches, its issue and the pull requests it links, is this step's.
   const touches = stepReferences(run.store, run.runId, name);
-  const start = (key: string, prompt: string, thread: AgentThread | undefined) =>
+  const start = (
+    key: string,
+    prompt: string,
+    thread: AgentThread | undefined,
+    originalTask?: string,
+  ) =>
     agents
       .start({
         key: `${run.runId}/${name}/${key}`,
@@ -259,6 +270,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
         // Only the step's own `thread` is refused them; a correction on the thread it made is not.
         launch: thread === undefined || thread === options.thread ? launch : undefined,
         prompt,
+        originalTask,
         outputSchema,
         model: options.model,
         project: options.project,
@@ -380,7 +392,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
       AgentTurn,
       Effect.andThen(
         run.store.stepStarted(run.runId, name, "agent"),
-        start(`${round}`, options.brief, options.thread),
+        start(
+          `${round}`,
+          options.brief,
+          options.thread,
+          // A thread tried again already shows what was asked.
+          round === 0 || options.thread === undefined ? options.originalTask : undefined,
+        ),
       ),
     );
     // Counted from the step's first turn, so corrections do not buy more time.
