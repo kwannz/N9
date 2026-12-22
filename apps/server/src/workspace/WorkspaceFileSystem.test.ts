@@ -6,6 +6,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -17,13 +19,19 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { fileContentRevision } from "@n9tools/shared/fileContentRevision";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { symlinksSupported } from "@n9tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
+  return {
+    ...actual,
+    realpath: vi.fn(actual.realpath),
+    open: vi.fn(actual.open),
+    writeFile: vi.fn(actual.writeFile),
+  };
 });
 
 const whitespaceFilePaths =
@@ -488,6 +496,114 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           ),
         ),
       ),
+    );
+
+    it.effect("replaces only the text that a save was made from", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = path.join(cwd, "notes.md");
+        const save = (contents: string, madeFrom: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath: "notes.md",
+            contents,
+            ifRevisions: [fileContentRevision(madeFrom)],
+          });
+
+        yield* writeTextFile(cwd, "notes.md", "\uFEFFone\n");
+        const read = yield* workspaceFileSystem.readFile({ cwd, relativePath: "notes.md" });
+        yield* save("two\n", read.contents);
+        expect(yield* fileSystem.readFileString(file)).toBe("two\n");
+
+        yield* writeTextFile(cwd, "notes.md", "from an agent\n");
+        const changed = yield* Effect.flip(save("three\n", "two\n"));
+        expect(changed._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(file)).toBe("from an agent\n");
+
+        // Somebody else, or a save whose answer got lost, already wrote this text.
+        yield* save("from an agent\n", "two\n");
+
+        // Two clients save at once, both from the text on disk.
+        const saves = yield* Effect.forEach(
+          ["a\n", "b\n"],
+          (contents) => Effect.exit(save(contents, "from an agent\n")),
+          { concurrency: "unbounded" },
+        );
+        expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
+        );
+
+        // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
+        const large = "x".repeat(1024 * 1024 + 1);
+        yield* writeTextFile(cwd, "notes.md", large);
+        yield* save(`${large}y`, large);
+        expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
+
+        // A deleted file reads as empty, which is not the same as an empty file.
+        yield* fileSystem.remove(file);
+        const deleted = yield* Effect.flip(save("three\n", ""));
+        expect(deleted._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.exists(file)).toBe(false);
+      }),
+    );
+
+    it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "notes.md", "one\n");
+        yield* writeTextFile(cwd, "other.md", "one\n");
+        const save = (relativePath: string, contents: string) =>
+          workspaceFileSystem.writeFile({
+            cwd,
+            relativePath,
+            contents,
+            ifRevisions: [fileContentRevision("one\n")],
+          });
+
+        const { writeFile } = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const writes: string[] = [];
+        const started = Promise.withResolvers<void>();
+        const disk = Promise.withResolvers<void>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            vi.mocked(NodeFSP.writeFile).mockImplementation(async (target, contents, options) => {
+              writes.push(String(contents));
+              if (contents === "first\n") {
+                started.resolve();
+                await disk.promise;
+              }
+              await writeFile(target, contents, options);
+            });
+          }),
+          () =>
+            Effect.sync(() => {
+              disk.resolve();
+              vi.mocked(NodeFSP.writeFile).mockImplementation(writeFile);
+            }),
+        );
+
+        const first = yield* Effect.forkChild(save("notes.md", "first\n"));
+        yield* Effect.promise(() => started.promise);
+        yield* Fiber.interrupt(first);
+        const next = yield* Effect.forkChild(Effect.flip(save("notes.md", "next\n")));
+        // Two whole saves of another file take longer than the way to the disk that `next` has.
+        yield* save("other.md", "two\n");
+        yield* save("other.md", "two\n");
+        expect(writes).toEqual(["first\n", "two\n", "two\n"]);
+
+        disk.resolve();
+        expect((yield* Fiber.join(next))._tag).toBe("WorkspaceFileChangedError");
+        expect(yield* fileSystem.readFileString(path.join(cwd, "notes.md"))).toBe("first\n");
+      }),
     );
 
     it.effect("rejects writes outside the workspace root", () =>
