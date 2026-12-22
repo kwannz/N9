@@ -44,6 +44,7 @@ import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAd
 import { ServerActivation } from "./serverActivation.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import {
   CheckpointScopeId,
   EventId,
@@ -3497,3 +3498,119 @@ describe("settled worktree rechecks", () => {
       ),
   );
 });
+
+const WORKTREE_HAZARDS = [
+  "trackedEdit",
+  "untracked",
+  "ignored",
+  "pausedMerge",
+  "missingRef",
+  "submoduleFiles",
+  "locked",
+  "lateEdit",
+] as const;
+type WorktreeHazard = (typeof WORKTREE_HAZARDS)[number];
+interface WorktreeState {
+  readonly hazards: ReadonlyArray<WorktreeHazard>;
+  readonly policy: WorktreeKeepWhen;
+}
+
+const worktreeState: fc.Arbitrary<WorktreeState> = fc.record({
+  hazards: fc.subarray([...WORKTREE_HAZARDS]),
+  policy: fc.constantFrom("any-local-files", "uncommitted-changes", "tracked-changes"),
+});
+
+// Every state alone, so its own check decides, then the states a refusal at the last step meets.
+const WORKTREE_STATE_EXAMPLES: ReadonlyArray<WorktreeState> = [
+  ...WORKTREE_HAZARDS.map((hazard) => ({
+    hazards: [hazard],
+    policy: "any-local-files" as const,
+  })),
+  { hazards: ["untracked", "ignored", "submoduleFiles"], policy: "tracked-changes" },
+  { hazards: ["untracked", "ignored", "locked"], policy: "tracked-changes" },
+  { hazards: ["untracked", "ignored", "lateEdit"], policy: "tracked-changes" },
+];
+
+const mustKeep = ({ hazards, policy }: WorktreeState) =>
+  hazards.some((hazard) => {
+    if (hazard === "ignored") return policy === "any-local-files";
+    if (hazard === "untracked" || hazard === "submoduleFiles") return policy !== "tracked-changes";
+    return true;
+  });
+
+/** Cleans up one generated worktree; returns whether it was removed. */
+const cleanGeneratedWorktree = (state: WorktreeState) =>
+  Effect.gen(function* () {
+    const { service, fs, repo, worktree, command, setPolicy, editBeforeRemoval } =
+      yield* cleanupFixture();
+    setPolicy(state.policy);
+    const has = (hazard: WorktreeHazard) => state.hazards.includes(hazard);
+    if (has("submoduleFiles")) {
+      const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(worktree, ["update-index", "--add", "--cacheinfo", `160000,${commit},lib`]);
+      yield* command(worktree, ["commit", "-m", "record gitlink"]);
+      yield* fs.makeDirectory(`${worktree}/lib`);
+      yield* fs.writeFileString(`${worktree}/lib/notes.txt`, "submodule work\n");
+    }
+    if (has("pausedMerge")) {
+      yield* command(repo, ["commit", "--allow-empty", "-m", "topic"]);
+      yield* fs.writeFileString(`${worktree}/tracked.txt`, "stashed edit\n");
+      yield* command(worktree, ["merge", "--autostash", "--no-ff", "--no-commit", "main"]);
+    }
+    if (has("trackedEdit")) yield* fs.writeFileString(`${worktree}/tracked.txt`, "edit\n");
+    if (has("untracked")) yield* fs.writeFileString(`${worktree}/notes.txt`, "untracked\n");
+    if (has("ignored")) yield* fs.writeFileString(`${worktree}/.env`, "ignored\n");
+    if (has("missingRef")) yield* command(repo, ["update-ref", "-d", "refs/heads/feature"]);
+    if (has("locked")) yield* command(repo, ["worktree", "lock", worktree]);
+    if (has("lateEdit")) editBeforeRemoval();
+
+    const contents = Effect.gen(function* () {
+      const files = new Map<string, string>();
+      for (const name of yield* fs.readDirectory(worktree, { recursive: true }))
+        if ((yield* fs.stat(`${worktree}/${name}`)).type === "File")
+          files.set(name, yield* fs.readFileString(`${worktree}/${name}`));
+      return files;
+    });
+    const before = yield* contents;
+    const outcome = (yield* service.runNow).entries[0]?.outcome;
+    expect(outcome === "removed", JSON.stringify(state)).toBe(!mustKeep(state));
+    if (outcome === "removed") {
+      expect(yield* fs.exists(worktree)).toBe(false);
+      return true;
+    }
+    const after = yield* contents;
+    // The edit injected just before the last check is the only difference a refusal may show.
+    if (has("lateEdit") && after.get("tracked.txt") === "late edit\n")
+      before.set("tracked.txt", "late edit\n");
+    expect(after, JSON.stringify(state)).toEqual(before);
+    if (has("pausedMerge")) {
+      const [autostash] = (yield* command(worktree, [
+        "rev-parse",
+        "--git-path",
+        "MERGE_AUTOSTASH",
+      ])).stdout.split("\n");
+      const stashed = (yield* fs.readFileString(autostash!)).trim();
+      expect((yield* command(repo, ["show", `${stashed}:tracked.txt`])).stdout).toBe(
+        "stashed edit\n",
+      );
+    }
+    return false;
+  }).pipe(runCleanupTest, Effect.scoped);
+
+it.live("a refused worktree removal leaves every file in place, whatever state it is in", () =>
+  Effect.gen(function* () {
+    const states = [...WORKTREE_STATE_EXAMPLES, ...fc.sample(worktreeState, 16)];
+    const results = yield* Effect.forEach(
+      states,
+      (state) => Effect.map(cleanGeneratedWorktree(state), (removed) => ({ removed, ...state })),
+      { concurrency: 4 },
+    );
+    const refused = results.filter((result) => !result.removed);
+    for (const hazard of WORKTREE_HAZARDS)
+      expect(
+        refused.filter((result) => result.hazards.includes(hazard)).length,
+        `refused with ${hazard}`,
+      ).toBeGreaterThan(0);
+    expect(results.length - refused.length).toBeGreaterThan(0);
+  }),
+);
