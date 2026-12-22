@@ -610,11 +610,23 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         (effect) =>
           effect.pipe(
             NodeSqliteClient.readOnly,
-            Effect.flatMap((rows) => decodeRows("list-undelivered-steers", rows)),
-            Effect.mapError((cause) =>
-              isEffectOutboxError(cause)
-                ? cause
-                : new EffectOutboxError({ operation: "list-undelivered-steers", cause }),
+            Effect.flatMap((rows) =>
+              Effect.forEach(rows, (row) =>
+                rowToEffect(row).pipe(
+                  Effect.asSome,
+                  // claimNext fails such a row for good, so it must not fail every later send too.
+                  Effect.catch((cause) =>
+                    Effect.logWarning("Skipping an undelivered steer this build cannot decode", {
+                      effectId: row.effect_id,
+                      cause,
+                    }).pipe(Effect.as(Option.none<OrchestrationEffectV2>())),
+                  ),
+                ),
+              ),
+            ),
+            Effect.map((effects) => effects.flatMap(Option.toArray)),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "list-undelivered-steers", cause }),
             ),
           ),
       ),

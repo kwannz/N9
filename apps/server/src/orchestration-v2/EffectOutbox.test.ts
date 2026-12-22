@@ -233,12 +233,22 @@ it.effect("listUndeliveredSteers finds this build's lost steers and tells which 
       steer("steer:superseded", "message:twice"),
       steer("steer:cut-off"),
       steer("steer:older-build", "steer:older-build", false),
+      steer("steer:undecodable"),
       steer("steer:never-claimed"),
     ]);
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox
+      SET payload_json = json_set(payload_json, '$.steerFollowUpAfterRunOrdinal', 'later')
+      WHERE effect_id = 'steer:undecodable'
+    `;
     yield* outbox.claimNext({ workerId });
     yield* outbox.succeed({ effectId: "steer:sent", workerId });
     yield* outbox.claimNext({ workerId });
     yield* outbox.fail({ effectId: "steer:superseded", workerId, error: "refused" });
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'failed'
+      WHERE effect_id = 'steer:undecodable'
+    `;
     yield* outbox.claimNext({ workerId });
     yield* outbox.reconcileAfterProcessLoss;
     yield* outbox.enqueue([steer("steer:repeat", "message:twice")]);
