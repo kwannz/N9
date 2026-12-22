@@ -997,6 +997,8 @@ describe("MuseAdapterV2", () => {
         decision: "accept",
       });
       yield* fake.takeCall("approval/decide");
+      // Progress on the answered requirement, as Muse sends it before settling the approval.
+      yield* fake.emit("approval/updated", approval(nativeId));
       yield* fake.emit("approval/updated", {
         ...approval(nativeId),
         currentRequirementId: { approvalId: "approval-1", sourceIndex: 1 },

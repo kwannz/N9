@@ -12,6 +12,7 @@ import { createHitstopGate, type HitstopGate } from "@n9tools/client-runtime/ux/
 import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
 import {
   canStopAskingInThread,
+  showsFullAccessOverride,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@n9tools/client-runtime/state/thread-requests";
@@ -111,7 +112,7 @@ function ChildApproval({
         </p>
       ) : null}
       {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
-      {approval.fullAccessOverride ? (
+      {approval.fullAccessOverride && showsFullAccessOverride(stopAskingContext?.runtimeMode) ? (
         <p className="mt-2 text-muted-foreground">
           {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
         </p>

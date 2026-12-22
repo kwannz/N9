@@ -3443,13 +3443,14 @@ export const layerWsRpc = (
                       ...(cause._tag === "OrchestratorRuntimeModeBusyError"
                         ? { blockedByActiveTurn: true as const }
                         : {}),
-                      ...(command.type === "runtime-request.respond" &&
-                      command.stopAsking === true &&
-                      (cause._tag === "OrchestratorStopAskingRefusedError" ||
-                        cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-                        cause._tag === "OrchestratorThreadAboveModeLimitError")
-                        ? { stopAskingRefused: true as const }
-                        : {}),
+                      ...(cause._tag === "OrchestratorStopAskingRefusedError"
+                        ? { stopAskingRefused: cause.reason }
+                        : command.type === "runtime-request.respond" &&
+                            command.stopAsking === true &&
+                            (cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+                              cause._tag === "OrchestratorThreadAboveModeLimitError")
+                          ? { stopAskingRefused: "not_allowed" as const }
+                          : {}),
                       cause,
                     });
                   }),

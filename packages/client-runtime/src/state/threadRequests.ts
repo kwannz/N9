@@ -372,6 +372,14 @@ export function pushHooksApprovalRows(
 
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
+/**
+ * Below full access an override only rules out automatic answers, and asking needs no explanation.
+ * An unknown mode keeps it.
+ * @public
+ */
+export const showsFullAccessOverride = (runtimeMode: RuntimeMode | undefined): boolean =>
+  runtimeMode === undefined || runtimeMode === "full-access";
+
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
   resolve: M = mFallback,

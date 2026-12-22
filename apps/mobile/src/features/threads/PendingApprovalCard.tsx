@@ -2,6 +2,7 @@ import { Button } from "../../components/ui/Button";
 import type {
   ProviderApprovalDecision,
   ProviderApprovalOption,
+  RuntimeMode,
   RuntimeRequestId,
 } from "@n9tools/contracts";
 import {
@@ -11,6 +12,7 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
+  showsFullAccessOverride,
   STOP_ASKING_IN_THREAD_LABEL,
 } from "@n9tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
@@ -23,6 +25,8 @@ import type { PendingApproval } from "@n9tools/client-runtime/work-log/thread-fe
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
   readonly approval: PendingApproval;
+  /** The mode of the thread that asks. */
+  readonly runtimeMode: RuntimeMode | undefined;
   readonly respondingApprovalId: RuntimeRequestId | null;
   readonly onRespond: (
     requestId: RuntimeRequestId,
@@ -98,7 +102,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           {props.approval.reason}
         </Text>
       ) : null}
-      {props.approval.fullAccessOverride ? (
+      {props.approval.fullAccessOverride && showsFullAccessOverride(props.runtimeMode) ? (
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ expanded: explanationOpen }}

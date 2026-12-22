@@ -64,7 +64,7 @@ describe("localizeRuntimeModeError", () => {
 describe("localizeStopAskingError", () => {
   it("marks only a refused stop-asking approval, after a wire round trip", () => {
     const codec = Schema.toCodecJson(OrchestrationV2DispatchCommandError);
-    const shown = (fields: { readonly stopAskingRefused?: true }) => {
+    const shown = (fields: { readonly stopAskingRefused?: "not_allowed" | "not_waiting" }) => {
       const error = new OrchestrationV2DispatchCommandError({
         commandId: CommandId.make("command-1"),
         commandType: "runtime-request.respond",
@@ -76,8 +76,11 @@ describe("localizeStopAskingError", () => {
       );
     };
 
-    expect(shown({ stopAskingRefused: true })).toBe(
+    expect(shown({ stopAskingRefused: "not_allowed" })).toBe(
       "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+    );
+    expect(shown({ stopAskingRefused: "not_waiting" })).toBe(
+      "This request no longer needs an answer, so nothing was changed.",
     );
     expect(shown({})).toBe("From the server");
   });

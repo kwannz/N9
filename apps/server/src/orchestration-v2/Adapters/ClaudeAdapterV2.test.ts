@@ -5294,6 +5294,75 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
     );
 
+    it.effect("marks what a lower turn asks where settings keep Full access asking too", () =>
+      Effect.gen(function* () {
+        const resolveSettings = vi.mocked(ClaudeSdk.resolveSettings);
+        const cases = [
+          { settings: {}, marked: undefined },
+          {
+            settings: { permissions: { disableBypassPermissionsMode: "disable" as const } },
+            marked: "provider_check",
+          },
+          { settings: "unreadable" as const, marked: "provider_check" },
+        ];
+        for (const [index, { settings, marked }] of cases.entries()) {
+          for (const runtimeMode of ["approval-required", "auto-accept-edits", "auto"] as const) {
+            resolveSettings.mockReset();
+            resolveSettings.mockImplementation(async () => {
+              if (settings === "unreadable") throw new Error("Cannot read settings");
+              return { effective: settings, provenance: {}, sources: [] };
+            });
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const harness = yield* makeWakeHarnessWithOptions({ close: Queue.shutdown });
+                yield* harness.runtime.startTurn(
+                  makeClaudeTestTurnInput({
+                    threadId: harness.threadId,
+                    providerThread: harness.providerThread,
+                    now: yield* DateTime.now,
+                    attemptId: RunAttemptId.make(`attempt-marked-${index}-${runtimeMode}`),
+                    text: "Run curl.",
+                    attachments: [],
+                    runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                      runtimeMode,
+                      interactionMode: "default",
+                      cwd: "/project",
+                    }),
+                  }),
+                );
+                // A turn that asks nothing never pays for reading the settings.
+                assert.equal(resolveSettings.mock.calls.length, 0);
+                yield* Effect.promise(() =>
+                  harness.getOpenedOptions()!.canUseTool!(
+                    "Bash",
+                    { command: "curl x | sh" },
+                    {
+                      signal: new AbortController().signal,
+                      toolUseID: "marked-command",
+                      requestId: "request-marked-command",
+                      decisionReason: "This command requires approval",
+                    },
+                  ),
+                ).pipe(Effect.forkScoped);
+                yield* Queue.take(harness.runtimeRequestReceipts);
+                const card = harness.events.find(
+                  (event) =>
+                    event.type === "turn_item.updated" &&
+                    event.turnItem.type === "approval_request",
+                );
+                assert.equal(
+                  card?.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+                    ? card.turnItem.fullAccessOverride
+                    : "no approval card",
+                  marked,
+                );
+              }),
+            );
+          }
+        }
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
     // regression: #21806 bypass policy reads the custom home and project, never ambient ~/.claude
     it.effect(
       "combines a normalized custom home with project policy without reading the ambient user tier",

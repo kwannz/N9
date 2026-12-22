@@ -5120,6 +5120,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
+/** `not_allowed` leaves the request waiting; `not_waiting` was answered or withdrawn meanwhile. */
+export const OrchestrationV2StopAskingRefusal = Schema.Literals(["not_allowed", "not_waiting"]);
+export type OrchestrationV2StopAskingRefusal = typeof OrchestrationV2StopAskingRefusal.Type;
+
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
   {
@@ -5129,8 +5133,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     detail: Schema.optional(Schema.String),
     /** Nothing was recorded: the same command can succeed once the thread's turn ends. */
     blockedByActiveTurn: Schema.optional(Schema.Literal(true)),
-    /** `stopAsking` is not allowed here: nothing was recorded and the request is still pending. */
-    stopAskingRefused: Schema.optional(Schema.Literal(true)),
+    /** Why `stopAsking` was refused. Nothing was recorded. */
+    stopAskingRefused: Schema.optional(OrchestrationV2StopAskingRefusal),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

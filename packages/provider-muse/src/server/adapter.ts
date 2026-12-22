@@ -1136,14 +1136,21 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         );
         // Muse asks a further requirement under the same approval ID. Once the last one is
         // answered that is a new request; reopening the settled one would look unanswered.
-        const asksFurther =
+        let previous = known;
+        if (
           known?.response !== undefined &&
           known.native.type === "approval" &&
-          native.type === "approval" &&
-          known.native.value.currentRequirementId.sourceIndex !==
-            native.value.currentRequirementId.sourceIndex;
-        if (asksFurther) yield* resolvePending(known, "resolved");
-        const previous = asksFurther ? undefined : known;
+          native.type === "approval"
+        ) {
+          // Muse also reports progress on the requirement just answered, before it settles it.
+          if (
+            known.native.value.currentRequirementId.sourceIndex ===
+            native.value.currentRequirementId.sourceIndex
+          )
+            return;
+          yield* resolvePending(known, "resolved");
+          previous = undefined;
+        }
         const providerTurnId = turn?.providerTurn.id ?? null;
         const threadId = turn?.input.threadId ?? thread.appThreadId ?? input.threadId;
         const requestId =

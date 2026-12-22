@@ -9023,6 +9023,7 @@
   "a26b2be7e1c0c021": "Could not change the permission mode",
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
   "9f22c856007a6fb0": "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+  "a318f81d1c4f2ae2": "This request no longer needs an answer, so nothing was changed.",
   "51fa6dfd05c5c807": "Approve and stop asking in this thread",
   "9f03fbedd0b69e13": "The project has new threads since removal was confirmed. Review them and try again.",
   "9f42e4d4e7c6d292": "Checked linked pull requests",

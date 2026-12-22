@@ -6545,6 +6545,7 @@
   "7c2184e604649f63": "Stop the current turn to switch worktrees.",
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
   "9f22c856007a6fb0": "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+  "a318f81d1c4f2ae2": "This request no longer needs an answer, so nothing was changed.",
   "51fa6dfd05c5c807": "Approve and stop asking in this thread",
   "706b12932495f1a4": "To stop asking, this thread switches to Full access. You can change it back in the permissions menu.",
   "7d575e4d80fb645b": [

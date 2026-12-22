@@ -38,6 +38,7 @@ import {
   type NodeId,
   type ModelSelection,
   OrchestrationV2Command,
+  OrchestrationV2StopAskingRefusal,
   type OrchestrationV2InternalCommand,
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
@@ -376,10 +377,15 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
-/** `stopAsking` cannot apply here. Nothing is recorded, so the request still waits for an answer. */
+/** `stopAsking` cannot apply here. Nothing is recorded: a request that waited still waits. */
 export class OrchestratorStopAskingRefusedError extends Schema.TaggedError<OrchestratorStopAskingRefusedError>()(
   "OrchestratorStopAskingRefusedError",
-  { commandId: CommandId, threadId: ThreadId, detail: Schema.String },
+  {
+    commandId: CommandId,
+    threadId: ThreadId,
+    reason: OrchestrationV2StopAskingRefusal,
+    detail: Schema.String,
+  },
 ) {
   override get message(): string {
     return this.detail;
@@ -5580,12 +5586,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // After "stop asking" a session still runs in the mode it opened with. A mode that lowers the
     // thread without going below that one needs no replacement now: the session already asks at
-    // least as much, and the next turn replaces it if the modes differ.
+    // least as much, and the next turn replaces it if the modes differ. A run that is starting has
+    // read the higher mode already and can be about to replace the session with one that runs in it.
     const keepsSession = Effect.fnUntraced(function* (
       runtimeMode: RuntimeMode,
-      sessionId: ProviderSessionId,
+      {
+        id: sessionId,
+        providerInstanceId,
+      }: OrchestrationV2ThreadProjection["providerSessions"][number],
     ) {
       if (!isRuntimeModeAbove(thread.runtimeMode, runtimeMode)) return false;
+      const { runs } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], { runStatuses: ["starting"] })
+        .pipe(mapDispatchError(command));
+      if (runs.some((run) => run.providerInstanceId === providerInstanceId)) return false;
       const opened = yield* providerSessions.openedRuntimeMode({
         providerSessionId: sessionId,
         threadId: command.threadId,
@@ -5597,7 +5611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.runtime-mode.set" && command.runtimeMode !== thread.runtimeMode) {
       for (const session of providerContext?.providerSessions ?? []) {
         if (session.capabilities.sessions.supportsRuntimeModeSwitchInSession) continue;
-        if (yield* keepsSession(command.runtimeMode, session.id)) continue;
+        if (yield* keepsSession(command.runtimeMode, session)) continue;
         runtimeModeDetaches.push(session.id);
       }
     }
@@ -13660,8 +13674,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const { commandId, threadId } = command;
-      const refuse = (detail: string) =>
-        new OrchestratorStopAskingRefusedError({ commandId, threadId, detail });
+      const refuse = (detail: string, reason: OrchestrationV2StopAskingRefusal = "not_allowed") =>
+        new OrchestratorStopAskingRefusedError({ commandId, threadId, reason, detail });
       // Server callers skip the wire schema. Only a client's own session is stamped "user".
       if (command.createdBy !== "user" || command.decision !== "accept") {
         return yield* refuse("Only a person can approve a request and stop asking in its thread.");
@@ -13674,13 +13688,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: "full-access",
         interactionMode: thread.interactionMode,
       });
+      const raised = { ...thread, runtimeMode: "full-access" as const };
+      const effectiveMode = yield* runtimePolicy
+        .resolve({ thread: raised, modelSelection: thread.modelSelection })
+        .pipe(
+          Effect.map((policy) => policy.runtimeMode),
+          Effect.catchTags({
+            RuntimePolicyAboveCeilingError: () => Effect.succeed("full-access" as const),
+          }),
+          mapDispatchError(command),
+        );
+      // Its next turn would run in a lower mode and ask for everything again.
+      if (effectiveMode !== "full-access") {
+        return yield* refuse("This thread's provider does not offer Full access.");
+      }
       const responseContext = (requestId: RuntimeRequestId) =>
         projectionStore
           .getRuntimeResponseContext(threadId, requestId)
           .pipe(mapDispatchError(command));
       const clicked = yield* responseContext(command.requestId);
       if (clicked.request?.status !== "pending") {
-        return yield* refuse("This request no longer waits for an answer.");
+        return yield* refuse("This request no longer waits for an answer.", "not_waiting");
       }
       if (!AutomaticApproval.fullAccessWouldSkip(clicked.request, clicked.item)) {
         return yield* refuse(
@@ -13711,7 +13739,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId,
           providerInstanceId: thread.providerInstanceId,
           occurredAt: now,
-          payload: { ...thread, runtimeMode: "full-access", updatedAt: now },
+          payload: { ...raised, updatedAt: now },
         });
       }
       const { runtimeRequests } = yield* projectionStore
@@ -13743,6 +13771,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   new OrchestratorStopAskingRefusedError({
                     commandId: command.commandId,
                     threadId: command.threadId,
+                    reason: "not_allowed",
                     detail: userFacingDispatchErrorMessage(error) ?? error.message,
                   }),
                 ),
@@ -13751,6 +13780,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               new OrchestratorStopAskingRefusedError({
                 commandId: command.commandId,
                 threadId: command.threadId,
+                reason: "not_allowed",
                 detail: error.message,
               }),
             ),

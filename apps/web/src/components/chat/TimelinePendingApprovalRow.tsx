@@ -3,6 +3,7 @@
 // 不变量：同一次确认只播一次 ImpactFrame；同一决策与卡片槽位切换冷却期内不重复提交。
 import {
   canStopAskingInThread,
+  showsFullAccessOverride,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -154,7 +155,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             ) : null}
           </div>
         </div>
-        {approval.fullAccessOverride ? (
+        {approval.fullAccessOverride && showsFullAccessOverride(stopAskingContext?.runtimeMode) ? (
           <span className="ms-auto">
             <Popover>
               <PopoverTrigger openOnHover render={<InlineButton tone="muted" />}>

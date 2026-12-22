@@ -45,14 +45,16 @@ export function localizeRuntimeModeError<E>(error: E): E {
 
 /** Gives a refused "stop asking in this thread" its marked text. */
 export function localizeStopAskingError<E>(error: E): E {
-  if (!isOrchestrationV2DispatchCommandError(error) || error.stopAskingRefused !== true) {
+  if (!isOrchestrationV2DispatchCommandError(error) || error.stopAskingRefused === undefined) {
     return error;
   }
   return withI18nMessage(
     error,
-    msg(
-      "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
-    ),
+    error.stopAskingRefused === "not_waiting"
+      ? msg("This request no longer needs an answer, so nothing was changed.")
+      : msg(
+          "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+        ),
   );
 }
 

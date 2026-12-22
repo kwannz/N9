@@ -5113,6 +5113,8 @@ function claudeEveryModeCause(
 
 export function claudeApprovalPresentation(input: {
   readonly permissionMode: PermissionMode;
+  /** The turn runs below full access, and Claude's settings would keep a full access turn asking. */
+  readonly fullAccessUnavailable?: boolean;
   readonly prompt: string;
   readonly callbackOptions: Pick<
     Parameters<CanUseTool>[2],
@@ -5131,7 +5133,9 @@ export function claudeApprovalPresentation(input: {
   // refused. Plan mode asks the same whatever the thread's permission mode is.
   const fullAccessOverride =
     claudeEveryModeCause(reason, input.callbackOptions.matchedAskRule) ??
-    (input.permissionMode === "bypassPermissions" || input.permissionMode === "plan"
+    (input.permissionMode === "bypassPermissions" ||
+    input.permissionMode === "plan" ||
+    input.fullAccessUnavailable === true
       ? "provider_check"
       : undefined);
   return {
@@ -6800,28 +6804,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // A worktree handoff changes the project settings even within one session.
         let bypassCache: { cwd: string | null; availability: ClaudeBypassAvailability } | null =
           null;
+        const bypassAvailabilityFor = Effect.fnUntraced(function* (cwd: string | null) {
+          if (bypassCache === null || bypassCache.cwd !== cwd) {
+            const resolved = yield* resolveBypassAvailability(cwd).pipe(Effect.option);
+            if (Option.isNone(resolved)) return { bypassDisabled: true, autoDisabled: false };
+            bypassCache = { cwd, availability: resolved.value };
+          }
+          return bypassCache.availability;
+        });
         const queryPolicyForTurn = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
         ) {
-          if (
-            permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) !== "bypassPermissions"
-          ) {
-            return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy);
-          }
-          const cwd = turnInput.runtimePolicy.cwd;
-          if (bypassCache === null || bypassCache.cwd !== cwd) {
-            const resolved = yield* resolveBypassAvailability(cwd).pipe(Effect.option);
-            if (Option.isNone(resolved)) {
-              return claudeRuntimeQueryPolicyForRuntimePolicy(turnInput.runtimePolicy, {
-                bypassDisabled: true,
-                autoDisabled: false,
-              });
-            }
-            bypassCache = { cwd, availability: resolved.value };
-          }
           return claudeRuntimeQueryPolicyForRuntimePolicy(
             turnInput.runtimePolicy,
-            bypassCache.availability,
+            permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) === "bypassPermissions"
+              ? yield* bypassAvailabilityFor(turnInput.runtimePolicy.cwd)
+              : undefined,
           );
         });
         // Claude says at init whether it runs in auto mode; settings are only one of its reasons.
@@ -14355,6 +14353,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             prompt,
             presentation: claudeApprovalPresentation({
               permissionMode: context.queryPolicy.permissionMode,
+              fullAccessUnavailable:
+                permissionModeForClaudeRuntimePolicy(context.input.runtimePolicy) !==
+                  "bypassPermissions" &&
+                (yield* bypassAvailabilityFor(context.input.runtimePolicy.cwd)).bypassDisabled,
               prompt,
               callbackOptions,
             }),

@@ -17,7 +17,7 @@ Permission modes never stop an agent from asking clarifying questions. Subagent 
 
 ## Stop approval prompts in one thread
 
-**Approve and stop asking in this thread** approves the request and sets the thread to **Full access** without interrupting the task. Other approvals already waiting in the thread are approved too, and so are later ones, including those of its subagents. They stay visible in the conversation as approved.
+**Approve and stop asking in this thread** approves the request and sets the thread to **Full access** without interrupting the task. Other approvals already waiting in the thread are approved too, and so are later ones, including those of subagents the agent runs inside the thread. They stay visible in the conversation as approved. A [delegated subagent](./subagents.md) works in its own thread, so it keeps asking until you press the button there or on its request.
 
 - Clarifying questions, sign-in requests, forms, and prompts that also appear in **Full access** still wait for you. If a later prompt offers no one-time approval, it waits too.
 - To be asked again, set the thread back to the mode it had. This also works during the turn.

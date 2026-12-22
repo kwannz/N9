@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
 import { Provider, Story, type Steps, type StoryProviderConfig, Thread } from "../Story.ts";
+import type { CommandContext } from "../ThreadCommands.ts";
 
 /** Fixes its permission mode when the session opens, as Claude Code, Pi and most ACP agents do. */
 const fixedMode: StoryProviderConfig = {
@@ -354,6 +355,98 @@ describe("Spec: Stop asking in a thread", () => {
       Story.succeed(Provider.openSession),
       Story.call(Provider.startTurn, { threadId: t1, runtimeMode: "full-access" }),
       Story.succeed(Provider.startTurn),
+    );
+  });
+
+  it.effect("refuses a lower mode while the next turn is starting in full access", () => {
+    // The start service has read the mode and asks whether the old session still works.
+    let commands: CommandContext | undefined;
+    let lowersWhileStarting = false;
+    let refusal: string | undefined;
+    const t1 = Thread.ref("stop-asking-starting");
+    const lower = Thread.setRuntimeMode(t1, "approval-required");
+    const starting = Story.make({
+      name: "stop-asking-starting",
+      providers: {
+        fixed: {
+          ...fixedMode,
+          hasPendingBackgroundWork: Effect.gen(function* () {
+            if (lowersWhileStarting && commands !== undefined) {
+              lowersWhileStarting = false;
+              const command = yield* lower.build(commands, t1, t1).pipe(Effect.orDie);
+              const result = yield* Effect.result(commands.orchestrator.dispatch(command));
+              refusal = result._tag === "Failure" ? result.failure._tag : "accepted";
+            }
+            return false;
+          }),
+        },
+      },
+    });
+    const send = Thread.send(t1, "next");
+    return starting(
+      ...supervised(t1),
+      ask(t1, "clicked"),
+      Story.when(stopAsking(t1, "clicked")),
+      ...accepted(t1, "clicked"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when({
+        ...send,
+        build: (context, threadId) => {
+          commands = context;
+          lowersWhileStarting = true;
+          return send.build(context, threadId, threadId);
+        },
+      }),
+      Story.call(Provider.openSession, { threadId: t1, runtimeMode: "full-access" }),
+      Story.projection(t1, (p) => {
+        assert.equal(refusal, "OrchestratorRuntimeModeBusyError");
+        assert.equal(p.thread.runtimeMode, "full-access");
+      }),
+      Story.succeed(Provider.openSession),
+      Story.call(Provider.startTurn, { threadId: t1, runtimeMode: "full-access" }),
+      Story.succeed(Provider.startTurn),
+      Story.emit(Provider.turnRunning(t1)),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect("cancels what a stopped turn still asks instead of answering it", () => {
+    const t1 = Thread.ref("stop-asking-stopped");
+    return story(
+      ...supervised(t1),
+      ask(t1, "clicked"),
+      Story.when(stopAsking(t1, "clicked")),
+      ...accepted(t1, "clicked"),
+      Story.when(Thread.interrupt(t1)),
+      Story.call(Provider.interruptTurn, { threadId: t1 }),
+      ask(t1, "late"),
+      Story.projection(t1, (p) => assert.equal(requestStatuses(p).late, "pending")),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.projection(t1, (p) => {
+        assert.equal(requestStatuses(p).late, "cancelled");
+        assert.isFalse(p.turnItems.some((item) => item.type === "error"));
+      }),
+    );
+  });
+
+  it.effect("refuses where the provider would run full access in a lower mode", () => {
+    const limited = Story.make({
+      name: "stop-asking-unsupported",
+      providers: { fixed: fixedMode },
+      supportedRuntimeModes: ["approval-required", "auto-accept-edits"],
+    });
+    const t1 = Thread.ref("stop-asking-unsupported");
+    return limited(
+      ...supervised(t1),
+      ask(t1, "clicked"),
+      Story.when(stopAsking(t1, "clicked")),
+      Story.rejected("OrchestratorStopAskingRefusedError", /does not offer Full access/),
+      Story.projection(t1, (p) => {
+        assert.equal(p.thread.runtimeMode, "approval-required");
+        assert.equal(requestStatuses(p).clicked, "pending");
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
     );
   });
 

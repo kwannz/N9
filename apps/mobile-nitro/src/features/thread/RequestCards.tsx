@@ -3,6 +3,7 @@ import { isPendingUserInputOptionSelected } from "@n9tools/client-runtime/state/
 import {
   approvalTextParts,
   canStopAskingInThread,
+  showsFullAccessOverride,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
@@ -208,6 +209,9 @@ export function PendingApprovalCard(props: {
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const offersStopAsking = useOffersStopAsking(props.threadRef, approval) && props.canOperate;
+  const runtimeMode = useAtomValue(
+    environmentThreadShells.threadShellAtom(props.threadRef),
+  )?.runtimeMode;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
@@ -262,7 +266,7 @@ export function PendingApprovalCard(props: {
           {approval.reason}
         </Text>
       ) : null}
-      {approval.fullAccessOverride ? (
+      {approval.fullAccessOverride && showsFullAccessOverride(runtimeMode) ? (
         <Pressable onPress={() => setExplanationOpen((open) => !open)} layout={{ gap: 4 }}>
           <Text fontSize={12} fontWeight="bold" color={theme.secondary}>
             {m(FULL_ACCESS_OVERRIDE_QUESTION)}

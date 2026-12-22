@@ -21,8 +21,9 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const thread = useThreadShell(entry.thread);
   const offersStopAsking = useOffersStopAsking(
-    useThreadShell(entry.thread),
+    thread,
     useEnvironmentServerConfig(entry.thread.environmentId),
     entry.approval,
   );
@@ -38,6 +39,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       <PendingApprovalCard
         canOperateThread={canRespond}
         approval={entry.approval}
+        runtimeMode={thread?.runtimeMode}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
           if (!canRespond || responding) return;

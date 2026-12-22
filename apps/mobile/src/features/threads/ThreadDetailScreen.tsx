@@ -2055,6 +2055,7 @@ function ThreadDetailBody(
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
+                              runtimeMode={props.selectedThread.runtimeMode}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
                               onStopAsking={props.onStopAsking}

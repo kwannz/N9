@@ -54,6 +54,7 @@ export interface StoryOptions extends Pick<
   | "continueThreadsAfterServerUpdate"
   | "responseStreamingMode"
   | "managedPolicy"
+  | "supportedRuntimeModes"
   | "wrapProjectionStore"
 > {
   readonly name?: string;
