@@ -32,6 +32,7 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
@@ -179,6 +180,9 @@ export const make = (input: {
           lastError: null,
         },
         events: Stream.fromQueue(events),
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
