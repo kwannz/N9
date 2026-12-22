@@ -148,6 +148,11 @@ layer("McpAppModelContext", (it) => {
         ),
         plan.map((row) => row.detail).join("\n"),
       );
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = 'run-clear'
+      `;
+      assert.deepEqual(yield* texts(clearThreadId), ["kept-before-clear"]);
     }),
   );
 
