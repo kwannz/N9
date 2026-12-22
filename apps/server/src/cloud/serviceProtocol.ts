@@ -325,18 +325,10 @@ export function parseLegacyServiceState(value: string) {
   }
 }
 
-export function serviceStateHasPendingUpdate(
-  value: string,
-  protocol?: SupportedLauncherProtocol,
-): boolean {
+export function serviceStateHasPendingUpdate(value: string): boolean {
   try {
     const parsed: unknown = JSON.parse(value);
-    return (
-      isRecord(parsed) &&
-      (protocol === undefined || parsed.protocol === protocol) &&
-      isRecord(parsed.update) &&
-      parsed.update.status === "pending"
-    );
+    return isRecord(parsed) && isRecord(parsed.update) && parsed.update.status === "pending";
   } catch {
     return false;
   }
