@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 import {
+  compactHandoffItem,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   estimateTextTokens,
@@ -208,6 +209,89 @@ describe("handoff budget", () => {
       summary: "Kept key decisions",
     });
     assert.include(compaction?.text ?? "", "Kept key decisions");
+  });
+
+  it("renders the same handoff text from compacted items", () => {
+    const base = {
+      id: TurnItemId.make("item:compacted"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    // Lengths cluster on the 2,000 character limits, where a surrogate pair can straddle the cut.
+    const text = fc
+      .tuple(
+        fc.constantFrom("a", "🧪", "x🧪", "\ud83e", "\udde8"),
+        fc.oneof(fc.integer({ min: 0, max: 20 }), fc.integer({ min: 1_990, max: 2_010 })),
+        fc.string({ maxLength: 4 }),
+      )
+      .map(([unit, length, tail]) => unit.repeat(length).slice(0, length) + tail);
+    const toolValue = fc.oneof(
+      text,
+      fc.record({ text }),
+      fc.constantFrom(null, 0, false, undefined),
+    );
+    const item = fc.oneof(
+      text.map((output) => ({
+        ...base,
+        type: "command_execution" as const,
+        input: "vp test",
+        output,
+      })),
+      fc.record({ input: toolValue, output: toolValue }).map((values) => ({
+        ...base,
+        type: "dynamic_tool" as const,
+        toolName: "delegate_task",
+        ...values,
+      })),
+      fc.record({ prompt: text, result: fc.option(text), progress: text }).map((values) => ({
+        ...base,
+        type: "subagent" as const,
+        subagentId: NodeId.make("subagent:compacted"),
+        origin: "app_owned" as const,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: null,
+        ...values,
+      })),
+      text.map((diffStr) => ({
+        ...base,
+        type: "file_change" as const,
+        fileName: "src/a.ts",
+        diffStr,
+      })),
+    );
+    let compacted = 0;
+    fc.assert(
+      fc.property(item, (source) => {
+        const kept = compactHandoffItem(source);
+        assert.deepEqual(
+          historicalMessage(limitCommandOutput(kept)),
+          historicalMessage(limitCommandOutput(source)),
+        );
+        if (JSON.stringify(kept).length < JSON.stringify(source).length) compacted += 1;
+      }),
+      { numRuns: 1_000, seed: 59133 },
+    );
+    assert.isAbove(compacted, 0);
+    const large = compactHandoffItem({
+      ...base,
+      type: "dynamic_tool",
+      toolName: "delegate_task",
+      input: { prompt: "p".repeat(1_000_000) },
+      output: "o".repeat(1_000_000),
+    });
+    assert.isBelow(JSON.stringify(large).length, 6_000);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

@@ -205,6 +205,56 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+// V8 keeps the whole source string alive behind a slice, so copy what is kept.
+const copyText = (text: string) => Buffer.from(text, "utf16le").toString("utf16le");
+
+/** One unit past the limit, so `limitHeadText` still detects truncation. */
+const keepHead = (text: string) =>
+  text.length <= HANDOFF_SUMMARY_ITEM_CHARS + 1
+    ? text
+    : copyText(text.slice(0, HANDOFF_SUMMARY_ITEM_CHARS + 1));
+
+function keepToolValue(value: unknown): unknown {
+  const text = compactToolValue(value);
+  return text.length <= HANDOFF_SUMMARY_ITEM_CHARS + 1 ? value : keepHead(text);
+}
+
+/**
+ * Drops the item text no handoff renders, so a long history fits in memory. Every item stays:
+ * fork visibility and coverage need identities, including items with no historical message.
+ * `historicalMessage` of the limited item must not change.
+ */
+export function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "command_execution": {
+      const keep = HANDOFF_COMMAND_OUTPUT_CHARS + 1;
+      if (item.output === undefined || item.output.length <= keep) return item;
+      return { ...item, output: copyText(item.output.slice(-keep)) };
+    }
+    case "file_change": {
+      const { diffStr: _diff, oldStr: _old, newStr: _new, ...paths } = item;
+      return paths;
+    }
+    case "dynamic_tool":
+      return {
+        ...item,
+        input: keepToolValue(item.input),
+        ...(item.output === undefined ? {} : { output: keepToolValue(item.output) }),
+      };
+    case "reasoning":
+      return { ...item, text: "" };
+    case "subagent":
+      return {
+        ...item,
+        prompt: keepHead(item.prompt),
+        result: item.result === null ? null : keepHead(item.result),
+        ...(item.progress === undefined ? {} : { progress: keepHead(item.progress) }),
+      };
+    default:
+      return item;
+  }
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
