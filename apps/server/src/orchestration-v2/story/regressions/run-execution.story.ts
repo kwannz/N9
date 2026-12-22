@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection } from "@n9tools/contracts";
+import { type OrchestrationV2ThreadProjection, ProviderInstanceId } from "@n9tools/contracts";
 import * as Quiescence from "@n9tools/shared/Quiescence";
 import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
@@ -106,6 +106,43 @@ describe("Regressions: Run Execution", () => {
         Story.runs(t1, ["failed"]),
         Story.projection(t1, (p) => {
           assert.isTrue(errorText(p).some((message) => message.includes(rejection)));
+        }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
+    { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
+  ])(
+    "[#58594] background compaction holds unwatched usage ticks $name",
+    ({ from, count, keeps }) => {
+      const t1 = Thread.ref(`bg-compaction-usage-${from}`);
+      const compactingStory = Story.make({
+        name: "bg-compaction-usage",
+        providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
+        defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+        settings: { backgroundCompactionEnabled: true },
+      });
+      const last = from + count - 1;
+      return compactingStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.events(t1, (events) => {
+          const stored = events.flatMap((event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.tokenUsage
+              ? [event.payload.tokenUsage.usedTokens]
+              : [],
+          );
+          // The first snapshot and the exact crossing stay immediate; the rest coalesce.
+          assert.deepStrictEqual(stored, [...keeps, last]);
+        }),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
         }),
       );
     },
