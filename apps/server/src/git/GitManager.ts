@@ -4971,8 +4971,8 @@ export const make = Effect.gen(function* () {
                   pushCurrentBranch(
                     input.cwd,
                     currentBranch,
-                    // The request is opened for the pushed branch, so push it by name.
-                    stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
+                    // A turn may start once the commit lands and switch branches before the push.
+                    stepBranch ?? currentBranch ?? undefined,
                   ),
                 ),
               )

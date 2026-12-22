@@ -2677,6 +2677,57 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("does not push the branch a turn switched to after the commit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.realPath(yield* makeTempDir("n9code-git-manager-"));
+      yield* initRepo(cwd);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(cwd, ["remote", "add", "origin", remoteDir]);
+      yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
+      const { manager } = yield* makeManager();
+      const workflow = yield* GitWorkflowService.make.pipe(
+        Effect.provideService(GitManager.GitManager, manager),
+        Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+      );
+      const turn = yield* Deferred.make<Fiber.Fiber<unknown, unknown>>();
+
+      const error = yield* workflow
+        .runStackedAction(
+          { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
+          {
+            beforeCheckout: withTurnStartLease(
+              cwd,
+              Effect.sync(() => {
+                for (const args of [
+                  ["checkout", "-q", "-b", "agent-wip"],
+                  ["commit", "-q", "--allow-empty", "-m", "Agent work"],
+                ]) {
+                  NodeChildProcess.execFileSync("git", args, { cwd });
+                }
+              }),
+            ).pipe(
+              Effect.forkChild({ startImmediately: true }),
+              Effect.flatMap((fiber) => Deferred.succeed(turn, fiber)),
+            ),
+            progressReporter: {
+              publish: (event) =>
+                event.kind === "phase_started" && event.phase === "push"
+                  ? Deferred.await(turn).pipe(Effect.flatMap(Fiber.await), Effect.asVoid)
+                  : Effect.void,
+            },
+          },
+        )
+        .pipe(Effect.flip);
+
+      expect(error.message).toContain(`is no longer checked out at ${cwd}. Nothing was pushed.`);
+      expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe("agent-wip");
+      expect((yield* runGit(remoteDir, ["--git-dir=.", "branch", "--list"])).stdout.trim()).toBe(
+        "",
+      );
+    }),
+  );
+
   it.effect("pushes existing commits without committing dirty worktree changes", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("n9code-git-manager-");
