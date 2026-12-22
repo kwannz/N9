@@ -1694,13 +1694,15 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
             };
           });
-        // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
+        // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. The first diff
+        // finds nothing newly staged, so no ls-files lists the ignored paths. diff-tree
         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
         // second diff-tree checks no .gitattributes changed under it.
         const snapshot = [
           "rev-parse",
           "log",
           "config",
+          "diff",
           "diff-tree",
           "cat-file",
           "add",
@@ -1740,6 +1742,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "log",
           ].toSorted(),
         );
+        // When Git cannot compare the index, the checkpoint is still saved, tracked ignored files or not.
+        yield* thread.write(`${root}/.git/info/exclude`, "README.md\n");
+        yield* thread.git(root, "config", "diff.algorithm", "unknown");
+        const failed = yield* capture(5, Effect.void);
+        assert.includeMembers(failed.commands, ["ls-files", "update-ref"]);
       }),
     ),
   );

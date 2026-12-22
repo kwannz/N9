@@ -22,6 +22,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
@@ -108,6 +109,7 @@ export interface AgentTypeRegistry {
 export interface AgentPortHooks {
   /** 子线程启动后登记，供停止时逐个中断；请求让投影把子线程接到对应的代理行。 */
   readonly childStarted?: (threadId: string, turnId: string, request: AgentRequest) => void;
+  /** 只在回合确认到终态后触发；中断后超时未确认的子线程不会触发。 */
   readonly childEnded?: (threadId: string) => void;
   /** 模型解析不到或代理重来时的旁白行。 */
   readonly note?: (message: string) => void;
@@ -376,10 +378,13 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
       .pipe(Effect.retry({ times: 2 }), Effect.ignore);
     // 派发中断不等于回合结束：生产实现的 interrupt 立即返回，回合由 EffectWorker 异步收尾。
     // 端口 Promise 必须等到终态，否则 Stop/resume 会在旧回合仍在跑时启动新一代（I31）。
-    yield* options.agents
-      .result(turn)
-      .pipe(Effect.timeoutOption(Duration.millis(INTERRUPT_SETTLE_MS)), Effect.ignore);
-    yield* Effect.sync(() => endChild(turn));
+    // 没等到终态就不报 childEnded：运行行要继续记着这个子线程，之后的 stop/resume 才能再收。
+    const ended = yield* options.agents.result(turn).pipe(
+      Effect.timeoutOption(Duration.millis(INTERRUPT_SETTLE_MS)),
+      Effect.map(Option.isSome),
+      Effect.orElseSucceed(() => false),
+    );
+    if (ended) endChild(turn);
   });
 
   const classifyTurn = Effect.fn("agentPort.classifyTurn")(function* (
@@ -466,7 +471,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
             message: stallFailureMessage("error", error.message) + lineSuffix(request.line),
           }),
         ),
-        Effect.ensuring(Effect.sync(() => endChild(turn))),
+        Effect.tap(() => Effect.sync(() => endChild(turn))),
         Effect.onInterrupt(() => onInterrupted(turn)),
       ),
       waitForAbort(request.signal).pipe(Effect.map(() => ({ kind: "aborted" as const }))),

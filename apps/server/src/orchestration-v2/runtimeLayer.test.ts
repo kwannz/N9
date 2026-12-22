@@ -4344,7 +4344,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         modelSelection,
         runtimeMode: "full-access",
         interactionMode: "default",
-        branch: null,
+        branch: "workflow/reply",
         worktreePath: null,
       });
       const now = yield* DateTime.now;
@@ -4450,6 +4450,13 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           },
         ],
       });
+      // A merge step works from the branch, so the real service has to report it.
+      const report = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        assert.isDefined(agents.report);
+        return yield* agents.report({ threadId });
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+      assert.deepEqual(report, { branch: "workflow/reply" });
       // Earlier history the reply never needs, unreadable so that reading it fails the step.
       const at = DateTime.formatIso(now);
       yield* sql`INSERT INTO orchestration_v2_projection_messages
@@ -4474,6 +4481,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
         detail: "",
         reply:
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
+        branch: "workflow/reply",
       });
     }),
   );

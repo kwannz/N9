@@ -1068,6 +1068,20 @@ function parseGitCheckoutProgressLine(
 
 const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 
+// With --output-indicator-new=~ only added lines start with "~". Records end at LF alone: a bare
+// CR is content, and Git takes one after the marker run as the whitespace that ends it.
+const ADDED_CONFLICT_BOUNDARY = /(?:^|\n)~(<+|>+)(?=[ \t\r\n])/g;
+
+// Git reads conflict-marker-size with atoi (a long clamped, then cut to an int) and uses 7
+// unless the result is positive.
+const conflictMarkerSize = (attribute: string | undefined) => {
+  const digits = /^[+-]?\d+/.exec(attribute ?? "")?.[0];
+  if (digits === undefined) return 7;
+  const long = BigInt.asIntN(64, BigInt(digits)) === BigInt(digits) ? BigInt(digits) : -1n;
+  const size = Number(BigInt.asIntN(32, long));
+  return size > 0 ? size : 7;
+};
+
 const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const lenientUtf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const gb18030Decoder = new TextDecoder("gb18030", { ignoreBOM: true });
@@ -4642,79 +4656,90 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .split("\0")
         .filter((file) => file.length > 0);
       if (unmergedPaths.length > 0) {
-        const check = yield* executeGit(
-          "GitVcsDriver.commit.conflictMarkers",
-          cwd,
-          [
-            "-c",
-            "diff.relative=false",
-            "diff",
-            "--check",
-            "--no-color",
-            "--",
-            ...unmergedPaths.map((file) => `:(top,literal)${file}`),
-          ],
+        const operation = "GitVcsDriver.commit.conflictMarkers";
+        // check-attr reads paths from its own directory; unmerged paths start at the root.
+        const root = (yield* runGitStdout(operation, cwd, [
+          "rev-parse",
+          "--show-toplevel",
+        ])).replace(/\n$/, "");
+        const attributes = (yield* runGitStdoutWithOptions(
+          operation,
+          root,
+          ["check-attr", "-z", "--stdin", "conflict-marker-size"],
           {
             ...(env ? { env } : {}),
-            allowNonZeroExit: true,
-            maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
-            appendTruncationMarker: true,
+            stdin: `${unmergedPaths.join("\0")}\0`,
+            maxOutputBytes: Number.POSITIVE_INFINITY,
           },
-        );
-        const reports = check.stdout.split("\n");
-        const conflicted: string[] = [];
-        let emptyTree: string | undefined;
-        for (const file of unmergedPaths) {
-          const markerLines = new Set(
-            reports.flatMap((line) => {
-              const match = line.startsWith(`${file}:`)
-                ? /^(\d+): leftover conflict marker$/.exec(line.slice(file.length + 1))
-                : null;
-              return match ? [Number(match[1]) - 1] : [];
-            }),
-          );
-          if (markerLines.size === 0) continue;
-          emptyTree ??= yield* readEmptyTreeHash(cwd);
-          // --check numbers lines after working-tree-encoding and clean filters; a diff from the
-          // empty tree prints that view. Read it in full so large resolved files can still commit.
-          const fileDiff = yield* runGitStdoutWithOptions(
-            "GitVcsDriver.commit.conflictMarkers",
-            cwd,
-            [
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--text",
-              emptyTree,
-              "--",
-              `:(top,literal)${file}`,
-            ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation: "GitVcsDriver.commit.conflictMarkers",
-                  command: "git commit",
-                  cwd,
-                  detail: `Could not check ${file} for conflict markers.`,
-                  cause,
-                }),
-            ),
-          );
-          const diffLines = fileDiff.split("\n");
-          const lines = diffLines
-            .slice(diffLines.findIndex((line) => line.startsWith("@@")) + 1)
-            .filter((line) => line.startsWith("+"))
-            .map((line) => line.slice(1));
-          // Git also reports a lone "=======", which is valid content such as a heading underline.
-          const reported = (marker: string) =>
-            lines.some((line, index) => markerLines.has(index) && line.startsWith(marker));
-          if (reported("<") && reported(">")) conflicted.push(file);
+        )).split("\0");
+        const stages = new Map<string, string>();
+        for (const entry of (yield* runGitStdoutWithOptions(
+          operation,
+          root,
+          ["ls-files", "--unmerged", "-z"],
+          { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+        )).split("\0")) {
+          const tab = entry.indexOf("\t");
+          if (tab < 0) continue;
+          const file = entry.slice(tab + 1);
+          stages.set(file, (stages.get(file) ?? "") + entry[tab - 1]);
         }
+        const hasMarkers = yield* Effect.forEach(
+          unmergedPaths,
+          Effect.fnUntraced(function* (file, index) {
+            // When both sides rename a file, Git stores the marked text itself as the only stage of
+            // each new name, with markers one longer. Only HEAD still tells them from content.
+            const stage = stages.get(file);
+            const renamedByBoth = stage === "2" || stage === "3";
+            // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read
+            // the added lines as text, after working-tree-encoding and clean filters. Otherwise
+            // marker lines "ours" already holds are content.
+            const added = yield* runGitStdoutWithOptions(
+              operation,
+              cwd,
+              [
+                "-c",
+                "diff.relative=false",
+                "diff",
+                renamedByBoth ? "HEAD" : "--ours",
+                "--text",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--submodule=short",
+                "--unified=0",
+                "--output-indicator-new=~",
+                "--",
+                `:(top,literal)${file}`,
+              ],
+              { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new GitCommandError({
+                    operation,
+                    command: "git commit",
+                    cwd,
+                    detail: `Could not check ${file} for conflict markers.`,
+                    cause,
+                  }),
+              ),
+            );
+            const markerSize =
+              conflictMarkerSize(attributes[index * 3 + 2]) + (renamedByBoth ? 1 : 0);
+            // A lone "=======" is valid content such as a heading underline.
+            let hasOpen = false;
+            let hasClose = false;
+            for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+              if (marker!.length !== markerSize) continue;
+              if (marker![0] === "<") hasOpen = true;
+              else hasClose = true;
+            }
+            return hasOpen && hasClose;
+          }),
+          { concurrency: 8 },
+        );
+        const conflicted = unmergedPaths.filter((_, index) => hasMarkers[index]);
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
             operation: "GitVcsDriver.commit",
