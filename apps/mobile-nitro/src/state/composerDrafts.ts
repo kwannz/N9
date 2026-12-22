@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 
 import { n9Platform } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
@@ -158,6 +159,14 @@ export function clearComposerDraft(key: string): void {
   if (draft.text === "" && draft.records.length === 0) return;
   update(key, () => EMPTY_DRAFT);
 }
+
+// A removed environment's drafts go with it, its threads' and their queued edits'.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  for (const key of Object.keys(appAtomRegistry.get(state).drafts)) {
+    if (key.startsWith(`${environmentId}:`)) clearComposerDraft(key);
+  }
+});
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(

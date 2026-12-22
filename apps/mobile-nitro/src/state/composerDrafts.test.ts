@@ -3,14 +3,18 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@n9tools/shared/composerContextReferences";
+import { Persistence } from "@n9tools/client-runtime/platform";
+import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { vi } from "vite-plus/test";
+import { expect, it } from "@effect/vitest";
 
 vi.mock("../platform/native.ts", () => ({
   n9Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
 }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
+const EnvironmentOwnedData = await import("../connection/environmentOwnedData.ts");
 const {
   addComposerDraftRecord,
   clearComposerDraft,
@@ -50,3 +54,16 @@ it("keeps the follow-up typed while a failed send was pending", () => {
 
   expect(readComposerDraft("pending").text).toBe("Check the build\n\nAlso check the logs");
 });
+
+it.effect("drops the drafts of a removed environment only", () =>
+  Effect.gen(function* () {
+    setComposerDraftText("env:thread", "removed");
+    setComposerDraftText("env-2:thread", "kept");
+
+    const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup;
+    yield* cleanup.clear(EnvironmentId.make("env"));
+
+    expect(readComposerDraft("env:thread").text).toBe("");
+    expect(readComposerDraft("env-2:thread").text).toBe("kept");
+  }).pipe(Effect.provide(EnvironmentOwnedData.layer)),
+);
