@@ -21,7 +21,10 @@ describe("Spec: Steering & Completion Races", () => {
 
         // Before steerTurn responds, turn 1 finishes and the provider rejects the late steer.
         Story.emit(Provider.turnCompleted(t1)),
-        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.fail(
+          Provider.steerTurn,
+          Provider.steerError("turn already completed", { undelivered: true }),
+        ),
 
         // Server automatically starts a fresh run for the steering message.
         Story.turnStarts(t1, "follow-up"),
@@ -86,12 +89,13 @@ describe("Spec: Steering & Completion Races", () => {
       loss.phase === "in-flight" ? lost[0] : loss.phase === "exhausted" ? lost[1] : undefined;
     const unanswered = parked && inFlight !== undefined;
     const cut = ["failed", "crash", "shutdown"].includes(loss.ending);
-    // A steer still in the lane when its turn completes gets a follow-up from the worker instead.
+    const completed = loss.ending === "completed";
     const maybeArrived = (text: string) =>
       (cut && text === inFlight) ||
       (loss.error === "unknown" &&
-        text === lost[0] &&
-        (loss.phase === "exhausted" || (loss.phase === "rejected" && cut)));
+        ((completed && text === inFlight) ||
+          (text === lost[0] &&
+            (loss.phase === "exhausted" || (loss.phase === "rejected" && (cut || completed))))));
     const resent = lost.filter((text) => !maybeArrived(text));
     yield* lossStory(
       Story.runningTurn(t1, "first"),

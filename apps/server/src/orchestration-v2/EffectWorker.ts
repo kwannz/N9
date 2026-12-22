@@ -451,6 +451,10 @@ export const layerExecutor: Layer.Layer<
                                 effect.request.steerFollowUpAfterRunOrdinal,
                             }
                           : {}),
+                        ...(error.turnCompleted &&
+                        (error.deliveryUnknown || effect.request.outcomeUnknown)
+                          ? { steerOutcomeUnknown: true as const }
+                          : {}),
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
