@@ -26,6 +26,7 @@ import {
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
+  answerApprovalsForSend,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -92,6 +93,48 @@ describe("declining approvals before sending", () => {
     ).toBe(true);
     expect(respond).not.toHaveBeenCalled();
   });
+
+  const refused = AsyncResult.failure(Cause.fail("busy"));
+  const modeSaves = [
+    { mode: "unchanged", saved: null },
+    { mode: "saved", saved: AsyncResult.success(undefined) },
+    { mode: "refused", saved: refused },
+  ];
+  it.each(
+    modeSaves.flatMap((save) =>
+      [false, true].flatMap((supportsFeedback) =>
+        [1, 2].map((count) => ({ ...save, supportsFeedback, count })),
+      ),
+    ),
+  )(
+    "answers approvals only when the message can follow: mode $mode, feedback $supportsFeedback, $count pending",
+    async ({ saved, supportsFeedback, count }) => {
+      const calls: string[] = [];
+      const approvals = [approval, second]
+        .slice(0, count)
+        .map((entry) => ({ ...entry, supportsFeedback }));
+      const result = await answerApprovalsForSend({
+        approvals,
+        text: "do this instead",
+        respond: async (id) => {
+          calls.push(id);
+          return AsyncResult.success(undefined);
+        },
+        savePickedMode: async () => {
+          calls.push("mode");
+          return saved;
+        },
+      });
+      const ids = approvals.map((entry) => entry.requestId);
+      if (supportsFeedback) {
+        expect([result, calls]).toEqual(["responded", ids.slice(0, 1)]);
+      } else if (saved === refused) {
+        expect([result, calls]).toEqual([refused, ["mode"]]);
+      } else {
+        expect([result, calls]).toEqual([true, ["mode", ...ids]]);
+      }
+    },
+  );
 
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
     const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));

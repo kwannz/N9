@@ -6,10 +6,9 @@ import {
 } from "@n9tools/client-runtime/state/pending-user-input";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
-  declinePendingApprovals,
+  answerApprovalsForSend,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
-  sendApprovalFeedback,
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
@@ -25,7 +24,7 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
+import { environmentThreadDetails, savePickedRuntimeMode, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -130,26 +129,19 @@ export function respondToApproval(
   );
 }
 
-/**
- * apps/mobile's send while approvals wait: the text is the first approval's decline feedback
- * when it takes feedback (resolves "responded"), else every approval is declined first and the
- * message steers the agent (resolves whether it may send).
- */
-export async function declineForSend(
+/** apps/mobile's send while approvals wait, saving a picked permission mode first. */
+export function declineForSend(
   ref: ThreadRef,
   approvals: ReadonlyArray<ThreadPendingApproval>,
   text: string,
-): Promise<"responded" | boolean> {
-  const respond = (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-    feedback?: string,
-  ) => respondToApproval(ref, requestId, decision, feedback);
-  const first = approvals[0];
-  if (first?.supportsFeedback) {
-    return (await sendApprovalFeedback(first, text, respond)) ? "responded" : false;
-  }
-  return declinePendingApprovals(approvals, respond);
+) {
+  return answerApprovalsForSend({
+    approvals,
+    text,
+    respond: (requestId, decision, feedback) =>
+      respondToApproval(ref, requestId, decision, feedback),
+    savePickedMode: () => savePickedRuntimeMode(ref),
+  });
 }
 
 export function submitUserInput(ref: ThreadRef, request: ThreadPendingUserInput) {

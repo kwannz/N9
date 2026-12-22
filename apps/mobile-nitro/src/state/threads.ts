@@ -338,6 +338,15 @@ export async function saveThreadRuntimeMode(ref: ThreadRef, runtimeMode: Runtime
   return result;
 }
 
+/** Saves the composer's permission pick when the thread has another mode; null when it does not. */
+export async function savePickedRuntimeMode(ref: ThreadRef) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  const picked = appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode;
+  return thread === null || picked === undefined || picked === thread.projection.thread.runtimeMode
+    ? null
+    : saveThreadRuntimeMode(ref, picked);
+}
+
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
   "preparing",
   "queued",
@@ -389,12 +398,9 @@ export async function sendMessage(
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   // A turn on an existing thread runs with the thread's saved mode, not the turn's.
-  if (runtimeMode !== thread.projection.thread.runtimeMode) {
-    const saved = await saveThreadRuntimeMode(input, runtimeMode);
-    if (saved._tag === "Failure") return saved;
-  } else {
-    releaseSavedPicks(input, { runtimeMode });
-  }
+  const saved = await savePickedRuntimeMode(input);
+  if (saved?._tag === "Failure") return saved;
+  if (saved === null) releaseSavedPicks(input, { runtimeMode });
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

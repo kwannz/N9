@@ -55,6 +55,30 @@ export async function declinePendingApprovals(
   return true;
 }
 
+/**
+ * Answers the approvals a send replaces. The text is the first one's decline feedback when it takes
+ * feedback ("responded"); else all are declined and the message follows (whether it may be sent).
+ * The picked mode is saved before any decline, since the server can refuse it while a turn runs:
+ * a refusal resolves its failure and leaves the approvals pending.
+ */
+export async function answerApprovalsForSend<A, E>(input: {
+  readonly approvals: ReadonlyArray<ThreadPendingApproval>;
+  readonly text: string;
+  readonly respond: ApprovalResponder;
+  /** Null when the thread already has the mode. */
+  readonly savePickedMode: () => Promise<AtomCommandResult<A, E> | null>;
+}) {
+  const first = input.approvals[0];
+  if (first?.supportsFeedback) {
+    return (await sendApprovalFeedback(first, input.text, input.respond))
+      ? ("responded" as const)
+      : false;
+  }
+  const saved = await input.savePickedMode();
+  if (saved?._tag === "Failure") return saved;
+  return declinePendingApprovals(input.approvals, input.respond);
+}
+
 export interface ThreadPendingApproval {
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;

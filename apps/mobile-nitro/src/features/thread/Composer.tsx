@@ -733,12 +733,13 @@ export function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
 
-  // A composer that opened before the saved drafts were read takes its own once they are.
+  // A composer that opened before the saved drafts were read takes its own once they are, joined
+  // with what was typed meanwhile; else the next keystroke would overwrite the saved text.
   const draftsReady = useComposerDraftsReady();
   useEffect(() => {
-    if (!draftsReady || draftRef.current !== "") return;
+    if (!draftsReady) return;
     const saved = readComposerDraft(composerKey).text;
-    if (saved !== "") latestReplaceDraft.current(saved);
+    if (saved !== "" && saved !== draftRef.current) latestReplaceDraft.current(saved);
   }, [draftsReady, composerKey]);
   const environmentId = props.threadRef.environmentId;
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
@@ -1026,6 +1027,10 @@ export function Composer(props: {
     }
     if (approvals.length > 0) {
       const declined = await declineForSend(props.threadRef, approvals, text);
+      if (typeof declined === "object") {
+        settle(failureText(declined.cause));
+        return;
+      }
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();
