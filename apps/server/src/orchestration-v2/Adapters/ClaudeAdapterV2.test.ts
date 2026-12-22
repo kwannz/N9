@@ -19382,10 +19382,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.isAtLeast(tasks.length, 1);
         for (const task of tasks) assert.equal(task.canStopProviderNativeWorkflows, declared);
         // The source of truth stays single: only the capability table may write the literal.
-        const source = NodeFS.readFileSync(
-          new URL("./ClaudeAdapterV2.ts", import.meta.url),
-          "utf8",
-        );
+        const source = ["./ClaudeAdapterV2.ts", "./ClaudeAdapterV2Support.ts"]
+          .map((file) => NodeFS.readFileSync(new URL(file, import.meta.url), "utf8"))
+          .join("\n");
         assert.equal(
           source.split("canStopProviderNativeWorkflows: true").length - 1,
           1,
