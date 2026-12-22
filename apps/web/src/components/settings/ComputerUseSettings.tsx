@@ -62,7 +62,7 @@ export function ComputerUseSettings() {
         settingKeys={["enableAgentComputerUse"]}
         mixed={mixed}
         managed={unsupported}
-        description={gt`Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`}
+        description={gt`Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`}
         status={
           enabledEnvironments.length === 0 ? (
             unsupported

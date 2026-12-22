@@ -1,4 +1,5 @@
 {
+  "45107efd7c6294d5": "Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
@@ -17275,7 +17276,6 @@
   "c4e68ca143d1cb28": "Change account",
   "d356add77d113720": "Disconnect",
   "ad6392ce4488c5dc": "Use existing CLI",
-  "fc01100c044cd4b5": "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
   "db1e08461795dfad": "Reset agent computer use to default",
   "e76ec9375e6d5841": "Agent computer use",
   "88bdb5c5a3a39ae5": "Could not open the permission window",

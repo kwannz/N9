@@ -733,7 +733,7 @@ export function ServerSettingsScreen() {
                 m(msg("Agent computer use")),
                 m(
                   msg(
-                    "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
+                    "Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
                   ),
                 ),
                 computerUseTargets.length === 0

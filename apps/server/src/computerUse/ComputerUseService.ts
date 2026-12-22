@@ -1,5 +1,5 @@
 // 职责：computer use 的唯一服务入口；按宿主平台选择 provider，并串行化会改变桌面的动作。
-// 边界：RPC 与 MCP 工具只依赖本服务；授权（设置开关、full-access）由 MCP 层在每次调用时检查。
+// 边界：RPC 与 MCP 工具只依赖本服务；授权（设置开关、存活线程、非链接环境；不限线程权限模式）由 MCP 层在每次调用时检查。
 // 不变量：桌面是全机共享资源，同一时刻只执行一个动作；没有可用 provider 时一律 fail-closed，
 //         但每次调用都会重新查找；provider 只会收到通过 actionContracts 校验的参数。
 import { ComputerUseError, type ComputerUseStatus } from "@n9tools/contracts";
