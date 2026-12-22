@@ -18,9 +18,11 @@ import {
 } from "@n9tools/contracts";
 import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 
 import {
   makeProviderEventRoutingState,
+  makeProviderSnapshotFilter,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
@@ -263,9 +265,15 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
+    const forward = makeProviderSnapshotFilter(second);
+    assert.isTrue(forward(turn));
+    assert.isFalse(forward(message));
+    assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+    assert.isTrue(forward(terminal));
+    assert.isFalse(forward(message));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {
@@ -407,14 +415,116 @@ describe("RunExecutionService provider event routing", () => {
       runId: nextRun,
       attemptId: RunAttemptId.make("attempt:handoff:2"),
     };
+    const resumedTurn = ProviderTurnId.make("provider-turn:handoff:2");
     const resumingState = makeProviderEventRoutingState({
       identity: resuming,
-      providerTurnId: ProviderTurnId.make("provider-turn:handoff:2"),
+      providerTurnId: resumedTurn,
     });
     assert.isFalse(accepts(assistantMessage(resumed, null), resuming, resumingState));
-    const [takeAccepted, afterTake] = route(shownBy(resumed, nextRun), resuming, resumingState);
+    const take = shownBy(resumed, nextRun);
+    const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    // The pump sees the whole burst before the run processes the handoff.
+    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const descendant = ThreadId.make("thread:handoff:descendant");
+    assert.isTrue(forward(assistantMessage(sibling, null)));
+    assert.isFalse(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(take));
+    assert.isTrue(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(childCreated(descendant, resumed, root)));
+    assert.isTrue(forward(assistantMessage(descendant, null)));
+    assert.isTrue(forward(rootTerminal(resuming, resumedTurn)));
+    assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
+  });
+
+  it("never drops from the queue an event the ordered router would accept", () => {
+    const own = identityFor("filter:own");
+    const other = identityFor("filter:other");
+    const ownTurn = ProviderTurnId.make("provider-turn:filter:own");
+    const related = ThreadId.make("thread:filter:related");
+    const inheritedRun = RunId.make("run:filter:prior");
+    const inheritedItem = TurnItemId.make("turn-item:filter:inherited");
+    const threads = [
+      own.threadId,
+      other.threadId,
+      related,
+      ...["a", "b", "c"].map((key) => ThreadId.make(`thread:filter:${key}`)),
+    ];
+    const threadArb = fc.constantFrom(...threads);
+    const runArb = fc.constantFrom(own.runId, other.runId, inheritedRun);
+    const statusArb = fc.constantFrom("running" as const, "completed" as const);
+    const eventArb: fc.Arbitrary<Event> = fc.oneof(
+      fc.tuple(threadArb, fc.option(runArb)).map(([id, run]) => assistantMessage(id, run)),
+      fc
+        .tuple(threadArb, threadArb)
+        .map(([child, parent]) => childCreated(child, parent, own.threadId)),
+      fc
+        .tuple(threadArb, runArb, threadArb, fc.option(fc.array(threadArb, { maxLength: 2 })))
+        .map(([threadId, runId, childThreadId, members]) =>
+          subagentUpdated(
+            subagent({
+              threadId,
+              runId,
+              childThreadId,
+              providerThreadId: ProviderThreadId.make(`provider-thread:${childThreadId}`),
+              ...(members === null ? {} : { members }),
+            }),
+          ),
+        ),
+      fc
+        .tuple(
+          fc.constantFrom(inheritedItem, TurnItemId.make("turn-item:filter:new")),
+          threadArb,
+          runArb,
+          statusArb,
+          fc.boolean(),
+        )
+        .map(([id, threadId, runId, status, todo]) =>
+          itemUpdated((todo ? todoItem : subagentItem)({ id, threadId, runId, status })),
+        ),
+      fc.constantFrom(
+        rootTerminal(own, ownTurn),
+        rootTerminal(other, ProviderTurnId.make("provider-turn:filter:other")),
+      ),
+    );
+    let droppedForeign = 0;
+    let keptChild = 0;
+    fc.assert(
+      fc.property(fc.array(eventArb, { maxLength: 30 }), (events) => {
+        const accept = makeProviderSnapshotFilter(own, [related], ownTurn);
+        // The pump judges the whole burst before the run routes any of it.
+        const queued = events.map(accept);
+        let state = makeProviderEventRoutingState({
+          identity: own,
+          providerTurnId: ownTurn,
+          relatedThreadIds: [related],
+          inheritedBackgroundTurnItems: [{ id: inheritedItem, runId: inheritedRun }],
+        });
+        events.forEach((event, index) => {
+          const [accepted, next] = route(event, own, state);
+          if (accepted) assert.isTrue(queued[index], `dropped event ${index}: ${event.type}`);
+          // A dropped event must not have been able to change the routing either.
+          if (!queued[index]) {
+            droppedForeign += 1;
+            assert.strictEqual(next, state);
+          }
+          if (
+            accepted &&
+            event.type === "message.updated" &&
+            event.message.threadId !== own.threadId &&
+            event.message.threadId !== related &&
+            event.message.runId !== own.runId
+          )
+            keptChild += 1;
+          state = next;
+        });
+      }),
+      { numRuns: 500 },
+    );
+    assert.isAbove(droppedForeign, 0);
+    assert.isAbove(keptChild, 0);
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {
