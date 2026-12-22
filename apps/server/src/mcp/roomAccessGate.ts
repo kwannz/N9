@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import {
+  DISPATCH_INPUT_TOOL,
   type EnvironmentId,
   OrchestratorMcpFailure,
   type ProjectId,
@@ -125,6 +126,13 @@ const REQUIRES_READ_WRITE = new Set([
   ...WRITE_EXTERNAL_TOOLS,
   ...PREVIEW_WRITE_TOOLS,
   ...HOST_WRITE_TOOLS,
+]);
+const DISPATCH_TOOLS = new Set([
+  DISPATCH_INPUT_TOOL,
+  "dispatch_report",
+  "dispatch_ask",
+  "dispatch_progress",
+  "dispatch_wait",
 ]);
 const CONTEXT_HUB_TOOLS = new Set([
   "ctx_put",
@@ -602,6 +610,10 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   }
   if (CONTEXT_HUB_TOOLS.has(name)) {
     // Context Hub tools bind to the caller's live room principal, not a tool argument.
+    return undefined;
+  }
+  if (DISPATCH_TOOLS.has(name)) {
+    // Dispatch worker tools bind to the calling worker thread, not a tool argument.
     return undefined;
   }
   if (THREAD_ESCAPE_TOOLS.has(name)) {

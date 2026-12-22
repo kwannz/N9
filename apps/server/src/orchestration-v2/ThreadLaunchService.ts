@@ -661,19 +661,9 @@ const make = Effect.gen(function* () {
     runId: RunId | null,
     releaseWorkspace: Effect.Effect<void>,
   ) {
-    const project = yield* projects.getById(input.projectId).pipe(
-      Effect.mapError(mapError(input, "resolve-project", threadId)),
-      Effect.flatMap(
-        Option.match({
-          onNone: () =>
-            Effect.fail(mapError(input, "resolve-project", threadId)("Project no longer exists.")),
-          onSome: Effect.succeed,
-        }),
-      ),
-    );
-
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
+    let projectRoot: string | null = null;
     let createdWorktreePath: string | null = null;
     let createdBranch: string | null = null;
     let createdTaskFolder: string | null = null;
@@ -683,25 +673,38 @@ const make = Effect.gen(function* () {
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
-    if (input.workspaceStrategy.type === "worktree") {
-      yield* setupTracker.begin({
-        threadId,
-        branch: input.workspaceStrategy.branch ?? null,
-        baseRef: input.workspaceStrategy.baseRef,
-        stages: ["fetch", "checkout", "submodules", "setup-script", "agent"],
-        fiber: yield* Effect.fiber,
-      });
-    } else if (reused !== undefined) {
-      yield* setupTracker.begin({
-        threadId,
-        branch: input.workspaceStrategy.branch ?? null,
-        baseRef: reused.baseRef,
-        stages: ["setup-script", "agent"],
-        fiber: yield* Effect.fiber,
-      });
-    }
     const projectCommandsNow = projectCommandsFor(input, threadId);
     yield* Effect.gen(function* () {
+      if (input.workspaceStrategy.type === "worktree") {
+        yield* setupTracker.begin({
+          threadId,
+          branch: input.workspaceStrategy.branch ?? null,
+          baseRef: input.workspaceStrategy.baseRef,
+          stages: ["fetch", "checkout", "submodules", "setup-script", "agent"],
+          fiber: yield* Effect.fiber,
+        });
+      } else if (reused !== undefined) {
+        yield* setupTracker.begin({
+          threadId,
+          branch: input.workspaceStrategy.branch ?? null,
+          baseRef: reused.baseRef,
+          stages: ["setup-script", "agent"],
+          fiber: yield* Effect.fiber,
+        });
+      }
+      const project = yield* projects.getById(input.projectId).pipe(
+        Effect.mapError(mapError(input, "resolve-project", threadId)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                mapError(input, "resolve-project", threadId)("Project no longer exists."),
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      );
+      projectRoot = project.workspaceRoot;
       const initialMessage = input.initialMessage;
       const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(
         function* (cwd: string, message: ThreadLaunchInitialMessage) {
@@ -1267,11 +1270,12 @@ const make = Effect.gen(function* () {
           const cancelled = Cause.hasInterruptsOnly(cause);
           // Not yet handed to a rename, so nothing will use the name.
           if (branchRename === null) yield* stopBranchName;
-          yield* setupTracker.finish(
-            threadId,
-            cancelled ? "cancelled" : "failed",
-            cancelled ? null : failureDetail(Cause.squash(cause)),
-          );
+          if (tracked)
+            yield* setupTracker.finish(
+              threadId,
+              cancelled ? "cancelled" : "failed",
+              cancelled ? null : failureDetail(Cause.squash(cause)),
+            );
           if (cancelled && setupTerminalId)
             yield* terminals
               .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
@@ -1279,8 +1283,10 @@ const make = Effect.gen(function* () {
           if (
             tracked &&
             createdWorktreePath &&
+            projectRoot !== null &&
             ((cancelled && !workspaceReleased) || !workspaceRecorded)
           ) {
+            const root = projectRoot;
             if (branchRename !== null) yield* Fiber.interrupt(branchRename);
             yield* stopBranchName;
             const removedPath = createdWorktreePath;
@@ -1291,7 +1297,7 @@ const make = Effect.gen(function* () {
                 removedTaskFolder === null
                   ? git
                       .removeWorktree({
-                        cwd: project.workspaceRoot,
+                        cwd: root,
                         path: removedPath,
                         force: true,
                       })
@@ -1301,7 +1307,7 @@ const make = Effect.gen(function* () {
                             ? Effect.void
                             : git
                                 .deleteLocalBranch({
-                                  cwd: project.workspaceRoot,
+                                  cwd: root,
                                   refName: removedBranch,
                                   force: true,
                                 })
@@ -1476,7 +1482,20 @@ const make = Effect.gen(function* () {
       }
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-      if (projection.runs.find((run) => run.id === runId)?.status !== "preparing") return;
+      const run = projection.runs.find((candidate) => candidate.id === runId);
+      if (run?.status !== "preparing") {
+        if (
+          holdsWorkspace &&
+          (run?.status === "failed" || run?.status === "interrupted" || run?.status === "cancelled")
+        ) {
+          yield* setupTracker.finish(
+            threadId,
+            run.status === "failed" ? "failed" : "cancelled",
+            `Workspace preparation did not run because run ${runId} is ${run.status}.`,
+          );
+        }
+        return;
+      }
       const interruption = threads
         .streamStoredEventsFrom({ threadId, afterSequence, eventType: "run.updated" })
         .pipe(
@@ -1494,18 +1513,26 @@ const make = Effect.gen(function* () {
     });
     yield* preparation.pipe(
       Effect.onError((cause) =>
-        Effect.andThen(
+        Effect.gen(function* () {
+          const cancelled = Cause.hasInterruptsOnly(cause);
+          if (holdsWorkspace && (yield* setupTracker.preparationFailure(threadId)) === null) {
+            yield* setupTracker.finish(
+              threadId,
+              cancelled ? "cancelled" : "failed",
+              cancelled ? null : failureDetail(Cause.squash(cause)),
+            );
+          }
           // No run carries this failure, so the next message must not start in the checkout.
-          runId === null && holdsWorkspace && !Cause.hasInterruptsOnly(cause)
-            ? setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)))
-            : Effect.void,
-          failPreparedRun(
+          if (runId === null && holdsWorkspace && !cancelled) {
+            yield* setupTracker.failWorkspace(threadId, failureDetail(Cause.squash(cause)));
+          }
+          yield* failPreparedRun(
             input,
             threadId,
             runId,
-            Cause.hasInterruptsOnly(cause) ? "Worktree setup cancelled." : Cause.squash(cause),
-          ),
-        ),
+            cancelled ? "Worktree setup cancelled." : Cause.squash(cause),
+          );
+        }),
       ),
       Effect.ignoreCause,
       Effect.ensuring(Effect.andThen(releaseWorkspace, releasePreparation(reservation))),

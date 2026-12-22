@@ -4939,3 +4939,775 @@ it.effect("R9-3: replaying cmd1 keeps stop fences after room archive", () =>
     }
   }),
 );
+
+it.effect(
+  "R5-11: RoomMemberService removal and folder narrowing fence and tombstone active dispatch threads",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r5-dispatch-member-"));
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const layer = makeHarnessLayer(work);
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r5-dispatch-member");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "Dispatch Fence Members",
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r5-member-tpl"),
+            name: "DispatchFenceBot",
+            spec: {
+              persona: "fence test",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: false,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const narrowMember = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const removeMember = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const narrowThread = ThreadId.make("thread-r5-dispatch-narrow");
+          const removeThread = ThreadId.make("thread-r5-dispatch-remove");
+          const acceptedNarrowThread = ThreadId.make("thread-r5-dispatch-narrow-accepted");
+          const acceptedRemoveThread = ThreadId.make("thread-r5-dispatch-remove-accepted");
+          for (const [index, entry] of [
+            {
+              threadId: narrowThread,
+              member: narrowMember,
+              dispatchId: "att-r5-dispatch-narrow",
+              phase: "running",
+            },
+            {
+              threadId: removeThread,
+              member: removeMember,
+              dispatchId: "att-r5-dispatch-remove",
+              phase: "running",
+            },
+            {
+              threadId: acceptedNarrowThread,
+              member: narrowMember,
+              dispatchId: "att-r5-dispatch-narrow-accepted",
+              phase: "accepted",
+            },
+            {
+              threadId: acceptedRemoveThread,
+              member: removeMember,
+              dispatchId: "att-r5-dispatch-remove-accepted",
+              phase: "accepted",
+            },
+          ].entries()) {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`cmd-r5-dispatch-create-${index}`),
+              threadId: entry.threadId,
+              projectId: projA,
+              title: `Dispatch thread ${index}`,
+              modelSelection: MODEL,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const bindingId = `binding-r5-${index}`;
+            const now = "2026-01-01T00:00:01.000Z";
+            yield* sql`
+              INSERT INTO room_dispatch_bindings (
+                binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+                version, closed, state_json, created_at, updated_at
+              ) VALUES (
+                ${bindingId}, ${room.id}, ${entry.member.instanceId}, ${entry.member.instanceId},
+                1, 'run-r5', 1, 1, 0, '{}', ${now}, ${now}
+              )
+            `;
+            yield* sql`
+              INSERT INTO room_dispatch_attempts (
+                dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+                lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+                placement_status, cleanup_state, created_at, updated_at
+              ) VALUES (
+                ${entry.dispatchId}, ${bindingId}, ${room.id}, ${entry.member.instanceId}, 'T1',
+                1, ${entry.phase}, 1, NULL, 0, 1, 'null', ${projA}, ${entry.threadId}, 'placed',
+                'none', ${now}, ${now}
+              )
+            `;
+          }
+
+          const stopCount = (threadId: ThreadId) =>
+            sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+            `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
+          const tombstoneCount = (threadId: ThreadId) =>
+            sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM room_deleted_tombstoned_threads
+              WHERE thread_id = ${threadId}
+            `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: narrowMember.instanceId,
+            folderAccess: {
+              kind: "subset",
+              folders: [{ projectId: projA, access: "read-only" }],
+            },
+            commandId: CommandId.make("cmd-r5-dispatch-narrow-readonly"),
+          });
+          assert.isAtLeast(yield* stopCount(narrowThread), 1);
+          assert.isAtLeast(yield* stopCount(acceptedNarrowThread), 1);
+          assert.strictEqual(yield* tombstoneCount(narrowThread), 1);
+          assert.strictEqual(yield* tombstoneCount(acceptedNarrowThread), 1);
+          const acceptedStopsAfterReadOnly = yield* stopCount(acceptedNarrowThread);
+
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: narrowMember.instanceId,
+            folderAccess: { kind: "none" },
+            commandId: CommandId.make("cmd-r5-dispatch-narrow-none"),
+          });
+          assert.strictEqual(yield* tombstoneCount(narrowThread), 1);
+          assert.strictEqual(yield* tombstoneCount(acceptedNarrowThread), 1);
+          assert.isAbove(yield* stopCount(narrowThread), 1);
+          assert.isAbove(yield* stopCount(acceptedNarrowThread), acceptedStopsAfterReadOnly);
+
+          yield* members.removeInstance({
+            roomId: room.id,
+            instanceId: removeMember.instanceId,
+            commandId: CommandId.make("cmd-r5-dispatch-remove-member"),
+          });
+          assert.strictEqual(yield* tombstoneCount(removeThread), 1);
+          assert.strictEqual(yield* tombstoneCount(acceptedRemoveThread), 1);
+          assert.isAtLeast(yield* stopCount(removeThread), 1);
+          assert.isAtLeast(yield* stopCount(acceptedRemoveThread), 1);
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R6-14: room-level narrowing and member route bumps fence and tombstone active dispatch threads",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r6-dispatch-paths-"));
+      const repoA = NodePath.join(work, "repo-a");
+      const repoB = NodePath.join(work, "repo-b");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      NodeFS.mkdirSync(repoB, { recursive: true });
+      const runtimeModeSetCommands: Array<{
+        readonly threadId: string;
+        readonly runtimeMode: string;
+      }> = [];
+      const layer = makeHarnessLayer(work, {
+        onOrchestratorDispatch: (command) =>
+          Effect.sync(() => {
+            if (
+              command.type === "thread.runtime-mode.set" &&
+              command.threadId !== undefined &&
+              command.runtimeMode !== undefined
+            ) {
+              runtimeModeSetCommands.push({
+                threadId: String(command.threadId),
+                runtimeMode: command.runtimeMode,
+              });
+            }
+          }),
+      });
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r6-paths-a");
+          const projB = ProjectId.make("proj-r6-paths-b");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          yield* insertProjectRow(sql, projB, "Repo B", repoB);
+          const room = (yield* rooms.createRoom({
+            name: "R6 Dispatch Paths",
+            mountedFolders: [
+              { projectId: projA, access: "read-write" },
+              { projectId: projB, access: "read-write" },
+            ],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r6-paths-tpl"),
+            name: "R6PathsBot",
+            spec: {
+              persona: "dispatch path test",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: false,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const memberA = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const memberB = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+
+          let attemptIndex = 0;
+          const seedAttempt = (input: {
+            readonly member: typeof memberA;
+            readonly projectId: ProjectId;
+            readonly phase?: "running" | "accepted";
+            readonly runtimeMode?: "full-access" | "approval-required";
+          }) =>
+            Effect.gen(function* () {
+              const index = attemptIndex;
+              attemptIndex += 1;
+              const dispatchId = `att-r6-path-${index}`;
+              const threadId = ThreadId.make(`thread-r6-path-${index}`);
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make(`cmd-r6-path-thread-${index}`),
+                threadId,
+                projectId: input.projectId,
+                title: `R6 dispatch path ${index}`,
+                modelSelection: MODEL,
+                runtimeMode: input.runtimeMode ?? "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "user",
+                creationSource: "web",
+              });
+              const bindingId = `binding-r6-path-${index}`;
+              const now = "2026-01-01T00:00:01.000Z";
+              yield* sql`
+                INSERT INTO room_dispatch_bindings (
+                  binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+                  version, closed, state_json, created_at, updated_at
+                ) VALUES (
+                  ${bindingId}, ${room.id}, ${input.member.instanceId}, ${input.member.instanceId},
+                  1, 'run-r6', 1, 1, 0, '{}', ${now}, ${now}
+                )
+              `;
+              yield* sql`
+                INSERT INTO room_dispatch_attempts (
+                  dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+                  lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+                  placement_status, cleanup_state, created_at, updated_at
+                ) VALUES (
+                  ${dispatchId}, ${bindingId}, ${room.id}, ${input.member.instanceId}, 'T1',
+                  1, ${input.phase ?? "running"}, 1, NULL, 0, 1, 'null', ${input.projectId},
+                  ${threadId}, 'placed', 'none', ${now}, ${now}
+                )
+              `;
+              return { dispatchId, threadId };
+            });
+
+          const expectFencedAndTombstoned = (threadId: ThreadId) =>
+            Effect.gen(function* () {
+              const tombstones = yield* sql`
+                SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+              `;
+              assert.lengthOf(tombstones, 1);
+              const fences = yield* sql`
+                SELECT 1 FROM orchestration_v2_effect_outbox
+                WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+              `;
+              assert.isAtLeast(fences.length, 1);
+            });
+
+          const overridesAttempt = yield* seedAttempt({
+            member: memberA,
+            projectId: projA,
+            phase: "accepted",
+          });
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: memberA.instanceId,
+            overrides: {
+              runtimeModeLimit: { mode: "override", value: "approval-required" },
+            },
+            commandId: CommandId.make("cmd-r6-paths-overrides"),
+          });
+          yield* expectFencedAndTombstoned(overridesAttempt.threadId);
+
+          const capabilitiesAttempt = yield* seedAttempt({
+            member: memberA,
+            projectId: projA,
+          });
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: memberA.instanceId,
+            capabilities: ["room.read_timeline"],
+            commandId: CommandId.make("cmd-r6-paths-capabilities"),
+          });
+          yield* expectFencedAndTombstoned(capabilitiesAttempt.threadId);
+
+          const ceilingAttempt = yield* seedAttempt({
+            member: memberA,
+            projectId: projA,
+            runtimeMode: "full-access",
+          });
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 4 },
+            runtimeModeCeiling: "approval-required",
+            commandId: CommandId.make("cmd-r6-paths-ceiling"),
+          });
+          yield* expectFencedAndTombstoned(ceilingAttempt.threadId);
+          assert.isTrue(
+            runtimeModeSetCommands.some(
+              (command) =>
+                command.threadId === String(ceilingAttempt.threadId) &&
+                command.runtimeMode === "approval-required",
+            ),
+          );
+
+          const folderAccessAttempt = yield* seedAttempt({
+            member: memberA,
+            projectId: projA,
+            runtimeMode: "approval-required",
+          });
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-only",
+            commandId: CommandId.make("cmd-r6-paths-folder-access"),
+          });
+          yield* expectFencedAndTombstoned(folderAccessAttempt.threadId);
+
+          const removeFolderAttempt = yield* seedAttempt({
+            member: memberA,
+            projectId: projB,
+            runtimeMode: "approval-required",
+          });
+          yield* rooms.removeFolder({
+            roomId: room.id,
+            projectId: projB,
+            commandId: CommandId.make("cmd-r6-paths-remove-folder"),
+          });
+          yield* expectFencedAndTombstoned(removeFolderAttempt.threadId);
+
+          const removeMemberAttempt = yield* seedAttempt({
+            member: memberB,
+            projectId: projA,
+            runtimeMode: "approval-required",
+          });
+          yield* rooms.removeMember({
+            roomId: room.id,
+            memberId: memberB.instanceId as never,
+          });
+          yield* expectFencedAndTombstoned(removeMemberAttempt.threadId);
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "R7-03: every route_generation bump fences and tombstones room dispatch threads across members and projects",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p23-r7-dispatch-paths-"));
+      const repoA = NodePath.join(work, "repo-a");
+      const repoB = NodePath.join(work, "repo-b");
+      const repoC = NodePath.join(work, "repo-c");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      NodeFS.mkdirSync(repoB, { recursive: true });
+      NodeFS.mkdirSync(repoC, { recursive: true });
+      const layer = makeHarnessLayer(work);
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const projA = ProjectId.make("proj-r7-paths-a");
+          const projB = ProjectId.make("proj-r7-paths-b");
+          const projC = ProjectId.make("proj-r7-paths-c");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          yield* insertProjectRow(sql, projB, "Repo B", repoB);
+          yield* insertProjectRow(sql, projC, "Repo C", repoC);
+          const room = (yield* rooms.createRoom({
+            name: "R7 Dispatch Paths",
+            mountedFolders: [
+              { projectId: projA, access: "read-write" },
+              { projectId: projB, access: "read-write" },
+            ],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+            runtimeModeCeiling: "full-access",
+          })).room;
+          const templateSpec = (persona: string) => ({
+            persona,
+            defaultModel: MODEL,
+            runtimeModeLimit: "full-access" as const,
+            allowMcp: false,
+            skills: [],
+            seedNotes: [],
+          });
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-paths-tpl"),
+            name: "R7PathsBot",
+            spec: templateSpec("r7 paths"),
+          });
+          const memberA = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+          const memberB = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            folderAccess: { kind: "all_mounted" },
+          });
+
+          let attemptIndex = 0;
+          const seedAttempt = (input: {
+            readonly member?: typeof memberA | null;
+            readonly projectId: ProjectId;
+            readonly phase?: "running" | "accepted";
+            readonly live?: number;
+            readonly threadOwned?: number;
+            readonly cleanupState?: "none" | "pending" | "done" | "failed";
+            readonly runtimeMode?: "full-access" | "approval-required";
+          }) =>
+            Effect.gen(function* () {
+              const index = attemptIndex;
+              attemptIndex += 1;
+              const dispatchId = `att-r7-path-${index}`;
+              const threadId = ThreadId.make(`thread-r7-path-${index}`);
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make(`cmd-r7-path-thread-${index}`),
+                threadId,
+                projectId: input.projectId,
+                title: `R7 dispatch path ${index}`,
+                modelSelection: MODEL,
+                runtimeMode: input.runtimeMode ?? "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "user",
+                creationSource: "web",
+              });
+              const bindingId = `binding-r7-path-${index}`;
+              const now = "2026-01-01T00:00:01.000Z";
+              const owner = input.member?.instanceId ?? "owner";
+              const ownerInstanceId = input.member?.instanceId ?? null;
+              yield* sql`
+                INSERT INTO room_dispatch_bindings (
+                  binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+                  version, closed, state_json, created_at, updated_at
+                ) VALUES (
+                  ${bindingId}, ${room.id}, ${owner}, ${ownerInstanceId},
+                  1, 'run-r7', 1, 1, 0, '{}', ${now}, ${now}
+                )
+              `;
+              yield* sql`
+                INSERT INTO room_dispatch_attempts (
+                  dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+                  lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+                  thread_owned, worktree_owned, placement_status, cleanup_state, created_at,
+                  updated_at
+                ) VALUES (
+                  ${dispatchId}, ${bindingId}, ${room.id}, ${ownerInstanceId}, 'T1',
+                  1, ${input.phase ?? "running"}, ${input.live ?? 1}, NULL, 0, 1, 'null',
+                  ${input.projectId}, ${threadId}, ${input.threadOwned ?? 0}, 0, 'placed',
+                  ${input.cleanupState ?? "none"}, ${now}, ${now}
+                )
+              `;
+              return { dispatchId, threadId };
+            });
+
+          const expectFencedAndTombstoned = (threadId: ThreadId) =>
+            Effect.gen(function* () {
+              const tombstones = yield* sql`
+                SELECT 1 FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId}
+              `;
+              assert.lengthOf(tombstones, 1);
+              const fences = yield* sql`
+                SELECT 1 FROM orchestration_v2_effect_outbox
+                WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+              `;
+              assert.isAtLeast(fences.length, 1);
+            });
+
+          // 1. RoomMemberService.updateInstance folderAccess-only structural bump.
+          const folderNarrowAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projB, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: null, projectId: projA, phase: "running" }),
+          ];
+          yield* members.updateInstance({
+            roomId: room.id,
+            instanceId: memberA.instanceId,
+            folderAccess: {
+              kind: "subset",
+              folders: [{ projectId: projA, access: "read-only" }],
+            },
+            commandId: CommandId.make("cmd-r7-paths-update-instance"),
+          });
+          for (const attempt of folderNarrowAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 2. RoomService.setFolderAccess same-value, upgrade, and same-value again.
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-only",
+            commandId: CommandId.make("cmd-r7-paths-folder-readonly-baseline"),
+          });
+          const sameAccessAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "running" }),
+          ];
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-only",
+            commandId: CommandId.make("cmd-r7-paths-folder-same-readonly"),
+          });
+          for (const attempt of sameAccessAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+          const upgradeAccessAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "accepted" }),
+          ];
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-write",
+            commandId: CommandId.make("cmd-r7-paths-folder-upgrade"),
+          });
+          for (const attempt of upgradeAccessAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+          const sameWriteAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "running" }),
+          ];
+          yield* rooms.setFolderAccess({
+            roomId: room.id,
+            projectId: projA,
+            access: "read-write",
+            commandId: CommandId.make("cmd-r7-paths-folder-same-write"),
+          });
+          for (const attempt of sameWriteAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 3. RoomService.updateOrchestration no-op and ceiling raise.
+          const orchestration = {
+            mode: "router" as const,
+            replyPolicy: "mentions" as const,
+            handoffLimit: 4,
+          };
+          const noopOrchestrationAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "accepted" }),
+          ];
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "full-access",
+            commandId: CommandId.make("cmd-r7-paths-orchestration-noop"),
+          });
+          for (const attempt of noopOrchestrationAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "approval-required",
+            commandId: CommandId.make("cmd-r7-paths-orchestration-lower"),
+          });
+          const raiseCeilingAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "running" }),
+          ];
+          yield* rooms.updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "full-access",
+            commandId: CommandId.make("cmd-r7-paths-orchestration-raise"),
+          });
+          for (const attempt of raiseCeilingAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 4. RoomService.addFolder.
+          const addFolderAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "accepted" }),
+          ];
+          yield* rooms.addFolder({
+            roomId: room.id,
+            projectId: projC,
+            commandId: CommandId.make("cmd-r7-paths-add-folder"),
+          });
+          for (const attempt of addFolderAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 5. RoomService.addMember new-thread and reused-thread branches.
+          const tplAdded = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-paths-tpl-added"),
+            name: "R7PathsAddedBot",
+            spec: templateSpec("r7 added"),
+          });
+          const addMemberNewAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "running" }),
+          ];
+          yield* rooms.addMember({ roomId: room.id, botId: tplAdded.templateId as never });
+          for (const attempt of addMemberNewAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+          const reusedThread = ThreadId.make("thread-r7-paths-reused");
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cmd-r7-paths-reused-thread"),
+            threadId: reusedThread,
+            projectId: projA,
+            title: "Reused dispatch path thread",
+            modelSelection: MODEL,
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const tplReused = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-paths-tpl-reused"),
+            name: "R7PathsReusedBot",
+            spec: templateSpec("r7 reused"),
+          });
+          const addMemberReuseAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "accepted" }),
+          ];
+          yield* rooms.addMember({
+            roomId: room.id,
+            botId: tplReused.templateId as never,
+            threadId: reusedThread,
+          });
+          for (const attempt of addMemberReuseAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 6. RoomMemberService.instantiate.
+          const tplInst = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-paths-tpl-inst"),
+            name: "R7PathsInstBot",
+            spec: templateSpec("r7 inst"),
+          });
+          const instantiateAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "accepted" }),
+          ];
+          yield* members.instantiate({
+            roomId: room.id,
+            templateId: tplInst.templateId,
+            commandId: CommandId.make("cmd-r7-paths-instantiate"),
+          });
+          for (const attempt of instantiateAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 7. RoomMemberService.applyUpgrade fences all members and owner rows.
+          const tplUp = yield* templates.create({
+            commandId: CommandId.make("cmd-r7-paths-tpl-up"),
+            name: "R7PathsUpBot",
+            spec: templateSpec("r7 upgrade v1"),
+          });
+          const memberU = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tplUp.templateId,
+          });
+          const memberV = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tplUp.templateId,
+          });
+          yield* templates.update({
+            commandId: CommandId.make("cmd-r7-paths-tpl-up-v2"),
+            templateId: tplUp.templateId,
+            expectedHeadVersion: tplUp.headVersion,
+            spec: templateSpec("r7 upgrade v2"),
+          });
+          const applyUpgradeAttempts = [
+            yield* seedAttempt({ member: memberU, projectId: projA, phase: "running" }),
+            yield* seedAttempt({ member: memberV, projectId: projB, phase: "accepted" }),
+            yield* seedAttempt({ member: null, projectId: projA, phase: "running" }),
+          ];
+          yield* members.applyUpgrade({
+            commandId: CommandId.make("cmd-r7-paths-apply-upgrade"),
+            roomId: room.id,
+            instanceId: memberU.instanceId,
+            expectedPinnedVersion: memberU.pinnedVersion,
+            resolutions: [],
+          });
+          for (const attempt of applyUpgradeAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+
+          // 8. RoomMemberService.removeInstance fences other members, owner, and stale owned rows.
+          const removeInstanceAttempts = [
+            yield* seedAttempt({ member: memberA, projectId: projA, phase: "accepted" }),
+            yield* seedAttempt({ member: memberB, projectId: projB, phase: "running" }),
+            yield* seedAttempt({ member: null, projectId: projA, phase: "running" }),
+            yield* seedAttempt({
+              member: memberA,
+              projectId: projA,
+              phase: "running",
+              live: 0,
+              threadOwned: 1,
+              cleanupState: "failed",
+            }),
+          ];
+          yield* members.removeInstance({
+            roomId: room.id,
+            instanceId: memberB.instanceId,
+            commandId: CommandId.make("cmd-r7-paths-remove-instance"),
+          });
+          for (const attempt of removeInstanceAttempts) {
+            yield* expectFencedAndTombstoned(attempt.threadId);
+          }
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);

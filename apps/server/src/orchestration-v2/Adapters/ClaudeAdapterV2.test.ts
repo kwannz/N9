@@ -95,6 +95,7 @@ import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderS
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
+import { DispatchToolkit } from "../../mcp/toolkits/dispatch/tools.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -677,6 +678,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(PreviewControlsToolkit.tools),
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
+      ...Object.values(DispatchToolkit.tools),
     ]
       .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
       .map((tool) => `mcp__n9-code__${tool.name}`)
@@ -684,6 +686,15 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__n9-code__n9_background_wait");
+    assert.include(readOnlyToolNames, "mcp__n9-code__ctx_read_input");
+    for (const writeTool of [
+      "dispatch_report",
+      "dispatch_ask",
+      "dispatch_progress",
+      "dispatch_wait",
+    ]) {
+      assert.notInclude(readOnlyToolNames, `mcp__n9-code__${writeTool}`);
+    }
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,

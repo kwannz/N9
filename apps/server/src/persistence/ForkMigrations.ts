@@ -26,6 +26,9 @@ import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
 import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
 import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
 import F022_DropLegacyTables from "./ForkMigrations/F022_DropLegacyTables.ts";
+import F023_RoomDispatch from "./ForkMigrations/F023_RoomDispatch.ts";
+import F024_RoomDispatchUpgrade from "./ForkMigrations/F024_RoomDispatchUpgrade.ts";
+import F025_RoomDispatchLiveNormalize from "./ForkMigrations/F025_RoomDispatchLiveNormalize.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -37,7 +40,7 @@ export type ForkMigration = readonly [
 ];
 
 // F001 是账本基线，保证空账本也能被创建并留下可审计的第一行。
-const forkMigrations: ReadonlyArray<ForkMigration> = [
+export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F001_ForkLedgerBaseline", Effect.void],
   ["F002_LocalIssues", F002_LocalIssues],
   ["F003_Rooms", F003_Rooms],
@@ -62,6 +65,9 @@ const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F020_ContextHubSkillExpiry", F020_ContextHubSkillExpiry],
   ["F021_ContextHubSkillSources", F021_ContextHubSkillSources],
   ["F022_DropLegacyTables", F022_DropLegacyTables],
+  ["F023_RoomDispatch", F023_RoomDispatch],
+  ["F024_RoomDispatchUpgrade", F024_RoomDispatchUpgrade],
+  ["F025_RoomDispatchLiveNormalize", F025_RoomDispatchLiveNormalize],
 ];
 
 const forkMigrationId = (name: string): number => {

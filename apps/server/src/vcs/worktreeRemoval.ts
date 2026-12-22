@@ -1,4 +1,4 @@
-import { GitCommandError } from "@n9tools/contracts";
+import { GitCommandError, type GitCommandFailureReason } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -120,12 +120,13 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   // its check honors `status.showUntrackedFiles=no` and would delete them.
   const statusConfig = ["-c", "status.showUntrackedFiles=normal"];
   // Git's own refusals, worded the way it prints them.
-  const refuse = (message: string, cause?: unknown) =>
+  const refuse = (message: string, cause?: unknown, reason?: GitCommandFailureReason) =>
     new GitCommandError({
       operation: input.operation,
       command: "git worktree remove",
       cwd: input.cwd,
       detail: `fatal: ${message}`,
+      ...(reason === undefined ? {} : { reason }),
       ...(cause === undefined ? {} : { cause }),
     });
   const annexed = yield* annexedAdminDir(worktreePath);
@@ -202,7 +203,11 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
 
   // A registered worktree of this repository: its `.git` file names an admin
   // directory under the common `worktrees/`, whose `gitdir` points back.
-  const notAWorktree = refuse(`'${worktreePath}' is not a working tree`);
+  const notAWorktree = refuse(
+    `'${worktreePath}' is not a working tree`,
+    undefined,
+    "worktree_not_found",
+  );
   const adminDir = path.resolve(
     worktreePath,
     (yield* gitOutput(worktreePath, ["rev-parse", "--absolute-git-dir"]).pipe(

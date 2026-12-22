@@ -160,6 +160,7 @@ interface HarnessOptions {
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
+  readonly projectById?: ProjectService.ProjectService["Service"]["getById"];
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -221,13 +222,15 @@ function makeHarness(options: HarnessOptions = {}) {
       delete: () => Effect.die("unused"),
       listPage: () => Effect.die("unused"),
       getById: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? Option.some(project)
-            : id === otherProjectId
-              ? Option.some(otherProject)
-              : Option.none(),
-        ),
+        options.projectById !== undefined
+          ? options.projectById(id)
+          : Effect.succeed(
+              id === projectId
+                ? Option.some(project)
+                : id === otherProjectId
+                  ? Option.some(otherProject)
+                  : Option.none(),
+            ),
       getByWorkspaceRoot: () => Effect.succeedSome(project),
       workspaceScanDirectory: () => Effect.die("unused"),
       snapshot: Effect.die("unused"),
@@ -2524,6 +2527,81 @@ it.effect("cancels tracked setup before provider work is released", () =>
     }).pipe(Effect.provide(harness.layer));
   }),
 );
+
+it.effect(
+  "records failed preparation evidence when project lookup fails during preparation",
+  () => {
+    let lookups = 0;
+    const harness = makeHarness({
+      projectById: (id) => {
+        lookups += 1;
+        if (lookups > 1) {
+          return Effect.fail(
+            new ProjectService.ProjectOperationError({
+              operation: "read-project",
+              projectId: id,
+              cause: new Error("project store unavailable"),
+            }),
+          );
+        }
+        return Effect.succeed(id === projectId ? Option.some(project) : Option.none());
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:project-lookup-fail",
+          thread: "thread:project-lookup-fail",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/lookup-fail" },
+        }),
+      );
+      const projection = yield* preparationSettled(launched.threadId);
+      assert.equal(projection.runs[0]?.status, "failed");
+      assert.isNull(projection.thread.worktreePath);
+      assert.equal((yield* tracker.get(launched.threadId))?.phase, "failed");
+      assert.equal(yield* tracker.preparationFailure(launched.threadId), "failed");
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("records cancelled preparation evidence when project lookup is interrupted", () => {
+  let lookups = 0;
+  let entered: Deferred.Deferred<void> | null = null;
+  const harness = makeHarness({
+    projectById: (id) => {
+      lookups += 1;
+      if (lookups === 1)
+        return Effect.succeed(id === projectId ? Option.some(project) : Option.none());
+      if (lookups === 2) {
+        return Deferred.succeed(entered!, undefined).pipe(Effect.andThen(Effect.never));
+      }
+      return Effect.die("unexpected project lookup");
+    },
+  });
+  return Effect.gen(function* () {
+    entered = yield* Deferred.make<void>();
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "launch:project-lookup-cancel",
+        thread: "thread:project-lookup-cancel",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/lookup-cancel" },
+      }),
+    );
+    yield* Deferred.await(entered);
+    assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
+    assert.isTrue(yield* tracker.cancel(launched.threadId));
+    assert.equal(yield* tracker.preparationFailure(launched.threadId), "cancelled");
+    const projection = yield* preparationSettled(launched.threadId);
+    assert.equal(projection.runs[0]?.status, "failed");
+    assert.isNull(projection.thread.worktreePath);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 // A project whose approved layout command leaves a line in `ran` each time it runs.
 const withLayoutProject = <A, E>(

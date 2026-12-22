@@ -62,6 +62,10 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as BotTemplateService from "../bots/BotTemplateService.ts";
 import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
 import * as ContextHubService from "../contextHub/ContextHubService.ts";
+import * as DispatchEffects from "../dispatch/DispatchEffects.ts";
+import * as DispatchReactor from "../dispatch/DispatchReactor.ts";
+import * as DispatchRecoveryService from "../dispatch/DispatchRecoveryService.ts";
+import * as DispatchService from "../dispatch/DispatchService.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
@@ -307,6 +311,25 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
 );
+const layerDispatchServiceProvided = DispatchService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, layerEventSink, layerThreadManagementProvided)),
+);
+const layerDispatchEffectsProvided = DispatchEffects.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      layerEventSink,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ),
+  ),
+);
+const layerDispatchRecoveryProvided = DispatchRecoveryService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, layerEventSink, layerThreadManagementProvided)),
+);
+const layerDispatchReactorProvided = DispatchReactor.layer.pipe(
+  Layer.provide(Layer.merge(layerDispatchRecoveryProvided, layerDispatchServiceProvided)),
+);
 const layerThreadImportProvided = ThreadImportService.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
 );
@@ -410,7 +433,13 @@ const layerEffectWorkerProvided = EffectWorker.layer.pipe(
 );
 const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerEffectWorkerProvided, layerStores, layerEventSink, IdAllocator.layer),
+    Layer.mergeAll(
+      layerEffectWorkerProvided,
+      layerStores,
+      layerEventSink,
+      IdAllocator.layer,
+      layerDispatchRecoveryProvided,
+    ),
   ),
 );
 
@@ -512,6 +541,10 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  layerDispatchServiceProvided,
+  layerDispatchEffectsProvided,
+  layerDispatchRecoveryProvided,
+  layerDispatchReactorProvided,
 ).pipe(
   Layer.provideMerge(layerDynamicWorkflowsProvided),
   Layer.provideMerge(BotTemplateService.layer),

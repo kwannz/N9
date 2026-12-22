@@ -360,6 +360,8 @@ import * as BotTemplateService from "./bots/BotTemplateService.ts";
 import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
 import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
+import * as DispatchService from "./dispatch/DispatchService.ts";
+import { DispatchError } from "@n9tools/contracts";
 import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
 import * as IsolatedTurnSessionPort from "./rooms/round/IsolatedTurnSessionPort.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -2271,6 +2273,7 @@ export const layerWsRpc = (
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const rooms = yield* RoomService.RoomService;
       const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
+      const dispatchServiceOption = yield* Effect.serviceOption(DispatchService.DispatchService);
       const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
       const wsCaller = {
         kind: "ws_session" as const,
@@ -2312,6 +2315,26 @@ export const layerWsRpc = (
                 }),
               )
             : run(roomMembersOption.value),
+        );
+      const withDispatchAction = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: (
+          service: DispatchService.DispatchService["Service"],
+        ) => Effect.Effect<A, DispatchError>,
+      ): Effect.Effect<A, DispatchError> =>
+        authorizeRoomAction(action).pipe(
+          Effect.mapError((err) => new DispatchError({ code: "forbidden", message: err.message })),
+          Effect.andThen(
+            Option.isNone(dispatchServiceOption)
+              ? Effect.fail(
+                  new DispatchError({
+                    code: "internal",
+                    message: "DispatchService is not available on this server.",
+                  }),
+                )
+              : run(dispatchServiceOption.value),
+          ),
+          Effect.provideService(CurrentCaller, wsCaller),
         );
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
@@ -3447,6 +3470,36 @@ export const layerWsRpc = (
           withRoomAction("rooms.updateMemberHeartbeat", () => rooms.updateMemberHeartbeat(input)),
         [WS_METHODS.roomsRunHeartbeatNow]: (input) =>
           withRoomAction("rooms.runHeartbeatNow", () => rooms.runHeartbeatNow(input)),
+        [WS_METHODS.dispatchBind]: (input) =>
+          withDispatchAction("dispatch.bind", (service) => service.bind(input)),
+        [WS_METHODS.dispatchLaunch]: (input) =>
+          withDispatchAction("dispatch.launch", (service) => service.launch(input)),
+        [WS_METHODS.dispatchFollowUp]: (input) =>
+          withDispatchAction("dispatch.followUp", (service) => service.followUp(input)),
+        [WS_METHODS.dispatchShow]: (input) =>
+          withDispatchAction("dispatch.show", (service) => service.show(input)),
+        [WS_METHODS.dispatchCancel]: (input) =>
+          withDispatchAction("dispatch.cancel", (service) => service.cancel(input)),
+        [WS_METHODS.dispatchAnswer]: (input) =>
+          withDispatchAction("dispatch.answer", (service) => service.answer(input)),
+        [WS_METHODS.dispatchAccept]: (input) =>
+          withDispatchAction("dispatch.accept", (service) => service.accept(input)),
+        [WS_METHODS.dispatchMerge]: (input) =>
+          withDispatchAction("dispatch.merge", (service) => service.merge(input)),
+        [WS_METHODS.dispatchClose]: (input) =>
+          withDispatchAction("dispatch.close", (service) => service.close(input)),
+        [WS_METHODS.dispatchStop]: (input) =>
+          withDispatchAction("dispatch.stop", (service) => service.stop(input)),
+        [WS_METHODS.dispatchInputs]: (input) =>
+          withDispatchAction("dispatch.inputs", (service) => service.inputs(input)),
+        [WS_METHODS.dispatchInputAdmin]: (input) =>
+          withDispatchAction("dispatch.inputAdmin", (service) => service.inputAdmin(input)),
+        [WS_METHODS.dispatchReceipts]: (input) =>
+          withDispatchAction("dispatch.receipts", (service) => service.receipts(input)),
+        [WS_METHODS.dispatchWait]: (input) =>
+          withDispatchAction("dispatch.wait", (service) => service.wait(input)),
+        [WS_METHODS.dispatchSignal]: (input) =>
+          withDispatchAction("dispatch.signal", (service) => service.signal(input)),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),

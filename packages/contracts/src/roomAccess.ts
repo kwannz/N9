@@ -424,6 +424,81 @@ export const ROOM_ACTIONS = {
     destructive: false,
     allowBotCaller: false,
   },
+  "dispatch.bind": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.launch": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.followUp": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.show": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.cancel": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "dispatch.answer": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.accept": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.merge": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.close": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "dispatch.stop": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "dispatch.inputs": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.inputAdmin": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.receipts": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.wait": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "dispatch.signal": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
 } as const satisfies Readonly<Record<string, RoomActionPolicy>>;
 
 export type RoomActionName = keyof typeof ROOM_ACTIONS;

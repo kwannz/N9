@@ -378,3 +378,25 @@ describe("camelCase and separator tool names", () => {
     );
   });
 });
+
+describe("dispatch coordinator allowlist", () => {
+  it("exempts only exact full MCP dispatch tool names from irreversible classification", () => {
+    for (const toolName of [
+      "mcp__n9-code__ctx_read_input",
+      "mcp__n9-code__dispatch_report",
+      "mcp__n9-code__dispatch_ask",
+      "mcp__n9-code__dispatch_progress",
+      "mcp__n9-code__dispatch_wait",
+    ]) {
+      expect(kindOf(toolName), toolName).toBeUndefined();
+    }
+    for (const toolName of [
+      "dispatch_delete",
+      "dispatch_force_push",
+      "mcp__n9-code__dispatch_delete",
+      "mcp__n9-code__dispatch_external_message",
+    ]) {
+      expect(kindOf(toolName), toolName).toBeDefined();
+    }
+  });
+});

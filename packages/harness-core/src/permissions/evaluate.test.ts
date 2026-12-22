@@ -378,6 +378,32 @@ describe("I5: auto-approved writes stay inside the workspace and off protected p
     expect(call("mcp__slack__post_message", "full-access")).toBe("ask");
   });
 
+  it("lets a dispatch worker read private inputs and coordinate without approval", () => {
+    const call = (toolName: string, mode: string): PermissionAction =>
+      evaluateToolPermission({ mode, workspaceRoot: ROOT, n9HomeDir: N9_HOME, toolName, input: {} })
+        .action;
+    for (const tool of ["dispatch_report", "dispatch_ask", "dispatch_progress", "dispatch_wait"]) {
+      expect(call(`mcp__n9-code__${tool}`, "approval-required")).toBe("ask");
+      expect(call(`mcp__n9-code__${tool}`, "auto-accept-edits")).toBe("allow");
+      expect(call(`mcp__n9-code__${tool}`, "full-access")).toBe("allow");
+      expect(permissionToolKind(`mcp__n9-code__${tool}`)).toBe("other");
+    }
+    for (const mode of ["approval-required", "auto-accept-edits", "full-access"]) {
+      expect(call("mcp__n9-code__ctx_read_input", mode)).toBe("allow");
+      expect(permissionToolKind("mcp__n9-code__ctx_read_input")).toBe("read-only");
+    }
+    // Only exact full MCP names are exempt; bare or lookalike prefixes stay gated.
+    for (const tool of [
+      "dispatch_report",
+      "dispatch_delete",
+      "mcp__n9-code__dispatch_delete",
+      "ctx_read_input",
+    ]) {
+      expect(call(tool, "auto-accept-edits"), tool).toBe("ask");
+      expect(permissionToolKind(tool), tool).not.toBe("read-only");
+    }
+  });
+
   it("runs only provably read-only shell commands without approval in auto-accept-edits", () => {
     const bash = (command: string, mode = "auto-accept-edits"): PermissionAction =>
       evaluateToolPermission({

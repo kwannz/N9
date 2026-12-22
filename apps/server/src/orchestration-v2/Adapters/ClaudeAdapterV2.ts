@@ -3412,6 +3412,7 @@ export const CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__n9-code__html_render",
   "mcp__n9-code__send_to_user",
   "mcp__n9-code__n9_submit_output",
+  "mcp__n9-code__ctx_read_input",
 ];
 
 // The name this adapter registers N9's MCP server under, and so the one Claude gives for it.

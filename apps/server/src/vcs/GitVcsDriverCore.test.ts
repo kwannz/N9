@@ -362,6 +362,24 @@ describe("Git output collection", () => {
       ),
     ),
   );
+
+  it.effect("rejects truncated local branch listings", () =>
+    Effect.gen(function* () {
+      const driver = yield* makeDriver({ stdout: "a".repeat(1_000_001) });
+      const error = yield* driver.listLocalBranchNames("/repo").pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "GitCommandError",
+        operation: "GitVcsDriver.listLocalBranchNames",
+        detail: "Git branch list output was truncated.",
+      });
+    }).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
 });
 
 const makeTmpDir = (
@@ -2371,6 +2389,54 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           reason: "not_a_repository",
         });
         assert.include(error.message, "(not_a_repository)");
+      }),
+    );
+
+    it.effect("classifies deleting a missing local branch as ref_not_found", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const error = yield* driver
+          .deleteLocalBranch({ cwd, refName: "missing-branch", force: true })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { _tag: "GitCommandError", reason: "ref_not_found" });
+      }),
+    );
+
+    it.effect("classifies removing an existing non-worktree path as worktree_not_found", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const other = path.join(cwd, "other");
+        yield* fileSystem.makeDirectory(other, { recursive: true });
+        const error = yield* driver
+          .removeWorktree({ cwd, path: other, force: true })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { _tag: "GitCommandError", reason: "worktree_not_found" });
+      }),
+    );
+
+    it.effect("classifies the synthetic not-a-working-tree path as worktree_not_found", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const fake = path.join(cwd, "fake");
+        yield* fileSystem.makeDirectory(fake, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(fake, ".git"),
+          "gitdir: /tmp/n9-missing-worktree-admin\n",
+        );
+        const error = yield* driver
+          .removeWorktree({ cwd, path: fake, force: true })
+          .pipe(Effect.flip);
+        assert.deepInclude(error, { _tag: "GitCommandError", reason: "worktree_not_found" });
       }),
     );
 

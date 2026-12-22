@@ -1,0 +1,112 @@
+// 职责：RoomAccessPolicy dispatch 回退回归：覆盖全部相位、paused/route_generation 与 ceiling fail-closed。
+import { assert, describe, it } from "@effect/vitest";
+import { RoomId, ThreadId } from "@n9tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+
+import { runMigrations } from "../../persistence/Migrations.ts";
+import { seedDispatchRoom } from "../../dispatch/testHarness.ts";
+import * as RoomAccessPolicy from "./RoomAccessPolicy.ts";
+import { resolveThreadAccessOrUnmanaged } from "./ThreadAccessPolicyPort.ts";
+
+const ROOM = RoomId.make("room-1");
+const PHASES = [
+  "placing",
+  "running",
+  "rest",
+  "lost",
+  "completed_unreported",
+  "failed",
+  "review_pending",
+  "accepted",
+  "cancel_requested",
+  "stop_unknown",
+  "canceled",
+] as const;
+
+const sqliteLayer = NodeSqliteClient.layer({ filename: ":memory:" });
+const layer = Layer.merge(sqliteLayer, RoomAccessPolicy.layer.pipe(Layer.provide(sqliteLayer)));
+
+const resolve = (threadId: string) => resolveThreadAccessOrUnmanaged(ThreadId.make(threadId));
+
+describe("RoomAccessPolicy dispatch fallback", () => {
+  it.effect("covers all dispatch phases and fences pause/generation drift", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedDispatchRoom({});
+      const now = "2026-09-01T00:00:00.000Z";
+
+      yield* sql`
+        INSERT INTO room_dispatch_bindings (
+          binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+          version, closed, state_json, created_at, updated_at
+        ) VALUES ('b1', ${ROOM}, 'owner', NULL, 1, 'run-1', 1, 1, 0, '{}', ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO room_dispatch_attempts (
+          dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+          lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+          placement_status, cleanup_state, created_at, updated_at
+        ) VALUES (
+          'att-1', 'b1', ${ROOM}, NULL, 'A', 1, 'cancel_requested', 1,
+          'boot', 0, 1, '{"roomId":"room-1","routeGeneration":1,"instanceId":null,"threadId":"dispatch-thread:att-1"}',
+          'proj-1', 'dispatch-thread:att-1', 'placed', 'none', ${now}, ${now}
+        )
+      `;
+
+      for (const phase of PHASES) {
+        yield* sql`UPDATE room_dispatch_attempts SET phase = ${phase} WHERE dispatch_id = 'att-1'`;
+        const resolution = yield* resolve("dispatch-thread:att-1");
+        assert.equal(resolution.kind, "active_room_member");
+        if (resolution.kind === "active_room_member") {
+          assert.isTrue(resolution.allowedFolders.has("proj-1" as never));
+          assert.isTrue(resolution.allowMcp);
+        }
+      }
+
+      yield* sql`PRAGMA foreign_keys = OFF`;
+      yield* sql`UPDATE room_dispatch_attempts SET instance_id = 'rmi:member-1' WHERE dispatch_id = 'att-1'`;
+      yield* sql`
+        INSERT INTO room_member_instances (
+          instance_id, room_id, template_id, pinned_version, status, display_name,
+          baseline_json, overrides_json, folder_access_json, capabilities_json,
+          joined_at, created_at, updated_at
+        ) VALUES (
+          'rmi:member-1', ${ROOM}, 'tpl:test', 1, 'active', 'Member',
+          '{"persona":"p","defaultModel":{"instanceId":"n9","model":"deepseek-chat"},"runtimeModeLimit":"approval-required","allowMcp":false,"allowedTools":["ctx_read_input"],"skills":[],"seedNotes":[]}',
+          '{}', '{"kind":"all_mounted"}', '[]', ${now}, ${now}, ${now}
+        )
+      `;
+      const constrained = yield* resolve("dispatch-thread:att-1");
+      assert.equal(constrained.kind, "active_room_member");
+      if (constrained.kind === "active_room_member") {
+        assert.equal(constrained.effectiveRuntimeModeCeiling, "approval-required");
+        assert.isFalse(constrained.allowMcp);
+        assert.deepEqual(constrained.allowedTools, ["ctx_read_input"]);
+        assert.isTrue(constrained.allowedFolders.has("proj-1" as never));
+      }
+
+      yield* sql`UPDATE room_member_instances SET baseline_json = '{}' WHERE instance_id = 'rmi:member-1'`;
+      const invalidBaseline = yield* resolve("dispatch-thread:att-1");
+      assert.equal(invalidBaseline.kind, "active_room_member");
+      if (invalidBaseline.kind === "active_room_member") {
+        assert.equal(invalidBaseline.effectiveRuntimeModeCeiling, "approval-required");
+        assert.isFalse(invalidBaseline.allowMcp);
+        assert.deepEqual(invalidBaseline.allowedTools, []);
+      }
+      yield* sql`UPDATE rooms SET paused = 1 WHERE room_id = ${ROOM}`;
+      const paused = yield* resolve("dispatch-thread:att-1");
+      assert.equal(paused.kind, "tombstoned");
+
+      yield* sql`UPDATE rooms SET paused = 0, route_generation = 2, metadata_version = metadata_version + 1 WHERE room_id = ${ROOM}`;
+      const stale = yield* resolve("dispatch-thread:att-1");
+      assert.equal(stale.kind, "tombstoned");
+
+      const missing = yield* resolve("dispatch-thread:att-missing");
+      assert.equal(missing.kind, "tombstoned");
+    }).pipe(Effect.provide(layer)),
+  );
+});
