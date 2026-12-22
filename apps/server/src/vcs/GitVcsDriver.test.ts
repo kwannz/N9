@@ -6,6 +6,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import * as FileSystem from "effect/FileSystem";
@@ -16,6 +17,7 @@ import * as PlatformError from "effect/PlatformError";
 import { ChildProcessSpawner } from "effect/process";
 import * as Metric from "effect/Metric";
 import { assert, it } from "@effect/vitest";
+import * as fc from "fast-check";
 
 import {
   CheckpointRef,
@@ -975,6 +977,241 @@ it.effect.each([
       );
       assert.strictEqual(rebuilt === 0, reuses);
       yield* git(["fsck", "--connectivity-only"]);
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+const INDEX_FILES = ["a.txt", "dir/b.txt", "dir/c.txt", "new/d.txt"] as const;
+type IndexStep = {
+  readonly thread: number;
+  readonly changes: ReadonlyArray<
+    | { readonly type: "write"; readonly file: string; readonly contents: string }
+    | { readonly type: "delete"; readonly file: string }
+    | { readonly type: "touch"; readonly file: string }
+    | { readonly type: "rename"; readonly file: string; readonly to: string }
+    | { readonly type: "commit" }
+  >;
+};
+const indexFile = fc.constantFrom(...INDEX_FILES);
+const indexSteps: fc.Arbitrary<ReadonlyArray<IndexStep>> = fc.array(
+  fc.record({
+    thread: fc.nat({ max: 3 }),
+    changes: fc.array(
+      fc.oneof(
+        {
+          weight: 5,
+          arbitrary: fc.record({
+            type: fc.constant("write" as const),
+            file: indexFile,
+            // The first three have one size, so only their contents tell them apart.
+            contents: fc.constantFrom("one\n", "two\n", "six\n", "longer\nlines\n"),
+          }),
+        },
+        {
+          weight: 1,
+          arbitrary: fc.record({ type: fc.constant("delete" as const), file: indexFile }),
+        },
+        {
+          weight: 1,
+          arbitrary: fc.record({
+            type: fc.constant("rename" as const),
+            file: indexFile,
+            to: indexFile,
+          }),
+        },
+        {
+          weight: 1,
+          arbitrary: fc.record({ type: fc.constant("touch" as const), file: indexFile }),
+        },
+        { weight: 1, arbitrary: fc.record({ type: fc.constant("commit" as const) }) },
+      ),
+      { minLength: 1, maxLength: 3 },
+    ),
+  }),
+  { minLength: 3, maxLength: 6 },
+);
+const writeStep = (thread: number, contents: string): IndexStep => ({
+  thread,
+  changes: INDEX_FILES.map((file) => ({ type: "write", file, contents })),
+});
+
+it.live(
+  "checkpoints and status match a fresh index after any edits, deletes, renames and same-second writes",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const liveProcess = yield* VcsProcess.VcsProcess;
+      const status = yield* GitVcsDriver.GitVcsDriver;
+      // The clock stands still: every file and saved index carries this second, 2000-01-01, so
+      // Git can only find a same-size edit through its racy-entry check.
+      const second = 946_684_800;
+
+      const run = Effect.fnUntraced(function* (steps: ReadonlyArray<IndexStep>) {
+        const seen = { reused: 0, reusedAcrossThreads: 0, sameSecondEdits: 0, savedRefreshes: 0 };
+        let touches = 0;
+        let rebuilt = false;
+        const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+          Effect.provideService(VcsProcess.VcsProcess, {
+            run: (input) => {
+              if (
+                input.operation === VcsProcess.CHECKPOINT_CAPTURE_OPERATION &&
+                input.args.includes("read-tree")
+              )
+                rebuilt = true;
+              return liveProcess.run(input);
+            },
+          }),
+        );
+        const sandbox = yield* fs.makeTempDirectoryScoped({ prefix: "n9-index-property-" });
+        const cwd = path.join(sandbox, "repo");
+        yield* fs.makeDirectory(cwd);
+        const git = (args: ReadonlyArray<string>, env?: NodeJS.ProcessEnv) =>
+          driver
+            .execute({ operation: "index-property", cwd, args, ...(env ? { env } : {}) })
+            .pipe(Effect.map((result) => result.stdout));
+        const stamp = (file: string) => fs.utimes(file, second, second);
+        const contents = new Map<string, string>();
+        const write = Effect.fnUntraced(function* (file: string, text: string) {
+          yield* fs.makeDirectory(path.dirname(path.join(cwd, file)), { recursive: true });
+          yield* fs.writeFileString(path.join(cwd, file), text);
+          yield* stamp(path.join(cwd, file));
+          contents.set(file, text);
+        });
+        const stampIndexes = Effect.gen(function* () {
+          yield* stamp(path.join(cwd, ".git/index"));
+          const store = path.join(cwd, ".git/n9-checkpoint-indexes");
+          if (!(yield* fs.exists(store))) return;
+          for (const entry of yield* fs.readDirectory(store, { recursive: true }))
+            if (path.basename(entry).startsWith("index.")) yield* stamp(path.join(store, entry));
+        });
+        const commit = git(["add", "-A"]).pipe(
+          Effect.andThen(git(["commit", "--quiet", "--allow-empty", "-m", "commit"])),
+          Effect.andThen(stampIndexes),
+        );
+
+        yield* git(["init", "--initial-branch=main"]);
+        for (const [key, value] of [
+          ["user.name", "Test"],
+          ["user.email", "test@test.com"],
+          // Only the whole-second mtime and the size count, as on filesystems with coarse stat data.
+          ["core.checkStat", "minimal"],
+          ["core.trustctime", "false"],
+        ] as const)
+          yield* git(["config", key, value]);
+        yield* write("a.txt", "one\n");
+        yield* write("dir/b.txt", "one\n");
+        yield* commit;
+
+        const captured = new Set<number>();
+        for (const [index, step] of steps.entries()) {
+          let sameSecond = false;
+          for (const change of step.changes) {
+            if (change.type === "commit") {
+              yield* commit;
+              continue;
+            }
+            const previous = contents.get(change.file);
+            if (change.type === "write") {
+              sameSecond ||=
+                previous !== undefined &&
+                previous !== change.contents &&
+                previous.length === change.contents.length;
+              yield* write(change.file, change.contents);
+            } else if (previous !== undefined && change.type === "touch") {
+              // Unchanged but stat-stale. No two touches share a time, since Git cannot tell files
+              // of one size and one time before the index apart.
+              const at = second - ++touches;
+              yield* fs.utimes(path.join(cwd, change.file), at, at);
+            } else if (previous !== undefined && change.type === "delete") {
+              yield* fs.remove(path.join(cwd, change.file));
+              contents.delete(change.file);
+            } else if (
+              previous !== undefined &&
+              change.type === "rename" &&
+              change.to !== change.file
+            ) {
+              yield* fs.makeDirectory(path.dirname(path.join(cwd, change.to)), { recursive: true });
+              yield* fs.rename(path.join(cwd, change.file), path.join(cwd, change.to));
+              contents.delete(change.file);
+              contents.set(change.to, previous);
+            }
+          }
+
+          const at = `after step ${index} of ${JSON.stringify(steps)}`;
+          const fresh = { GIT_INDEX_FILE: path.join(sandbox, `fresh-${index}`) };
+          yield* git(["read-tree", "HEAD"], fresh);
+          const expected = new Map<string, readonly [number, number]>();
+          for (const record of (yield* git(["status", "--porcelain", "-z", "--no-renames"], fresh))
+            .split("\0")
+            .filter(Boolean))
+            expected.set(record.slice(3), [0, 0]);
+          for (const record of (yield* git(["diff", "--numstat", "-z", "--no-renames"], fresh))
+            .split("\0")
+            .filter(Boolean)) {
+            const [insertions, deletions, file] = record.split("\t");
+            expected.set(file!, [Number(insertions), Number(deletions)]);
+          }
+          const userIndex = path.join(cwd, ".git/index");
+          const { ino } = yield* fs.stat(userIndex);
+          const { workingTree } = yield* status.statusDetailsLocal(cwd);
+          if (sameSecond && !Equal.equals((yield* fs.stat(userIndex)).ino, ino))
+            seen.savedRefreshes++;
+          assert.deepStrictEqual(
+            new Map(
+              workingTree.files
+                .map((file) => [file.path, [file.insertions, file.deletions]] as const)
+                .toSorted(),
+            ),
+            new Map([...expected].toSorted()),
+            `status ${at}`,
+          );
+          yield* stampIndexes;
+
+          yield* git(["add", "-A"], fresh);
+          const checkpointRef = CheckpointRef.make(`refs/n9/thread-${step.thread}/${index}`);
+          rebuilt = false;
+          yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+          assert.strictEqual(
+            yield* git(["rev-parse", `${checkpointRef}^{tree}`]),
+            yield* git(["write-tree"], fresh),
+            `checkpoint ${at}`,
+          );
+          if (!rebuilt) {
+            seen.reused++;
+            if (sameSecond) seen.sameSecondEdits++;
+            if (!captured.has(step.thread)) seen.reusedAcrossThreads++;
+          }
+          captured.add(step.thread);
+          yield* stampIndexes;
+        }
+        return seen;
+      }, Effect.scoped);
+
+      const witnesses = yield* Effect.forEach(
+        [
+          // Another thread's first checkpoint, then its next one, right after a same-size edit.
+          [writeStep(0, "one\n"), writeStep(1, "two\n"), writeStep(1, "six\n")],
+          // A same-size edit while the refresh saves another file's new time.
+          [
+            {
+              thread: 0,
+              changes: [
+                { type: "touch", file: "a.txt" },
+                { type: "write", file: "dir/b.txt", contents: "two\n" },
+              ],
+            } satisfies IndexStep,
+          ],
+          ...fc.sample(indexSteps, 16),
+        ],
+        run,
+        { concurrency: 4 },
+      );
+      const total = (count: keyof (typeof witnesses)[number]) =>
+        witnesses.reduce((sum, witness) => sum + witness[count], 0);
+      assert.isAtLeast(total("reused"), 2);
+      assert.isAtLeast(total("reusedAcrossThreads"), 1);
+      assert.isAtLeast(total("sameSecondEdits"), 2);
+      assert.isAtLeast(total("savedRefreshes"), 1);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
