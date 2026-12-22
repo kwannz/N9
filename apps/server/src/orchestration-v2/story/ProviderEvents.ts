@@ -298,9 +298,14 @@ export const ProviderEvents = {
       }),
     ),
 
+  /** `child` nests the approval under that native child, as an adapter does for its descendants. */
   approvalRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly supportsFeedback?: boolean },
+    input: {
+      readonly id: string;
+      readonly supportsFeedback?: boolean;
+      readonly child?: ThreadId;
+    },
   ) =>
     builder(
       threadId,
@@ -314,9 +319,39 @@ export const ProviderEvents = {
             ? {}
             : { supportsFeedback: input.supportsFeedback }),
         };
+        const now = yield* DateTime.now;
+        const request = runtimeRequest(turn, requestId, "command", capability, now);
+        const ingested = runtimeRequestIs(turn, requestId);
+        if (input.child === undefined || request.type !== "runtime_request.updated") {
+          return { events: [request], ingested };
+        }
+        const nodeId = NodeId.make(`node:${input.id}`);
         return {
-          events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
-          ingested: runtimeRequestIs(turn, requestId),
+          events: [
+            {
+              type: "node.updated",
+              driver: turn.driver,
+              node: {
+                id: nodeId,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                parentNodeId: childSubagentId(input.child),
+                rootNodeId: turn.rootNodeId,
+                kind: "approval_request",
+                status: "waiting",
+                countsForRun: false,
+                providerThreadId: turn.providerThreadId,
+                providerTurnId: turn.providerTurnId,
+                nativeItemRef: null,
+                runtimeRequestId: requestId,
+                checkpointScopeId: null,
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            { ...request, runtimeRequest: { ...request.runtimeRequest, nodeId } },
+          ],
+          ingested,
         };
       }),
     ),
