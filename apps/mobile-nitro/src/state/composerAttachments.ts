@@ -356,11 +356,26 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
-/** Deletes the attachments' cached copies. */
+/**
+ * Keeps the files of a message saved to send later where the system never clears them. A file that
+ * could not be kept still sends from the cache.
+ */
+export async function keepAttachmentFiles(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<void> {
+  await Promise.allSettled(
+    attachments.map((attachment) => n9Platform().keepCacheFile(attachment.path)),
+  );
+}
+
+/** Deletes the attachments' files, cached and kept. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   for (const attachment of attachments) {
     void n9Platform()
       .removeCacheFiles(attachment.path)
+      .catch(() => undefined);
+    void n9Platform()
+      .removeDataFile(attachment.path)
       .catch(() => undefined);
     if (attachment.thumbnailPath !== "") {
       void n9Platform()

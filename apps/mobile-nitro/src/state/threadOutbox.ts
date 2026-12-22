@@ -31,8 +31,13 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { n9Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -51,7 +56,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
  * once its environment is connected, its thread list live and this session may operate it, so a
  * task typed offline starts when the machine is back. apps/mobile keeps one file per message with
- * Expo's file system; the trial keeps one file beside its caches, as it does its preferences.
+ * Expo's file system; the trial keeps one file, outside the caches the system may clear.
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
@@ -219,7 +224,7 @@ function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
   publishOutbox(chats);
   writes = writes
     .catch(() => undefined)
-    .then(() => n9Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
+    .then(() => writeDurableFile(OUTBOX_FILE, encodeFile({ chats })));
   return writes;
 }
 
@@ -474,27 +479,27 @@ let started: Promise<boolean> | undefined;
  * resolves false and is retried by the next send, so the saved file is never overwritten unread.
  */
 export function startThreadOutbox(): Promise<boolean> {
-  started ??= n9Platform()
-    .readCacheFile(OUTBOX_FILE)
-    .then(
-      (raw) => {
-        const saved = raw === undefined ? Option.none() : decodeFile(raw);
-        // One unreadable chat drops only itself.
-        const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
-        if (chats.length > 0) {
-          const outbox = readOutbox();
-          const ids = new Set(outbox.map((chat) => chat.messageId));
-          const restored = chats.filter((chat) => !ids.has(chat.messageId));
-          if (restored.length > 0) publishOutbox([...outbox, ...restored]);
-        }
-        appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-        return true;
-      },
-      () => {
-        started = undefined;
-        return false;
-      },
-    );
+  started ??= readDurableFile(OUTBOX_FILE).then(
+    (raw) => {
+      const saved = raw === undefined ? Option.none() : decodeFile(raw);
+      // One unreadable chat drops only itself.
+      const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
+      if (chats.length > 0) {
+        const outbox = readOutbox();
+        const ids = new Set(outbox.map((chat) => chat.messageId));
+        const restored = chats.filter((chat) => !ids.has(chat.messageId));
+        if (restored.length > 0) publishOutbox([...outbox, ...restored]);
+      }
+      // Chats saved by an older build, or just before a kill, still have theirs in the cache.
+      void keepAttachmentFiles(chats.flatMap((chat) => chat.attachments));
+      appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
+      return true;
+    },
+    () => {
+      started = undefined;
+      return false;
+    },
+  );
   return started;
 }
 
@@ -510,6 +515,8 @@ export async function enqueueNewChat(
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
+  // After the save: the saved chat names its files, so a kill in between leaves none behind.
+  await keepAttachmentFiles(chat.attachments);
   return { queued };
 }
 
