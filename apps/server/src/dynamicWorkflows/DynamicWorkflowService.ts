@@ -74,7 +74,11 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { type AgentModel, WorkflowAgents } from "../workflows/WorkflowAgents.ts";
+import {
+  AGENT_TURN_ID_PREFIX,
+  type AgentModel,
+  WorkflowAgents,
+} from "../workflows/WorkflowAgents.ts";
 import { approvalPolicy, largeRunReminder } from "./approval.ts";
 import {
   builtinWorkflowSource,
@@ -941,6 +945,107 @@ const make = Effect.gen(function* () {
     ];
     return locations;
   });
+
+  /** 有界中断一个孤儿子线程里属于本运行的回合；返回它是否确已停下。 */
+  const endOrphanedChild = Effect.fn("DynamicWorkflowService.endOrphanedChild")(function* (
+    childThreadId: string,
+  ) {
+    const threadId = ThreadId.make(childThreadId);
+    const child = yield* threads.getThreadShell(threadId);
+    if (child === null || child.deletedAt !== null) return true;
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+    // 只认工作流自己发起的回合：人在子线程里发的消息不归这次运行管。重启续跑由 interrupt/result 跟随。
+    const turn = runs
+      .filter((run) => run.userMessageId.startsWith(AGENT_TURN_ID_PREFIX))
+      .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+    if (turn === undefined) return true;
+    const target = { threadId: childThreadId, turnId: turn.id };
+    yield* agents.interrupt(target).pipe(Effect.retry({ times: 2 }));
+    yield* agents.result(target);
+    return true;
+  });
+
+  /**
+   * 收掉上一个进程留下的一代（I31）：脚本随进程消失，但子线程会被重启恢复自动续跑。
+   * 没能确认停下的子线程留在行上，下次 resume 再试；全部停下才返回 true。
+   */
+  const retireOrphanedRun = Effect.fn("DynamicWorkflowService.retireOrphanedRun")(function* (
+    row: DynamicWorkflowRunRow,
+  ) {
+    const ended = yield* Effect.forEach(
+      row.childThreads,
+      (threadId) =>
+        endOrphanedChild(threadId).pipe(
+          Effect.timeoutOption(Duration.seconds(5)),
+          Effect.map(Option.isSome),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not stop an agent left by a previous process", {
+              runId: row.runId,
+              threadId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        ),
+      { concurrency: "unbounded" },
+    );
+    const childThreads = row.childThreads.filter((_, index) => ended[index] !== true);
+    if (isTerminalRunStatus(row.status)) {
+      yield* db(store.updateRun({ runId: row.runId, childThreads }));
+    } else {
+      yield* db(
+        store.updateRun({ runId: row.runId, status: "stopped", endedAt: isoNow(), childThreads }),
+      );
+      // 重启后旧卡片没有存活投影器：重建一个再落终态，否则它会永远停在 running。
+      const projector = yield* ensureProjectorForRow(row);
+      projector.setStatus("stopped");
+      liveProjectors.delete(row.runId);
+    }
+    return childThreads.length === 0;
+  });
+
+  /** 一次运行与它的所有续跑（同一条 resumeOfRunId 链）；同一时刻至多一代在跑。 */
+  const lineageOf = Effect.fn("DynamicWorkflowService.lineageOf")(function* (runId: string) {
+    const row = yield* db(store.readRun(runId));
+    if (Option.isNone(row)) return { rootId: runId, rows: [] };
+    const rows = yield* db(store.readRuns(row.value.parentThreadId));
+    const previous = new Map(rows.map((entry) => [entry.runId, entry.resumeOfRunId]));
+    const rootOf = (id: string): string => {
+      let root = id;
+      for (let next = previous.get(root); next !== undefined; next = previous.get(root)) {
+        root = next;
+      }
+      return root;
+    };
+    const rootId = rootOf(runId);
+    return { rootId, rows: rows.filter((entry) => rootOf(entry.runId) === rootId) };
+  });
+
+  const withLineageTransition = <A, E, R>(runId: string, effect: Effect.Effect<A, E, R>) =>
+    lineageOf(runId).pipe(
+      Effect.flatMap(({ rootId }) => withRunTransition(`lineage:${rootId}`, effect)),
+    );
+
+  /** 启动新一代之前调用，且须持有 lineage 锁：其他代还活着就拒绝，孤儿先收掉。 */
+  const requireNoOtherGeneration = Effect.fn("DynamicWorkflowService.requireNoOtherGeneration")(
+    function* (runId: string, startingRunId?: string) {
+      const { rows } = yield* lineageOf(runId);
+      const stillRunning = (id: string) =>
+        failure(
+          "already-running",
+          `Run ${id} still has agents running; stop it before resuming.`,
+          id,
+        );
+      const others = rows.filter((row) => row.runId !== startingRunId);
+      const live = others.find(
+        (row) => activeRunOf(row.runId) !== undefined || drainingRuns.has(row.runId),
+      );
+      if (live !== undefined) return yield* stillRunning(live.runId);
+      for (const row of others) {
+        if (row.status !== "running" && row.childThreads.length === 0) continue;
+        if (!(yield* retireOrphanedRun(row))) return yield* stillRunning(row.runId);
+      }
+    },
+  );
 
   const startRun = Effect.fn("DynamicWorkflowService.startRun")(function* (input: {
     readonly shell: OrchestrationV2ThreadShell;
@@ -1920,6 +2025,9 @@ const make = Effect.gen(function* () {
         }
         const shell = yield* shellOf(row.value.parentThreadId as ThreadId);
         yield* requireWebSearchForBuiltin(row.value, shell);
+        if (row.value.resumeOfRunId !== undefined) {
+          yield* requireNoOtherGeneration(input.runId, input.runId);
+        }
         // Auto asks only the first time: approving there is itself the remembered licence (I33).
         if (
           (input.remember === true || shell.runtimeMode === "auto") &&
@@ -1995,7 +2103,7 @@ const make = Effect.gen(function* () {
           scriptPath: row.value.scriptPath,
           ...(row.value.approval === undefined ? {} : { approval: row.value.approval }),
         };
-      }),
+      }).pipe((begin) => withLineageTransition(input.runId, begin)),
     );
   });
 
@@ -2057,11 +2165,7 @@ const make = Effect.gen(function* () {
           active.stop("stopped by request");
           yield* active.stopped;
         } else {
-          // A run that outlived its process has no child threads left here; stop records that.
-          yield* db(store.updateRun({ runId: input.runId, status: "stopped", endedAt: isoNow() }));
-          const projector = yield* ensureProjectorForRow(row.value);
-          projector.setStatus("stopped");
-          liveProjectors.delete(input.runId);
+          yield* retireOrphanedRun(row.value);
         }
         const after = yield* db(store.readRun(input.runId));
         if (Option.isSome(after) && !isTerminalRunStatus(after.value.status)) {
@@ -2176,6 +2280,12 @@ const make = Effect.gen(function* () {
         "Dynamic workflows are off on this server. Turn on Settings → Labs → Workflows.",
       );
     }
+    return yield* withLineageTransition(input.runId, resumeInLineage(input));
+  });
+
+  const resumeInLineage = Effect.fn("DynamicWorkflowService.resumeInLineage")(function* (
+    input: DynamicWorkflowResumeInput,
+  ) {
     const old = yield* db(store.readRun(input.runId));
     if (Option.isNone(old)) {
       return yield* failure("nothing-to-resume", `No run ${input.runId} is archived.`, input.runId);
@@ -2195,14 +2305,7 @@ const make = Effect.gen(function* () {
         input.runId,
       );
     }
-    if (old.value.status === "running") {
-      // Its process is gone (no active handle), so no agent of it is still running here.
-      yield* db(store.updateRun({ runId: old.value.runId, status: "stopped", endedAt: isoNow() }));
-      // 重启后旧卡片没有存活投影器：重建一个再落终态，否则它会永远停在 running。
-      const oldProjector = yield* ensureProjectorForRow(old.value);
-      oldProjector.setStatus("stopped");
-      liveProjectors.delete(old.value.runId);
-    }
+    yield* requireNoOtherGeneration(input.runId);
     const shell = yield* shellOf(old.value.parentThreadId as ThreadId);
     yield* requireWebSearchForBuiltin(old.value, shell);
     const project = yield* projectOf(shell);
@@ -2389,10 +2492,7 @@ const make = Effect.gen(function* () {
       liveProjectors.delete(runId);
       return true;
     }
-    yield* db(store.updateRun({ runId, status: "stopped", endedAt: isoNow() }));
-    const projector = yield* ensureProjectorForRow(row.value);
-    projector.setStatus("stopped");
-    liveProjectors.delete(runId);
+    yield* retireOrphanedRun(row.value);
     return true;
   });
   // 随 Layer scope 注销；后注册的处理器不会被旧 finalizer 误清。
