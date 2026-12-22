@@ -36,6 +36,12 @@ export function pullRequestReviewKey(params: {
     params.number,
   ]);
 }
+
+/** Whether `key`, from `pullRequestReviewKey`, names a pull request of this environment. */
+export function isReviewDraftOfEnvironment(key: string, environmentId: string): boolean {
+  return key.startsWith(`[${JSON.stringify(environmentId)},`);
+}
+
 const ReviewDraftDocument = Schema.Struct({
   version: Schema.Literal(1),
   drafts: Schema.Record(

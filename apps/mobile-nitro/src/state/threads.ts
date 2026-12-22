@@ -308,18 +308,34 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   });
 }
 
-/** Drops the composer's model pick once the thread saved it, so other clients' later changes show. */
-export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
-  updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-    current === undefined || modelSelectionsEqual(current, saved)
-      ? rest
-      : { ...rest, modelSelection: current },
-  );
+/** Drops the composer's picks once the thread saved them, so other clients' later changes show. */
+export function releaseSavedPicks(
+  ref: ThreadRef,
+  saved: { readonly modelSelection?: ModelSelection; readonly runtimeMode?: RuntimeMode },
+) {
+  updateComposerSettings(ref, ({ modelSelection, runtimeMode }) => ({
+    ...(modelSelection === undefined ||
+    (saved.modelSelection !== undefined &&
+      modelSelectionsEqual(modelSelection, saved.modelSelection))
+      ? {}
+      : { modelSelection }),
+    ...(runtimeMode === undefined || runtimeMode === saved.runtimeMode ? {} : { runtimeMode }),
+  }));
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
+/** The permissions the next message runs with; saved on the thread just before it is sent. */
 export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+}
+
+/** Saves a permission mode on the thread, and releases the composer's pick of it. */
+export async function saveThreadRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runtimeMode },
+  });
+  if (result._tag === "Success") releaseSavedPicks(ref, { runtimeMode });
+  return result;
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -334,7 +350,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(
+export async function sendMessage(
   input: ThreadRef & {
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
@@ -353,7 +369,7 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
@@ -372,6 +388,13 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
+  // A turn on an existing thread runs with the thread's saved mode, not the turn's.
+  if (runtimeMode !== thread.projection.thread.runtimeMode) {
+    const saved = await saveThreadRuntimeMode(input, runtimeMode);
+    if (saved._tag === "Failure") return saved;
+  } else {
+    releaseSavedPicks(input, { runtimeMode });
+  }
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

@@ -18,6 +18,7 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
  * relaunching and the system clearing caches. Attachments stay in `composerAttachments.ts`.
  */
 const DRAFTS_FILE = "composer-drafts.json";
+const UNREADABLE_DRAFTS_FILE = "composer-drafts.unreadable.json";
 const SAVE_DELAY_MS = 300;
 
 export interface ComposerDraft {
@@ -46,27 +47,43 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function load() {
-  loading ??= readDurableFile(DRAFTS_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const saved: Record<string, ComposerDraft> = {};
-      if (document?._tag === "Some") {
-        for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
-        }
-      }
+async function readSavedDrafts(): Promise<Record<string, ComposerDraft>> {
+  const raw = await readDurableFile(DRAFTS_FILE);
+  if (raw === undefined) return {};
+  const document = decodeDocument(raw);
+  if (document._tag === "None") {
+    // The next save replaces the file, so what this build cannot decode is copied aside first.
+    const kept = (await readDurableFile(UNREADABLE_DRAFTS_FILE)) ?? "";
+    if (!kept.includes(raw)) await writeDurableFile(UNREADABLE_DRAFTS_FILE, `${kept}${raw}\n`);
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(document.value.drafts).map(([key, draft]) => [
+      key,
+      { text: draft.text, records: draft.context?.records ?? [] },
+    ]),
+  );
+}
+
+/** Rejects when the file could not be read; the next call reads it again. */
+function load(): Promise<void> {
+  loading ??= readSavedDrafts().then(
+    (saved) => {
       // Edits made before the file was read win over what it holds.
       const current = appAtomRegistry.get(state).drafts;
       appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
-    });
+    },
+    (error: unknown) => {
+      loading = undefined;
+      throw error;
+    },
+  );
   return loading;
 }
 
 function save(): Promise<void> {
   clearTimeout(timer);
-  // After the read, so a save never drops drafts the file holds.
+  // Only after a successful read, so a save never drops drafts the file holds.
   const saved = writes.then(load).then(() => {
     const drafts = Object.fromEntries(
       Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
@@ -93,12 +110,12 @@ function save(): Promise<void> {
 
 function scheduleSave() {
   clearTimeout(timer);
-  // A failed write leaves the draft in memory; the next edit writes again.
+  // A failed read or write leaves the draft in memory; the next edit writes again.
   timer = setTimeout(() => void save().catch(() => undefined), SAVE_DELAY_MS);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void load().catch(() => undefined);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -111,14 +128,14 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory; rejects when it could not be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  void load().catch(() => undefined);
   return useAtomValue(state, (value) => value.ready);
 }
 

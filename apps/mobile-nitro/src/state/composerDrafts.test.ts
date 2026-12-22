@@ -15,6 +15,7 @@ const device = vi.hoisted(() => ({
   cache: new Map<string, string>(),
   data: new Map<string, string>(),
   stepsLeft: Number.POSITIVE_INFINITY,
+  readsFail: false,
 }));
 vi.mock("../platform/native.ts", () => {
   const step = async <A>(run: () => A) => {
@@ -25,7 +26,11 @@ vi.mock("../platform/native.ts", () => {
     n9Platform: () => ({
       readCacheFile: (path: string) => step(() => device.cache.get(path)),
       removeCacheFiles: (path: string) => step(() => void device.cache.delete(path)),
-      readDataFile: (path: string) => step(() => device.data.get(path)),
+      readDataFile: (path: string) =>
+        step(() => {
+          if (device.readsFail) throw new Error("the file could not be read");
+          return device.data.get(path);
+        }),
       writeDataFile: (path: string, contents: string) =>
         step(() => void device.data.set(path, contents)),
       getSecureItem: () => undefined,
@@ -33,6 +38,7 @@ vi.mock("../platform/native.ts", () => {
   };
 });
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
+vi.mock("../i18n/messages.ts", () => ({ m: String }));
 
 const EnvironmentOwnedData = await import("../connection/environmentOwnedData.ts");
 const {
@@ -158,5 +164,81 @@ it.effect("keeps settles taken offline across a restart until their environment 
 
     yield* second.cleanup.clear(EnvironmentId.make("removed"));
     expect(yield* (yield* startApp).environments).toEqual(["kept"]);
+  }),
+);
+
+const DRAFTS_FILE = "composer-drafts.json";
+const savedDrafts = (drafts: Record<string, string>) =>
+  JSON.stringify({
+    version: 1,
+    drafts: Object.fromEntries(Object.entries(drafts).map(([key, text]) => [key, { text }])),
+  });
+
+it("never drops a saved draft, whichever reads of the file fail", async () => {
+  vi.useFakeTimers();
+  try {
+    const edits = [0, 1, 2];
+    for (let failures = 0; failures < 2 ** edits.length; failures++) {
+      device.data.set(DRAFTS_FILE, savedDrafts({ "env:saved": "precious" }));
+      vi.resetModules();
+      const app = await import("./composerDrafts.ts");
+      for (const edit of edits) {
+        device.readsFail = (failures & (1 << edit)) !== 0;
+        app.setComposerDraftText(`env:${edit}`, `typed ${edit}`);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(device.data.get(DRAFTS_FILE), `failures ${failures}`).toContain("precious");
+      }
+      device.readsFail = false;
+      app.setComposerDraftText("env:last", "typed last");
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(app.readComposerDraft("env:saved").text).toBe("precious");
+      for (const text of ["precious", "typed 0", "typed 1", "typed 2", "typed last"]) {
+        expect(device.data.get(DRAFTS_FILE), `failures ${failures}`).toContain(text);
+      }
+    }
+  } finally {
+    device.readsFail = false;
+    vi.useRealTimers();
+  }
+});
+
+it("copies a drafts file it cannot decode aside before saving over it", async () => {
+  const unreadable = '{"version":2,"drafts":{"env:saved":"precious"}}';
+  device.data.set(DRAFTS_FILE, unreadable);
+  vi.resetModules();
+  const app = await import("./composerDrafts.ts");
+  app.setComposerDraftText("env:new", "typed");
+  await vi.waitFor(() => expect(device.data.get(DRAFTS_FILE)).toContain("typed"));
+  expect(device.data.get("composer-drafts.unreadable.json")).toContain(unreadable);
+});
+
+it.effect("keeps unsent reviews out of the cache until their environment is removed", () =>
+  Effect.gen(function* () {
+    const file = "pull-request-drafts.json";
+    const review = (environmentId: string) => ({
+      [JSON.stringify([environmentId, "project", "", "acme/repo", 1])]: {
+        summary: `summary for ${environmentId}`,
+        comment: "",
+        comments: [],
+      },
+    });
+    device.cache.set(
+      file,
+      JSON.stringify({ version: 1, drafts: { ...review("removed"), ...review("kept") } }),
+    );
+    vi.resetModules();
+    yield* Effect.promise(() => import("./pullRequestReviewDrafts.ts"));
+    const { layer } = yield* Effect.promise(() => import("../connection/environmentOwnedData.ts"));
+    const cleanup = yield* Persistence.EnvironmentOwnedDataCleanup.pipe(Effect.provide(layer));
+
+    device.readsFail = true;
+    yield* cleanup.clear(EnvironmentId.make("removed"));
+    device.readsFail = false;
+    expect(device.cache.get(file)).toContain("summary for removed");
+
+    yield* cleanup.clear(EnvironmentId.make("removed"));
+    expect(device.cache.has(file)).toBe(false);
+    expect(device.data.get(file)).toContain("summary for kept");
+    expect(device.data.get(file)).not.toContain("summary for removed");
   }),
 );
