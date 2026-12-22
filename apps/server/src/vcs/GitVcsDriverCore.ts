@@ -4672,53 +4672,57 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: Number.POSITIVE_INFINITY,
           },
         )).split("\0");
-        const conflicted: string[] = [];
-        for (const [index, file] of unmergedPaths.entries()) {
-          // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
-          // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
-          // lines "ours" already holds are content.
-          const added = yield* runGitStdoutWithOptions(
-            operation,
-            cwd,
-            [
-              "-c",
-              "diff.relative=false",
-              "diff",
-              "--ours",
-              "--text",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--submodule=short",
-              "--unified=0",
-              "--output-indicator-new=~",
-              "--",
-              `:(top,literal)${file}`,
-            ],
-            { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
-          ).pipe(
-            Effect.mapError(
-              (cause) =>
-                new GitCommandError({
-                  operation,
-                  command: "git commit",
-                  cwd,
-                  detail: `Could not check ${file} for conflict markers.`,
-                  cause,
-                }),
-            ),
-          );
-          const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
-          // A lone "=======" is valid content such as a heading underline.
-          let hasOpen = false;
-          let hasClose = false;
-          for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
-            if (marker!.length !== markerSize) continue;
-            if (marker![0] === "<") hasOpen = true;
-            else hasClose = true;
-          }
-          if (hasOpen && hasClose) conflicted.push(file);
-        }
+        const hasMarkers = yield* Effect.forEach(
+          unmergedPaths,
+          Effect.fnUntraced(function* (file, index) {
+            // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read
+            // the added lines as text, after working-tree-encoding and clean filters. Marker
+            // lines "ours" already holds are content.
+            const added = yield* runGitStdoutWithOptions(
+              operation,
+              cwd,
+              [
+                "-c",
+                "diff.relative=false",
+                "diff",
+                "--ours",
+                "--text",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--submodule=short",
+                "--unified=0",
+                "--output-indicator-new=~",
+                "--",
+                `:(top,literal)${file}`,
+              ],
+              { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+            ).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new GitCommandError({
+                    operation,
+                    command: "git commit",
+                    cwd,
+                    detail: `Could not check ${file} for conflict markers.`,
+                    cause,
+                  }),
+              ),
+            );
+            const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
+            // A lone "=======" is valid content such as a heading underline.
+            let hasOpen = false;
+            let hasClose = false;
+            for (const [, marker] of added.matchAll(ADDED_CONFLICT_BOUNDARY)) {
+              if (marker!.length !== markerSize) continue;
+              if (marker![0] === "<") hasOpen = true;
+              else hasClose = true;
+            }
+            return hasOpen && hasClose;
+          }),
+          { concurrency: 8 },
+        );
+        const conflicted = unmergedPaths.filter((_, index) => hasMarkers[index]);
         if (conflicted.length > 0) {
           return yield* new GitCommandError({
             operation: "GitVcsDriver.commit",
