@@ -102,6 +102,25 @@ export declare class N9Platform extends HybridObject {
   /** Writes the cache file at `path` atomically, creating its directories. Off the main thread. */
   writeCacheFile(path: string, contents: string): Promise<void>;
 
+  /**
+   * The file at `path` in app storage the system never clears, or `undefined`. Not backed up, as
+   * the environments it names stay on this device. Off the main thread.
+   */
+  readDataFile(path: string): Promise<string | undefined>;
+
+  /** Writes what {@linkcode readDataFile} reads, atomically, creating its directories. */
+  writeDataFile(path: string, contents: string): Promise<void>;
+
+  /**
+   * Keeps the cache file at `path` where the system never clears it. {@linkcode readCacheFileBytes}
+   * and {@linkcode uploadCacheFile} still find it by the same path, also while it is being kept.
+   * Repeating it, or an absent file, is fine.
+   */
+  keepCacheFile(path: string): Promise<void>;
+
+  /** Removes the file at `path` that {@linkcode keepCacheFile} kept; absent paths are fine. */
+  removeDataFile(path: string): Promise<void>;
+
   /** The bytes of the cache file at `path`. Off the main thread. */
   readCacheFileBytes(path: string): Promise<ArrayBuffer>;
 

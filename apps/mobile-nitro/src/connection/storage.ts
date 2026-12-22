@@ -19,6 +19,7 @@ import {
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
   setRoutesInCatalog,
+  ThreadTriageOutboxStore,
 } from "@n9tools/client-runtime/platform";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -32,6 +33,7 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { n9Platform } from "../platform/native.ts";
 import { markStartupPhase } from "../platform/startupTrace.ts";
+import { nitroThreadTriageOutboxStore } from "../state/threadTriageOutboxStore.ts";
 
 const CONNECTION_CATALOG_KEY = "n9code.connection-catalog.v1";
 
@@ -248,6 +250,7 @@ export const layer = Layer.effectContext(
       Context.add(ProfileStore.ConnectionProfileStore, profileStore),
       Context.add(CredentialStore.ConnectionCredentialStore, credentialStore),
       Context.add(TokenStore.RemoteDpopAccessTokenStore, tokenStore),
+      Context.add(ThreadTriageOutboxStore, nitroThreadTriageOutboxStore),
     );
   }),
 );
