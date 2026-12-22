@@ -2121,6 +2121,51 @@ it.effect("captures files force-added or unstaged after the capture whose index 
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect(
+  "captures every ignored staged file among ordinary ones, in and above the workspace",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "*.local\n");
+      const files = ["top.local", "sub/é.local", "sub/new.txt"];
+      yield* fs.makeDirectory(path.join(cwd, "sub"));
+      for (const file of files) yield* fs.writeFileString(path.join(cwd, file), `${file}\n`);
+
+      for (let staged = 0; staged < 2 ** files.length; staged++) {
+        yield* git(["read-tree", "HEAD"]);
+        const added = files.filter((_, index) => staged & (1 << index));
+        if (added.length > 0) yield* git(["add", "-f", "--", ...added]);
+        for (const folder of ["", "sub"]) {
+          const checkpointRef = CheckpointRef.make(
+            `refs/n9/checkpoints/mix-${staged}-${folder}/turn/1`,
+          );
+          yield* driver.checkpoints.captureCheckpoint({
+            cwd: path.join(cwd, folder),
+            checkpointRef,
+          });
+          const captured = (yield* git([
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            checkpointRef,
+            "--",
+            ...files,
+          ])).stdout.split("\0");
+          // A capture from a subfolder keeps HEAD's entries above it.
+          const expected = files.filter(
+            (file) => file.startsWith(folder) && (added.includes(file) || file === "sub/new.txt"),
+          );
+          assert.deepEqual(captured.filter((file) => file !== "").sort(), expected.sort());
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("captures force-added files when the configured diff order file is missing", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

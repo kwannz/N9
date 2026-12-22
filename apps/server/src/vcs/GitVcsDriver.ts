@@ -935,6 +935,8 @@ export class GitVcsDriver extends Context.Service<
   }
 >()("n9/vcs/GitVcsDriver") {}
 
+// About 2,000 staged additions; larger imports list the index once instead.
+const STAGED_ADDITIONS_MAX_OUTPUT_BYTES = 256 * 1024;
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const FLAGGED_INDEX_ENTRIES_MAX_BYTES = 1024 * 1024;
 const CHECKPOINT_RECOVERY_MAX_CANDIDATES = 64;
@@ -1739,7 +1741,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ];
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
       // being staged then belongs to the next checkpoint instead of being applied to this one.
-      const { headMoves, config, workspaceIgnored, hasStagedAdditions } = yield* Effect.all(
+      const { headMoves, config, workspaceIgnored, stagedAdditions } = yield* Effect.all(
         {
           headMoves:
             preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
@@ -1748,16 +1750,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // A rebuilt or claimed index can lack staged-only additions, such as an ignored file
           // added with git add -f, which git add -A skips and git restore --staged then deletes.
           // Usually there are none, and listing a large repository's ignored paths is far slower.
-          hasStagedAdditions: execute({
+          // Undefined when there are too many to check one by one, or Git cannot list them.
+          stagedAdditions: execute({
             operation,
             cwd: input.cwd,
             args: stagedDiffArgs("A"),
             env: { GIT_OPTIONAL_LOCKS: "0" },
-            maxOutputBytes: 1,
+            maxOutputBytes: STAGED_ADDITIONS_MAX_OUTPUT_BYTES,
             outputMode: "truncate",
           }).pipe(
-            Effect.map((staged) => staged.stdout.length > 0),
-            Effect.orElseSucceed(() => true),
+            Effect.map((staged) => {
+              if (staged.stdoutTruncated) return undefined;
+              const paths = staged.stdout
+                .split("\n")
+                .filter((line) => line !== "")
+                .map((line) => unquoteGitPatchPath(line.slice(line.indexOf("\t") + 1)));
+              return paths.some((entry) => entry.includes("\uFFFD")) ? undefined : paths;
+            }),
+            Effect.orElseSucceed(() => undefined),
           ),
         },
         { concurrency: "unbounded" },
@@ -1894,8 +1904,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           config.stdout,
           "core.sparsecheckout",
         );
-        let sparseCheckout =
+        const sparseConfigured =
           sparseValue !== undefined && CheckpointCaptureIndex.gitBool(sparseValue);
+        let sparseCheckout = sparseConfigured;
         if (sparseCheckout) {
           const help = yield* execute({
             operation,
@@ -2095,7 +2106,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         );
         const ignoreCase =
           ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
-        if (workspaceIgnored || hasStagedAdditions) {
+        // Checking the few staged additions avoids listing the whole index for ordinary ones. A
+        // sparse checkout can keep a .gitignore only in the index, which check-ignore does not read.
+        const mayHoldIgnoredAdditions =
+          stagedAdditions === undefined || topLevel === undefined || sparseConfigured
+            ? true
+            : yield* filterIgnoredPaths(topLevel, stagedAdditions).pipe(
+                Effect.map((kept) => kept.length < stagedAdditions.length),
+                Effect.orElseSucceed(() => true),
+              );
+        if (workspaceIgnored || mayHoldIgnoredAdditions) {
           // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
           // outside ignored workspaces so case-only renames do not collide and sparse indexes
           // stay collapsed.
