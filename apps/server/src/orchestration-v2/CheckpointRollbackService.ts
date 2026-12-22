@@ -5,8 +5,10 @@ import {
   isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   ProviderThreadId,
   repositoryRewindCheckpoint,
+  RunId,
   ThreadId,
   VcsProcessExitError,
 } from "@n9tools/contracts";
@@ -105,6 +107,8 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly restoreFiles?: boolean;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
+    /** The runs the rewind was asked to discard, the same on every attempt. */
+    readonly runIds?: ReadonlyArray<RunId>;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
 }
 
@@ -175,6 +179,7 @@ export const layer: Layer.Layer<
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
       readonly requestId?: CommandId;
+      readonly runIds?: ReadonlyArray<RunId>;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
@@ -204,7 +209,12 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
-      const { providerThread, checkpoint, scope, targetAttempt, runsToRollback } = context;
+      const { providerThread, checkpoint, scope, targetAttempt } = context;
+      const requestedRunIds = new Set(input.runIds ?? context.runsToRollback.map((run) => run.id));
+      // A run added after the request and stopped before it started was never part of the rewound turns.
+      const isRewound = (run: OrchestrationV2Run) =>
+        run.startedAt !== null || requestedRunIds.has(run.id);
+      const runsToRollback = context.runsToRollback.filter(isRewound);
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
@@ -496,17 +506,15 @@ export const layer: Layer.Layer<
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
-      const rewoundRunIds = new Set(runsToRollback.map((run) => run.id));
       // Lock against full-row thread writes that could restore the old native session after rollback.
       const committed = yield* threadCommands.withLock(
         input.threadId,
         Effect.gen(function* () {
           // A concurrent checkpoint.capture can commit between the initial load and this lock.
           const reread = yield* projections.getCheckpointRollbackContext(input.threadId, input);
-          // A run stopped before it started during the rewind was never part of the rewound turns.
           const freshContext = {
             ...reread,
-            runsToRollback: reread.runsToRollback.filter((run) => rewoundRunIds.has(run.id)),
+            runsToRollback: reread.runsToRollback.filter(isRewound),
           };
           if (freshContext.thread.deletedAt !== null) return null;
           if (

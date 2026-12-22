@@ -16871,6 +16871,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             providerThreadId: providerThread.id,
             checkpointId: targetCheckpoint.id,
             scopeId: targetScope.id,
+            runIds: projection.runs.flatMap((run) =>
+              run.ordinal > targetOrdinal && run.status !== "queued" && run.status !== "rolled_back"
+                ? [run.id]
+                : [],
+            ),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

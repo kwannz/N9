@@ -1339,6 +1339,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         const ended = before.runs.find((run) => run.status !== "queued")!;
         const rollbackCommandId = CommandId.make(`${name}-rollback`);
         yield* rollback(rollbackCommandId);
+        const [requested] = yield* outbox.listByCommandId(rollbackCommandId);
+        assert.deepInclude(requested?.request, { runIds: [ended.id] });
         const now = yield* DateTime.now;
         yield* eventSink.write({
           events: [

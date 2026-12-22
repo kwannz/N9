@@ -19,6 +19,7 @@ import {
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -454,7 +455,11 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     ),
   );
   /** Rewinds to the end of run `ordinal`, restoring files. */
-  const rewind = Effect.fnUntraced(function* (ordinal: number, requestId?: CommandId) {
+  const rewind = Effect.fnUntraced(function* (
+    ordinal: number,
+    requestId?: CommandId,
+    runIds?: ReadonlyArray<RunId>,
+  ) {
     const checkpointId = yield* ids.allocate
       .checkpoint({ checkpointScopeId: rootScope.id, name: String(ordinal) })
       .pipe(Effect.orDie);
@@ -464,6 +469,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       checkpointId,
       scopeId: rootScope.id,
       ...(requestId === undefined ? {} : { requestId }),
+      ...(runIds === undefined ? {} : { runIds }),
     });
   });
   /** Run statuses by ordinal, and each folder's checkpoint statuses by ordinal. */
@@ -809,6 +815,7 @@ it.live("a rewind keeps what the thread committed while the provider was rewindi
         rootNodeId: null,
         activeAttemptId: null,
         status: "interrupted" as const,
+        startedAt: null,
       };
       const lateId = CheckpointId.make("checkpoint:rewind:late");
       yield* thread.duringRewind(
@@ -819,10 +826,15 @@ it.live("a rewind keeps what the thread committed while the provider was rewindi
             payload: { ...discarded, id: lateId, ordinalWithinScope: 3, appRunOrdinal: 3 },
           });
           yield* thread.apply({ type: "run.created", payload: stopped });
+          return yield* Effect.die("the first attempt fails");
         }),
       );
+      const discardedRuns = [runs.find((run) => run.ordinal === 2)!.id];
+      const rewind = thread.rewind(1, undefined, discardedRuns);
 
-      yield* thread.rewind(1);
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(rewind)));
+      yield* thread.duringRewind(Effect.void);
+      yield* rewind;
 
       const after = yield* thread.records;
       assert.equal(
