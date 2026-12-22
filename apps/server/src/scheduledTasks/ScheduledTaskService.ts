@@ -1575,7 +1575,12 @@ export const layer = Layer.effect(
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          // Only a server stop interrupts a timed run. It stays running so startup
+          // recovery checks its receipt, as after a crash, and resends an unsent prompt.
+          // A room post leaves no orchestration receipt, so a resend could post it twice.
+          trigger === "scheduled" && task.roomId === undefined && Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
         ),
       );
 

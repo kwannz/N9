@@ -351,6 +351,83 @@ it.effect("a one-time run a restart interrupted after dispatch is not sent again
   }),
 );
 
+const stoppableLayer = (
+  launch: ThreadLaunchService.ThreadLaunchService["Service"]["launch"],
+  threads: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
+) =>
+  ScheduledTaskService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ManagedPolicy.layerTest(),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({ launch }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)(threads),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        NodeCrypto.layer,
+        Scheduler.layer,
+      ),
+    ),
+  );
+
+it.effect.each(["once", "fixed_time"] as const)(
+  "a server stop before a %s run is dispatched still sends it once after restart",
+  (type) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const slot = DateTime.makeZonedUnsafe(
+        { year: 2026, month: 9, day: 9, hour: 9, minute: 0, second: 0, millisecond: 0 },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      );
+      const runAt = DateTime.formatIso(DateTime.toUtc(slot));
+      yield* insertRow(
+        sql,
+        {
+          id: "stopped",
+          next: runAt,
+          enabled: 1,
+          status: "never",
+          scheduleJson:
+            type === "once"
+              ? `{"type":"once","runAt":"${runAt}"}`
+              : '{"type":"fixed_time","timeOfDay":"09:00"}',
+        },
+        runAt,
+      );
+      yield* TestClock.setTime(DateTime.toEpochMillis(slot));
+      const dispatching = yield* Deferred.make<void>();
+      // Closing the layer is what SIGTERM does to the server.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            stoppableLayer(() =>
+              Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+            ),
+          );
+          yield* TestClock.adjust("6 seconds");
+          yield* Deferred.await(dispatching);
+        }),
+      );
+
+      const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            stoppableLayer((input) =>
+              Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                Effect.as({ threadId: ThreadId.make("thread:stopped"), resumed: false } as never),
+              ),
+            ),
+          );
+          yield* TestClock.adjust("1 minute");
+        }),
+      );
+      assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
