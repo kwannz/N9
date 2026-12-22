@@ -69,6 +69,14 @@ const question = (slot: number, text: string): OrchestrationV2TurnItem => ({
     { id: "q", header: "Q", question: text, required: true, allowCustomAnswer: true, options: [] },
   ],
 });
+// Only the Stop of the running run counts; one for the queued run must not show.
+const stop = (slot: number, unresponsive: boolean): OrchestrationV2TurnItem => ({
+  ...itemBase(TurnItemId.make(`stop-${slot}`), slot + 20),
+  runId: RunId.make(`run-${slot}`),
+  type: "run_interrupt_request",
+  message: "Stop",
+  ...(unresponsive ? { unresponsiveAt: v2Now } : {}),
+});
 const request = (
   slot: number,
   pending: boolean,
@@ -146,6 +154,10 @@ const change: fc.Arbitrary<Change> = fc.oneof(
   fc
     .tuple(slot, text)
     .map(([at, value]): Change => ({ type: "turn-item.updated", payload: question(at, value) })),
+  fc.tuple(slot, fc.boolean()).map(([at, unresponsive]): Change => ({
+    type: "turn-item.updated",
+    payload: stop(at, unresponsive),
+  })),
   fc.tuple(slot, fc.boolean()).map(([at, pending]): Change => ({
     type: "runtime-request.updated",
     payload: request(at, pending),
@@ -162,6 +174,16 @@ const change: fc.Arbitrary<Change> = fc.oneof(
     .map(([at, status]): Change => ({ type: "run.updated", payload: run(at, status) })),
 );
 
+// The timeline holds its rows while text streams, so only the text may lag behind.
+const withoutStreamedText = ({
+  item,
+  ...row
+}: OrchestrationV2ThreadProjection["visibleTurnItems"][number]) => {
+  if (item.type !== "assistant_message") return { ...row, item };
+  const { text, ...rest } = item;
+  return { ...row, item: { ...rest, empty: text.trim().length === 0 } };
+};
+
 const stateOf = (projection: OrchestrationV2ThreadProjection) =>
   AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
 
@@ -172,10 +194,14 @@ function mountDetail(projection: OrchestrationV2ThreadProjection) {
   const pending = atoms.pendingRequestsAtom(ref);
   const workflow = atoms.queueWorkflowAtom(ref);
   const count = atoms.queuedCountAtom(ref);
+  const runStop = atoms.runStopAtom(ref);
+  const timeline = atoms.timelineVisibleTurnItemsAtom(ref);
   const texts = SLOTS.map((at) => atoms.assistantMessageTextAtom(ref, itemId(at)));
   registry.mount(pending);
   registry.mount(workflow);
   registry.mount(count);
+  registry.mount(runStop);
+  registry.mount(timeline);
   for (const atom of texts) registry.mount(atom);
   return {
     set: (next: OrchestrationV2ThreadProjection) => registry.set(stateAtom, stateOf(next)),
@@ -183,8 +209,11 @@ function mountDetail(projection: OrchestrationV2ThreadProjection) {
       pending: registry.get(pending),
       workflow: registry.get(workflow),
       count: registry.get(count),
+      runStop: registry.get(runStop),
+      timeline: registry.get(timeline).map(withoutStreamedText),
       texts: texts.map((atom) => registry.get(atom)),
     }),
+    timelineRows: () => registry.get(timeline),
     dispose: () => registry.dispose(),
   };
 }
@@ -196,6 +225,8 @@ it("incremental thread detail atoms match a fresh derivation after any event seq
     messageReplacedWhileQueued: 0,
     queueChangedByReplacement: 0,
     countChangedByReplacement: 0,
+    timelineHeldThroughText: 0,
+    runStopChanged: 0,
   };
   fc.assert(
     fc.property(
@@ -212,6 +243,7 @@ it("incremental thread detail atoms match a fresh derivation after any event seq
         let before = live.read();
         for (const batch of batches) {
           const previous = projection;
+          const previousRows = live.timelineRows();
           for (const next of batch) {
             projection = applyOrchestrationV2ProjectionEvent(projection, {
               id: EventId.make("event"),
@@ -234,6 +266,10 @@ it("incremental thread detail atoms match a fresh derivation after any event seq
             witness.itemReplacedWhilePending += 1;
             if (after.pending !== before.pending) witness.pendingChangedByReplacement += 1;
           }
+          if (previous.turnItems !== projection.turnItems && live.timelineRows() === previousRows) {
+            witness.timelineHeldThroughText += 1;
+          }
+          if (after.runStop?.state !== before.runStop?.state) witness.runStopChanged += 1;
           if (replaced("messages") && before.count > 0) {
             witness.messageReplacedWhileQueued += 1;
             if (after.workflow !== before.workflow) witness.queueChangedByReplacement += 1;
