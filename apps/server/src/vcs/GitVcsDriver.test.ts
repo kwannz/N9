@@ -1679,6 +1679,34 @@ it.effect("captures files force-added or unstaged after the capture whose index 
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.each(["renamed by case only", "deleted from disk"])(
+  "reuses the checkpoint of an ordinary staged file %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      if (kind === "deleted from disk") {
+        yield* fs.writeFileString(path.join(cwd, "new.txt"), "new\n");
+        yield* git(["add", "new.txt"]);
+        yield* fs.remove(path.join(cwd, "new.txt"));
+      } else {
+        yield* git(["mv", "file.txt", "File.txt"]);
+      }
+      const ref = (turn: number) => CheckpointRef.make(`refs/n9/checkpoints/staged/turn/${turn}`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref(1),
+          toCheckpointRef: ref(2),
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("restores empty checkpoints without changing paths outside the workspace", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

@@ -636,7 +636,13 @@ export const make = (
       if (restored.includes(true)) return false;
       const capturedAdded = new Set(added);
       const userAdded = new Set(additions.stdout.split("\0").filter((entry) => entry !== ""));
-      if ([...userAdded].some((entryPath) => !capturedAdded.has(entryPath))) return false;
+      const missing = [...userAdded].filter((entryPath) => !capturedAdded.has(entryPath));
+      if (missing.length > 0) {
+        if (missing.some((entryPath) => entryPath.includes("\uFFFD"))) return false;
+        // A capture seeds only ignored additions. Status covers the others: a case-only rename
+        // keeps HEAD's spelling, and a staged file deleted from disk is not captured.
+        if ((yield* ignoredAmong(input.topLevel, missing))?.size !== 0) return false;
+      }
       if (added.length === 0) return true;
       if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
         return false;
