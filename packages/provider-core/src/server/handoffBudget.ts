@@ -405,7 +405,7 @@ export function historyCost(
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
-// References carry only a name and an item ID, so they never stand in for the newest outcome.
+// References carry only a name and an item ID, so they never displace an outcome or conversation.
 const isReference = (message: OrchestrationV2HistoricalMessage) =>
   message.kind === "web_search" ||
   message.kind === "file_search" ||
@@ -427,7 +427,7 @@ export function selectHistory(input: {
   const omittedList = (ids: ReadonlyArray<string>, total: number, wide = false) =>
     ids.length === 0
       ? ""
-      : ` Omitted item IDs, newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} older omitted ${noun(total - ids.length, wide, "item is", "items are")} not listed.` : ""}`;
+      : ` Omitted item IDs, tool and search references first, then newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} other omitted ${noun(total - ids.length, wide, "item is", "items are")} not listed.` : ""}`;
   const maxOmitted = (input.omittedItems ?? 0) + messages.length;
   // Reserve room for the widest IDs so the final list cannot exceed it; cap it at an eighth of the budget.
   const widestIds = [...priorOmittedIds, ...messages.map((message) => message.itemId)]
@@ -471,15 +471,25 @@ export function selectHistory(input: {
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (!isReference(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
-  const omittedItemIds = messages
-    .filter((_, index) => !selected.has(index))
+  // The context lists the tail, so references go first here and in the IDs stored for delivery.
+  const omitted = messages.filter((_, index) => !selected.has(index));
+  const omittedReferenceIds = omitted.filter(isReference).map((message) => message.itemId);
+  const omittedOtherIds = omitted
+    .filter((message) => !isReference(message))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   return {
     messages: messages.filter((_, index) => selected.has(index)),
-    omittedItemIds,
-    context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
+    omittedItemIds: [...omittedReferenceIds, ...omittedOtherIds],
+    context: contextFor(selected.size, omittedItems, [
+      ...omittedReferenceIds,
+      ...priorOmittedIds,
+      ...omittedOtherIds,
+    ]),
     omittedItems,
   };
 }

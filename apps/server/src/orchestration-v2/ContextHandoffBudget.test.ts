@@ -365,6 +365,76 @@ describe("handoff budget", () => {
     assert.include(select(withResult), read.id);
   });
 
+  it("never lets tool references displace results or hide the IDs of omitted conversation", () => {
+    const row = (id: string, kind: OrchestrationV2HistoricalMessage["kind"], text: string) => ({
+      ...message(id, "assistant", text),
+      kind,
+    });
+    const reference = fc.constantFrom(
+      row("item:ref", "dynamic_tool", "Tool call: Read (arguments and result not included)"),
+      row("item:ref", "web_search", "Web search: https://example.com (results not included)"),
+      row("item:ref", "file_search", "File search: TODO (results not included)"),
+    );
+    const priorIds = Array.from(
+      { length: 20 },
+      (_, index) => `item:prior-${"p".repeat(20)}${index}`,
+    );
+    let displaceable = 0;
+    fc.assert(
+      fc.property(
+        fc.array(fc.array(reference, { maxLength: 4 }), { minLength: 12, maxLength: 12 }),
+        fc.integer({ min: 200, max: 2_000 }),
+        fc.integer({ min: 6_000, max: 24_000 }),
+        (gaps, outputChars, budget) => {
+          const real = [
+            message("item:u", "user", "Fix the build."),
+            message("item:huge", "assistant", "a".repeat(80_000)),
+            ...Array.from({ length: 9 }, (_, index) =>
+              row(`item:c${index}`, "command_execution", "x".repeat(outputChars)),
+            ),
+            message("item:a", "assistant", "Done."),
+          ];
+          const mixed = real.flatMap((entry, at) => [
+            entry,
+            ...gaps[at]!.map((ref, n) => ({ ...ref, itemId: TurnItemId.make(`item:r${at}-${n}`) })),
+          ]);
+          const added = mixed.length - real.length;
+          // The same ID and counter reservation on both sides leaves the fill order as the only difference.
+          const pick = (messages: typeof mixed, omittedItems: number) =>
+            selectHistory({
+              messages,
+              coverage: "c",
+              omittedItems,
+              omittedItemIds: priorIds,
+              budget,
+            });
+          const alone = pick(real, 10 + added);
+          const together = pick(mixed, 10);
+          const realIds = new Set(real.map((entry) => entry.itemId));
+          assert.deepEqual(
+            together.messages.map((entry) => entry.itemId).filter((id) => realIds.has(id)),
+            alone.messages.map((entry) => entry.itemId),
+          );
+          if (added > 20 && together.omittedItemIds.length > 20) displaceable += 1;
+
+          // Preparation and delivery each select once; the ID must survive both.
+          const prepared = selectHistory({ messages: mixed, coverage: "c", budget });
+          const delivered = selectHistory({
+            messages: prepared.messages,
+            coverage: "c",
+            omittedItems: prepared.omittedItems,
+            omittedItemIds: prepared.omittedItemIds,
+            budget: 6_000,
+          });
+          for (const { context } of [prepared, delivered]) assert.include(context, "item:huge");
+          assert.isAtMost(historyCost(together.messages, together.context), budget);
+        },
+      ),
+      { numRuns: 300, seed: 61588 },
+    );
+    assert.isAbove(displaceable, 0);
+  });
+
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {
     const candidates = [
       messages[0]!,
