@@ -25,6 +25,7 @@ import {
   ThreadId,
   TurnItemId,
   type ModelSelection,
+  type Project,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ConversationMessage,
@@ -42,7 +43,10 @@ import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as fc from "fast-check";
@@ -70,6 +74,7 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import { withGitCheckoutLease, withTerminalLease } from "../workspace/workspaceLease.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -313,6 +318,9 @@ interface SteerSpec {
 }
 
 interface StartFixture {
+  /** The project's folder; without one the thread has no project. */
+  readonly projectRoot?: string | undefined;
+  readonly onSessionOpen?: Effect.Effect<void> | undefined;
   readonly workflowsEnabled?: boolean | undefined;
   readonly keywordEnabled?: boolean | undefined;
   /** 显式 `ultracode` 选项；`options` 优先于便捷的布尔开关。 */
@@ -733,7 +741,8 @@ const testLayer = (control: HarnessControl) => {
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          open: () => Effect.succeed(fakeSession(control.fixture)),
+          open: () =>
+            Effect.as(control.fixture.onSessionOpen ?? Effect.void, fakeSession(control.fixture)),
           get: () => Effect.succeedNone,
           isLive: () => Effect.succeed(false),
           holdForTurnStart: (_input, effect) => effect,
@@ -744,9 +753,18 @@ const testLayer = (control: HarnessControl) => {
           pendingSetup: () => Effect.undefined,
           markSetupPending: () => Effect.void,
         }),
-        Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: (cwd) => Effect.succeed(cwd),
+        }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedNone,
+          getById: () =>
+            Effect.succeed(
+              control.fixture.projectRoot === undefined
+                ? Option.none()
+                : Option.some({
+                    workspaceRoot: control.fixture.projectRoot,
+                  } as Project),
+            ),
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -1395,6 +1413,41 @@ describe("provider turn start workflow context", () => {
         ),
       );
     }),
+  );
+});
+
+describe("provider turn start in a shared checkout", () => {
+  it.effect("holds off branch switches in every folder the turn may use", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projectRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-shared-start-" });
+      // The policy's folder is not the project's, so only a second pass can lease it.
+      const checkouts = [projectRoot, "/tmp/turn-start"];
+      const events: string[] = [];
+      const switches: Array<Fiber.Fiber<unknown>> = [];
+      const onSessionOpen = Effect.gen(function* () {
+        for (const cwd of checkouts) {
+          switches.push(
+            yield* withGitCheckoutLease(
+              cwd,
+              Effect.sync(() => events.push(`switch ${cwd}`)),
+            ).pipe(Effect.forkDetach({ startImmediately: true })),
+          );
+          // Shares the switch's path lookup, so an unblocked switch has run once this returns.
+          yield* withTerminalLease(cwd, Effect.void);
+        }
+        events.push("opened");
+      });
+      yield* runStart({ projectRoot, onSessionOpen, trigger: { text: "hello" } }, ({ captured }) =>
+        Effect.map(Ref.get(captured), (all) => assert.lengthOf(all, 1)),
+      );
+      yield* Effect.forEach(switches, Fiber.join);
+      assert.equal(events[0], "opened");
+      assert.sameMembers(
+        events.slice(1),
+        checkouts.map((cwd) => `switch ${cwd}`),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
