@@ -98,6 +98,7 @@ import {
   PI_N9_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import { mergePiCapabilities, type PiAdapterCapabilityOverrides } from "./capabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -122,111 +123,10 @@ const MAX_EXTENSION_STATUS_TEXT_LENGTH = 4096;
 const PI_UNSOLICITED_ACTIVITY_ERROR =
   "Pi started agent work outside an active N9 turn. The session was stopped to prevent invisible tool execution.";
 const SETTLE_PROBE_MAX_ATTEMPTS = 3;
-const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 /** pi-subagents batches an idle parent's completion wake for up to 1 s by default. */
 const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
-const PiProviderCapabilitiesV2 = {
-  runtimePolicy: { enforcement: "client-boundary" },
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    // Restart on mode changes so the permission hook retains one immutable lifetime policy.
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: true,
-    canForkFromTurn: true,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: false,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: false,
-    emitsTodoList: false,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: false,
-    providerCanRollbackConversation: true,
-    // CommandPolicy requires a snapshot for rollback; rollbackThread returns the updated provider thread.
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
-
-/** Per-section capability overrides a Pi flavor (N9 Harness) may declare. */
-export type PiAdapterCapabilityOverrides = {
-  readonly [K in keyof OrchestrationV2ProviderCapabilities]?: Partial<
-    OrchestrationV2ProviderCapabilities[K]
-  >;
-};
+const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
 /** Injection points for Pi-based flavors, without changing the Pi driver's own behavior. */
 export interface PiAdapterV2Injection<TSettings = PiSettings> {
@@ -254,26 +154,6 @@ export interface PiAdapterV2Options<TSettings = PiSettings> {
     ) => Effect.Effect<void>;
   };
   readonly injection?: PiAdapterV2Injection<TSettings>;
-}
-
-function mergePiCapabilities(
-  overrides: PiAdapterCapabilityOverrides | undefined,
-): OrchestrationV2ProviderCapabilities {
-  if (overrides === undefined) return PiProviderCapabilitiesV2;
-  return {
-    sessions: { ...PiProviderCapabilitiesV2.sessions, ...overrides.sessions },
-    threads: { ...PiProviderCapabilitiesV2.threads, ...overrides.threads },
-    turns: { ...PiProviderCapabilitiesV2.turns, ...overrides.turns },
-    streaming: { ...PiProviderCapabilitiesV2.streaming, ...overrides.streaming },
-    tools: { ...PiProviderCapabilitiesV2.tools, ...overrides.tools },
-    approvals: { ...PiProviderCapabilitiesV2.approvals, ...overrides.approvals },
-    planning: { ...PiProviderCapabilitiesV2.planning, ...overrides.planning },
-    subagents: { ...PiProviderCapabilitiesV2.subagents, ...overrides.subagents },
-    context: { ...PiProviderCapabilitiesV2.context, ...overrides.context },
-    checkpointing: { ...PiProviderCapabilitiesV2.checkpointing, ...overrides.checkpointing },
-    identity: { ...PiProviderCapabilitiesV2.identity, ...overrides.identity },
-    runtimePolicy: { ...PiProviderCapabilitiesV2.runtimePolicy, ...overrides.runtimePolicy },
-  };
 }
 
 function contentText(content: unknown): string {

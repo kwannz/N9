@@ -3,11 +3,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
 
-import {
+import type {
+  Connection,
+  ProcessExit,
   spawnMspConnection,
-  type Connection,
-  type ProcessExit,
-  type SpawnedMspConnection,
+  SpawnedMspConnection,
 } from "@muse-code/sdk";
 import type { RuntimeMode } from "@n9tools/contracts";
 import { envTrampoline, supportsEnvChdir } from "@n9tools/shared/envTrampoline";
@@ -15,6 +15,7 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@n9tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { makeMuseEnvironment } from "./capabilities.ts";
 
 export class MuseSdkError extends Schema.TaggedError<MuseSdkError>()("MuseSdkError", {
   operation: Schema.String,
@@ -64,18 +65,7 @@ export interface MuseSdkHostOptions {
   readonly onProcessSpawn?: (pid: number) => void;
 }
 
-export function makeMuseEnvironment(
-  environment: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(
-      Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
-    ),
-    MUSE_NO_AUTO_UPDATE: "1",
-  };
-}
+export { makeMuseEnvironment };
 
 function museVerbatimPath(path: string): string {
   if (path.startsWith("\\\\?\\")) return path;
@@ -169,8 +159,9 @@ export function museInitializeParams(readOnly = false) {
 /** Owns cleanup before the handshake, even if initialize never replies. */
 export async function createMuseSdkHost(
   options: MuseSdkHostOptions,
-  spawn: typeof spawnMspConnection = spawnMspConnection,
+  spawnOverride?: typeof spawnMspConnection,
 ): Promise<MuseSdkHost> {
+  const spawn = spawnOverride ?? (await import("@muse-code/sdk")).spawnMspConnection;
   options.signal?.throwIfAborted();
   const launch = options.launch ?? { command: options.binaryPath, args: [] };
   const handshake = spawn({

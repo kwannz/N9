@@ -15,7 +15,7 @@ import {
 } from "@n9tools/provider-core/server/usage";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import type { MuseSettings } from "../settings.ts";
-import { makeMuseEnvironment } from "./sdk.ts";
+import { makeMuseEnvironment } from "./capabilities.ts";
 import * as MuseUsageHome from "./MuseUsageHome.ts";
 
 const Entry = Schema.Struct({
