@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@n9tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@n9tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -59,11 +64,16 @@ const openCode2Runtime = {
 
 const noHttp = HttpClient.make(() => Effect.die("A local binary must not be probed over HTTP"));
 
+// Update checks run a real `npm view`, and a snapshot refresh waits for it.
+const layerHost = TestProviderHost.layer({
+  settings: { ...DEFAULT_SERVER_SETTINGS, enableProviderUpdateChecks: false },
+});
+
 const layer = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  TestProviderHost.layer(),
+  layerHost,
   Layer.succeed(
     ProviderEventLoggers.ProviderEventLoggers,
     ProviderEventLoggers.NoOpProviderEventLoggers,
@@ -708,7 +718,7 @@ const layerUpdate = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  TestProviderHost.layer(),
+  layerHost,
   Layer.succeed(
     ProviderEventLoggers.ProviderEventLoggers,
     ProviderEventLoggers.NoOpProviderEventLoggers,
