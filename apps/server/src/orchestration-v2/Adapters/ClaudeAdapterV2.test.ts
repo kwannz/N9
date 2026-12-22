@@ -6622,6 +6622,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
       assert.lengthOf(notices, 1);
       assert.include(notices[0], "offline, tracker");
+      // The second turn reused the process, so a repaired server needs an explicit restart.
+      assert.include(notices[0], "Restart agent session");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

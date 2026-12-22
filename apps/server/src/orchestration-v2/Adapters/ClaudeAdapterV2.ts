@@ -16264,7 +16264,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     type: "system_notice",
                     status: "completed",
                     title: "Claude started without your MCP servers",
-                    message: `An MCP server never finished connecting, so Claude started without: ${servers}. Turn off the one that is not responding in Settings, or start it again.`,
+                    message: `An MCP server never finished connecting, so Claude started without: ${servers}. Turn off the one that is not responding in Settings. If you fix it instead, run Restart agent session from the command palette.`,
                     startedAt: now,
                     completedAt: now,
                     updatedAt: now,
