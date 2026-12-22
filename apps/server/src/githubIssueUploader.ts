@@ -12,7 +12,7 @@ import { CLI_RELEASES_PAGE_URL } from "@n9tools/shared/cliRelease";
 
 export const LOCAL_REPORT_GITHUB_ISSUE_PATH = "/api/local/report-github-issue";
 export const MAX_REPORT_ISSUE_BODY_BYTES = 32 * 1024;
-export const REPORT_GITHUB_ISSUE_TIMEOUT_MS = 30_000;
+const REPORT_GITHUB_ISSUE_TIMEOUT_MS = 30_000;
 const MAX_TITLE_CHARS = 120;
 const MAX_BODY_CHARS = 16_000;
 const MAX_FALLBACK_URL_LENGTH = 8_192;
@@ -46,9 +46,8 @@ export function resolveIssueRepositoryFromReleasesUrl(
   }
 }
 
-export const DEFAULT_GITHUB_ISSUE_REPOSITORY =
-  resolveIssueRepositoryFromReleasesUrl() ?? "kwannz/N9";
-export const DEFAULT_GITHUB_ISSUES_NEW_URL = `https://github.com/${DEFAULT_GITHUB_ISSUE_REPOSITORY}/issues/new`;
+const DEFAULT_GITHUB_ISSUE_REPOSITORY = resolveIssueRepositoryFromReleasesUrl() ?? "kwannz/N9";
+const DEFAULT_GITHUB_ISSUES_NEW_URL = `https://github.com/${DEFAULT_GITHUB_ISSUE_REPOSITORY}/issues/new`;
 
 function sliceSafe(value: string, maxChars: number): string {
   if (maxChars <= 0) return "";
@@ -133,7 +132,7 @@ export function parseReportGithubIssueBody(rawText: string): ParseReportGithubIs
   };
 }
 
-export function summarizeServerTraceDiagnostics(
+function summarizeServerTraceDiagnostics(
   diagnostics: ServerTraceDiagnosticsResult | null | undefined,
 ): {
   readonly markdown: string;
@@ -302,7 +301,7 @@ export type RateLimitReservation =
       readonly existingUrl?: string | undefined;
     };
 
-export function reserveUploadSlot(
+function reserveUploadSlot(
   store: UploadRateLimitStore,
   fingerprint: string,
   nowMs: number,
@@ -440,7 +439,7 @@ const defaultGhCliRunner: GhCliRunner = async (input) => {
   }
 };
 
-export const defaultUploadRateLimitStore = createUploadRateLimitStore();
+const defaultUploadRateLimitStore = createUploadRateLimitStore();
 
 export async function uploadGithubIssue(input: {
   readonly repository?: string | undefined;

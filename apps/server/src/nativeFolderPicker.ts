@@ -8,8 +8,8 @@ import * as NodeFSP from "node:fs/promises";
 export const LOCAL_PICK_FOLDER_PATH = "/api/local/pick-folder";
 export const MAX_PICK_FOLDER_BODY_BYTES = 8 * 1024;
 export const MAX_INITIAL_PATH_LENGTH = 4096;
-export const PICK_FOLDER_TIMEOUT_MS = 120_000;
-export const DEFAULT_PICK_FOLDER_PROMPT = "Select project folder";
+const PICK_FOLDER_TIMEOUT_MS = 120_000;
+const DEFAULT_PICK_FOLDER_PROMPT = "Select project folder";
 
 const PROXY_HEADERS = [
   "cf-ray",
@@ -274,7 +274,7 @@ export function isLocalLoopbackPickRequest(request: LoopbackRequestLike): boolea
   return originPort === hostPort;
 }
 
-export function sanitizeInitialPath(input: unknown): string | undefined {
+function sanitizeInitialPath(input: unknown): string | undefined {
   if (typeof input !== "string") {
     return undefined;
   }
