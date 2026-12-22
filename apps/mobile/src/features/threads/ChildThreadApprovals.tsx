@@ -1,13 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@n9tools/contracts";
-import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
+import {
+  canStopAskingInThread,
+  type ChildThreadApproval,
+} from "@n9tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
+import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { stopAskingInThread } from "../../state/thread-runtime-mode";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
@@ -19,6 +24,16 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const serverConfig = useEnvironmentServerConfig(entry.thread.environmentId);
+  const child = useThreadShell(entry.thread);
+  const offersStopAsking =
+    child !== null &&
+    canStopAskingInThread({
+      capabilities: serverConfig?.environment.capabilities,
+      managedPolicy: serverConfig?.managedPolicy,
+      runtimeMode: child.runtimeMode,
+      approval: entry.approval,
+    });
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -49,6 +64,17 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           setResponding(false);
           return result;
         }}
+        onStopAsking={
+          offersStopAsking
+            ? async (requestId) => {
+                if (!canRespond || responding) return;
+                setResponding(true);
+                setError(null);
+                await stopAskingInThread(entry.thread, requestId, respond);
+                setResponding(false);
+              }
+            : null
+        }
       />
       {error !== null ? (
         <AppText

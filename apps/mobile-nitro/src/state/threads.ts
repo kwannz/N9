@@ -21,6 +21,7 @@ import {
   unloadedOlderSettledCount,
 } from "@n9tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   type ChatAttachment,
@@ -35,15 +36,19 @@ import {
 import { restoreAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { m } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { alert } from "../ui/uikit.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
+import { pickRuntimeMode, type RuntimeModePick } from "./threadRuntimeMode.logic.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 const olderSettledThreads = createOlderSettledThreadAtoms(
@@ -323,9 +328,30 @@ export function releaseSavedPicks(
   }));
 }
 
-/** The permissions the next message runs with; saved on the thread just before it is sent. */
-export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
-  updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+/** The composer's permission pick for a thread. */
+export function composerRuntimeModePick(ref: ThreadRef): RuntimeModePick {
+  return {
+    current: () => appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+    set: (runtimeMode) => updateComposerSettings(ref, (current) => ({ ...current, runtimeMode })),
+    release: (runtimeMode) => releaseSavedPicks(ref, { runtimeMode }),
+  };
+}
+
+export function showThreadCommandFailure(title: string, error: unknown) {
+  alert(m(title), errorDisplayMessage(error, m) ?? m(msg("Try again.")));
+}
+
+/** The permissions the next message runs with; a lower mode reaches a running turn at once. */
+export async function setComposerRuntimeMode(ref: ThreadRef, mode: RuntimeMode) {
+  await pickRuntimeMode({
+    mode,
+    pick: composerRuntimeModePick(ref),
+    thread: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+    capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+      ?.environment.capabilities,
+    save: () => saveThreadRuntimeMode(ref, mode),
+    showFailure: showThreadCommandFailure,
+  });
 }
 
 /** Saves a permission mode on the thread, and releases the composer's pick of it. */

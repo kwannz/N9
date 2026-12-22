@@ -24,7 +24,14 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, savePickedRuntimeMode, threadEnvironment } from "./threads.ts";
+import { approveAndStopAsking } from "./threadRuntimeMode.logic.ts";
+import {
+  composerRuntimeModePick,
+  environmentThreadDetails,
+  savePickedRuntimeMode,
+  showThreadCommandFailure,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -106,16 +113,21 @@ async function whileResponding<A>(requestId: RuntimeRequestId, run: () => Promis
   }
 }
 
+function canAnswerApproval(ref: ThreadRef, requestId: RuntimeRequestId) {
+  return (
+    appAtomRegistry
+      .get(environmentThreadDetails.pendingRequestsAtom(ref))
+      ?.approvals.find((entry) => entry.requestId === requestId)?.responseCapability === "live"
+  );
+}
+
 export function respondToApproval(
   ref: ThreadRef,
   requestId: RuntimeRequestId,
   decision: ProviderApprovalDecision,
   feedback?: string,
 ) {
-  const approval = appAtomRegistry
-    .get(environmentThreadDetails.pendingRequestsAtom(ref))
-    ?.approvals.find((entry) => entry.requestId === requestId);
-  if (approval?.responseCapability !== "live") return Promise.resolve(undefined);
+  if (!canAnswerApproval(ref, requestId)) return Promise.resolve(undefined);
   return whileResponding(requestId, () =>
     runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
       environmentId: ref.environmentId,
@@ -127,6 +139,22 @@ export function respondToApproval(
       },
     }),
   );
+}
+
+/** Approves the request and raises its thread to full access. The server does both or neither. */
+export async function stopAskingInThread(ref: ThreadRef, requestId: RuntimeRequestId) {
+  if (!canAnswerApproval(ref, requestId)) return;
+  await approveAndStopAsking({
+    pick: composerRuntimeModePick(ref),
+    approve: () =>
+      whileResponding(requestId, () =>
+        runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, requestId, decision: "accept", stopAsking: true },
+        }),
+      ),
+    showFailure: showThreadCommandFailure,
+  });
 }
 
 /** apps/mobile's send while approvals wait, saving a picked permission mode first. */
