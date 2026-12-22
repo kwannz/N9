@@ -691,6 +691,7 @@ const testLayer = (control: HarnessControl) => {
             }),
           getInheritedBackgroundTurnItems: () => Effect.succeed([]),
           getTurnStartHistory: () => Effect.succeed([]),
+          sumTurnStartHistory: () => Effect.succeed(0),
           getTurnItem: () => Effect.succeed(null),
         }),
         Layer.mock(EventSink.EventSinkV2)({
