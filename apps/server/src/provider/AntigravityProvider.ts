@@ -28,8 +28,10 @@ import type * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
-import { parseSessionModeState } from "@n9tools/provider-acp/server/runtimeModel";
-import { acpProviderOptionDescriptors } from "@n9tools/provider-acp/server/sessionConfig";
+import {
+  acpProviderOptionDescriptors,
+  parseSessionModeState,
+} from "@n9tools/provider-acp/server/sessionConfig";
 import {
   DeferringFailedCheck,
   makeManagedServerProvider,
@@ -49,7 +51,7 @@ import {
   withUsageAccess,
 } from "@n9tools/provider-core/server/usageLimits";
 
-import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import { antigravityThinkingConfig } from "./acp/AntigravityConfig.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;

@@ -47,7 +47,7 @@ import {
   parseAntigravityCliRelease,
   type AntigravityCliReleaseAsset,
 } from "./antigravityCliRelease.ts";
-import { antigravityServesN9Code, makeAntigravityAcpRuntime } from "./acp/AntigravityAcpSupport.ts";
+import { antigravityServesN9Code } from "./acp/AntigravityConfig.ts";
 import {
   buildAntigravityAcpSpawnInput,
   prepareAntigravityProfile,
@@ -1001,6 +1001,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           profileDirectory,
           platform,
           baseEnv: environment,
+        });
+        const { makeAntigravityAcpRuntime } = yield* Effect.tryPromise({
+          try: () => import("./acp/AntigravityAcpSupport.ts"),
+          catch: (cause) =>
+            new AntigravityInstallationError({
+              operation: "verify",
+              detail: "Failed to load the Antigravity ACP runtime.",
+              cause,
+            }),
         });
         const runtime = yield* makeAntigravityAcpRuntime({
           spawn: buildAntigravityAcpSpawnInput({
