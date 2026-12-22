@@ -11,6 +11,7 @@ import {
 } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 
 import {
   buildBoundedThreadProjection,
@@ -20,6 +21,7 @@ import {
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
   OLDER_THREAD_HISTORY_PAGE_POLICY,
+  planDeferredWorkGroups,
   projectedRowBoundedSnapshotEncodedBytes,
   projectedRowEncodedBytes,
   selectDeferredWorkPage,
@@ -138,6 +140,106 @@ function makeProjection(visibleTurnItems: OrchestrationV2ProjectedTurnItem[]) {
     updatedAt: NOW,
   } as unknown as Parameters<typeof buildBoundedThreadProjection>[0]["projection"];
 }
+
+describe("turn fold planning with unread work details", () => {
+  const TOOLS = [
+    "Bash",
+    "mcp__n9-code__n9_background_wait",
+    "AskUserQuestion",
+    "mcp__n9-code__request_secret",
+  ];
+  const step = fc.oneof(
+    fc.record({
+      type: fc.constant("assistant_message" as const),
+      text: fc.constantFrom("Done.", "Interim note. ", "A finding with its evidence. ".repeat(12)),
+    }),
+    fc.record({ type: fc.constant("dynamic_tool" as const), toolName: fc.constantFrom(...TOOLS) }),
+    fc.record({
+      type: fc.constant("command_execution" as const),
+      isWorkspacePreparation: fc.boolean(),
+    }),
+    fc.record({ type: fc.constant("user_message" as const), inputIntent: fc.constant("steer") }),
+    fc.record({
+      type: fc.constant("user_input_request" as const),
+      hasQuestionAnswer: fc.boolean(),
+    }),
+    fc.record({ type: fc.constant("reasoning" as const) }),
+  );
+  type Step = typeof step extends fc.Arbitrary<infer A> ? A : never;
+
+  const toRows = (steps: ReadonlyArray<Step>, read: ReadonlySet<string> | "all") =>
+    steps.map((entry, position) => {
+      const id = `unread-${position}`;
+      const isWork = entry.type === "dynamic_tool" || entry.type === "command_execution";
+      return {
+        position,
+        visibility: "local" as const,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make(id),
+        item: {
+          id,
+          runId: "run-unread",
+          runStatus: "completed",
+          status: "completed" as const,
+          parentItemId: null,
+          ordinal: position,
+          ...(isWork && read !== "all" && !read.has(id)
+            ? { type: entry.type, workDetailsUnread: true }
+            : entry),
+        },
+      };
+    });
+  const plan = (
+    steps: ReadonlyArray<Step>,
+    read: ReadonlySet<string> | "all",
+    onUnread?: (id: string) => void,
+  ) =>
+    planDeferredWorkGroups(toRows(steps, read), {
+      mode: "turn",
+      inlineLimit: 0,
+      ...(onUnread === undefined
+        ? {}
+        : {
+            onUnreadWorkRow: (row: { readonly sourceItemId: string }) => onUnread(row.sourceItemId),
+          }),
+    }).map((group) => ({
+      anchor: group.anchor.sourceItemId,
+      rows: group.rows.map((row) => row.sourceItemId),
+    }));
+
+  it("matches the plan that reads every tool detail", () => {
+    let skippedReads = 0;
+    let detailsChangedPlan = 0;
+    fc.assert(
+      fc.property(fc.array(step, { minLength: 2, maxLength: 14 }), (steps) => {
+        const expected = plan(steps, "all");
+        const read = new Set<string>();
+        const first = plan(steps, read);
+        for (;;) {
+          const unread = new Set<string>();
+          const planned = plan(steps, read, (id) => unread.add(id));
+          if (unread.size === 0) {
+            expect(planned).toEqual(expected);
+            break;
+          }
+          for (const id of unread) {
+            expect(read.has(id)).toBe(false);
+            read.add(id);
+          }
+        }
+        const work = steps.filter(
+          ({ type }) => type === "dynamic_tool" || type === "command_execution",
+        );
+        if (read.size < work.length) skippedReads += 1;
+        if (JSON.stringify(first) !== JSON.stringify(expected)) detailsChangedPlan += 1;
+      }),
+      { numRuns: 1000, seed: 57976 },
+    );
+    // Witnesses: some plans skip reads, and in some the details decide the plan.
+    expect(skippedReads).toBeGreaterThan(0);
+    expect(detailsChangedPlan).toBeGreaterThan(0);
+  });
+});
 
 describe("threadHistoryPaging", () => {
   it("defers completed work above 150 items and keeps conversation and persistent rows", () => {

@@ -5764,10 +5764,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(candidateQuery);
         const tailQuery = turnFoldStatements.find(([text]) => text.includes("tail_runs AS"));
         assert.isDefined(tailQuery);
-        const foldPlanQuery = turnFoldStatements.find(
-          ([text]) =>
-            text.includes("FROM json_each(?) AS wanted") &&
-            text.includes("AS is_workspace_preparation"),
+        const foldPlanQuery = turnFoldStatements.find(([text]) =>
+          text.includes("FROM json_each(?) AS wanted"),
         );
         assert.isDefined(foldPlanQuery);
         const turnFoldPath = "file:/thread-window-turn-fold-steps?vfs=memdb";
@@ -5799,21 +5797,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
         }
         // The fold plan reads work rows from its index: no item or node row, and no payload.
-        const foldPlan = copy
-          .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
-          .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
-          .map((row) => String(row.detail))
-          .join("\n");
-        assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
-        assert.include(foldPlan, "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx");
-        const foldBytecode = copy
-          .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
-          .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
-        assert.isFalse(
-          foldBytecode.some(
-            (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
-          ),
-        );
+        const assertFoldPlanSkipsPayloads = () => {
+          const foldPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail))
+            .join("\n");
+          assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
+          assert.include(
+            foldPlan,
+            "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
+          );
+          const foldBytecode = copy
+            .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          assert.isFalse(
+            foldBytecode.some(
+              (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
+            ),
+          );
+        };
+        assertFoldPlanSkipsPayloads();
+        // Databases that ran the first version of migration 139 keep its wider index.
+        copy.exec(`
+          DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx;
+          CREATE INDEX orchestration_v2_projection_turn_items_fold_run_idx
+          ON orchestration_v2_projection_turn_items(
+            run_id, ordinal, turn_item_id, thread_id, type, status, node_id, parent_item_id,
+            inline_work_output,
+            CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json) THEN json_extract(payload_json, '$.toolName') END,
+            CASE WHEN type = 'command_execution' AND json_valid(payload_json) THEN json_extract(payload_json, '$.input') = 'Preparing workspace' END
+          )
+          WHERE inline_work_output >= 0
+        `);
+        assertFoldPlanSkipsPayloads();
         const candidateSteps = () => {
           const statement = copy.prepare(query);
           statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
