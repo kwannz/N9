@@ -619,6 +619,17 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
               ),
           ),
         ),
+      getShellSnapshot: (snapshotOptions) => {
+        if (options.projections) return options.projections.getShellSnapshot(snapshotOptions);
+        const inWorktree = (options.currentThreads ?? []).filter(
+          (thread) =>
+            thread.deletedAt === null && thread.worktreePath === snapshotOptions?.worktreePath,
+        );
+        return Effect.succeed({
+          threads: inWorktree.filter((thread) => thread.archivedAt === null),
+          archivedThreads: inWorktree.filter((thread) => thread.archivedAt !== null),
+        } as unknown as OrchestrationV2ShellSnapshot);
+      },
       getThread: (threadId) => {
         if (options.projections) return options.projections.getThread(threadId);
         const thread = options.currentThreads?.find((candidate) => candidate.id === threadId);
@@ -710,7 +721,23 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     closedIdle,
     scriptRuns,
     observedEvents,
-    publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
+    publishEvent: Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+      if (
+        options.projections === undefined &&
+        event.type === "thread.settled" &&
+        event.payload.worktreePath !== null &&
+        event.payload.settledAt != null
+      ) {
+        // The settlement's projection write queues its script before the event is published.
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO pending_settle_scripts (thread_id, settled_at)
+          VALUES (${event.threadId}, ${DateTime.formatIso(event.payload.settledAt)})
+          ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
+        `;
+      }
+      return yield* PubSub.publish(domainEvents, event);
+    }),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
     publishMerge: PubSub.publish(mergedPullRequests, {
@@ -1905,6 +1932,266 @@ describe("ThreadSettlementServiceV2 terminals", () => {
       }).pipe(Effect.provide(fixture.layer));
     }),
   );
+});
+
+describe("ThreadSettlementServiceV2 shared worktrees", () => {
+  const startedScript = (input: ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput) =>
+    ({
+      status: "started",
+      scriptId: "teardown",
+      scriptName: "Teardown",
+      scriptCommand: "teardown",
+      terminalId: `settle-${input.threadId}`,
+      cwd: input.worktreePath,
+      async: true,
+    }) as const;
+
+  it.effect("lets a covered sibling run its script when the covering shell never wrote", () =>
+    Effect.gen(function* () {
+      const first = appThread("covering", "settled", "/worktrees/shared");
+      const second = appThread("covered", "settled", "/worktrees/shared");
+      const firstWritten = yield* Deferred.make<boolean>();
+      const releaseSlot = yield* Deferred.make<void>();
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [first, second],
+        existingWorktreePaths: ["/worktrees/shared"],
+        onScriptRun: (input) =>
+          Effect.succeed(
+            input.threadId === first.id
+              ? {
+                  ...startedScript(input),
+                  commandWritten: Deferred.await(firstWritten),
+                  completion: Deferred.await(releaseSlot).pipe(
+                    Effect.as({ exitCode: 0, durationMs: 0 }),
+                  ),
+                }
+              : startedScript(input),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(first));
+        yield* fixture.publishEvent(settledEvent(second));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, first.id);
+        for (const thread of [first, second]) {
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+        }
+        assert.isTrue(pending.has(second.id));
+        yield* Deferred.succeed(firstWritten, false);
+        yield* Deferred.succeed(releaseSlot, undefined);
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, second.id);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("never runs a settle script where another thread is open or the thread moved to", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      type Operation = {
+        readonly type: "settle" | "reopen" | "move" | "archive";
+        readonly thread: 0 | 1 | 2;
+      };
+      // Operations in one batch all commit while another script holds the slot.
+      const scenarios = [
+        // Witnesses: held for an open sibling, moved while held, moved while waiting for the slot.
+        [[{ type: "settle", thread: 0 }], [{ type: "settle", thread: 1 }]],
+        [[{ type: "settle", thread: 0 }], [{ type: "move", thread: 0 }]],
+        [
+          [
+            { type: "archive", thread: 1 },
+            { type: "archive", thread: 2 },
+            { type: "settle", thread: 0 },
+            { type: "move", thread: 0 },
+          ],
+        ],
+        ...fc.sample(
+          fc.array(
+            fc.array(
+              fc.record({
+                type: fc.constantFrom("settle", "settle", "reopen", "move", "archive"),
+                thread: fc.constantFrom(0, 1, 2),
+              }),
+              { minLength: 1, maxLength: 3 },
+            ),
+            { minLength: 1, maxLength: 5 },
+          ),
+          { numRuns: 40, seed: 55841 },
+        ),
+      ] as ReadonlyArray<ReadonlyArray<ReadonlyArray<Operation>>>;
+      const folder = (scenario: number, name: "home" | "away") =>
+        `/worktrees/scenario-${scenario}-${name}`;
+      const violations: string[] = [];
+      const settledIn = new Map<string, string>();
+      const held = new Set<string>();
+      const witnessed = { releasedAfterHold: 0, movedAway: 0 };
+      const release = yield* Ref.make(yield* Deferred.make<void>());
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        projections,
+        existingWorktreePaths: [
+          "/worktrees/blocker",
+          "/worktrees/marker",
+          ...scenarios.flatMap((_, index) => [folder(index, "home"), folder(index, "away")]),
+        ],
+        onScriptRun: (input) =>
+          Effect.gen(function* () {
+            const { threads } = yield* projections.getShellSnapshot({
+              worktreePath: input.worktreePath,
+            });
+            const open = threads.filter(
+              (thread) => thread.id !== input.threadId && thread.settledOverride !== "settled",
+            );
+            if (open.length > 0) violations.push(`${input.threadId}: ${open[0]!.id} is open`);
+            if (settledIn.get(input.threadId) !== input.worktreePath) {
+              violations.push(`${input.threadId} ran in ${input.worktreePath}`);
+            }
+            if (held.delete(input.threadId)) witnessed.releasedAfterHold++;
+            return input.threadId === "blocker"
+              ? {
+                  ...startedScript(input),
+                  completion: Ref.get(release).pipe(
+                    Effect.flatMap(Deferred.await),
+                    Effect.as({ exitCode: 0, durationMs: 0 }),
+                  ),
+                }
+              : startedScript(input);
+          }).pipe(Effect.orDie),
+      });
+      let eventCount = 0;
+      const commit = Effect.fnUntraced(function* (
+        type: "created" | "settled" | "unsettled" | "metadata-updated" | "archived",
+        payload: OrchestrationV2AppThread,
+      ) {
+        const event = {
+          type: `thread.${type}`,
+          id: EventId.make(`event:shared-worktree:${eventCount++}`),
+          threadId: payload.id,
+          occurredAt: payload.updatedAt,
+          payload,
+        } as OrchestrationV2DomainEvent;
+        yield* projections.apply(event);
+        return event;
+      });
+      const settle = (thread: OrchestrationV2AppThread) => {
+        if (thread.worktreePath !== null) settledIn.set(thread.id, thread.worktreePath);
+        return commit("settled", {
+          ...thread,
+          settledOverride: "settled",
+          settledAt: DateTime.makeUnsafe(Date.parse(NOW) + eventCount),
+        });
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        const blocker = appThread("blocker", null, "/worktrees/blocker");
+        const marker = appThread("marker", null, "/worktrees/marker");
+        yield* commit("created", blocker);
+        yield* commit("created", marker);
+        // Scripts take the slot in event order, so the marker's run follows everything before it.
+        const drainScripts = Effect.gen(function* () {
+          yield* fixture.publishEvent(yield* settle(marker));
+          while ((yield* Queue.take(fixture.scriptRuns)).threadId !== marker.id);
+        });
+        const runBatch = Effect.fnUntraced(function* <E>(
+          operations: Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, E>,
+        ) {
+          yield* Ref.set(release, yield* Deferred.make<void>());
+          yield* fixture.publishEvent(yield* settle(blocker));
+          assert.equal((yield* Queue.take(fixture.scriptRuns)).threadId, blocker.id);
+          for (const event of yield* operations) yield* fixture.publishEvent(event);
+          yield* Deferred.succeed(yield* Ref.get(release), undefined);
+          yield* drainScripts;
+        });
+
+        for (const [index, batches] of scenarios.entries()) {
+          const ids = [0, 1, 2].map((thread) => ThreadId.make(`scenario-${index}-${thread}`));
+          for (const id of ids) {
+            yield* commit("created", appThread(id, null, folder(index, "home")));
+          }
+          const apply = Effect.fnUntraced(function* ({ type, thread }: Operation) {
+            const current = yield* projections.getThread(ids[thread]!);
+            switch (type) {
+              case "settle":
+                return yield* settle(current);
+              case "reopen":
+                held.delete(current.id);
+                return yield* commit("unsettled", {
+                  ...current,
+                  settledOverride: "active",
+                  settledAt: null,
+                });
+              case "move": {
+                if (current.settledOverride === "settled") {
+                  if (pending.has(current.id)) witnessed.movedAway++;
+                  held.delete(current.id);
+                }
+                return yield* commit("metadata-updated", {
+                  ...current,
+                  worktreePath:
+                    current.worktreePath === folder(index, "home")
+                      ? folder(index, "away")
+                      : folder(index, "home"),
+                });
+              }
+              case "archive":
+                return yield* commit("archived", { ...current, archivedAt: current.updatedAt });
+            }
+          });
+          for (const batch of batches) {
+            yield* runBatch(Effect.forEach(batch, apply));
+            for (const id of ids) if (pending.has(id)) held.add(id);
+          }
+          yield* runBatch(
+            Effect.forEach(ids, (_, thread) => apply({ type: "settle", thread } as Operation)),
+          );
+          yield* drainScripts;
+          // Nothing is open any more, so no script may still wait.
+          assert.deepEqual(
+            ids.filter((id) => pending.has(id)),
+            [],
+          );
+          held.clear();
+        }
+      }).pipe(Effect.provide(fixture.layer));
+      assert.deepEqual(violations, []);
+      assert.isAbove(witnessed.releasedAfterHold, 0);
+      assert.isAbove(witnessed.movedAway, 0);
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+});
+
+describe("worktreeUsedByOtherThread", () => {
+  it("waits for the last open thread in the worktree, not for children of a thread there", () => {
+    const settling = ThreadId.make("thread-1");
+    const sibling = (id: string, overrides: Partial<SettlementShell> = {}) =>
+      shell({ id: ThreadId.make(id), ...overrides });
+    const childOf = (parentThreadId: ThreadId) =>
+      sibling("child", {
+        lineage: { rootThreadId: parentThreadId, parentThreadId, relationshipToParent: "subagent" },
+      });
+    const used = (
+      others: ReadonlyArray<SettlementShell>,
+      archivedThreads: ReadonlyArray<SettlementShell> = [],
+    ) =>
+      ThreadSettlementService.worktreeUsedByOtherThread(settling, {
+        threads: [shell(), ...others],
+        archivedThreads,
+      });
+
+    expect(used([sibling("open")])).toBe(true);
+    // A room member shares its host's worktree as a top-level thread, so it holds the script too.
+    expect(used([sibling("room-member", { creationSource: "server" })])).toBe(true);
+    expect(used([sibling("settled", { settledOverride: "settled" })])).toBe(false);
+    expect(used([childOf(settling)])).toBe(false);
+    const archivedParent = sibling("archived-parent", { archivedAt: at(-1) });
+    expect(used([childOf(archivedParent.id)], [archivedParent])).toBe(false);
+  });
 });
 
 describe("ThreadSettlementServiceV2 settlement state cleanup", () => {
