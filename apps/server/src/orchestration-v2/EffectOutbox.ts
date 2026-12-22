@@ -81,6 +81,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     messageId: MessageId,
     modelSelection: Schema.optional(ModelSelection),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+    // Absent on rows of older builds, whose long-lost steers must not be sent after an update.
+    resendIfUndelivered: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.restart"),
@@ -249,6 +251,14 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  /**
+   * Steers that ended without the agent accepting them, each message's last one only. A row that
+   * still has its leaseOwner was cut off mid-delivery, so the agent may have it anyway.
+   */
+  readonly listUndeliveredSteers: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
+  /** A row that was running keeps its leaseOwner: nobody knows how far it got. */
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly threadIds?: ReadonlyArray<ThreadId>;
@@ -286,6 +296,8 @@ export interface EffectOutboxV2Shape {
     readonly effectId: string;
     readonly workerId: string;
     readonly error: string;
+    /** Set when the effect may have taken place; the row then keeps its leaseOwner. */
+    readonly outcomeUnknown?: true;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly pruneSettled: Effect.Effect<number, EffectOutboxError>;
 }
@@ -573,6 +585,39 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "first-steer", cause }),
           ),
         ),
+      listUndeliveredSteers: Effect.fn("EffectOutbox.listUndeliveredSteers")(
+        (threadId) =>
+          sql<EffectRow>`
+            SELECT *
+            FROM orchestration_v2_effect_outbox AS steer
+            WHERE steer.thread_id = ${threadId}
+              AND steer.effect_type = 'provider-turn.steer'
+              AND json_valid(steer.payload_json)
+              AND steer.status IN ('cancelled', 'failed')
+              AND json_extract(steer.payload_json, '$.resendIfUndelivered') = 1
+              AND NOT EXISTS (
+                SELECT 1
+                FROM orchestration_v2_effect_outbox AS later
+                WHERE later.thread_id = steer.thread_id
+                  AND later.effect_type = 'provider-turn.steer'
+                  AND json_valid(later.payload_json)
+                  AND json_extract(later.payload_json, '$.messageId') =
+                    json_extract(steer.payload_json, '$.messageId')
+                  AND later.rowid > steer.rowid
+              )
+            ORDER BY steer.rowid ASC
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.flatMap((rows) => decodeRows("list-undelivered-steers", rows)),
+            Effect.mapError((cause) =>
+              isEffectOutboxError(cause)
+                ? cause
+                : new EffectOutboxError({ operation: "list-undelivered-steers", cause }),
+            ),
+          ),
+      ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
         function* ({ threadId, threadIds, effectTypes, reason }) {
           const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
@@ -582,7 +627,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'cancelled',
-              lease_owner = NULL,
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${reason}
@@ -630,7 +674,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               UPDATE orchestration_v2_effect_outbox
               SET
                 status = 'cancelled',
-                lease_owner = NULL,
                 completed_at = ${now},
                 updated_at = ${now},
                 last_error = 'Cancelled because the server process ended before the effect completed.'
@@ -826,13 +869,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       fail: Effect.fn("EffectOutbox.fail")(
-        function* ({ effectId, workerId, error }) {
+        function* ({ effectId, workerId, error, outcomeUnknown }) {
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'failed',
-              lease_owner = NULL,
+              lease_owner = ${outcomeUnknown === true ? workerId : null},
               completed_at = ${now},
               updated_at = ${now},
               last_error = ${error}

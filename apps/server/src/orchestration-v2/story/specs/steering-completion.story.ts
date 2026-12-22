@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { RuntimeRequestId } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -47,6 +48,158 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["failed", "completed", "completed"]),
     );
   });
+
+  // Accepted steers wait in one lane: `delivered` reached the agent, the next one is in `phase`,
+  // and the rest were never handed over when the turn ends.
+  const endings = ["failed", "crash", "shutdown", "completed", "stopped"] as const;
+  type Loss = {
+    readonly steers: number;
+    readonly delivered: number;
+    readonly phase: "in-flight" | "rejected" | "exhausted";
+    readonly ending: (typeof endings)[number];
+    readonly restarts: number;
+  };
+  const lossStory = Story.make({
+    name: "steer-loss",
+    continueThreadsAfterServerUpdate: false,
+    allowFailedEffects: true,
+  });
+  const checkLoss = Effect.fn("checkLoss")(function* (loss: Loss, seen: Set<string>) {
+    const t1 = Thread.ref("steer-loss");
+    const texts = Array.from({ length: loss.steers }, (_, index) => `steer ${index}`);
+    const lost = texts.slice(loss.delivered);
+    const reject = Story.fail(Provider.steerTurn, Provider.steerError("transport closed"));
+    const called = (text: string) => Story.call(Provider.steerTurn, { threadId: t1, text });
+    // The lane is parked on the first undelivered steer unless every steer got through.
+    const parked = lost.length > 0;
+    const rejections =
+      !parked || loss.phase === "in-flight" ? 0 : loss.phase === "rejected" ? 1 : 5;
+    // Once retries run out the lane hands over the steer behind it.
+    const inFlight =
+      loss.phase === "in-flight" ? lost[0] : loss.phase === "exhausted" ? lost[1] : undefined;
+    const unanswered = parked && inFlight !== undefined;
+    yield* lossStory(
+      Story.runningTurn(t1, "first"),
+      ...texts.map((text) => Story.when(Thread.steer(t1, text))),
+      ...texts
+        .slice(0, loss.delivered)
+        .flatMap((text) => [called(text), Story.succeed(Provider.steerTurn)]),
+      ...Array.from({ length: rejections }, (_, attempt) => [
+        called(lost[0]!),
+        reject,
+        // The last attempt's backoff is what a `rejected` steer still waits for.
+        ...(loss.phase === "exhausted" && attempt < 4 ? [Story.advance("5 seconds")] : []),
+      ]).flat(),
+      ...(unanswered ? [called(inFlight)] : []),
+
+      ...(loss.ending === "failed"
+        ? [Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" }))]
+        : loss.ending === "crash"
+          ? [Story.reconcile("startup", { abortInFlightCalls: true })]
+          : loss.ending === "shutdown"
+            ? [Story.reconcile("shutdown"), Story.reconcile("startup")]
+            : loss.ending === "completed"
+              ? [
+                  Story.emit(Provider.turnCompleted(t1)),
+                  ...(unanswered ? [reject] : []),
+                  Story.advance("5 seconds"),
+                  ...(parked ? Story.turnStarts(t1, lost[0]!) : []),
+                ]
+              : [
+                  Story.when(Thread.stop(t1)),
+                  Story.turnInterrupts(t1),
+                  ...(unanswered ? [reject] : []),
+                  // Every steer left in the lane finds its turn gone and runs out of retries.
+                  ...Array.from({ length: 5 * loss.steers }, () => Story.advance("5 seconds")),
+                ]
+      ).flat(),
+      ...(loss.ending === "completed"
+        ? []
+        : Array.from({ length: loss.restarts }, () => Story.reconcile("startup"))),
+
+      Story.projection(t1, (p) => {
+        const notices = p.turnItems.filter(
+          (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+        );
+        const outcomes = texts.map((text) => {
+          const message = p.messages.find((candidate) => candidate.text === text);
+          assert.isDefined(message);
+          const item = p.turnItems.find(
+            (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+          );
+          const runs = p.runs.filter((run) => run.userMessageId === message.id).length;
+          const told = notices.filter(
+            (notice) => notice.type === "system_notice" && notice.message?.includes(`"${text}"`),
+          ).length;
+          assert.isAtMost(runs + told, 1, `${text} must not be both resent and reported`);
+          return runs === 1
+            ? "queued"
+            : told === 1
+              ? "reported"
+              : item?.status === "completed"
+                ? "sent"
+                : `lost:${item?.status}`;
+        });
+        for (const outcome of outcomes) seen.add(outcome);
+        const cut = ["failed", "crash", "shutdown"].includes(loss.ending);
+        assert.deepEqual(
+          outcomes,
+          texts.map((text, index) =>
+            index < loss.delivered
+              ? "sent"
+              : loss.ending === "stopped" || (cut && text === inFlight)
+                ? "reported"
+                : "queued",
+          ),
+        );
+        // What is queued again keeps the order it was sent in.
+        const order = p.runs
+          .slice(1)
+          .toSorted((a, b) => (a.queuePosition ?? 0) - (b.queuePosition ?? 0))
+          .map((run) => p.messages.find((message) => message.id === run.userMessageId)?.text);
+        assert.deepEqual(
+          order,
+          texts.filter((_, index) => outcomes[index] === "queued"),
+        );
+      }),
+    );
+  });
+
+  it.effect(
+    "sends an undelivered steer again exactly once, or reports it, however its turn ends",
+    () =>
+      Effect.gen(function* () {
+        const seen = new Set<string>();
+        const losses = fc.sample(
+          fc
+            .record({
+              steers: fc.integer({ min: 1, max: 3 }),
+              undelivered: fc.integer({ min: 0, max: 3 }),
+              phase: fc.constantFrom("in-flight", "rejected", "exhausted"),
+              ending: fc.constantFrom(...endings),
+              restarts: fc.integer({ min: 0, max: 2 }),
+            })
+            .map(({ undelivered, ...loss }) => ({
+              ...loss,
+              delivered: Math.max(0, loss.steers - undelivered),
+            })),
+          { numRuns: 12, seed: 409 },
+        );
+        // Fixed cases so that every ending meets a never-sent steer and one in flight.
+        const witnesses = endings.map((ending) => ({
+          steers: 3,
+          delivered: 1,
+          phase: "in-flight" as const,
+          ending,
+          restarts: 1,
+        }));
+        for (const loss of [...witnesses, ...losses]) {
+          yield* checkLoss(loss, seen);
+        }
+        assert.deepEqual([...seen].toSorted(), ["queued", "reported", "sent"]);
+      }),
+    120_000,
+  );
 
   // Once the turn completed, the steer's failure can land before or after the provider answers Stop.
   it.effect.each([

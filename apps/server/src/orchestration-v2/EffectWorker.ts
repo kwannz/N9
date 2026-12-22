@@ -964,6 +964,7 @@ export const layerWithOptions = (
             effectId: effect.id,
             workerId,
             error: `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
+            outcomeUnknown: true,
           })
           .pipe(
             retryWhileLocked,

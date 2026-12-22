@@ -3968,11 +3968,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       turnItemStatuses: ["pending"],
       ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
     });
-    const unread = turnItems.filter(
-      (item) =>
-        item.type === "user_message" &&
-        (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
-    );
+    const isSteer = (item: OrchestrationV2TurnItem) =>
+      item.type === "user_message" &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
+    const unread = turnItems.filter(isSteer);
+    // A steer's item reads as sent from the start, so one that never got through, because its
+    // turn failed or the server stopped first, only shows in the outbox.
+    const cutOffItemIds = new Set<TurnItemId>();
+    for (const effect of yield* effectOutbox.listUndeliveredSteers(threadId)) {
+      if (effect.request.type !== "provider-turn.steer") continue;
+      const item = yield* projectionStore.getTurnItem({
+        threadId,
+        itemId: idAllocator.derive.userTurnItem({ messageId: effect.request.messageId }),
+      });
+      if (
+        item === null ||
+        !isSteer(item) ||
+        item.status !== "completed" ||
+        item.providerTurnId !== effect.request.providerTurnId ||
+        item.runId === null ||
+        (runIds !== undefined && !runIds.includes(item.runId))
+      ) {
+        continue;
+      }
+      unread.push(item);
+      if (effect.leaseOwner !== null) cutOffItemIds.add(item.id);
+    }
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
       messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
@@ -3990,12 +4011,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run === undefined ||
         message === undefined ||
         isActiveRun(run) ||
+        (item.status === "completed" && run.status === "rolled_back") ||
         (yield* awaitsCheckpointCapture(run))
       ) {
         continue;
       }
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
-      if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
+      // Sending one the agent may already have read could repeat its work, so a person decides.
+      const stopped = yield* projectionStore.hasRunInterruptRequest(threadId, run.id);
+      if (stopped || cutOffItemIds.has(item.id)) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
           {
@@ -4030,7 +4054,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               type: "system_notice" as const,
               status: "completed" as const,
               title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+              message: `The agent did not confirm reading your steer before ${stopped ? "Stop" : "its turn ended"}. It may not have been delivered. Resend it if needed: "${message.text}"`,
               startedAt: now,
               completedAt: now,
               updatedAt: now,
@@ -7643,6 +7667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               0,
               ...input.projection.runs.map((run) => run.ordinal),
             ),
+            resendIfUndelivered: true,
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);

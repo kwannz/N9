@@ -211,6 +211,63 @@ it.effect("firstSteer uses the partial messageId index and ignores malformed JSO
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 
+it.effect("listUndeliveredSteers finds this build's lost steers and tells which were cut off", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:undelivered-steers");
+    const steer = (id: string, message = id, tracked = true) => ({
+      ...effectRequest(id, {
+        type: "provider-turn.steer" as const,
+        providerSessionId: ProviderSessionId.make("session:undelivered-steers"),
+        providerThreadId: ProviderThreadId.make("provider-thread:undelivered-steers"),
+        providerTurnId: ProviderTurnId.make("provider-turn:undelivered-steers"),
+        messageId: MessageId.make(message),
+        ...(tracked ? { resendIfUndelivered: true as const } : {}),
+      }),
+      threadId,
+    });
+    const workerId = "steer-worker";
+    yield* outbox.enqueue([
+      steer("steer:sent"),
+      steer("steer:superseded", "message:twice"),
+      steer("steer:cut-off"),
+      steer("steer:older-build", "steer:older-build", false),
+      steer("steer:never-claimed"),
+    ]);
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.succeed({ effectId: "steer:sent", workerId });
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.fail({ effectId: "steer:superseded", workerId, error: "refused" });
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.reconcileAfterProcessLoss;
+    yield* outbox.enqueue([steer("steer:repeat", "message:twice")]);
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const undelivered = yield* outbox.listUndeliveredSteers(threadId).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      undelivered.map(({ id, leaseOwner }) => [id, leaseOwner]),
+      [
+        ["steer:cut-off", workerId],
+        ["steer:never-claimed", null],
+      ],
+    );
+    const [query, params] = statements[0]!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.notInclude(plan, "SCAN");
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
 it.effect("pruneSettled ignores malformed recovery run payloads", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
