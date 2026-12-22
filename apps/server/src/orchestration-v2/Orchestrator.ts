@@ -4089,20 +4089,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ];
   };
 
-  const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
+  // A steer's item reads as sent from the start, so one that never got through, because its turn
+  // failed or the server stopped first, only shows in the outbox.
+  const readUndeliveredSteers = Effect.fn("Orchestrator.readUndeliveredSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
   ) {
-    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
-      turnItemTypes: ["user_message"],
-      turnItemStatuses: ["pending"],
-      ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
-    });
-    const unread = turnItems.filter(isSteer);
-    // A steer's item reads as sent from the start, so one that never got through, because its
-    // turn failed or the server stopped first, only shows in the outbox. A pending item needs no
-    // such look: the provider still held that steer unread, however its delivery was cut off.
-    const cutOffItemIds = new Set<TurnItemId>();
+    const undelivered = [];
     for (const effect of yield* effectOutbox.listUndeliveredSteers(threadId)) {
       if (effect.request.type !== "provider-turn.steer") continue;
       const item = yield* projectionStore.getTurnItem({
@@ -4119,10 +4112,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
+      undelivered.push({
+        item,
+        /** The agent may already have read it. */
+        cutOff: effect.leaseOwner !== null || effect.request.outcomeUnknown === true,
+      });
+    }
+    return undelivered;
+  });
+
+  const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
+    threadId: ThreadId,
+    runIds?: ReadonlyArray<RunId>,
+  ) {
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["user_message"],
+      turnItemStatuses: ["pending"],
+      ...(runIds === undefined ? {} : { turnItemRunIds: runIds }),
+    });
+    const unread = turnItems.filter(isSteer);
+    // A pending item needs no look at the outbox: the provider still held that steer unread,
+    // however its delivery was cut off.
+    const cutOffItemIds = new Set<TurnItemId>();
+    for (const { item, cutOff } of yield* readUndeliveredSteers(threadId, runIds)) {
       unread.push(item);
-      if (effect.leaseOwner !== null || effect.request.outcomeUnknown === true) {
-        cutOffItemIds.add(item.id);
-      }
+      if (cutOff) cutOffItemIds.add(item.id);
     }
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
@@ -17089,26 +17103,56 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const childAwaitsFollowUp = (
-    child: Pick<DelegatedChildControls, "turnItems">,
+  // Whether requeueUnreadSteers will send a steer of this run again that only the outbox shows.
+  const awaitsSteerResend = Effect.fn("Orchestrator.awaitsSteerResend")(function* (
+    child: Pick<DelegatedChildControls, "thread" | "runs">,
+    run: OrchestrationV2Run,
+  ) {
+    const threadId = child.thread.id;
+    if (run.status === "rolled_back") return false;
+    if ((yield* effectOutbox.listUndeliveredSteers(threadId)).length === 0) return false;
+    const resendable = (yield* readUndeliveredSteers(threadId, [run.id])).flatMap(
+      ({ item, cutOff }) => (cutOff || item.type !== "user_message" ? [] : [item.messageId]),
+    );
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: resendable,
+    });
+    if (
+      messages.some((message) => resendable.includes(message.id) && message.runId === run.id) &&
+      !(yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
+    ) {
+      return true;
+    }
+    // The outbox is read after the child, so a steer sent again in between shows as a run the
+    // child lacks. That run reports for itself when it ends.
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+      runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+    });
+    return runs.some((active) => !child.runs.some((known) => known.id === active.id));
+  });
+
+  const childAwaitsFollowUp = Effect.fn("Orchestrator.childAwaitsFollowUp")(function* (
+    child: Pick<DelegatedChildControls, "thread" | "runs" | "turnItems">,
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
     settledContinuationOf?: RunId,
-  ) => {
+  ) {
     // A background task can settle before the terminal reaction has queued an unread steer.
     // The same snapshot must show either the pending steer or its follow-up run.
     if (child.turnItems.some((item) => item.runId === resultRun.id && isUnreadSteer(item))) {
-      return Effect.succeed(true);
+      return true;
     }
-    return Effect.forEach(
+    if (yield* awaitsSteerResend(child, resultRun)) return true;
+    const pending = yield* Effect.forEach(
       runs.filter(
         (run) =>
           run.id !== settledContinuationOf &&
           (run.id === resultRun.id || runRanAfter(run, resultRun)),
       ),
       awaitsRestartContinuation,
-    ).pipe(Effect.map((pending) => pending.includes(true)));
-  };
+    );
+    return pending.includes(true);
+  });
 
   const planDelegatedCompletionDelivery = Effect.fn(
     "orchestrationV2.planDelegatedCompletionDelivery",

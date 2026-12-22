@@ -38,6 +38,55 @@ describe("Spec: Delegated Completion Delivery", () => {
     );
   });
 
+  // Unlike an unread steer, one whose delivery failed reads as completed, so only the outbox tells.
+  it.effect.each([
+    { name: "sent again once its turn completed", undelivered: true, ending: "completed" },
+    { name: "only reported, because it may have arrived", undelivered: false, ending: "completed" },
+    { name: "dropped by Stop", undelivered: true, ending: "stopped" },
+  ] as const)(
+    "a child's lost steer wakes the parent once, with the last result: $name",
+    ({ name, undelivered, ending }) => {
+      const parent = Thread.ref(`lost-steer-parent-${name}`);
+      const child = Thread.ref(`lost-steer-child-${name}`);
+      const lossStory = Story.make({ name: "delegated-lost-steer", allowFailedEffects: true });
+      const resent = undelivered && ending === "completed";
+      return lossStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(Thread.steer(child, "check the tests too")),
+        ...Array.from({ length: 5 }, (_, attempt) => [
+          Story.call(Provider.steerTurn, { threadId: child }),
+          Story.fail(
+            Provider.steerTurn,
+            Provider.steerError("turn not ready", undelivered ? { undelivered } : {}),
+          ),
+          ...(attempt < 4 ? [Story.advance("5 seconds")] : []),
+        ]).flat(),
+        Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+        ...(ending === "stopped"
+          ? [Story.when(Thread.stop(child)), ...Story.turnInterrupts(child)]
+          : [Story.emit(Provider.turnCompleted(child))]),
+        ...(resent
+          ? [
+              Story.turnStarts(child, "check the tests too"),
+              Story.projection(parent, (p) => {
+                assert.lengthOf(p.subagents, 1);
+                assert.isNull(p.subagents[0]?.result);
+              }),
+              Story.emit(Provider.assistantMessage(child, "TESTS_REVIEWED")),
+              Story.emit(Provider.turnCompleted(child)),
+            ]
+          : []
+        ).flat(),
+        Story.turnStarts(parent, resent ? /TESTS_REVIEWED/ : /DIFF_REVIEWED/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect(
     "wakes an idle parent when an async delegated child finishes and marks delivery delivered",
     () => {
