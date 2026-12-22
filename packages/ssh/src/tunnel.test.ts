@@ -566,6 +566,41 @@ exit 0
     },
   );
 
+  it("retries when a readiness reply is cut off mid-body", async () => {
+    const launch = SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: "/fake/server.ts" });
+    const waitReady = /node - "\$REMOTE_PORT"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(launch)?.[1];
+    assert.isDefined(waitReady);
+    let requests = 0;
+    const server = NodeHttp.createServer((_request, response) => {
+      requests += 1;
+      if (requests === 1) {
+        response.writeHead(200);
+        response.write("partial", () => response.socket?.destroy());
+        return;
+      }
+      response.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as NodeNet.AddressInfo;
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        const child = NodeChildProcess.spawn(
+          process.execPath,
+          ["-", String(port), "5000", "500", "127.0.0.1"],
+          { stdio: ["pipe", "ignore", "ignore"] },
+        );
+        child.once("error", reject);
+        child.once("exit", resolve);
+        child.stdin.end(waitReady);
+      });
+      // Ready only after a second probe gets a complete reply.
+      assert.strictEqual(exitCode, 0);
+      assert.strictEqual(requests, 2);
+    } finally {
+      server.close();
+    }
+  });
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",
