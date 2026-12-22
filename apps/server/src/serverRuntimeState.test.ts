@@ -31,6 +31,8 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
   readonly missingServiceState?: boolean;
   readonly environment?: NodeJS.ProcessEnv;
   readonly connected?: boolean;
+  /** Moves the systemd unit out of ~/.config, as reported by the manager or only by XDG_CONFIG_HOME. */
+  readonly customConfigHome?: "manager" | "environment";
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -82,13 +84,14 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     logPath: "",
     unitPath: "",
   };
+  const configHome = path.join(root, input.customConfigHome === undefined ? ".config" : "config");
   const [unitPath, unit] =
     input.platform === "darwin"
       ? [
           path.join(root, "Library", "LaunchAgents", "com.n9tools.n9.service.plist"),
           renderBootServicePlist(plan, { homeDir: root, environmentPath: "" }),
         ]
-      : [path.join(root, ".config", "systemd", "user", "n9.service"), renderBootServiceUnit(plan)];
+      : [path.join(configHome, "systemd", "user", "n9.service"), renderBootServiceUnit(plan)];
   yield* fs.makeDirectory(path.dirname(unitPath), { recursive: true });
   yield* fs.writeFileString(unitPath, unit);
 
@@ -98,7 +101,17 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
       Effect.gen(function* () {
         const probe = `${path.basename(run.command)} ${run.args.find((arg) => !arg.startsWith("--"))}`;
         probes.push(probe);
-        const output = input.outputs[probe];
+        const output =
+          probe === "busctl get-property" && input.customConfigHome === "manager"
+            ? {
+                code: 0,
+                stdout: JSON.stringify({
+                  data: ["user.control", "user"].map((name) =>
+                    path.join(configHome, "systemd", name),
+                  ),
+                }),
+              }
+            : input.outputs[probe];
         return yield* output === undefined
           ? Effect.fail(
               new ProcessRunner.ProcessSpawnError({
@@ -126,7 +139,12 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     Effect.provideService(HostProcess.Platform, input.platform),
     Effect.provideService(HostProcess.UserId, 501),
     Effect.provideService(HostProcess.HomeDirectory, root),
-    Effect.provideService(HostProcess.Environment, input.environment ?? {}),
+    Effect.provideService(
+      HostProcess.Environment,
+      input.customConfigHome === "environment"
+        ? { XDG_CONFIG_HOME: configHome }
+        : (input.environment ?? {}),
+    ),
     Effect.provideService(ServiceLauncherHostProcess, {
       connected: input.connected ?? false,
       send: () => false,
@@ -136,7 +154,13 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
     Effect.result,
   );
   assert.includeMembers(
-    ["launchctl print", "launchctl print-disabled", "systemctl is-active", "systemctl is-enabled"],
+    [
+      "busctl get-property",
+      "launchctl print",
+      "launchctl print-disabled",
+      "systemctl is-active",
+      "systemctl is-enabled",
+    ],
     probes,
   );
   return { result, n9Home };
@@ -241,6 +265,23 @@ describe("server ownership", () => {
           assert.equal(result._tag, "Failure");
           if (result._tag !== "Failure") return;
           assert.equal(Runtime.getErrorExitCode(result.failure), 78);
+          assert.equal(result.failure._tag, "BootServiceUpdatingError");
+        }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    );
+
+    it.effect.each(["manager", "environment"] as const)(
+      "finds the updating service's unit when the %s moves the config home",
+      (customConfigHome) =>
+        Effect.gen(function* () {
+          const { result } = yield* startBesideBootService({
+            platform: "linux",
+            activeVersion: "0.1.14",
+            pendingUpdateProtocol: SERVICE_LAUNCHER_PROTOCOL,
+            customConfigHome,
+            outputs: { "systemctl is-active": { code: 0, stdout: "active\n" } },
+          });
+          assert.equal(result._tag, "Failure");
+          if (result._tag !== "Failure") return;
           assert.equal(result.failure._tag, "BootServiceUpdatingError");
         }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
     );
