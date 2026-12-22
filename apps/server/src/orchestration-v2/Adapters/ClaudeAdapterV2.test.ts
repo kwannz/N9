@@ -7031,7 +7031,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
-            { decision: "acceptForSession", label: "Always allow this session" },
             { decision: "accept", label: "Approve" },
           ],
         });
@@ -7170,24 +7169,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     it.effect("answers a repeated prompt from a session grant without a card", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard, runtimeRequests } = yield* startElicitationTurn();
-        const first = yield* elicit(approvalOnly);
+        const sessionOffer = {
+          ...approvalOnly,
+          requestedSchema: {
+            type: "object",
+            properties: { approval: { type: "string", enum: ["once", "session"] } },
+            required: ["approval"],
+          },
+        } satisfies ElicitationRequest;
+        const first = yield* elicit(sessionOffer);
         const request = yield* awaitCard(1);
         yield* harness.runtime.respondToRuntimeRequest({
           requestId: request.id,
           decision: "acceptForSession",
         });
-        const granted = { action: "accept", content: {} } satisfies ElicitationResult;
+        const granted = {
+          action: "accept",
+          content: { approval: "once" },
+        } satisfies ElicitationResult;
         assert.deepEqual(yield* Fiber.join(first), granted);
 
-        assert.deepEqual(yield* Fiber.join(yield* elicit(approvalOnly)), granted);
+        assert.deepEqual(yield* Fiber.join(yield* elicit(sessionOffer)), granted);
         assert.equal(runtimeRequests().length, 1);
 
-        const otherMessage = yield* elicit({ ...approvalOnly, message: "Deploy api?" });
+        const otherMessage = yield* elicit({ ...sessionOffer, message: "Deploy api?" });
         yield* awaitCard(2);
-        const otherServer = yield* elicit({ ...approvalOnly, serverName: "builds" });
+        const otherServer = yield* elicit({ ...sessionOffer, serverName: "builds" });
         yield* awaitCard(3);
         assert.isUndefined(otherMessage.pollUnsafe());
         assert.isUndefined(otherServer.pollUnsafe());
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("never keeps a session grant for a form that offers none", () =>
+      Effect.gen(function* () {
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        const first = yield* elicit(approvalOnly);
+        const request = yield* awaitCard(1);
+        // A client can answer for the session although the card did not offer it.
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "acceptForSession",
+        });
+        assert.deepEqual(yield* Fiber.join(first), { action: "accept", content: {} });
+
+        const second = yield* elicit(approvalOnly);
+        yield* awaitCard(2);
+        assert.isUndefined(second.pollUnsafe());
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
