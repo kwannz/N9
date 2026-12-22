@@ -8627,6 +8627,46 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("refuses to commit the markers of a file both sides renamed", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const content = (line: string) => `one\ntwo\nthree\n${line}\nfive\nsix\nseven\n`;
+        yield* writeTextFile(cwd, "base.txt", content("base"));
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "Base"]);
+        yield* git(cwd, ["checkout", "-b", "other"]);
+        yield* git(cwd, ["mv", "base.txt", "theirs.txt"]);
+        yield* writeTextFile(cwd, "theirs.txt", content("theirs"));
+        yield* git(cwd, ["commit", "-am", "Theirs"]);
+        yield* git(cwd, ["checkout", "-"]);
+        yield* git(cwd, ["mv", "base.txt", "ours.txt"]);
+        yield* writeTextFile(cwd, "ours.txt", content("ours"));
+        yield* git(cwd, ["commit", "-am", "Ours"]);
+        const merge = yield* driver.execute({
+          operation: "test.merge",
+          cwd,
+          args: ["merge", "other"],
+          allowNonZeroExit: true,
+        });
+        assert.equal(merge.exitCode, 1);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        const both = yield* driver.commit(cwd, "Merge", "", { stage: {} }).pipe(Effect.flip);
+        assert.include(both.message, "unresolved merge conflicts in ours.txt, theirs.txt.");
+        yield* writeTextFile(cwd, "ours.txt", content("resolved"));
+        const one = yield* driver.commit(cwd, "Merge", "", { stage: {} }).pipe(Effect.flip);
+        assert.include(one.message, "unresolved merge conflicts in theirs.txt.");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+
+        yield* (yield* FileSystem.FileSystem).remove((yield* Path.Path).join(cwd, "theirs.txt"));
+        yield* driver.commit(cwd, "Merge", "", { stage: {} });
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD~1"]), head);
+        assert.equal(yield* git(cwd, ["show", "HEAD:ours.txt"]), content("resolved").trim());
+      }),
+    );
+
     it.effect("treats selected file paths literally", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

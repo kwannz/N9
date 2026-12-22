@@ -4672,12 +4672,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             maxOutputBytes: Number.POSITIVE_INFINITY,
           },
         )).split("\0");
+        const stages = new Map<string, string>();
+        for (const entry of (yield* runGitStdoutWithOptions(
+          operation,
+          root,
+          ["ls-files", "--unmerged", "-z"],
+          { ...(env ? { env } : {}), maxOutputBytes: Number.POSITIVE_INFINITY },
+        )).split("\0")) {
+          const tab = entry.indexOf("\t");
+          if (tab < 0) continue;
+          const file = entry.slice(tab + 1);
+          stages.set(file, (stages.get(file) ?? "") + entry[tab - 1]);
+        }
         const hasMarkers = yield* Effect.forEach(
           unmergedPaths,
           Effect.fnUntraced(function* (file, index) {
+            // When both sides rename a file, Git stores the marked text itself as the only stage of
+            // each new name, with markers one longer. Only HEAD still tells them from content.
+            const stage = stages.get(file);
+            const renamedByBoth = stage === "2" || stage === "3";
             // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read
-            // the added lines as text, after working-tree-encoding and clean filters. Marker
-            // lines "ours" already holds are content.
+            // the added lines as text, after working-tree-encoding and clean filters. Otherwise
+            // marker lines "ours" already holds are content.
             const added = yield* runGitStdoutWithOptions(
               operation,
               cwd,
@@ -4685,7 +4701,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 "-c",
                 "diff.relative=false",
                 "diff",
-                "--ours",
+                renamedByBoth ? "HEAD" : "--ours",
                 "--text",
                 "--no-color",
                 "--no-ext-diff",
@@ -4709,7 +4725,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   }),
               ),
             );
-            const markerSize = conflictMarkerSize(attributes[index * 3 + 2]);
+            const markerSize =
+              conflictMarkerSize(attributes[index * 3 + 2]) + (renamedByBoth ? 1 : 0);
             // A lone "=======" is valid content such as a heading underline.
             let hasOpen = false;
             let hasClose = false;
