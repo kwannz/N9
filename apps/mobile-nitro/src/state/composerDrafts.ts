@@ -64,35 +64,37 @@ function load() {
   return loading;
 }
 
+function save(): Promise<void> {
+  clearTimeout(timer);
+  // After the read, so a save never drops drafts the file holds.
+  const saved = writes.then(load).then(() => {
+    const drafts = Object.fromEntries(
+      Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
+        draft.text.trim() === "" && draft.records.length === 0
+          ? []
+          : [
+              [
+                key,
+                {
+                  text: draft.text,
+                  ...(draft.records.length > 0
+                    ? { context: { version: 1 as const, records: draft.records } }
+                    : {}),
+                },
+              ] as const,
+            ],
+      ),
+    );
+    return writeDurableFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+  });
+  writes = saved.catch(() => undefined);
+  return saved;
+}
+
 function scheduleSave() {
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    // After the read, so a save never drops drafts the file holds.
-    writes = writes
-      .then(load)
-      .then(() => {
-        const drafts = Object.fromEntries(
-          Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
-              ? []
-              : [
-                  [
-                    key,
-                    {
-                      text: draft.text,
-                      ...(draft.records.length > 0
-                        ? { context: { version: 1 as const, records: draft.records } }
-                        : {}),
-                    },
-                  ] as const,
-                ],
-          ),
-        );
-        return writeDurableFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
-      })
-      // A failed write leaves the draft in memory; the next edit writes again.
-      .catch(() => undefined);
-  }, SAVE_DELAY_MS);
+  // A failed write leaves the draft in memory; the next edit writes again.
+  timer = setTimeout(() => void save().catch(() => undefined), SAVE_DELAY_MS);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
@@ -162,9 +164,13 @@ export function clearComposerDraft(key: string): void {
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
-  for (const key of Object.keys(appAtomRegistry.get(state).drafts)) {
-    if (key.startsWith(`${environmentId}:`)) clearComposerDraft(key);
-  }
+  const removed = Object.keys(appAtomRegistry.get(state).drafts).filter((key) =>
+    key.startsWith(`${environmentId}:`),
+  );
+  if (removed.length === 0) return;
+  for (const key of removed) clearComposerDraft(key);
+  // Not left to the timer: a restart does not repeat this cleanup.
+  await save();
 });
 
 /** Puts a failed send's text and records back ahead of any text and records added since. */

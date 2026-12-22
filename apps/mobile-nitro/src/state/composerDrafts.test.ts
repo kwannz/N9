@@ -44,6 +44,9 @@ const {
   setComposerDraftText,
 } = await import("./composerDrafts.ts");
 
+// Transformed here, so a test that restarts the app does not spend its timeout on it.
+await import("../connection/storage.ts");
+
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
@@ -85,6 +88,10 @@ it.effect("drops the drafts of a removed environment only", () =>
 
     expect(readComposerDraft("env:thread").text).toBe("");
     expect(readComposerDraft("env-2:thread").text).toBe("kept");
+    // On disk already, as a restart does not repeat the cleanup.
+    const saved = device.data.get("composer-drafts.json");
+    expect(saved).toContain("kept");
+    expect(saved).not.toContain("removed");
   }).pipe(Effect.provide(EnvironmentOwnedData.layer)),
 );
 
