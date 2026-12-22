@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeMode,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   ThreadId,
@@ -24,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -97,6 +99,23 @@ interface AgentState {
   /** Optional run statuses used to prove the unsettled budget boundary. */
   readonly runs: Array<{ id: string; status: string }>;
   readonly held: Deferred.Deferred<void>;
+  /** 上一个进程留下的子线程及其回合；只有登记过的子线程才查得到线程壳。 */
+  readonly childRuns: Map<
+    string,
+    ReadonlyArray<{
+      id: string;
+      userMessageId: string;
+      ordinal: number;
+      restartContinuationOfRunId?: string;
+      usageLimitContinuationOfRunId?: string;
+    }>
+  >;
+  /** 覆盖子线程壳的字段，用来模拟撞上用量上限的子线程。 */
+  readonly childShells: Map<string, Readonly<Record<string, unknown>>>;
+  readonly commands: Array<OrchestrationV2ServerCommand>;
+  /** 派发命令前运行一次，用来插入与自动恢复 worker 的竞态。 */
+  beforeDispatch: (() => void) | undefined;
+  readonly interruptTargets: Array<AgentTarget>;
 }
 
 const shellOf = (input: {
@@ -167,6 +186,7 @@ interface Harness {
   readonly personalRoot: string;
   /** 直接写一条运行行：模拟上一个进程留下的状态，本进程的 liveProjectors 从未见过它。 */
   readonly insertRun: (row: DynamicWorkflowRunRow) => Effect.Effect<void>;
+  readonly childThreadsOf: (runId: string) => Effect.Effect<ReadonlyArray<string>>;
   /** 直接写一条重放日志：模拟上一个进程留下的归档前缀。 */
   readonly insertJournal: (
     runId: string,
@@ -249,6 +269,11 @@ const withHarness = <A, E>(
       userMessages: [],
       runs: [],
       held,
+      childRuns: new Map(),
+      childShells: new Map(),
+      commands: [],
+      beforeDispatch: undefined,
+      interruptTargets: [],
     };
     const shell = shellOf({
       threadId: "parent-1",
@@ -329,6 +354,7 @@ const withHarness = <A, E>(
       interrupt: (target: AgentTarget) =>
         Effect.gen(function* () {
           state.interrupts.push(target.threadId);
+          state.interruptTargets.push(target);
           state.interruptedThreads.add(target.threadId);
           yield* Queue.offer(state.interruptQueue, target.threadId);
           if (options.holdInterrupts === true) yield* Deferred.await(state.interruptGate);
@@ -366,9 +392,22 @@ const withHarness = <A, E>(
             ThreadManagement.ThreadManagementService,
             ThreadManagement.ThreadManagementService.of({
               getThreadShell: (threadId: ThreadId) =>
-                Effect.succeed(threadId === shell.id ? shell : null),
+                Effect.succeed(
+                  threadId === shell.id
+                    ? shell
+                    : state.childRuns.has(threadId)
+                      ? ({ ...shell, id: threadId, ...state.childShells.get(threadId) } as never)
+                      : null,
+                ),
+              dispatch: (command: OrchestrationV2ServerCommand) =>
+                Effect.sync(() => {
+                  state.beforeDispatch?.();
+                  state.beforeDispatch = undefined;
+                  state.commands.push(command);
+                  return { sequence: 1, storedEvents: [] };
+                }),
               getThreadRecords: (
-                _threadId: ThreadId,
+                threadId: ThreadId,
                 fields: ReadonlyArray<string>,
                 filter?: {
                   readonly messageRoles?: ReadonlyArray<string>;
@@ -395,7 +434,9 @@ const withHarness = <A, E>(
                         ),
                       }
                     : {}),
-                  ...(fields.includes("runs") ? { runs: [...state.runs] } : {}),
+                  ...(fields.includes("runs")
+                    ? { runs: state.childRuns.get(threadId) ?? [...state.runs] }
+                    : {}),
                   ...(fields.includes("turnItems") ? { turnItems: [] } : {}),
                 } as never),
               sendToThread: (input: ThreadManagement.ThreadManagementSendInput) => {
@@ -450,6 +491,7 @@ const withHarness = <A, E>(
       enabled,
       workspaceRoot,
       insertRun: undefined as never,
+      childThreadsOf: undefined as never,
       insertJournal: undefined as never,
       stateDir,
       personalRoot,
@@ -483,6 +525,11 @@ const withHarness = <A, E>(
         ...harness,
         service,
         insertRun: (row) => store.insertRun(row).pipe(Effect.orDie),
+        childThreadsOf: (runId) =>
+          store.readRun(runId).pipe(
+            Effect.map((row) => (Option.isSome(row) ? row.value.childThreads : [])),
+            Effect.orDie,
+          ),
         insertJournal: (runId, entry) => store.upsertJournalEntry(runId, entry).pipe(Effect.orDie),
       };
       return yield* body(withService);
@@ -1118,6 +1165,270 @@ it.live("stops a run left by a previous process through its app_owned subagent",
           subagentId: subagentIdForRun("missing"),
         }),
       );
+    }),
+  ),
+);
+
+/** 上一个进程留下的一代：运行行停在 running，子线程已被重启恢复续跑。 */
+const insertOrphanedGeneration = (h: Harness, runId: string, children: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    yield* h.insertRun({
+      ...previousProcessRun({ runId, parentThreadId: "parent-1", status: "running" }),
+      childThreads: children,
+    });
+    yield* h.insertJournal(runId, {
+      seq: 1,
+      group: 1,
+      kind: "agent",
+      signature: "sig-1",
+      status: "started",
+      prompt: "one",
+    });
+    for (const child of children) {
+      h.state.childRuns.set(child, [
+        { id: `${child}:own`, userMessageId: `workflow:${child}`, ordinal: 1 },
+        { id: `${child}:person`, userMessageId: "message:person", ordinal: 2 },
+      ]);
+    }
+  });
+
+it("∀ (children, entry point): a generation left by a previous process ends before the run stops or resumes", async () => {
+  const shape = fc.record({
+    children: fc.uniqueArray(fc.constantFrom("old-1", "old-2", "old-3"), { minLength: 1 }),
+    via: fc.constantFrom("stop", "thread-stop", "resume"),
+  });
+  await fc.assert(
+    fc.asyncProperty(shape, async ({ children, via }) => {
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      await Effect.runPromise(
+        withHarness({ holdInterrupts: true }, (h) =>
+          Effect.gen(function* () {
+            yield* insertOrphanedGeneration(h, "run-old", children);
+            const action = yield* Effect.gen(function* () {
+              if (via === "stop") yield* h.service.stop({ runId: "run-old" });
+              else if (via === "thread-stop") {
+                yield* stopPersistedRunBySubagent({
+                  parentThreadId: "parent-1",
+                  subagentId: subagentIdForRun("run-old"),
+                });
+              } else yield* h.service.resume({ runId: "run-old", script: script(["one"]) });
+            }).pipe(Effect.forkChild);
+            yield* Effect.raceFirst(Queue.take(h.state.interruptQueue), Fiber.join(action));
+            assert.strictEqual(h.state.starts.length, 0, "no new agent while an old one lives");
+            assert.isUndefined(action.pollUnsafe(), `${via} must wait for the old agents`);
+            yield* Deferred.succeed(h.state.interruptGate, undefined);
+            yield* Fiber.join(action);
+            assert.deepStrictEqual(
+              h.state.interruptTargets.map((target) => target.turnId).toSorted(),
+              children.map((child) => `${child}:own`).toSorted(),
+              "only the workflow's own turns are interrupted",
+            );
+            assert.strictEqual((yield* h.service.get({ runId: "run-old" })).run.status, "stopped");
+            if (via === "resume")
+              assert.strictEqual((yield* Queue.take(h.state.startQueue)).prompt, "one");
+          }),
+        ),
+      );
+    }),
+    {
+      numRuns: 12,
+      examples: [
+        [{ children: ["old-1", "old-2"], via: "stop" }],
+        [{ children: ["old-1"], via: "thread-stop" }],
+        [{ children: ["old-1"], via: "resume" }],
+      ],
+    },
+  );
+});
+
+it.live("refuses to resume until a previous process's agent is confirmed stopped", () =>
+  withHarness({ holdAfterInterrupt: true }, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+      const refused = yield* Effect.flip(
+        h.service.resume({ runId: "run-old", script: script(["one"]) }),
+      );
+      assert.strictEqual(refused.reason, "already-running");
+      assert.strictEqual(h.state.starts.length, 0);
+
+      const interrupts = h.state.interrupts.length;
+      yield* Deferred.succeed(h.state.afterInterrupt, undefined);
+      yield* h.service.stop({ runId: "run-old" });
+      assert.strictEqual(h.state.interrupts.length, interrupts + 1, "stop tries the agent again");
+      assert.deepStrictEqual(yield* h.childThreadsOf("run-old"), []);
+      const resumed = yield* h.service.resume({ runId: "run-old", script: script(["one"]) });
+      yield* awaitTerminal(h, resumed.runId);
+      assert.strictEqual(h.state.starts.length, 1);
+    }),
+  ),
+);
+
+it.live("a resume that fails validation leaves the old agents working", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+      const refused = yield* Effect.flip(
+        h.service.resume({ runId: "run-old", script: "not a workflow" }),
+      );
+      assert.strictEqual(refused.reason, "preflight");
+      assert.deepStrictEqual(h.state.interrupts, []);
+      assert.strictEqual((yield* h.service.get({ runId: "run-old" })).run.status, "running");
+    }),
+  ),
+);
+
+it("∀ automatic follow-ups: stopping an orphaned run ends the last turn no person sent", async () => {
+  const links = fc.array(fc.constantFrom("restart", "limit", "person"), { maxLength: 5 });
+  await fc.assert(
+    fc.asyncProperty(links, async (kinds) => {
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      await Effect.runPromise(
+        withHarness({}, (h) =>
+          Effect.gen(function* () {
+            yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+            let expected = "turn-0";
+            const runs = [
+              { id: expected, userMessageId: "workflow:old-1", ordinal: 1 },
+              ...kinds.map((kind, index) => {
+                const id = `turn-${index + 1}`;
+                const previous = expected;
+                if (kind !== "person") expected = id;
+                return {
+                  id,
+                  userMessageId: `${kind}:${id}`,
+                  ordinal: index + 2,
+                  ...(kind === "restart" ? { restartContinuationOfRunId: previous } : {}),
+                  ...(kind === "limit" ? { usageLimitContinuationOfRunId: previous } : {}),
+                };
+              }),
+            ];
+            h.state.childRuns.set("old-1", runs.toReversed());
+            yield* h.service.stop({ runId: "run-old" });
+            assert.deepStrictEqual(
+              h.state.interruptTargets.map((target) => target.turnId),
+              [expected],
+            );
+          }),
+        ),
+      );
+    }),
+    { numRuns: 12, examples: [[["limit"]], [["limit", "person"]], [["restart", "limit"]]] },
+  );
+});
+
+it.live("stopping an orphaned run keeps a usage-limited agent from waking at the reset", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+      const own = { id: "own", userMessageId: "workflow:old-1", ordinal: 1 };
+      const limited = {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: "own",
+        latestRunCompletedAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
+        usageLimitResetAt: "2030-01-01T05:00:00.000Z",
+        archivedAt: null,
+        pendingRuntimeRequest: null,
+      };
+      h.state.childRuns.set("old-1", [own]);
+      h.state.childShells.set("old-1", limited);
+      // The worker resumes the thread just before the recovery is turned off.
+      h.state.beforeDispatch = () => {
+        h.state.childRuns.set("old-1", [
+          own,
+          {
+            id: "resumed",
+            userMessageId: "limit-resume:own",
+            ordinal: 2,
+            usageLimitContinuationOfRunId: "own",
+          },
+        ]);
+        h.state.childShells.set("old-1", { status: "running", latestRunId: "resumed" });
+      };
+      yield* h.service.stop({ runId: "run-old" });
+      const updates = h.state.commands.flatMap((command) =>
+        command.type === "thread.metadata.update" ? [command.limitRecovery] : [],
+      );
+      assert.deepStrictEqual(updates, [
+        { runId: "own", resetAt: limited.usageLimitResetAt, autoResume: false },
+      ] as never);
+      assert.deepStrictEqual(
+        h.state.interruptTargets.map((target) => target.turnId),
+        ["own", "resumed"],
+      );
+    }),
+  ),
+);
+
+it.live("a live run retries a usage-limited agent itself, so the server must not resume it", () =>
+  withHarness({ failureClass: "provider_error" }, (h) =>
+    Effect.gen(function* () {
+      h.state.childRuns.set("child-1", [
+        { id: "turn-1", userMessageId: "workflow:child-1", ordinal: 1 },
+      ]);
+      h.state.childShells.set("child-1", {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: "turn-1",
+        latestRunCompletedAt: DateTime.makeUnsafe("2100-01-01T00:00:00.000Z"),
+        usageLimitResetAt: "2100-01-01T05:00:00.000Z",
+        archivedAt: null,
+        pendingRuntimeRequest: null,
+      });
+      const dispatched = Deferred.makeUnsafe<void>();
+      h.state.beforeDispatch = () => Deferred.doneUnsafe(dispatched, Effect.void);
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Deferred.await(dispatched);
+      yield* h.service.stop({ runId: started.runId });
+      assert.deepStrictEqual(
+        h.state.commands.map((command) =>
+          command.type === "thread.metadata.update" ? command.limitRecovery?.autoResume : null,
+        ),
+        [false],
+      );
+    }),
+  ),
+);
+
+it.live("starts at most one resumed generation of the same run", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", []);
+      h.state.resultMode = "hold";
+      const input = { runId: "run-old", script: script(["one"]) };
+      const attempts = yield* Effect.all(
+        [Effect.result(h.service.resume(input)), Effect.result(h.service.resume(input))],
+        { concurrency: "unbounded" },
+      );
+      const started = attempts.flatMap((attempt) =>
+        Result.isSuccess(attempt) ? [attempt.success.runId] : [],
+      );
+      const refused = attempts.flatMap((attempt) =>
+        Result.isFailure(attempt) ? [attempt.failure.reason] : [],
+      );
+      assert.strictEqual(started.length, 1);
+      assert.deepStrictEqual(refused, ["already-running"]);
+      yield* h.service.stop({ runId: started[0] ?? "" });
+    }),
+  ),
+);
+
+it.live("refuses to approve a second resumed generation while the first one runs", () =>
+  withHarness({ runtimeMode: "approval-required" }, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", []);
+      h.state.resultMode = "hold";
+      const input = { runId: "run-old", script: script(["one"]) };
+      const first = yield* h.service.resume(input);
+      const second = yield* h.service.resume(input);
+      yield* h.service.approve({ runId: first.runId });
+      const refused = yield* Effect.flip(h.service.approve({ runId: second.runId }));
+      assert.strictEqual(refused.reason, "already-running");
+
+      yield* h.service.stop({ runId: first.runId });
+      h.state.resultMode = "immediate";
+      yield* h.service.approve({ runId: second.runId });
+      yield* awaitTerminal(h, second.runId);
     }),
   ),
 );
@@ -2271,6 +2582,11 @@ it.live("keeps a timed-out drain occupied so resume refuses the old generation",
 
       const stopped = yield* h.service.stop({ runId: started.runId });
       assert.strictEqual(stopped.status, "stopped");
+      assert.includeMembers(
+        [...(yield* h.childThreadsOf(started.runId))],
+        ["child-2", "child-3"],
+        "the archived run still names the agents that did not confirm",
+      );
 
       const refused = yield* Effect.result(
         h.service.resume({ runId: started.runId, script: script(["one"]) }),

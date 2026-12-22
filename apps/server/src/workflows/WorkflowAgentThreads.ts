@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  AGENT_TURN_ID_PREFIX,
   type AgentReport,
   agentUsageOf,
   isProjectPath,
@@ -140,7 +141,7 @@ const make = Effect.gen(function* () {
     const hash = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(key))
       .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
+    return `${AGENT_TURN_ID_PREFIX}${Hex.encode(hash)}`;
   });
 
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
