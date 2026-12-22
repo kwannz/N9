@@ -36,7 +36,7 @@ import {
   localBinaryFingerprint,
   makeLocalBinaryProbeCache,
 } from "./localBinaryProbe.ts";
-import { selectManagedRelease } from "./managedRelease.ts";
+import { hasUnsafeTarEntries, selectManagedRelease } from "./managedRelease.ts";
 import {
   acquireManagedRuntimeLease,
   hasActiveManagedRuntimeLease,
@@ -812,22 +812,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       );
       // Bare `tar` on Windows can resolve to Git's MSYS tar, which reads `C:\...` as a remote host.
       const tarCommand = cliArchiveTarCommand(platform, environment);
-      const entries = (yield* runCommand(tarCommand, ["-tzf", archivePath])).trim().split(/\r?\n/u);
-      const types = (yield* runCommand(tarCommand, ["-tvzf", archivePath])).trim().split(/\r?\n/u);
-      if (
-        entries.length > 10000 ||
-        entries.length !== types.length ||
-        types.some((line) => !["-", "d"].includes(line[0] ?? "")) ||
-        entries.some((entry) => {
-          const parts = entry.replace(/\/$/u, "").split("/");
-          return (
-            !entry ||
-            entry.includes("\\") ||
-            entry.startsWith("/") ||
-            parts.some((part) => part === ".." || part === "." || part === "" || part.includes(":"))
-          );
-        })
-      )
+      const names = yield* runCommand(tarCommand, ["-tzf", archivePath]);
+      const details = yield* runCommand(tarCommand, ["-tvzf", archivePath]);
+      if (hasUnsafeTarEntries(names, details))
         return yield* installationError("extract", "The Codex archive contains unsafe entries.");
       yield* runCommand(tarCommand, ["-xzf", archivePath, "-C", runtime]);
       yield* SubscriptionRef.update(

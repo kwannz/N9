@@ -183,6 +183,7 @@ function timelineListStateFor(identity: string): {
     workGroupViewState: rememberedPosition?.disclosures?.workGroupState ?? {
       scrollPositions: new Map(),
       expandedEntries: new Set(),
+      collapsedEntries: new Set(),
     },
   };
 }
@@ -539,7 +540,7 @@ function createTimelineMinimapProjector() {
           rowIndex,
           userText: isAttachmentOnlyBootstrapPrompt(userRow.message.text)
             ? ""
-            : userRow.message.text,
+            : (userRow.message.originalTask ?? userRow.message.text),
           assistantText: finalAssistantRow?.message.text ?? null,
         };
       }

@@ -47,6 +47,7 @@ export class ProviderInstallation extends Context.Service<
   {
     readonly start: (
       input: ProviderSetupInput,
+      options?: { readonly automatic?: boolean },
     ) => Effect.Effect<ProviderInstallState, ProviderSetupError>;
     readonly cancel: (
       input: ProviderInstallCancelInput,
@@ -123,8 +124,12 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       installation.remove(protectedPaths).pipe(Effect.andThen(installation.state)),
   });
 
-  const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
-    start: vendorInstallation.start({ driver, env }),
+  const vendorRoute = (
+    driver: VendorCliInstallDriver,
+    env: NodeJS.ProcessEnv,
+    automatic: boolean,
+  ): InstallRoute => ({
+    start: vendorInstallation.start({ driver, env, automatic }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
     changes: vendorInstallation.changes(driver),
     checkForUpdate: Effect.void,
@@ -198,6 +203,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     instanceId: ProviderInstanceId,
     operation: string,
     refuseCustomExecutable = false,
+    automatic = false,
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
@@ -238,7 +244,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       // Managed setup keeps N9's private download; any other Codex uses OpenAI's script.
       return config.setupMode === "managed"
         ? { driver, route: managedRoute(codexInstallation) }
-        : { driver, route: vendorRoute("codex", env) };
+        : { driver, route: vendorRoute("codex", env, automatic) };
     }
     if (driver === CLAUDE) {
       const config = yield* decodeClaudeSettings(entry?.config ?? {}).pipe(
@@ -248,7 +254,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       if (refuseCustomExecutable && binaryPath && binaryPath !== "claude") {
         return yield* customExecutable();
       }
-      return { driver, route: vendorRoute("claudeAgent", env) };
+      return { driver, route: vendorRoute("claudeAgent", env, automatic) };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),
@@ -322,8 +328,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     );
   }
 
-  const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
-    const { route } = yield* requireRoute(input.instanceId, "install", true);
+  const start = Effect.fn("ProviderInstallation.start")(function* (
+    input: ProviderSetupInput,
+    options: { readonly automatic?: boolean } = {},
+  ) {
+    const { route } = yield* requireRoute(input.instanceId, "install", true, options.automatic);
     return yield* route.start.pipe(Effect.mapError(failure(input.instanceId)));
   });
 

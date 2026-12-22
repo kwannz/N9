@@ -1,3 +1,4 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@n9tools/contracts";
 
@@ -6,6 +7,7 @@ import { DEFAULT_RELEASE_FEED_URL } from "@n9tools/shared/cliRelease";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateCheckError,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
@@ -106,5 +108,103 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
+  });
+
+  it("does not report updates unavailable when a check is skipped during checking or downloading", () => {
+    expect(
+      getDesktopUpdateCheckError({
+        checked: false,
+        state: { ...baseState, status: "checking", message: null },
+      }),
+    ).toBeNull();
+    expect(
+      getDesktopUpdateCheckError({
+        checked: false,
+        state: { ...baseState, status: "downloading", message: null },
+      }),
+    ).toBeNull();
+  });
+
+  it("surfaces a check error attached to an available or downloaded update", () => {
+    for (const status of ["available", "downloaded"] as const) {
+      expect(
+        getDesktopUpdateCheckError({
+          checked: true,
+          state: {
+            ...baseState,
+            status,
+            availableVersion: "1.2.0",
+            downloadedVersion: status === "downloaded" ? "1.2.0" : null,
+            errorContext: "check",
+            message: "Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest",
+          },
+        }),
+      ).toBe("Error [ERR_UPDATER_INVALID_UPDATE_INFO]: bad manifest");
+    }
+  });
+
+  it("property: getDesktopUpdateCheckError obeys status, checked, managedDenial, and errorContext invariants", () => {
+    const statusArb = fc.constantFrom<DesktopUpdateState["status"]>(
+      "disabled",
+      "idle",
+      "checking",
+      "up-to-date",
+      "available",
+      "downloading",
+      "downloaded",
+      "error",
+    );
+    const errorContextArb = fc.constantFrom<DesktopUpdateState["errorContext"]>(
+      null,
+      "check",
+      "download",
+      "install",
+    );
+    const messageArb = fc.option(fc.string({ maxLength: 80 }), { nil: null });
+    const managedDenialArb = fc.option(fc.string({ minLength: 1, maxLength: 60 }), {
+      nil: undefined,
+    });
+
+    fc.assert(
+      fc.property(
+        fc.boolean(),
+        statusArb,
+        errorContextArb,
+        messageArb,
+        managedDenialArb,
+        (checked, status, errorContext, message, managedDenial) => {
+          const state: DesktopUpdateState = {
+            ...baseState,
+            status,
+            errorContext,
+            message,
+            availableVersion: status === "available" ? "1.2.0" : null,
+          };
+          const result = getDesktopUpdateCheckError({ checked, state }, managedDenial);
+
+          if (!checked) {
+            if (managedDenial !== undefined) {
+              expect(result).toBe(managedDenial);
+            } else if (status === "checking" || status === "downloading") {
+              expect(result).toBeNull();
+            } else if (message !== null) {
+              expect(result).toBe(message);
+            } else {
+              expect(result).toBe("Automatic updates are not available in this build.");
+            }
+            return;
+          }
+
+          if (status === "error") {
+            expect(result).toBe(getDesktopUpdateButtonTooltip(state));
+          } else if (errorContext === "check" && message !== null && message.trim().length > 0) {
+            expect(result).toBe(message.trim());
+          } else {
+            expect(result).toBeNull();
+          }
+        },
+      ),
+      { numRuns: 200 },
+    );
   });
 });

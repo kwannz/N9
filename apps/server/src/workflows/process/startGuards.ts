@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
+  resolveProviderInstanceEnabled,
   type ServerSettings as ServerSettingsData,
   ThreadId,
 } from "@n9tools/contracts";
@@ -81,6 +82,9 @@ export interface ProcessStartSettings {
 export interface ProcessStartProvider {
   /** 驱动类型只用于挑席与准入，不再当作厂商名（D17）。 */
   readonly driver?: string;
+  readonly enabled?: boolean;
+  readonly installed?: boolean;
+  readonly status?: string;
   /** 兼容不同驱动快照形态的交互模式开关声明。 */
   readonly showInteractionModeToggle?: boolean;
   readonly presentation?: { readonly showInteractionModeToggle?: boolean } | null;
@@ -89,8 +93,17 @@ export interface ProcessStartProvider {
     readonly capabilities?: ModelCapabilities | null;
   }>;
   /** 快照里的认证端点；厂商按它的规范化主机判定。 */
-  readonly auth?: { readonly endpoint?: string | undefined } | null;
+  readonly auth?: {
+    readonly status?: string | undefined;
+    readonly endpoint?: string | undefined;
+  } | null;
 }
+
+const isUsableProviderSnapshot = (snapshot: ProcessStartProvider): boolean =>
+  snapshot.enabled !== false &&
+  snapshot.installed !== false &&
+  (snapshot.status === undefined || snapshot.status === "ready") &&
+  snapshot.auth?.status !== "unauthenticated";
 
 /** 富化需要的全部外部事实；真实层从服务读取，测试注入假实现。 */
 export interface ProcessStartLookup {
@@ -227,7 +240,7 @@ const instanceCandidates = (
 const candidateEnabled = (candidate: ProcessStartInstanceCandidate): boolean =>
   candidate.config === undefined
     ? candidate.unconfiguredDefault
-    : candidate.config.enabled !== false &&
+    : resolveProviderInstanceEnabled(candidate.config as never) &&
       providerInstanceConfigEnabledFlag(candidate.config.config) !== false;
 
 const snapshotForCandidate = Effect.fn("process.snapshotForCandidate")(function* (
@@ -242,6 +255,7 @@ const snapshotForCandidate = Effect.fn("process.snapshotForCandidate")(function*
       : yield* lookup.providerSnapshot(candidate.instanceId);
   if (snapshot === null) return null;
   if (candidate.unconfiguredDefault && snapshot.driver !== candidate.instanceId) return null;
+  if (candidate.instanceId !== ownInstanceId && !isUsableProviderSnapshot(snapshot)) return null;
   return snapshot;
 });
 
@@ -294,19 +308,21 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
   const config = Object.hasOwn(settings.providerInstances, candidate.instanceId)
     ? settings.providerInstances[candidate.instanceId]
     : undefined;
-  if (config !== undefined) {
-    if (config.enabled === false || providerInstanceConfigEnabledFlag(config.config) === false) {
-      return fallback;
-    }
-  } else if (!isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(candidate.instanceId))) {
-    return fallback;
-  }
-  const snapshot =
-    candidate.instanceId === fallbackInstanceId
-      ? fallbackSnapshot
-      : yield* lookup.providerSnapshot(candidate.instanceId);
+  const instanceCandidate: ProcessStartInstanceCandidate = {
+    instanceId: candidate.instanceId,
+    config,
+    unconfiguredDefault:
+      config === undefined &&
+      isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(candidate.instanceId)),
+  };
+  if (!candidateEnabled(instanceCandidate)) return fallback;
+  const snapshot = yield* snapshotForCandidate(
+    lookup,
+    instanceCandidate,
+    fallbackInstanceId,
+    fallbackSnapshot,
+  );
   if (snapshot === null) return fallback;
-  if (config === undefined && snapshot.driver !== candidate.instanceId) return fallback;
   if (config?.driver === N9_HARNESS_DRIVER_KIND) {
     const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
     if (!admitProcessModel(tier).admitted) return fallback;
@@ -332,6 +348,14 @@ const escalationTarget = Effect.fnUntraced(function* (
       (left, right) =>
         Number(right.instanceId === ownInstanceId) - Number(left.instanceId === ownInstanceId),
     );
+  let ownFallback:
+    | {
+        readonly instanceId: string;
+        readonly model: string;
+        readonly config: ProcessStartInstance | undefined;
+        readonly unconfiguredDefault: boolean;
+      }
+    | undefined;
   for (const candidate of candidates) {
     const snapshot = yield* snapshotForCandidate(lookup, candidate, ownInstanceId, ownSnapshot);
     if (snapshot === null) continue;
@@ -339,16 +363,26 @@ const escalationTarget = Effect.fnUntraced(function* (
       (modelCandidate) =>
         modelCandidate.slug === model || dynamicWorkflowModelKey(modelCandidate.slug) === wanted,
     );
-    if (advertised !== undefined) {
-      return {
-        instanceId: candidate.instanceId,
-        model: advertised.slug,
-        config: candidate.config,
-        unconfiguredDefault: candidate.unconfiguredDefault,
-      };
+    if (advertised === undefined) continue;
+    const match = {
+      instanceId: candidate.instanceId,
+      model: advertised.slug,
+      config: candidate.config,
+      unconfiguredDefault: candidate.unconfiguredDefault,
+    };
+    if (isUsableProviderSnapshot(snapshot)) return match;
+    // Keep the caller's own ready instance as a last-resort fallback when no usable sibling advertises the model.
+    if (
+      candidate.instanceId === ownInstanceId &&
+      snapshot.enabled !== false &&
+      snapshot.installed !== false &&
+      snapshot.status !== "error" &&
+      snapshot.status !== "disabled"
+    ) {
+      ownFallback = match;
     }
   }
-  return undefined;
+  return ownFallback;
 });
 
 /** Ultracode 画像是否活跃；路由的 avoidDirect 与启动载荷的 ultracode 必须用同一判定。 */
@@ -834,6 +868,9 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
                   Effect.map((snapshot) => ({
                     models: snapshot.models,
                     driver: snapshot.driver,
+                    enabled: snapshot.enabled,
+                    installed: snapshot.installed,
+                    status: snapshot.status,
                     auth: snapshot.auth,
                     ...(snapshot.showInteractionModeToggle === undefined
                       ? {}

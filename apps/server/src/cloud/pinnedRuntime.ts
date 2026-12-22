@@ -1,6 +1,6 @@
-// 职责：从受信 Generic HTTPS 静态更新源下载、校验并原子安装锁定版本的 n9 运行时。
-// 边界：只依赖受信 Feed、SHA256SUMS 与本地文件系统；不访问 GitHub API，不使用 PAT。
-// 不变量：Feed URL 必须通过集中信任校验；响应重定向不得跨出受信 origin；校验失败绝不发布运行时。
+// 职责：优先从受信 R2 镜像、回退 GitHub Releases 下载、校验并原子安装锁定版本的 n9 运行时。
+// 边界：只依赖共享 cliRelease 解析出的受信 Feed、SHA256SUMS 与本地文件系统；不重复维护环境变量优先级逻辑。
+// 不变量：显式 Feed 或重定向跨域一律 fail-closed；默认模式允许 404/5xx/超时/校验和不匹配（如认证页）回退并重新校验 HTTPS SHA256SUMS。
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
@@ -17,7 +18,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 
 import {
   CLI_RELEASE_CHECKSUMS_FILE,
-  DEFAULT_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_CANDIDATES,
   cliArchiveFileName,
   cliArchivePlatformKey,
   cliArchiveTarCommand,
@@ -94,6 +95,8 @@ export class PinnedRuntimeInstallError extends Schema.TaggedError<PinnedRuntimeI
     stderrLength: Schema.optional(Schema.Number),
     httpStatus: Schema.optional(Schema.Number),
     downloadHost: Schema.optional(Schema.String),
+    untrustedRedirect: Schema.optional(Schema.Boolean),
+    feedFallback: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -137,6 +140,7 @@ interface PinnedRuntimeInstallInput {
   readonly arch: string;
   readonly httpClient: HttpClient.HttpClient;
   readonly releaseBaseUrl?: string | undefined;
+  readonly releaseBaseUrls?: ReadonlyArray<string> | undefined;
   readonly githubToken?: string | undefined;
   /** Policy/build configured mirror may use any HTTPS host; runtime env stays on the trusted allowlist. */
   readonly allowAnyHttpsFeedHost?: boolean | undefined;
@@ -229,6 +233,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             step: `${step} (untrusted redirect)`,
             httpStatus: response.status,
             downloadHost: URL.parse(finalUrl)?.host,
+            untrustedRedirect: true,
+            feedFallback: false,
           });
         }
         if (response.status === 416) return concatChunks(chunks, received);
@@ -375,6 +381,7 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   if (platformKey === undefined) {
     return yield* new PinnedRuntimeInstallError({
       step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
+      feedFallback: false,
     });
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
@@ -391,7 +398,11 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   const digest = yield* Effect.tryPromise({
     try: () => crypto.subtle.digest("SHA-256", archive),
     catch: (cause) =>
-      new PinnedRuntimeInstallError({ step: "verifying the N9 release archive", cause }),
+      new PinnedRuntimeInstallError({
+        step: "verifying the N9 release archive",
+        feedFallback: false,
+        cause,
+      }),
   });
   if (Hex.encode(new Uint8Array(digest)) !== expected) {
     return yield* new PinnedRuntimeInstallError({
@@ -472,20 +483,67 @@ export const isUnpublishedRelease = (error: unknown): error is PinnedRuntimeInst
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.response?.status === 404));
 
+const canFallbackPinnedRuntimeError = (error: PinnedRuntimeInstallError): boolean =>
+  error.untrustedRedirect !== true && error.feedFallback !== false;
+
+const runAcrossFeedCandidates = Effect.fn("cloud.pinned_runtime.run_across_feed_candidates")(
+  function* <A>(
+    feedCandidates: ReadonlyArray<string>,
+    attempt: (feedBaseUrl: string) => Effect.Effect<A, PinnedRuntimeInstallError>,
+  ): Effect.fn.Return<A, PinnedRuntimeInstallError> {
+    let lastError: PinnedRuntimeInstallError | undefined;
+    for (const candidate of feedCandidates) {
+      const result = yield* attempt(candidate).pipe(Effect.result);
+      if (Result.isSuccess(result)) return result.success;
+      lastError = result.failure;
+      if (!canFallbackPinnedRuntimeError(result.failure)) {
+        return yield* result.failure;
+      }
+    }
+    return yield* (
+      lastError ??
+      new PinnedRuntimeInstallError({
+        step: "validating the N9 release feed URL",
+        feedFallback: false,
+      })
+    );
+  },
+);
+
 const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(function* (
   input: PinnedRuntimeInstallInput,
 ) {
+  const validateFeed =
+    input.allowAnyHttpsFeedHost === true
+      ? resolveConfiguredReleaseFeedUrl
+      : resolveTrustedReleaseFeedUrl;
   const rawFeedBaseUrl = input.releaseBaseUrl?.trim();
-  const feedBaseUrl =
-    rawFeedBaseUrl === undefined || rawFeedBaseUrl === ""
-      ? resolveTrustedReleaseFeedUrl(DEFAULT_RELEASE_FEED_URL)
-      : input.allowAnyHttpsFeedHost === true
-        ? resolveConfiguredReleaseFeedUrl(rawFeedBaseUrl)
-        : resolveTrustedReleaseFeedUrl(rawFeedBaseUrl);
-  if (feedBaseUrl === undefined) {
+  let invalidFeedRaw = rawFeedBaseUrl ?? "";
+  let feedCandidates: ReadonlyArray<string>;
+  if (input.releaseBaseUrls !== undefined) {
+    const validated: string[] = [];
+    let failed = false;
+    for (const candidate of input.releaseBaseUrls) {
+      const normalized = validateFeed(candidate);
+      if (normalized === undefined) {
+        invalidFeedRaw = candidate;
+        failed = true;
+        break;
+      }
+      validated.push(normalized);
+    }
+    feedCandidates = failed ? [] : validated;
+  } else if (rawFeedBaseUrl !== undefined && rawFeedBaseUrl !== "") {
+    const validated = validateFeed(rawFeedBaseUrl);
+    feedCandidates = validated === undefined ? [] : [validated];
+  } else {
+    feedCandidates = DEFAULT_RELEASE_FEED_CANDIDATES;
+  }
+  if (feedCandidates.length === 0) {
     return yield* new PinnedRuntimeInstallError({
       step: "validating the N9 release feed URL",
-      downloadHost: URL.parse(rawFeedBaseUrl ?? "")?.host,
+      downloadHost: URL.parse(invalidFeedRaw)?.host,
+      feedFallback: false,
     });
   }
   const { fs } = input;
@@ -507,9 +565,12 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
       if (platformKey === undefined) {
         return yield* new PinnedRuntimeInstallError({
           step: `selecting an N9 release archive for ${input.platform}-${input.arch}`,
+          feedFallback: false,
         });
       }
-      yield* publishedArchive(input, feedBaseUrl, platformKey);
+      yield* runAcrossFeedCandidates(feedCandidates, (feedBaseUrl) =>
+        publishedArchive(input, feedBaseUrl, platformKey),
+      );
     }
     input.onProgress?.({ stage: "cached" });
     yield* input.validate(paths);
@@ -539,7 +600,9 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   );
   // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
   // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* downloadArchive(input, feedBaseUrl);
+  const archive = yield* runAcrossFeedCandidates(feedCandidates, (feedBaseUrl) =>
+    downloadArchive(input, feedBaseUrl),
+  );
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,

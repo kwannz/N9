@@ -103,7 +103,7 @@ import * as SourceControlSignIn from "./sourceControl/SourceControlSignIn.ts";
 import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitions.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
-import * as NoexpAccount from "./noexp/NoexpAccount.ts";
+import * as GatewayAccount from "./gateway/GatewayAccount.ts";
 import * as GlobalInstructions from "./globalInstructions/GlobalInstructions.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
@@ -158,6 +158,8 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import * as FirstRunAgents from "./provider/FirstRunAgents.ts";
+import * as ManagedCliDirectory from "./provider/ManagedCliDirectory.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
@@ -848,8 +850,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
+  FirstRunAgents.layer.pipe(Layer.provide(ProviderInstallation.layer)),
   ReplayMarkers.layer,
-  NoexpAccount.layerModelRefresh,
+  GatewayAccount.layerModelRefresh,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
@@ -861,7 +864,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(ProjectStore.layer, ThreadSearch.layer, PendingSettleScripts.layer),
   ),
-  Layer.provideMerge(Layer.merge(SecretCheck.layer, NoexpAccount.layer)),
+  Layer.provideMerge(Layer.merge(SecretCheck.layer, GatewayAccount.layer)),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
@@ -996,6 +999,8 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
+    ServerHttp.layerLocalPickFolderRoute,
+    ServerHttp.layerLocalReportGithubIssueRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
@@ -1485,6 +1490,10 @@ const layerMakeServer = Layer.unwrap(
     // Before fixPath: its login shell probe inherits PATH.
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
+    yield* ManagedCliDirectory.prepare({
+      baseDir: config.baseDir,
+      resourcesPath: (process as { readonly resourcesPath?: string }).resourcesPath,
+    });
     return selectServerEntryLayer(yield* buildServerLayer({ config, ownership, invokedAs }));
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));

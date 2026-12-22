@@ -1,10 +1,13 @@
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  buildGithubErrorIssueUrl,
   dismissThreadErrorBannerForSession,
   getThreadErrorBannerKey,
   getThreadErrorBannerMessage,
   isThreadErrorBannerDismissedForSession,
+  redactErrorForGithubIssue,
   shouldShowThreadErrorBanner,
 } from "./ThreadErrorBanner";
 
@@ -34,5 +37,37 @@ describe("ThreadErrorBanner", () => {
         isThreadErrorBannerDismissedForSession(laterRunKey),
       ),
     ).toBe(true);
+  });
+});
+
+describe("buildGithubErrorIssueUrl", () => {
+  it("redacts secrets and bounds URL length for arbitrary errors", () => {
+    const sampleSecret = "sk-test1234567890abcdef";
+    const sampleBearer = "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig";
+    const sampleUrl = buildGithubErrorIssueUrl({
+      error: `401 failed with ${sampleSecret} and ${sampleBearer}`,
+      errorClass: "provider_error",
+      errorCode: "auth_failed",
+    });
+    expect(sampleUrl.startsWith("https://github.com/kwannz/N9/issues/new?")).toBe(true);
+    expect(sampleUrl).not.toContain(sampleSecret);
+    expect(sampleUrl).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+    expect(decodeURIComponent(sampleUrl)).toContain("[REDACTED]");
+
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z0-9_-]{10,24}$/),
+        fc.string({ minLength: 0, maxLength: 4000 }),
+        (secretBody, padding) => {
+          const secret = `sk-${secretBody}`;
+          const raw = `Error ${padding} ${secret} Bearer ${secretBody}`;
+          expect(redactErrorForGithubIssue(raw)).not.toContain(secret);
+          const url = buildGithubErrorIssueUrl({ error: raw, errorClass: "provider_error" });
+          expect(url.startsWith("https://github.com/kwannz/N9/issues/new?")).toBe(true);
+          expect(url).not.toContain(secret);
+          expect(url.length).toBeLessThanOrEqual(8192);
+        },
+      ),
+    );
   });
 });

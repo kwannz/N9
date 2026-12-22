@@ -179,7 +179,11 @@ const signIn = Effect.fn("berserkLane.signIn")(function* (
   origin: string,
   apiKey: Redacted.Redacted<string>,
 ) {
-  const result = yield* client["server.noexpKeyLogin"]({ gateway: "berserk", origin, apiKey }).pipe(
+  const result = yield* client["server.gatewayKeyLogin"]({
+    gateway: "berserk",
+    origin,
+    apiKey,
+  }).pipe(
     Effect.mapError(
       (error) =>
         new LaneError({ stage: "login", message: `Sign-in failed: ${describeFailure(error)}` }),

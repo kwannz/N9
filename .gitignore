@@ -65,3 +65,6 @@ brain/
 
 # Sim harness lane outputs (scripts/sim)
 /runs/
+
+# 本地 bot 人设与记忆（agent 草稿，不入库）
+/n9-bots/

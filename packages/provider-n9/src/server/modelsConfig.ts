@@ -42,6 +42,8 @@ export interface N9HarnessModelsConfigModel {
   readonly name?: string;
   /** Pi 的压缩阈值按它计算；不写时 Pi 回落到 128000。 */
   readonly contextWindow?: number;
+  /** 显式声明模型支持推理链，否则 Pi 默认置为 false 并关闭 thinking。 */
+  readonly reasoning?: boolean;
 }
 
 /**
@@ -88,23 +90,41 @@ function explicitContextWindow(entry: unknown): number | undefined {
     : undefined;
 }
 
-/** 已知模型族的默认窗口；未知模型不写，保持 Pi 的 128000。 */
-function profileContextWindow(slug: string): number | undefined {
+function explicitReasoningFlag(entry: unknown): boolean | undefined {
+  if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return undefined;
+  const value = (entry as { readonly reasoning?: unknown }).reasoning;
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function defaultProfileEntry(slug: string) {
   const normalized = slug.toLowerCase();
   return DEFAULT_MODEL_PROFILES.find((candidate) =>
     candidate.matches.some((match) => normalized.includes(match)),
-  )?.mechanisms.contextWindow;
+  );
 }
 
-function explicitContextWindows(settings: N9HarnessSettings): ReadonlyMap<string, number> {
-  const windows = new Map<string, number>();
+/** 已知模型族的默认窗口；未知模型不写，保持 Pi 的 128000。 */
+function profileContextWindow(slug: string): number | undefined {
+  return defaultProfileEntry(slug)?.mechanisms.contextWindow;
+}
+
+function profileSupportsReasoning(slug: string): boolean {
+  const profile = defaultProfileEntry(slug);
+  return profile !== undefined && profile.mechanisms.reasoning !== "none";
+}
+
+function explicitModelFieldMap<T>(
+  settings: N9HarnessSettings,
+  read: (entry: unknown) => T | undefined,
+): ReadonlyMap<string, T> {
+  const values = new Map<string, T>();
   for (const entry of settings.customModels) {
-    const window = explicitContextWindow(entry);
-    if (window === undefined || typeof entry === "string") continue;
+    const value = read(entry);
+    if (value === undefined || typeof entry === "string") continue;
     const slug = normalizeCustomModelSlug(entry.slug);
-    if (slug !== null) windows.set(slug, window);
+    if (slug !== null) values.set(slug, value);
   }
-  return windows;
+  return values;
 }
 
 /**
@@ -114,13 +134,16 @@ function explicitContextWindows(settings: N9HarnessSettings): ReadonlyMap<string
 export function buildN9HarnessModelsConfig(settings: N9HarnessSettings): N9HarnessModelsConfig {
   const protocol = settings.protocol as N9HarnessProtocolSetting;
   const apiKey = modelsConfigApiKey(settings);
-  const explicitWindows = explicitContextWindows(settings);
+  const explicitWindows = explicitModelFieldMap(settings, explicitContextWindow);
+  const explicitReasoning = explicitModelFieldMap(settings, explicitReasoningFlag);
   const models = readCustomModelEntries(settings.customModels).map((entry) => {
     const contextWindow = explicitWindows.get(entry.slug) ?? profileContextWindow(entry.slug);
+    const reasoning = explicitReasoning.get(entry.slug) ?? profileSupportsReasoning(entry.slug);
     return {
       id: entry.slug,
       ...(entry.name !== entry.slug ? { name: entry.name } : {}),
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(reasoning ? { reasoning: true } : {}),
     };
   });
   return {

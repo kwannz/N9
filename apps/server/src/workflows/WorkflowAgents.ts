@@ -200,6 +200,8 @@ export class WorkflowAgents extends Context.Service<
       readonly origin: { readonly runId: string; readonly workflow: string; readonly step: string };
       readonly title: string;
       readonly prompt: string;
+      /** What the person asked, when `prompt` was built around it: the thread shows it instead. */
+      readonly originalTask?: string | undefined;
       readonly outputSchema: Readonly<Record<string, Schema.Json>> | undefined;
       readonly model: AgentModel | undefined;
       /** The project a new thread is made in: its id, or its folder. Not needed to continue `thread`. */

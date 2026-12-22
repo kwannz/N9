@@ -1,3 +1,6 @@
+// 职责：守护 pinnedRuntime 的运行时下载校验、断点续传、环境变量优先级、R2 优先回退与裁剪逻辑。
+// 边界：本地临时目录与 mock HttpClient/ProcessRunner；不访问公网或真实 N9 用户数据。
+// 不变量：N9_RELEASE_BASE_URL 严格按 readN9Env 优先于 N9CODE_RELEASE_BASE_URL；重定向劫持绝不回退，校验和不匹配（如认证页）允许回退并重验 HTTPS SHA256SUMS。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- only Node can create the NTFS junction this test needs.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -8,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
@@ -15,6 +19,15 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import {
+  CLI_RELEASE_BASE_URL_ALIAS_ENV,
+  CLI_RELEASE_BASE_URL_ENV,
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
+  resolveReleaseBaseUrlEnv,
+  resolveServerReleaseFeedCandidates,
+} from "@n9tools/shared/cliRelease";
+import * as fc from "fast-check";
 
 import * as ProcessRunner from "../processRunner.ts";
 import {
@@ -568,6 +581,250 @@ it.layer(NodeServices.layer)("pinned runtime feed trust", (it) => {
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
   );
+
+  it.effect(
+    "uses R2 mirror first by default, falls back to GitHub on non-security or checksum mismatch failures, and never falls back on redirect hijack",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const checksums = yield* validChecksums;
+        const mirrorOrigin = new URL(DEFAULT_MIRROR_RELEASE_FEED_URL).origin;
+        const githubOrigin = new URL(DEFAULT_RELEASE_FEED_URL).origin;
+        const runMode = (
+          mode: "r2-ok" | "r2-404" | "r2-503" | "r2-missing-entry" | "r2-redirect" | "r2-bad-sum",
+        ) =>
+          Effect.gen(function* () {
+            const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: `n9-mirror-${mode}-` });
+            const requested: string[] = [];
+            const saw503 = yield* Deferred.make<void>();
+            const effect = ensurePinnedRuntimeInstalled({
+              baseDir,
+              version,
+              fs,
+              path,
+              platform: "linux",
+              arch: "x64",
+              httpClient: HttpClient.make((request) => {
+                requested.push(request.url);
+                const isMirror = new URL(request.url).origin === mirrorOrigin;
+                const isChecksums = new URL(request.url).pathname.endsWith("/SHA256SUMS");
+                if (isMirror) {
+                  if (mode === "r2-404") {
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, new Response("", { status: 404 })),
+                    );
+                  }
+                  if (mode === "r2-503") {
+                    Deferred.doneUnsafe(saw503, Effect.void);
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+                    );
+                  }
+                  if (mode === "r2-missing-entry" && isChecksums) {
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(
+                        request,
+                        new Response(`${"a".repeat(64)}  other-archive.tar.gz\n`),
+                      ),
+                    );
+                  }
+                  if (mode === "r2-redirect") {
+                    const response = HttpClientResponse.fromWeb(
+                      request,
+                      new Response("moved", { status: 200 }),
+                    );
+                    return Effect.succeed(
+                      Object.create(response, {
+                        url: { value: `https://evil.example/v${version}/SHA256SUMS` },
+                      }) as HttpClientResponse.HttpClientResponse,
+                    );
+                  }
+                  if (mode === "r2-bad-sum" && isChecksums) {
+                    return Effect.succeed(
+                      HttpClientResponse.fromWeb(
+                        request,
+                        new Response(`${"0".repeat(64)}  ${archiveName}\n`),
+                      ),
+                    );
+                  }
+                }
+                const body = isChecksums ? checksums : archiveBytes;
+                return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
+              }),
+              runner: extractingRunner(fs, path),
+              validate: () => Effect.void,
+            });
+            if (mode !== "r2-503") {
+              const result = yield* effect.pipe(Effect.result);
+              return { result, requested };
+            }
+            const fiber = yield* effect.pipe(Effect.result, Effect.forkScoped);
+            yield* Deferred.await(saw503);
+            yield* TestClock.adjust("14 seconds");
+            return { result: yield* Fiber.join(fiber), requested };
+          });
+
+        const ok = yield* runMode("r2-ok");
+        assert.isTrue(Result.isSuccess(ok.result));
+        assert.deepEqual(ok.requested, [
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v${version}/SHA256SUMS`,
+          `${DEFAULT_MIRROR_RELEASE_FEED_URL}/v${version}/${archiveName}`,
+        ]);
+
+        for (const mode of ["r2-404", "r2-503", "r2-missing-entry"] as const) {
+          const fallback = yield* runMode(mode);
+          assert.isTrue(Result.isSuccess(fallback.result));
+          assert.isTrue(fallback.requested.some((url) => url.startsWith(mirrorOrigin)));
+          assert.deepEqual(
+            fallback.requested.filter((url) => url.startsWith(githubOrigin)),
+            [
+              `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/SHA256SUMS`,
+              `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/${archiveName}`,
+            ],
+          );
+        }
+
+        const redirect = yield* runMode("r2-redirect");
+        assert.isTrue(Result.isFailure(redirect.result));
+        if (Result.isFailure(redirect.result)) {
+          assert.instanceOf(redirect.result.failure, PinnedRuntimeInstallError);
+          assert.include(redirect.result.failure.step, "untrusted redirect");
+        }
+        assert.deepEqual(
+          redirect.requested.filter((url) => url.startsWith(githubOrigin)),
+          [],
+        );
+
+        const badSum = yield* runMode("r2-bad-sum");
+        assert.isTrue(Result.isSuccess(badSum.result));
+        assert.deepEqual(
+          badSum.requested.filter((url) => url.startsWith(githubOrigin)),
+          [
+            `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/SHA256SUMS`,
+            `${DEFAULT_RELEASE_FEED_URL}/download/v${version}/${archiveName}`,
+          ],
+        );
+
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-pinned-both-bad-" });
+        const bothBad = yield* ensurePinnedRuntimeInstalled({
+          baseDir,
+          version,
+          fs,
+          path,
+          platform: "linux",
+          arch: "x64",
+          httpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(
+                  new URL(request.url).pathname.endsWith("/SHA256SUMS")
+                    ? `${"0".repeat(64)}  ${archiveName}\n`
+                    : "<html>captive-portal</html>",
+                ),
+              ),
+            ),
+          ),
+          runner: extractingRunner(fs, path),
+          validate: () => Effect.void,
+        }).pipe(Effect.result);
+        assert.isTrue(Result.isFailure(bothBad));
+        if (Result.isFailure(bothBad)) {
+          assert.instanceOf(bothBad.failure, PinnedRuntimeInstallError);
+          assert.equal(bothBad.failure.step, "verifying the N9 release archive checksum");
+        }
+      }),
+  );
+
+  it("∀ (N9_RELEASE_BASE_URL, N9CODE_RELEASE_BASE_URL): readN9Env precedence and fail-closed validation", () => {
+    const trustedPool = [
+      DEFAULT_MIRROR_RELEASE_FEED_URL,
+      DEFAULT_RELEASE_FEED_URL,
+      "http://127.0.0.1:4100/feed",
+    ];
+    const untrustedPool = [
+      "https://evil.example/feed",
+      "http://download.berserkapi.com",
+      "not-a-url",
+    ];
+    const blankPool = [undefined, "", "   \t  "];
+    let sawPreferredOverrideFailClosed = false;
+    let sawBlankPreferredOverridesLegacy = false;
+    let sawLegacyFallback = false;
+    let sawDefaultMirrorFirst = false;
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom(...trustedPool, ...untrustedPool, ...blankPool),
+        fc.constantFrom(...trustedPool, ...untrustedPool, ...blankPool),
+        (preferred, legacy) => {
+          const envFeedUrl = resolveReleaseBaseUrlEnv({
+            [CLI_RELEASE_BASE_URL_ALIAS_ENV]: preferred,
+            [CLI_RELEASE_BASE_URL_ENV]: legacy,
+          });
+          const resolved = resolveServerReleaseFeedCandidates({ envFeedUrl });
+          const legacyTrimmed = legacy?.trim() ?? "";
+          if (preferred !== undefined) {
+            const preferredTrimmed = preferred.trim();
+            if (preferredTrimmed === "") {
+              assert.isUndefined(envFeedUrl);
+              assert.isTrue(resolved.ok);
+              if (resolved.ok) {
+                assert.isTrue(resolved.isDefault);
+                assert.deepEqual(resolved.urls, [
+                  DEFAULT_MIRROR_RELEASE_FEED_URL,
+                  DEFAULT_RELEASE_FEED_URL,
+                ]);
+              }
+              if (legacyTrimmed !== "") sawBlankPreferredOverridesLegacy = true;
+              else sawDefaultMirrorFirst = true;
+            } else {
+              assert.equal(envFeedUrl, preferredTrimmed);
+              if (untrustedPool.includes(preferredTrimmed)) {
+                assert.isFalse(resolved.ok);
+                sawPreferredOverrideFailClosed = true;
+              } else {
+                assert.isTrue(resolved.ok);
+                if (resolved.ok) {
+                  assert.isFalse(resolved.isDefault);
+                  assert.equal(resolved.urls.length, 1);
+                }
+              }
+            }
+          } else if (legacyTrimmed !== "") {
+            assert.equal(envFeedUrl, legacyTrimmed);
+            sawLegacyFallback = true;
+            if (untrustedPool.includes(legacyTrimmed)) {
+              assert.isFalse(resolved.ok);
+            } else {
+              assert.isTrue(resolved.ok);
+              if (resolved.ok) {
+                assert.isFalse(resolved.isDefault);
+                assert.equal(resolved.urls.length, 1);
+              }
+            }
+          } else {
+            assert.isUndefined(envFeedUrl);
+            assert.isTrue(resolved.ok);
+            if (resolved.ok) {
+              assert.isTrue(resolved.isDefault);
+              assert.deepEqual(resolved.urls, [
+                DEFAULT_MIRROR_RELEASE_FEED_URL,
+                DEFAULT_RELEASE_FEED_URL,
+              ]);
+              sawDefaultMirrorFirst = true;
+            }
+          }
+        },
+      ),
+      { numRuns: 100 },
+    );
+    assert.isTrue(sawPreferredOverrideFailClosed);
+    assert.isTrue(sawBlankPreferredOverridesLegacy);
+    assert.isTrue(sawLegacyFallback);
+    assert.isTrue(sawDefaultMirrorFirst);
+  });
 });
 
 it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {

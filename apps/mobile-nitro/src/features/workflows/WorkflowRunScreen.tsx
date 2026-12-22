@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   allWorkflowRunNodes,
+  formatWorkflowQuestionChoice,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
@@ -76,6 +78,8 @@ function QuestionCard(props: {
   const m = useMessages();
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
+  const formattedChoices = view.choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const choiceLabel = (value: string) => workflowQuestionChoiceLabel(view.choices, value, m);
   const [busy, setBusy] = useState<string | null>(null);
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null || !props.canAnswer) return;
@@ -131,10 +135,10 @@ function QuestionCard(props: {
         />
       ))}
       <View layout={{ gap: 8, paddingTop: 4 }}>
-        {view.choices.map((choice, index) => (
+        {formattedChoices.map((choice, index) => (
           <View key={choice.value} layout={{ gap: 4 }}>
             <Button
-              label={choice.value}
+              label={choice.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || busy !== null}
@@ -167,7 +171,7 @@ function QuestionCard(props: {
             </View>
             {reason.text.trim() !== "" ? null : (
               <Text fontSize={12} color={theme.muted}>
-                {m(msg`${{ choice: reason.for }} needs a reason.`)}
+                {m(msg`${{ choice: choiceLabel(reason.for) }} needs a reason.`)}
               </Text>
             )}
           </View>

@@ -28,6 +28,7 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 
 import * as DesktopIpc from "./ipc/DesktopIpc.ts";
 import * as ElectronApp from "./electron/ElectronApp.ts";
+import desktopPackageJson from "../package.json" with { type: "json" };
 import * as ElectronDialog from "./electron/ElectronDialog.ts";
 import * as ElectronMenu from "./electron/ElectronMenu.ts";
 import * as ElectronPowerMonitor from "./electron/ElectronPowerMonitor.ts";
@@ -110,6 +111,13 @@ const layerDesktopEnvironment = Layer.unwrap(
       platform,
       processArch,
       ...metadata,
+      appVersion: ElectronApp.resolveAppVersion({
+        reported: metadata.appVersion,
+        isPackaged: metadata.isPackaged,
+        // Unpackaged runs load dist-electron/main.cjs, so Electron cannot see apps/desktop/package.json.
+        // Build-time import: no I/O here, which must finish before Electron is ready.
+        parentPackageVersion: desktopPackageJson.version,
+      }),
     });
   }),
 );

@@ -37,6 +37,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import { randomUuidV4 } from "@n9tools/provider-core/server/randomUuid";
+import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1136,6 +1137,89 @@ const projectScriptIcon = (id: string): ProjectScript["icon"] => {
     : "play";
 };
 
+const PAUSED_REASON_MAX_CHARS = 1200;
+const PAUSED_PARENT_WALK_LIMIT = 8;
+
+const redactPausedWorkflowReason = (value: string): string =>
+  value
+    .replaceAll(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [REDACTED]")
+    .replaceAll(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "sk-[REDACTED]")
+    .replaceAll(
+      /\b(api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|password)\b(\s*[:=]\s*["']?)([^\s"',;}\]]+)/gi,
+      "$1$2[REDACTED]",
+    )
+    .slice(0, PAUSED_REASON_MAX_CHARS);
+
+const readThreadIdFromRecord = (raw: string | null): string | null => {
+  if (raw === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.threadId === "string" && record.threadId.trim().length > 0) {
+      return record.threadId.trim();
+    }
+    const thread = record.thread;
+    if (thread !== null && typeof thread === "object" && !Array.isArray(thread)) {
+      const nested = (thread as Record<string, unknown>).threadId;
+      if (typeof nested === "string" && nested.trim().length > 0) return nested.trim();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+/** 从工作流运行的 subject_json 或 payload_json 提取关联的父线程 ID。 */
+export const extractWorkflowThreadId = (
+  subjectJson: string | null,
+  payloadJson: string | null,
+): string | null => readThreadIdFromRecord(subjectJson) ?? readThreadIdFromRecord(payloadJson);
+
+/** 生成脱敏且截断的 workflow.run_paused 父线程通知内容。 */
+export const formatPausedWorkflowNotice = (input: {
+  readonly workflow: string;
+  readonly runId: string;
+  readonly reason: string;
+}): { readonly title: string; readonly text: string } => {
+  const safeReason = redactPausedWorkflowReason(input.reason).trim() || "Unknown error.";
+  return {
+    title: `Workflow paused: ${input.workflow}`,
+    text: `${safeReason}\n\nRun ID: ${input.runId}`,
+  };
+};
+
+const resolveWorkflowThreadId = Effect.fn("WorkflowRuntime.resolveWorkflowThreadId")(function* (
+  sql: SqlClient.SqlClient,
+  runId: string,
+) {
+  const visited = new Set<string>();
+  let current: string | null = runId;
+  for (let depth = 0; depth < PAUSED_PARENT_WALK_LIMIT && current !== null; depth += 1) {
+    if (visited.has(current)) return null;
+    visited.add(current);
+    const rows: ReadonlyArray<{
+      readonly subject_json: string | null;
+      readonly payload_json: string | null;
+      readonly parent_run_id: string | null;
+    }> = yield* sql<{
+      readonly subject_json: string | null;
+      readonly payload_json: string | null;
+      readonly parent_run_id: string | null;
+    }>`
+      SELECT subject_json, payload_json, parent_run_id
+      FROM workflow_runs
+      WHERE run_id = ${current}
+    `.pipe(Effect.orElseSucceed(() => []));
+    const row = rows[0];
+    if (row === undefined) return null;
+    const threadId = extractWorkflowThreadId(row.subject_json, row.payload_json);
+    if (threadId !== null) return threadId;
+    current = row.parent_run_id;
+  }
+  return null;
+});
+
 const makeWorkflowProjectBridgeLayer = (
   WorkflowProjectBridge: typeof import("./builtin/greenfield.ts").WorkflowProjectBridge,
 ) =>
@@ -1208,6 +1292,10 @@ export const layer = Layer.effectContext(
     const forge = Layer.succeed(WorkflowForge.WorkflowForge, yield* WorkflowForge.WorkflowForge);
     const sql = yield* SqlClient.SqlClient;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const milestoneHub = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
+    const threadManagement = yield* Effect.serviceOption(
+      ThreadManagementService.ThreadManagementService,
+    );
     const where = Option.getOrElse(override, () => config.workflowsDir);
     const changes = yield* settings.subscribeChanges;
     const gated = yield* gate(
@@ -1254,6 +1342,36 @@ export const layer = Layer.effectContext(
       Stream.runForEach(gated.turn),
       Effect.forkScoped,
     );
+    if (Option.isSome(milestoneHub) && Option.isSome(threadManagement)) {
+      const pausedStream = yield* milestoneHub.value.subscribe({
+        types: ["workflow.run_paused"],
+        includeSubagentChildren: true,
+      });
+      yield* pausedStream.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "workflow.run_paused" || event.workflowRunId === undefined) return;
+            const threadId = yield* resolveWorkflowThreadId(sql, event.workflowRunId);
+            if (threadId === null) return;
+            const notice = formatPausedWorkflowNotice({
+              workflow: event.workflow,
+              runId: event.workflowRunId,
+              reason: event.reason,
+            });
+            yield* threadManagement.value
+              .dispatch({
+                type: "thread.notice",
+                commandId: CommandId.make(`workflow-paused:${event.id}`),
+                threadId: ThreadId.make(threadId),
+                title: notice.title,
+                text: notice.text,
+              })
+              .pipe(Effect.asVoid, Effect.ignore);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+    }
     return gated.context;
   }),
 );

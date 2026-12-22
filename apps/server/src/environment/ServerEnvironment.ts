@@ -4,6 +4,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type ExecutionEnvironmentDescriptor,
 } from "@n9tools/contracts";
+import { resolveReleaseBaseUrlEnv } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { MAX_SOCKET_ACK_WINDOW } from "@n9tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
@@ -26,6 +27,8 @@ import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { managedUpdateMirror } from "../policy/managedUpdates.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { isSpeechPlatformSupported } from "../speech/platform.ts";
@@ -204,10 +207,15 @@ export const make = Effect.gen(function* () {
     { concurrency: "unbounded" },
   ).pipe(Effect.forkScoped);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const environment = yield* HostProcess.Environment;
+  const policy = Option.getOrUndefined(yield* Effect.serviceOption(ManagedPolicy.ManagedPolicy));
+  const mirror = managedUpdateMirror(policy?.document);
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
     launcherManaged: launcher.managed,
+    feedUrl: mirror?.feedUrl ?? resolveReleaseBaseUrlEnv(environment),
+    configuredByPolicy: mirror !== undefined,
   });
   const serverInstallation = serverSelfUpdate === null ? yield* resolveServerInstallation : null;
   // The desktop reports whether it can install updates; requests travel over its control fd.

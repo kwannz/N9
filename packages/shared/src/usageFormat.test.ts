@@ -2,7 +2,14 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@n9tools/contracts";
 
-import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import * as fc from "fast-check";
+
+import {
+  formatGatewayAccountBalance,
+  formatTokens,
+  makeWindow,
+  usageSourceMessages,
+} from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -59,5 +66,20 @@ describe("hourly usage formatting", () => {
     expect(window.resolution).toBe("hour");
     expect(window.sinceTime).toBe("2026-08-10T12:37:00.000Z");
     expect(window.untilTime).toBe("2026-08-11T12:37:00.000Z");
+  });
+});
+
+describe("formatGatewayAccountBalance", () => {
+  it("shows Berserk as a bare two-decimal number and NOEXP in dollars", () => {
+    expect(formatGatewayAccountBalance("berserk", 12.5, "en-US")).toBe("12.50");
+    expect(formatGatewayAccountBalance("noexp", 12.5, "en-US")).toBe("$12.50");
+    fc.assert(
+      fc.property(fc.double({ min: 0, max: 1e7, noNaN: true }), (balance) => {
+        const berserk = formatGatewayAccountBalance("berserk", balance, "en-US");
+        expect(berserk).toMatch(/^\d+\.\d{2}$/u);
+        expect(Math.abs(Number(berserk) - balance)).toBeLessThanOrEqual(0.005 + 1e-9 * balance);
+        expect(formatGatewayAccountBalance("noexp", balance, "en-US").startsWith("$")).toBe(true);
+      }),
+    );
   });
 });

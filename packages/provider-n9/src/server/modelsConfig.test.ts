@@ -394,6 +394,59 @@ describe("N9 Harness models config", () => {
     }),
   );
 
+  it.effect("sets reasoning: true for known reasoning model families and honors overrides", () =>
+    Effect.sync(() => {
+      const bySlug = (slug: string) =>
+        modelsOf(withCustomModels(makeSettings({}), [slug])).find((model) => model.id === slug);
+
+      assert.isTrue(bySlug("deepseek-v4.1-flash")?.reasoning);
+      assert.isTrue(bySlug("claude-fable-5-2")?.reasoning);
+      assert.isTrue(bySlug("gpt-6.3-astra")?.reasoning);
+      assert.isTrue(bySlug("gemini-3-pro")?.reasoning);
+      assert.isUndefined(bySlug("vendor/unknown-model")?.reasoning);
+
+      const overridden = modelsOf(
+        withCustomModels(makeSettings({}), [
+          { slug: "deepseek-v4.1-flash", reasoning: false },
+          { slug: "vendor/unknown-model", reasoning: true },
+        ]),
+      );
+      assert.isUndefined(overridden[0]?.reasoning);
+      assert.isTrue(overridden[1]?.reasoning);
+
+      fc.assert(
+        fc.property(
+          fc.constantFrom(
+            "deepseek-v4.1-flash",
+            "deepseek-flash",
+            "claude-opus",
+            "gpt-5",
+            "o3-mini",
+            "gemini-flash",
+            "vendor/unknown-model",
+            "qwen-local",
+          ),
+          (slug) => {
+            const model = bySlug(slug);
+            const known = [
+              "deepseek",
+              "claude",
+              "anthropic",
+              "gpt",
+              "openai",
+              "o3",
+              "o4",
+              "gemini",
+              "google",
+            ].some((family) => slug.includes(family));
+            if (known) assert.isTrue(model?.reasoning);
+            else assert.isUndefined(model?.reasoning);
+          },
+        ),
+      );
+    }),
+  );
+
   it.effect(
     "resolves arbitrary custom display names back to the prefixed model with ultracode",
     () =>

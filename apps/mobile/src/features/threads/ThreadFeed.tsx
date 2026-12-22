@@ -75,6 +75,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  automationPromptSummary,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@n9tools/client-runtime/user-message";
@@ -1875,7 +1876,7 @@ function ThreadAutomationMessageRow(props: {
       : null,
   );
   const taskTitle = tasks.data?.tasks.find((task) => task.id === props.scheduledTaskId)?.title;
-  const summary = taskTitle ?? props.text.trim().split(/\r?\n/, 1)[0] ?? "";
+  const summary = taskTitle ?? automationPromptSummary(props.text);
 
   return (
     <View className="mb-2 items-end">
@@ -2138,7 +2139,12 @@ function renderFeedEntry(
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
     readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
-    readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
+    readonly onToggleToolRow: (
+      rowId: string,
+      anchorKey: string,
+      groupId?: string,
+      defaultExpanded?: boolean,
+    ) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
     readonly onToggleTurnFold: (runId: RunId) => void;
     readonly onPressPreview: (source: FilePreviewSource) => void;
@@ -2515,6 +2521,7 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
+      const fullPromptExpanded = props.expandedWorkRows[`full-prompt:${message.id}`] ?? false;
       const intentBadge = props.userMessageGrouping.continuesSteer
         ? null
         : resolveUserMessageIntentBadge(
@@ -2628,7 +2635,7 @@ function renderFeedEntry(
                   ? null
                   : hasReviewCommentContext
                     ? { width: props.reviewCommentBubbleWidth }
-                    : hasWideBlock || foldExpanded
+                    : hasWideBlock || foldExpanded || fullPromptExpanded
                       ? { width: props.duoColumns ? "85%" : props.userBubbleMaxWidth }
                       : null),
               }}
@@ -2747,6 +2754,37 @@ function renderFeedEntry(
                           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
                         />
                       </CollapsibleUserMessageBody>
+                      {/* What the agent received, built around the question above. */}
+                      {presentation.fullPrompt === undefined ? null : (
+                        <View>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityState={{ expanded: fullPromptExpanded }}
+                            onPress={() =>
+                              props.onToggleUserMessage(`full-prompt:${message.id}`, entry.id)
+                            }
+                            className="min-h-11 items-end justify-center active:opacity-70"
+                          >
+                            <Text className="font-n9-medium text-xs text-user-bubble-foreground-muted">
+                              {fullPromptExpanded
+                                ? m(msg("Hide full prompt"))
+                                : m(msg("Show full prompt"))}
+                            </Text>
+                          </Pressable>
+                          {fullPromptExpanded ? (
+                            <UserMessageContent
+                              text={presentation.fullPrompt}
+                              environmentId={props.environmentId}
+                              markdownStyles={styles}
+                              reviewCommentColors={props.reviewCommentColors}
+                              skills={props.skills}
+                              linkHandlers={props.markdownLinkHandlers}
+                              renderImage={props.renderMarkdownImage}
+                              onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+                            />
+                          ) : null}
+                        </View>
+                      )}
                     </MarkdownImageAvailableWidthContext>
                   ) : null}
                 </View>
@@ -4742,9 +4780,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   };
 
   // Lone rows share their group's disclosure state so opened details survive a second call joining.
-  const toggleWorkRow = (rowId: string, groupId?: string) => {
+  const toggleWorkRow = (rowId: string, groupId?: string, defaultExpanded = false) => {
     setInteractionState((current) => {
-      const expanded = !(current.expandedWorkRows[rowId] ?? false);
+      const expanded = !(current.expandedWorkRows[rowId] ?? defaultExpanded);
       return {
         ...current,
         expandedWorkRows: { ...current.expandedWorkRows, [rowId]: expanded },
@@ -4760,9 +4798,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     toggleWorkRow(rowId);
   };
 
-  const onToggleToolRow = (rowId: string, anchorKey: string, groupId?: string) => {
+  const onToggleToolRow = (
+    rowId: string,
+    anchorKey: string,
+    groupId?: string,
+    defaultExpanded = false,
+  ) => {
     preserveDisclosurePosition(anchorKey, true);
-    toggleWorkRow(rowId, groupId);
+    toggleWorkRow(rowId, groupId, defaultExpanded);
   };
 
   const onToggleUserMessage = (rowId: string, anchorKey: string) => {
@@ -4835,7 +4878,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           return undefined;
         }
         return entry.activities.some(
-          (activity) => activity.prominent || expandedWorkRows[activity.id],
+          (activity) =>
+            activity.prominent ||
+            (expandedWorkRows[activity.id] ?? activity.workEntry.itemType === "reasoning"),
         )
           ? undefined
           : collapsedWorkLogHeight(entry.activities, entry.continuesWorkLog);

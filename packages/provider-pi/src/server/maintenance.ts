@@ -14,6 +14,7 @@ import {
 } from "@n9tools/provider-core/server/maintenanceResolver";
 import { expandHomePath } from "@n9tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import { BUNDLED_PI_ENTRY } from "@n9tools/shared/vendorCliInstall";
 
 import { piHome } from "./usage.ts";
 
@@ -76,6 +77,13 @@ const isBunBinaryRelease = Effect.fn("PiMaintenance.isBunBinaryRelease")(functio
 const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(function* (
   context: ProviderMaintenanceResolutionContext | null,
 ) {
+  // The desktop app updates the Pi it bundles, whatever update command the user configured.
+  if (context && (yield* readWrapperScript(context.realCommandPath)).includes(BUNDLED_PI_ENTRY)) {
+    return makeManualOnlyProviderMaintenanceCapabilities({
+      provider: DRIVER_KIND,
+      packageName: null,
+    });
+  }
   const capabilities = yield* packageManaged.resolve(context);
   // The package-managed resolver may follow a shim, so check the executable it will run.
   const update = capabilities.update;

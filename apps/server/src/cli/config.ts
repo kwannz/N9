@@ -6,7 +6,6 @@ import {
   type SignalExport,
 } from "@n9tools/shared/observability";
 import * as OtelEnvironment from "@n9tools/shared/otelEnvironment";
-import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { parsePersistedServerObservabilitySettings } from "@n9tools/shared/serverSettings";
 import { DesktopBackendBootstrap, PortSchema } from "@n9tools/contracts";
 import * as Config from "effect/Config";
@@ -538,29 +537,19 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     traceBatchWindowMs: env.traceBatchWindowMs,
     traceMaxBytes: env.traceMaxBytes,
     traceMaxFiles: env.traceMaxFiles,
-    // Personal build: trace, metric, and log export stays local; no OTLP receiver is contacted.
-    otlpTracesUrl: N9_HOSTED_SERVICES_ENABLED ? traces?.url : undefined,
-    otlpMetricsUrl: N9_HOSTED_SERVICES_ENABLED ? metrics?.url : undefined,
-    otlpLogsUrl: N9_HOSTED_SERVICES_ENABLED ? logs?.url : undefined,
+    // Respect explicitly configured OTLP endpoints (remains undefined / local-only when unset).
+    otlpTracesUrl: traces?.url,
+    otlpMetricsUrl: metrics?.url,
+    otlpLogsUrl: logs?.url,
     otlpTracesExport: traces?.export ?? signalExport,
     otlpMetricsExport: metrics?.export ?? signalExport,
     otlpLogsExport: logs?.export ?? signalExport,
-    ...(N9_HOSTED_SERVICES_ENABLED && traces !== undefined
-      ? { otlpTracesSource: traces.source }
-      : {}),
-    ...(N9_HOSTED_SERVICES_ENABLED && traces?.variable !== undefined
-      ? { otlpTracesVariable: traces.variable }
-      : {}),
-    ...(N9_HOSTED_SERVICES_ENABLED && metrics !== undefined
-      ? { otlpMetricsSource: metrics.source }
-      : {}),
-    ...(N9_HOSTED_SERVICES_ENABLED && metrics?.variable !== undefined
-      ? { otlpMetricsVariable: metrics.variable }
-      : {}),
-    ...(N9_HOSTED_SERVICES_ENABLED && logs !== undefined ? { otlpLogsSource: logs.source } : {}),
-    ...(N9_HOSTED_SERVICES_ENABLED && logs?.variable !== undefined
-      ? { otlpLogsVariable: logs.variable }
-      : {}),
+    ...(traces !== undefined ? { otlpTracesSource: traces.source } : {}),
+    ...(traces?.variable !== undefined ? { otlpTracesVariable: traces.variable } : {}),
+    ...(metrics !== undefined ? { otlpMetricsSource: metrics.source } : {}),
+    ...(metrics?.variable !== undefined ? { otlpMetricsVariable: metrics.variable } : {}),
+    ...(logs !== undefined ? { otlpLogsSource: logs.source } : {}),
+    ...(logs?.variable !== undefined ? { otlpLogsVariable: logs.variable } : {}),
     otelEnvironment: otel,
     mode,
     port,

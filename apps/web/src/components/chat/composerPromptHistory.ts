@@ -158,7 +158,7 @@ export function recallableComposerPrompt(
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
  */
 export function recallComposerMessage(
-  message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  message: Pick<ComposerPromptHistoryMessage, "text" | "originalTask" | "context">,
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
@@ -167,7 +167,7 @@ export function recallComposerMessage(
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
-        message.text,
+        message.originalTask ?? message.text,
         new Set([
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),

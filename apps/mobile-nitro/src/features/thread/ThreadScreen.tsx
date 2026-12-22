@@ -177,6 +177,7 @@ import {
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
+import { GatewayPaymentCard } from "./GatewayPaymentCard.tsx";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
 import {
   syncWorktreeSetupDetails,
@@ -323,7 +324,10 @@ function expandedIdsForEntry(
   entry: ThreadFeedEntry,
   expandedRows: ReadonlySet<string>,
 ): ReadonlyArray<string> {
-  if (entry.type !== "activity-group" || expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  if (expandedRows.size === 0) return NO_EXPANDED_ROWS;
+  // A message's prompt disclosure is keyed by its entry.
+  if (entry.type === "message") return expandedRows.has(entry.id) ? [entry.id] : NO_EXPANDED_ROWS;
+  if (entry.type !== "activity-group") return NO_EXPANDED_ROWS;
   let matchingIds: Array<string> | undefined;
   if (expandedRows.has(entry.id)) matchingIds = [entry.id];
   for (const activity of entry.activities) {
@@ -1720,6 +1724,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       environmentId={environmentId}
                     />
                   ) : null}
+                  {shell ? <GatewayPaymentCard thread={shell} /> : null}
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />

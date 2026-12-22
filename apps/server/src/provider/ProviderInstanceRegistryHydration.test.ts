@@ -5,6 +5,8 @@ import {
   ProviderInstanceId,
   SecretProviderId,
   SecretProviderKind,
+  isUnconfiguredDefaultInstanceEnabled,
+  resolveProviderInstanceEnabled,
   type ServerSettings,
 } from "@n9tools/contracts";
 import { it as effectIt } from "@effect/vitest";
@@ -14,6 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
 import {
   deriveProviderInstanceConfigMap,
   layerSettingsWatcher,
@@ -26,6 +29,23 @@ const instanceId = ProviderInstanceId.make("codex_work");
 function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
   return { ...DEFAULT_SERVER_SETTINGS, ...overrides };
 }
+
+it("agrees with every driver about whether it starts enabled", () => {
+  const settings = settingsWith({ providerInstances: {} });
+  const defaults = Object.entries(deriveProviderInstanceConfigMap(settings));
+  const enabled = defaults.filter(([, instance]) => resolveProviderInstanceEnabled(instance));
+  for (const [id, instance] of defaults) {
+    const driver = BUILT_IN_DRIVERS.find((candidate) => candidate.driverKind === instance.driver);
+    expect([id, (driver?.defaultConfig() as { enabled?: boolean } | undefined)?.enabled]).toEqual([
+      id,
+      resolveProviderInstanceEnabled(instance),
+    ]);
+  }
+  expect(enabled.map(([id]) => id)).toEqual(expect.arrayContaining(["codex", "claudeAgent", "pi"]));
+  for (const id of ["codex", "claudeAgent", "pi"]) {
+    expect(isUnconfiguredDefaultInstanceEnabled(ProviderInstanceId.make(id))).toBe(true);
+  }
+});
 
 describe("deriveProviderInstanceConfigMap", () => {
   it("turns a machine-disabled instance on when a project enables it", () => {

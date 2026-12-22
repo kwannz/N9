@@ -1,5 +1,6 @@
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
+import { threadGatewayPaymentAction } from "@n9tools/client-runtime/gateway-purchase";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@n9tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@n9tools/contracts";
@@ -70,6 +71,8 @@ export function UsageLimitRecoveryCard(props: {
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
   if (
     thread.runtime?.status !== "failed" ||
+    // A gateway's HTTP 402 (top-up or key quota) is shown by GatewayPaymentCard instead.
+    threadGatewayPaymentAction(thread.runtime) !== null ||
     // Older servers report ChatGPT sharing limits as provider errors.
     (thread.runtime.lastErrorClass !== "usage_limit" && !chatGptLimit) ||
     !runId

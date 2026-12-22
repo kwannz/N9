@@ -154,6 +154,7 @@ export interface ThreadFeedMessage {
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: import("@n9tools/contracts").OrchestrationV2LinkedSender;
   readonly idleCompaction?: import("@n9tools/contracts").OrchestrationV2IdleCompaction;
+  readonly originalTask?: string;
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
@@ -3187,6 +3188,7 @@ export function buildThreadFeed(
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),
                 ...(item.idleCompaction ? { idleCompaction: item.idleCompaction } : {}),
+                ...(item.originalTask === undefined ? {} : { originalTask: item.originalTask }),
               }
             : {}),
           visibility: row.visibility,

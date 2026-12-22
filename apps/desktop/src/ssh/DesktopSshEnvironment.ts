@@ -1,10 +1,13 @@
+// 职责：封装桌面端 SSH 远程环境发现、建连、隧道管理与运行时安装参数解析。
+// 边界：连接 Electron 窗口密码提示/电源恢复与 @n9tools/ssh；不直接发起网络下载。
+// 不变量：releaseBaseUrl 通过 resolveReleaseBaseUrlEnv 解析，非空非受信值原样透传以下游 fail-closed。
 import type {
   DesktopDiscoveredSshHost,
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
 } from "@n9tools/contracts";
-import { CLI_RELEASE_BASE_URL_ENV } from "@n9tools/shared/cliRelease";
+import { resolveReleaseBaseUrlEnv } from "@n9tools/shared/cliRelease";
 import * as NetService from "@n9tools/shared/Net";
 import * as SshAuth from "@n9tools/ssh/auth";
 import { resolveSshTarget } from "@n9tools/ssh/command";
@@ -27,9 +30,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
+import * as Electron from "electron";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -94,9 +99,10 @@ export const resolveDesktopSshCliRunner = (
       nodeEngineRange: serverPackageJson.engines.node,
     };
   }
-  const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
+  const releaseBaseUrl = resolveReleaseBaseUrlEnv(env);
   return {
     archiveVersion: environment.appVersion,
+    archiveCacheDir: environment.path.join(environment.stateDir, "ssh-runtime-archives"),
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
   };
 };
@@ -217,10 +223,25 @@ export const make = Effect.gen(function* () {
   });
 });
 
+// Chromium's network stack follows the system proxy, as app updates do. Archives have their own
+// verified cache, so the HTTP cache must not keep a second copy.
+const layerArchiveHttpClient = FetchHttpClient.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      // Read per request: net.fetch needs a ready app.
+      Layer.succeed(FetchHttpClient.Fetch, (url, init) =>
+        Electron.net.fetch(url instanceof URL ? url.toString() : url, init),
+      ),
+      Layer.succeed(FetchHttpClient.RequestInit, { cache: "no-store", credentials: "omit" }),
+    ),
+  ),
+);
+
 export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
   Layer.effect(DesktopSshEnvironment, make).pipe(
     Layer.provide(
       SshTunnel.SshEnvironmentManager.layer({
+        archiveHttpClient: layerArchiveHttpClient,
         ...(options.resolveCliRunner === undefined
           ? {}
           : { resolveCliRunner: options.resolveCliRunner }),

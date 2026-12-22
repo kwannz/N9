@@ -1,6 +1,6 @@
 {
   "name": "@n9tools/contracts",
-  "version": "0.3.0",
+  "version": "0.3.6",
   "private": true,
   "files": [
     "dist"
@@ -18,6 +18,10 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./berserk-origin": {
+      "types": "./src/berserkOrigin.ts",
+      "import": "./src/berserkOrigin.ts"
     }
   },
   "scripts": {

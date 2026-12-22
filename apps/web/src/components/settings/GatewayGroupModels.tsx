@@ -1,11 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  GATEWAY_ACCOUNTS,
   type EnvironmentId,
   type GatewayAccountId,
   type NoexpGroupStatus,
 } from "@n9tools/contracts";
-import { formatCurrency } from "@n9tools/shared/usageFormat";
+import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import { plural, useGT, useLocale } from "gt-react";
 import { XIcon } from "lucide-react";
 import { useState } from "react";
@@ -35,7 +34,7 @@ export function GatewayGroupModels({
   readonly onChanged: () => void;
 }) {
   const canEdit = useAtomValue(
-    serverEnvironment.noexpSetCustomModels.permissionAtom(environmentId),
+    serverEnvironment.gatewaySetCustomModels.permissionAtom(environmentId),
   );
   if (groups.length === 0) return null;
   return (
@@ -72,7 +71,7 @@ function GatewayGroupRow({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const setCustomModels = useAtomCommand(serverEnvironment.noexpSetCustomModels, {
+  const setCustomModels = useAtomCommand(serverEnvironment.gatewaySetCustomModels, {
     reportFailure: false,
   });
   const [draft, setDraft] = useState("");
@@ -132,7 +131,7 @@ function GatewayGroupRow({
         ) : null}
         {group.monthSpend !== null ? (
           <span className="text-muted-foreground">
-            {gt`This month ${{ amount: formatCurrency(group.monthSpend, GATEWAY_ACCOUNTS[gateway].currency, locale) }}`}
+            {gt`This month ${{ amount: formatGatewayAccountBalance(gateway, group.monthSpend, locale) }}`}
           </span>
         ) : null}
         <span className="text-muted-foreground">

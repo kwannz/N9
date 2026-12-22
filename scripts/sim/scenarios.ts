@@ -791,7 +791,7 @@ const failingTurn = Effect.fn("sim.failingTurn")(function* (
 const f1 = Effect.fn("sim.F1")(function* (ctx: LaneContext) {
   const badKey = yield* refused(
     "Signing in with an invalid key",
-    ctx.rpc()["server.noexpKeyLogin"]({
+    ctx.rpc()["server.gatewayKeyLogin"]({
       gateway: "berserk",
       origin: ctx.proxy.origin,
       apiKey: Redacted.make("sk-sim-invalid-key"),

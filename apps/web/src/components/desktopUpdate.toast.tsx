@@ -1,13 +1,16 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type { DesktopBridge, DesktopUpdateState } from "@n9tools/contracts";
 import { msg, T } from "gt-react";
 import { ArrowRightIcon } from "lucide-react";
 
 import {
+  getDesktopUpdateCheckError,
   getDesktopUpdateDownloadedVersion,
+  getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
 } from "./desktopUpdate.logic";
 import { m } from "../i18n/messages";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 
 type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
 
@@ -19,6 +22,36 @@ export async function openDesktopUpdateReleaseNotes(
     if (shell && (await shell.openExternal(releaseUrl))) return;
   } catch {}
   toastManager.add({ type: "error", title: m(msg("Unable to open release notes")) });
+}
+
+/** Runs a check the user asked for. Only these report a failure; background checks stay quiet. */
+export async function checkForDesktopUpdate(
+  bridge: Pick<DesktopBridge, "checkForUpdate" | "openExternal">,
+  managedDenial: string | undefined,
+): Promise<void> {
+  const failure = await bridge.checkForUpdate().then(
+    (result) => getDesktopUpdateCheckError(result, managedDenial, m),
+    (error: unknown) => thrownErrorMessage(error, m) ?? m(msg("Update check failed.")),
+  );
+  if (failure === null) return;
+  const id = toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: m(msg("Could not check for updates")),
+      description: failure,
+      ...(managedDenial === undefined
+        ? {
+            actionProps: {
+              children: m(msg("Open download page")),
+              onClick: () => {
+                toastManager.close(id);
+                void openDesktopUpdateReleaseNotes(bridge, getDesktopUpdateReleaseHistoryUrl());
+              },
+            },
+          }
+        : {}),
+    }),
+  );
 }
 
 function ReleaseNotesLink({

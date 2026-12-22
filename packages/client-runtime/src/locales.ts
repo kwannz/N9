@@ -2,27 +2,18 @@ export const SYSTEM_LANGUAGE = "system";
 
 // Shown in their own language so a user can find theirs from any UI language.
 const NATIVE_LANGUAGE_NAMES: Readonly<Record<string, string>> = {
-  en: "English",
-  de: "Deutsch",
-  es: "Español",
-  fr: "Français",
-  ja: "日本語",
-  ko: "한국어",
-  pl: "Polski",
-  "pt-BR": "Português (Brasil)",
-  ru: "Русский",
-  sv: "Svenska",
   zh: "中文（简体）",
   "zh-Hant": "中文（繁體）",
+  en: "English",
 };
 
 export function nativeLanguageName(locale: string): string {
   return NATIVE_LANGUAGE_NAMES[locale] ?? locale;
 }
 
-const PINNED_LOCALES = ["zh", "en", "zh-Hant"];
+const PINNED_LOCALES = ["zh", "zh-Hant", "en"];
 
-/** Picker order: Simplified Chinese, English, Traditional Chinese, then the rest as given. */
+/** Picker order: Simplified Chinese, Traditional Chinese, English, then any extra locales. */
 export function orderSupportedLocales(locales: ReadonlyArray<string>): string[] {
   return [
     ...PINNED_LOCALES.filter((locale) => locales.includes(locale)),

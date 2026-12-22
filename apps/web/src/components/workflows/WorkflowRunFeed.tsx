@@ -66,6 +66,7 @@ import {
   workflowChip,
   workflowFlowFocus,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunNow,
   workflowRunState,
@@ -81,6 +82,7 @@ import {
   type WorkflowRunNode,
   type WorkflowRunTone,
 } from "@n9tools/client-runtime/workflows";
+import { WorkflowChoiceButtons } from "./WorkflowChoiceButtons";
 import { workflowInterrogateFacts } from "./workflowInbox.logic";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import { WorkflowReferenceChip } from "./WorkflowReferences";
@@ -1978,6 +1980,7 @@ function WorkflowQuestionCard({
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const view = readWorkflowQuestion(question);
   const drafts = useContext(AnswerDrafts);
   const [ownReason, setOwnReason] = useState<string | null>(null);
@@ -2056,22 +2059,12 @@ function WorkflowQuestionCard({
           ))}
         </div>
       )}
-      <div className="mt-2.5 flex flex-wrap items-start gap-2">
-        {view.choices.map((choice, index) => (
-          <div key={choice.value} className="flex flex-col items-start gap-1">
-            <Button
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={busy || !canAnswer}
-              onClick={() => void choose(choice)}
-            >
-              {choice.value}
-            </Button>
-            {choice.description === null ? null : (
-              <span className="max-w-60 text-xs text-muted-foreground">{choice.description}</span>
-            )}
-          </div>
-        ))}
+      <div className="mt-2.5">
+        <WorkflowChoiceButtons
+          choices={view.choices}
+          disabled={busy || !canAnswer}
+          onChoose={(choice) => void choose(choice)}
+        />
       </div>
       {reason === null || (question.thread !== null && reachable) ? (
         <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -2108,9 +2101,9 @@ function WorkflowQuestionCard({
             onChange={(event) => setReason(event.currentTarget.value)}
           />
           {reasonFor === null || (reason?.trim() ?? "") !== "" ? null : (
-            <p className="mt-1 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs wrap-anywhere text-muted-foreground">
               <T>
-                <Var>{reasonFor}</Var> needs a reason.
+                <Var>{workflowQuestionChoiceLabel(view.choices, reasonFor, m)}</Var> needs a reason.
               </T>
             </p>
           )}

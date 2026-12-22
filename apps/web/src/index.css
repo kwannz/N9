@@ -2972,7 +2972,7 @@ code {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(circle at 70% 38%, #fff1b8 6px, #ffe09575 7px, transparent 25px),
+    radial-gradient(circle at 70% 28px, #fff1b8 6px, #ffe09575 7px, transparent 25px),
     linear-gradient(112deg, #292445 12%, #614375 49%, #ee907f 83%, #ffce94);
 
   & > div,
@@ -2991,20 +2991,20 @@ code {
   }
   & .n9-day {
     background:
-      radial-gradient(circle at 79% 24%, #fff7ce 7px, #fff3b682 8px, transparent 26px),
+      radial-gradient(circle at 79% 24px, #fff7ce 7px, #fff3b682 8px, transparent 26px),
       linear-gradient(112deg, #093453 12%, #0d618b 50%, #40b5df 82%, #a1dbed);
   }
   & .n9-dusk {
     animation-delay: calc(var(--sky-offset) - 36s);
     background:
-      radial-gradient(circle at 84% 40%, #ffd087 7px, #ffad6366 8px, transparent 25px),
+      radial-gradient(circle at 84% 30px, #ffd087 7px, #ffad6366 8px, transparent 25px),
       linear-gradient(112deg, #311e42 12%, #78335c 52%, #e46b4f 84%, #ffa86b);
   }
   & .n9-night {
     animation-name: n9-nightfall;
     background:
-      radial-gradient(circle at calc(80% + 3px) 22%, #282658 6px, transparent 6.5px),
-      radial-gradient(circle at 80% 25%, #e6eaff 7px, #999df555 8px, transparent 21px),
+      radial-gradient(circle at calc(80% + 3px) 22px, #282658 6px, transparent 6.5px),
+      radial-gradient(circle at 80% 25px, #e6eaff 7px, #999df555 8px, transparent 21px),
       radial-gradient(circle at 13px 9px, #ffffffaa 0.7px, transparent 1px) 0 0 / 67px 31px,
       radial-gradient(circle at 32px 14px, #ffffff80 0.6px, transparent 1px) 0 0 / 43px 23px,
       linear-gradient(115deg, #07182f, #232152 65%, #573e85);

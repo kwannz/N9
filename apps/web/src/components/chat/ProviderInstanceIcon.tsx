@@ -19,6 +19,7 @@ import {
 } from "../Icons";
 
 import { cn } from "~/lib/utils";
+import { N9Wordmark } from "../N9Wordmark";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
@@ -87,12 +88,33 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
   );
 }
 
+/** 判断 claudeAgent 实例是否应显示 N9 标志以区分内置/网关引擎与原生 Claude Code。 */
+export function isN9BrandedClaudeInstance(
+  driverKind: ProviderDriverKind,
+  displayName: string,
+): boolean {
+  if (driverKind !== "claudeAgent") return false;
+  const normalized = displayName.trim().toLowerCase();
+  return (
+    normalized === "berserk" ||
+    normalized.startsWith("berserk ") ||
+    normalized.startsWith("berserk-") ||
+    normalized === "noexp" ||
+    normalized.startsWith("noexp ") ||
+    normalized.startsWith("noexp-") ||
+    normalized === "n9" ||
+    normalized.startsWith("n9 ") ||
+    normalized.startsWith("n9-")
+  );
+}
+
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
+  useN9Brand?: boolean | undefined;
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
   size?: "default" | "compact";
@@ -113,6 +135,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     : undefined;
   const badgeContent = props.badgeContent ?? "initials";
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
+  const isN9BrandedClaude =
+    props.driverKind === "claudeAgent" &&
+    (props.useN9Brand === true || isN9BrandedClaudeInstance(props.driverKind, props.displayName));
   const isAcpRegistry = props.driverKind === "acpRegistry";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
   const isCustomEndpoint = props.driverKind === "openaiCompatible";
@@ -134,7 +159,9 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       style={accentStyle}
       data-provider-accent-color={accentColor}
     >
-      {isAcpRegistry ? (
+      {isN9BrandedClaude ? (
+        <N9Wordmark className={cn("size-5 shrink-0", iconClassName, "text-primary")} aria-hidden />
+      ) : isAcpRegistry ? (
         <AcpRegistryAgentIcon
           className={cn("size-5 rounded-none bg-transparent", iconClassName)}
           fallbackClassName="size-full"

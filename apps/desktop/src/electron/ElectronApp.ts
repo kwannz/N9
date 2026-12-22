@@ -110,6 +110,21 @@ export function toSystemLocaleTag(identifier: string, hourCycle?: "h12" | "h23")
   }
 }
 
+/**
+ * Electron reads the version from a package.json in the app path. An unpackaged run
+ * (`electron dist-electron/main.cjs`) has none there, so it reports Electron's own version,
+ * which then names a release (e.g. the SSH remote runtime) that does not exist.
+ * Unpackaged, trust the desktop package's own version instead.
+ */
+export function resolveAppVersion(input: {
+  readonly reported: string;
+  readonly isPackaged: boolean;
+  /** The desktop package's own version (apps/desktop/package.json). */
+  readonly parentPackageVersion: string | undefined;
+}): string {
+  return input.isPackaged ? input.reported : (input.parentPackageVersion ?? input.reported);
+}
+
 /** @public */
 export const make = ElectronApp.of({
   metadata: Effect.gen(function* () {

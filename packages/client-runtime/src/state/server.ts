@@ -2592,19 +2592,19 @@ export function createServerEnvironmentAtoms<R, E>(
           `${environmentId}:${input.instanceId}:${input.projectId}:${input.providerId}`,
       },
     }),
-    noexpLogin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:noexp-login",
-      tag: WS_METHODS.serverNoexpLogin,
+    gatewayLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-login",
+      tag: WS_METHODS.serverGatewayLogin,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
-    noexpKeyLogin: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:noexp-key-login",
-      tag: WS_METHODS.serverNoexpKeyLogin,
+    gatewayKeyLogin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-key-login",
+      tag: WS_METHODS.serverGatewayKeyLogin,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
-    noexpSetCustomModels: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:noexp-set-custom-models",
-      tag: WS_METHODS.serverNoexpSetCustomModels,
+    gatewaySetCustomModels: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-set-custom-models",
+      tag: WS_METHODS.serverGatewaySetCustomModels,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     gatewayDeviceStart: createEnvironmentRpcCommand(runtime, {
@@ -2617,15 +2617,31 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGatewayDevicePoll,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
-    noexpLogout: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:noexp-logout",
-      tag: WS_METHODS.serverNoexpLogout,
+    /** What the gateway's sign-up form asks for; a gateway admin can change it at any time. */
+    gatewayRegisterOptions: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:gateway-register-options",
+      tag: WS_METHODS.serverGatewayRegisterOptions,
+      idleTtlMs: 0,
+    }),
+    gatewaySendVerifyCode: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-send-verify-code",
+      tag: WS_METHODS.serverGatewaySendVerifyCode,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
-    /** NOEXP balance and spend; the server caches each reading for a minute. */
-    noexpStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:noexp-status",
-      tag: WS_METHODS.serverNoexpStatus,
+    gatewayRegister: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-register",
+      tag: WS_METHODS.serverGatewayRegister,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    gatewayLogout: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:gateway-logout",
+      tag: WS_METHODS.serverGatewayLogout,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    /** Berserk balance (one number); the server caches each reading for a minute. */
+    gatewayStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:gateway-status",
+      tag: WS_METHODS.serverGatewayStatus,
       staleTimeMs: 60_000,
       refreshIntervalMs: 5 * 60_000,
     }),

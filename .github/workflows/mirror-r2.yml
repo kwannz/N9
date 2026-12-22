@@ -1,0 +1,114 @@
+name: Mirror GitHub Release to Cloudflare R2
+
+# 职责：把已发布的 GitHub Release 产物同步到 Cloudflare R2 自有域名下载镜像，作为首选下载源。
+# 边界：仅调用 scripts/publish-r2-mirror.ts；并发串行化且不取消进行中的同步；所有 Action 固定 commit SHA。
+# 不变量：R2 配置全缺时正常跳过，部分缺失时报错；默认只做 prune-dry-run，不自动删除历史版本。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "GitHub Release tag to mirror (e.g. v0.3.4)"
+        required: true
+        type: string
+      prune_dry_run:
+        description: "Preview old stable versions to prune without deleting them"
+        required: false
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: "GitHub Release tag to mirror (e.g. v0.3.4)"
+        required: true
+        type: string
+      prune_dry_run:
+        description: "Preview old stable versions to prune without deleting them"
+        required: false
+        type: boolean
+        default: true
+    outputs:
+      mirrored:
+        description: "Whether R2 was configured and mirrored"
+        value: ${{ jobs.mirror.outputs.mirrored }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mirror-r2
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Sync ${{ inputs.tag }} to R2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      mirrored: ${{ steps.check_config.outputs.configured }}
+    steps:
+      - name: Check R2 mirror configuration
+        id: check_config
+        shell: bash
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          N9_DOWNLOAD_BASE_URL: ${{ vars.N9_DOWNLOAD_BASE_URL }}
+        run: |
+          set -euo pipefail
+          keys=(R2_ACCOUNT_ID R2_ACCESS_KEY_ID R2_SECRET_ACCESS_KEY R2_BUCKET N9_DOWNLOAD_BASE_URL)
+          missing=()
+          for key in "${keys[@]}"; do
+            if [[ -z "${!key:-}" ]]; then
+              missing+=("$key")
+            fi
+          done
+          if [[ ${#missing[@]} -eq ${#keys[@]} ]]; then
+            echo "::notice::R2 mirror is not configured (all 5 secrets/variables are unset). Skipping."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::Incomplete R2 mirror configuration. Missing: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        if: steps.check_config.outputs.configured == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        if: steps.check_config.outputs.configured == 'true'
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@n9tools/scripts...
+
+      - name: Mirror release artifacts to R2
+        if: steps.check_config.outputs.configured == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          N9_DOWNLOAD_BASE_URL: ${{ vars.N9_DOWNLOAD_BASE_URL }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRUNE_DRY_RUN: ${{ inputs.prune_dry_run }}
+        run: |
+          set -euo pipefail
+          args=(--tag "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY")
+          if [[ "$PRUNE_DRY_RUN" == "true" ]]; then
+            args+=(--prune-dry-run)
+          fi
+          node scripts/publish-r2-mirror.ts "${args[@]}"

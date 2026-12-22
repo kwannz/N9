@@ -76,6 +76,7 @@ import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { checkForDesktopUpdate } from "../../components/desktopUpdate.toast";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import {
@@ -141,8 +142,11 @@ import { UpdateTrackSwitchDialog } from "./UpdateTrackSwitchDialog";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
-import { canUpdateServer } from "../ServerUpdateAction";
+import { canUpdateServer, useServerUpdate } from "../ServerUpdateAction";
+import { formatVersionLabel } from "../sidebar/appVersionStatus.logic";
+import { useAppVersionStatus } from "../sidebar/useAppVersionStatus";
 import { downloadLocalUpdate } from "../sidebar/SidebarUpdatePill";
+import { Badge } from "../ui/badge";
 import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
@@ -182,11 +186,193 @@ const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
 };
 
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+function AutomaticUpdatesSettingsRow({ managed }: { readonly managed: string | undefined }) {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const updateState = useDesktopUpdateState();
+  const automatic = updateState?.automaticUpdates;
+  const toggle = async (enabled: boolean) => {
+    try {
+      await window.desktopBridge?.setAutomaticUpdates(enabled);
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not change automatic updates`,
+          description:
+            thrownErrorMessage(error, resolveMessage) ?? gt`An unexpected error occurred.`,
+        }),
+      );
+    }
+  };
+  return (
+    <SettingsRow
+      {...setting("automatic-updates")}
+      description={
+        updateState?.manualInstall
+          ? gt`This copy of N9 isn't signed with an Apple Developer ID, so macOS won't let it replace itself. Download new versions by hand.`
+          : updateState !== null && automatic === undefined
+            ? gt`Updates on this machine install only when you ask for them.`
+            : gt`Downloads new versions in the background and installs them when you quit N9. Never restarts N9 on its own.`
+      }
+      managed={managed}
+      control={
+        <Switch
+          checked={automatic === true}
+          disabled={automatic === undefined || updateState?.enabled !== true}
+          onCheckedChange={(checked) => void toggle(checked)}
+          aria-label={gt`Automatic updates`}
+        />
+      }
+    />
+  );
+}
+
+function NewVersionSettingsRow({
+  status,
+  control,
+}: {
+  readonly status: ReturnType<typeof useAppVersionStatus>["status"];
+  readonly control?: React.ReactNode;
+}) {
+  const gt = useGT();
+  const availableLabel = status.availableVersion
+    ? formatVersionLabel(status.availableVersion)
+    : null;
+  const description = availableLabel
+    ? status.phase === "downloading"
+      ? status.downloadPercent === null
+        ? gt`Downloading ${{ version: availableLabel }}…`
+        : gt`Downloading ${{ version: availableLabel }} (${{ percent: status.downloadPercent }}%)…`
+      : status.phase === "downloaded"
+        ? gt`${{ version: availableLabel }} is downloaded and ready to install.`
+        : status.phase === "manual"
+          ? gt`${{ version: availableLabel }} is available for manual download.`
+          : gt`${{ version: availableLabel }} is available.`
+    : status.phase === "checking"
+      ? gt`Checking for a newer release…`
+      : status.phase === "up-to-date"
+        ? gt`You are running the latest version.`
+        : (status.statusMessage ?? gt`Could not check for a newer release right now.`);
+
+  return (
+    <SettingsRow
+      data-testid="about-new-version-row"
+      title={
+        <span className="inline-flex items-center gap-2">
+          <span>
+            <T>New version</T>
+          </span>
+          {availableLabel ? (
+            <Badge size="sm" variant={status.phase === "downloaded" ? "success" : "info"}>
+              {availableLabel}
+            </Badge>
+          ) : status.phase === "checking" ? (
+            <Badge size="sm" variant="secondary">
+              <T>Checking…</T>
+            </Badge>
+          ) : status.phase === "up-to-date" ? (
+            <Badge size="sm" variant="secondary">
+              <T>Up to date</T>
+            </Badge>
+          ) : (
+            <Badge size="sm" variant="secondary">
+              <T>Unavailable</T>
+            </Badge>
+          )}
+        </span>
+      }
+      description={description}
+      control={control}
+    />
+  );
+}
+
+function WebAboutVersionSection({ extraRows }: { readonly extraRows?: React.ReactNode }) {
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const { status, isChecking, checkNow, toggleAutomaticUpdates, primaryServerTarget } =
+    useAppVersionStatus();
+  const updateServer = useServerUpdate();
+  const [isServerUpdatePending, setIsServerUpdatePending] = useState(false);
+
+  const canUpdateBootService =
+    status.hasUpdate &&
+    primaryServerTarget !== null &&
+    primaryServerTarget.selfUpdate === "boot-service" &&
+    primaryServerTarget.canMaintain;
+
+  const handleUpdateServer = () => {
+    if (!primaryServerTarget || isServerUpdatePending) return;
+    setIsServerUpdatePending(true);
+    void updateServer({
+      environmentId: primaryServerTarget.environmentId,
+      serverLabel: primaryServerTarget.serverLabel,
+      selfUpdate: primaryServerTarget.selfUpdate,
+      installation: primaryServerTarget.installation,
+      desktopAppUpdate: primaryServerTarget.desktopAppUpdate,
+      targetVersion: primaryServerTarget.targetVersion,
+    }).finally(() => setIsServerUpdatePending(false));
+  };
+
+  return (
+    <>
+      <SettingsRow
+        id={setting("app-version").id}
+        title={<AboutVersionTitle />}
+        description={gt`Current version of the application.`}
+        control={
+          <Button size="sm" variant="outline" disabled={isChecking} onClick={() => void checkNow()}>
+            {isChecking ? <T>Checking…</T> : <T>Check for Updates</T>}
+          </Button>
+        }
+      />
+      <NewVersionSettingsRow
+        status={status}
+        control={
+          canUpdateBootService ? (
+            <Button
+              size="sm"
+              variant="default"
+              disabled={isServerUpdatePending}
+              onClick={handleUpdateServer}
+            >
+              <T>Update server</T>
+            </Button>
+          ) : status.hasUpdate && status.releaseUrl ? (
+            <Button
+              size="sm"
+              variant="outline"
+              render={<a href={status.releaseUrl} rel="noreferrer noopener" target="_blank" />}
+            >
+              <T>Open download page</T>
+            </Button>
+          ) : null
+        }
+      />
+      {extraRows}
+      <SettingsRow
+        {...setting("automatic-updates")}
+        title={gt`Automatic update checks`}
+        description={gt`Checks for new releases automatically and shows them in the sidebar. Enabled by default.`}
+        control={
+          <Switch
+            checked={status.automaticUpdatesEnabled}
+            onCheckedChange={(checked) => void toggleAutomaticUpdates(checked)}
+            aria-label={gt`Automatic update checks`}
+          />
+        }
+      />
+    </>
+  );
+}
+
 function AboutVersionSection() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
   const updateState = useDesktopUpdateState();
+  const { status: appVersionStatus } = useAppVersionStatus();
   const [switchChannel, setSwitchChannel] = useState<DesktopUpdateChannel | null>(null);
   const [isUpdateActionPending, setIsUpdateActionPending] = useState(false);
   const { environments } = useEnvironments();
@@ -236,7 +422,7 @@ function AboutVersionSection() {
 
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
-    if (action === "download") {
+    if (action === "download" || action === "manual") {
       void downloadLocalUpdate(bridge, { notifyDownloaded: false });
       return;
     }
@@ -300,34 +486,7 @@ function AboutVersionSection() {
 
     if (typeof bridge.checkForUpdate !== "function") return;
     void checkProviderUpdates();
-    void bridge
-      .checkForUpdate()
-      .then((result) => {
-        if (!result.checked) {
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: gt`Could not check for updates`,
-              description:
-                updatesDenial ??
-                result.state.message ??
-                gt`Automatic updates are not available in this build.`,
-            }),
-          );
-        }
-      })
-      .catch((error: unknown) => {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Could not check for updates`,
-            description:
-              error instanceof Error
-                ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-                : gt`Update check failed.`,
-          }),
-        );
-      });
+    void checkForDesktopUpdate(bridge, updatesDenial);
   };
 
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
@@ -343,7 +502,11 @@ function AboutVersionSection() {
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
+  const actionLabel: Record<string, string> = {
+    download: gt`Download`,
+    manual: gt`Download`,
+    install: gt`Install`,
+  };
   const statusLabel: Record<string, string> = {
     checking: gt`Checking…`,
     downloading: gt`Downloading…`,
@@ -352,10 +515,49 @@ function AboutVersionSection() {
   };
   const buttonLabel =
     actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
+  const availableLabel = appVersionStatus.availableVersion
+    ? formatVersionLabel(appVersionStatus.availableVersion)
+    : null;
   const description =
-    action === "download" || action === "install"
-      ? gt`Update available.`
+    action !== "none"
+      ? availableLabel
+        ? gt`New version ${{ version: availableLabel }} is available.`
+        : gt`Update available.`
       : (disabledReason ?? gt`Current version of the application.`);
+
+  const hostedTrackRow = selectedHostedAppChannel ? (
+    <SettingsRow
+      {...setting("update-track")}
+      description={gt`Switches the hosted app release channel.`}
+      control={
+        <Select
+          value={selectedHostedAppChannel}
+          onValueChange={(value) => {
+            if (value === selectedHostedAppChannel) return;
+            window.location.assign(
+              buildHostedChannelSelectionUrl({ channel: value as HostedAppChannel }),
+            );
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Update track`}>
+            <SelectValue>{HOSTED_APP_CHANNEL_LABEL}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            <SelectItem hideIndicator value="latest">
+              <T>Latest</T>
+            </SelectItem>
+            <SelectItem hideIndicator value="nightly">
+              <T>Nightly</T>
+            </SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
+  ) : null;
+
+  if (!hasDesktopBridge) {
+    return <WebAboutVersionSection extraRows={hostedTrackRow} />;
+  }
 
   return (
     <>
@@ -382,6 +584,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
+      <NewVersionSettingsRow status={appVersionStatus} />
       {hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
@@ -487,6 +690,7 @@ function AboutVersionSection() {
           }
         />
       ) : null}
+      {hasDesktopBridge ? <AutomaticUpdatesSettingsRow managed={updatesDenial} /> : null}
       {hasDesktopBridge ? <CliCommandSettingsRow /> : null}
       {switchChannel === null ? null : (
         <UpdateTrackSwitchDialog channel={switchChannel} onClose={() => setSwitchChannel(null)} />
@@ -649,6 +853,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
       ? [gt`Provider update checks`]
       : []),
+    ...(settings.installAgentsOnFirstRun !== DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun
+      ? [gt`Install agents on first run`]
+      : []),
     ...(settings.continueThreadsAfterServerUpdate !==
     DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
       ? [gt`Continue threads after restarts`]
@@ -788,6 +995,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+      installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
       keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
@@ -2614,6 +2822,35 @@ export function MaintenanceSettingsPanel() {
           }
         />
         <SettingsRow
+          serverScoped
+          settingKeys={["installAgentsOnFirstRun"]}
+          {...setting("install-agents-on-first-run")}
+          description={gt`The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.`}
+          resetAction={
+            settings.installAgentsOnFirstRun !==
+            DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset installing agents on first run to default`}
+                onClick={() =>
+                  updateSettings({
+                    installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["installAgentsOnFirstRun"]}
+              checked={settings.installAgentsOnFirstRun}
+              onCheckedChange={(checked) =>
+                updateSettings({ installAgentsOnFirstRun: Boolean(checked) })
+              }
+              aria-label={gt`Install agents on first run`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("continue-threads-after-server-update")}
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
@@ -2741,17 +2978,7 @@ export function AboutSettingsPanel() {
             }
           />
         ) : null}
-        {isElectron || HOSTED_APP_CHANNEL ? (
-          <AboutVersionSection />
-        ) : (
-          <>
-            <SettingsRow
-              id={setting("app-version").id}
-              title={<AboutVersionTitle />}
-              description={gt`Current version of the application.`}
-            />
-          </>
-        )}
+        {isElectron || HOSTED_APP_CHANNEL ? <AboutVersionSection /> : <WebAboutVersionSection />}
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}

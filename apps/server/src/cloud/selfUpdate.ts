@@ -1,6 +1,6 @@
 // 职责：协调服务端远推更新（下载校验、__service-preflight、launcher 交接与 desktop-managed 委托）。
-// 边界：受信 Generic Feed 与本地服务/桌面 IPC；不改 contracts 形状，不触碰托管遥测服务。
-// 不变量：N9_HOSTED_SERVICES_ENABLED 保持 false；仅在独立自更新开关开启且 Feed URL 通过信任校验时允许升级。
+// 边界：受信 Generic Feed（默认 R2 优先、回退 GitHub Releases）与本地服务/桌面 IPC；不改 contracts 形状。
+// 不变量：N9_HOSTED_SERVICES_ENABLED 保持 false；N9_RELEASE_BASE_URL 优先于 N9CODE_RELEASE_BASE_URL 且非受信一律 fail-closed。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   ServerSelfUpdateError,
@@ -24,11 +24,11 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 
 import {
-  CLI_RELEASE_BASE_URL_ENV,
   cliReleaseChannelOf,
   crossesReleaseTrack,
   isTrustedReleaseFeedUrl,
-  resolveServerReleaseFeed,
+  resolveReleaseBaseUrlEnv,
+  resolveServerReleaseFeedCandidates,
 } from "@n9tools/shared/cliRelease";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -58,16 +58,22 @@ export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
   readonly launcherManaged: boolean;
   readonly feedUrl?: string | null | undefined;
+  readonly configuredByPolicy?: boolean | undefined;
 }): ServerSelfUpdateCapability | null {
   if (!N9_SELF_UPDATE_ENABLED) return null;
+  if (input.desktopManaged) return "desktop-managed" as const;
+  if (!input.launcherManaged) return null;
   if (
     input.feedUrl !== undefined &&
-    (input.feedUrl === null || !isTrustedReleaseFeedUrl(input.feedUrl))
+    (input.feedUrl === null ||
+      !isTrustedReleaseFeedUrl(
+        input.feedUrl,
+        input.configuredByPolicy === true ? { allowAnyHttpsHost: true } : undefined,
+      ))
   ) {
     return null;
   }
-  if (input.desktopManaged) return "desktop-managed" as const;
-  return input.launcherManaged ? ("boot-service" as const) : null;
+  return "boot-service" as const;
 }
 
 export class ServerSelfUpdate extends Context.Service<
@@ -163,24 +169,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* HostProcess.Environment;
   const mirror = managedUpdateMirror(policy.document);
-  const feed = resolveServerReleaseFeed({
-    policyFeedUrl: mirror?.feedUrl,
-    envFeedUrl: environment[CLI_RELEASE_BASE_URL_ENV],
-  });
+  const resolveFeed = () =>
+    resolveServerReleaseFeedCandidates({
+      policyFeedUrl: mirror?.feedUrl,
+      envFeedUrl: resolveReleaseBaseUrlEnv(environment),
+    });
   const inFlight = yield* Ref.make(false);
 
   yield* pruneRuntimesOnStart({ baseDir: serverConfig.baseDir, managed: launcher.managed }).pipe(
     Effect.forkScoped,
   );
 
-  const capability: ServerSelfUpdateCapability | null =
-    N9_SELF_UPDATE_ENABLED && feed.ok
-      ? serverConfig.mode === "desktop"
-        ? "desktop-managed"
-        : launcher.managed
-          ? "boot-service"
-          : null
-      : null;
   const failWith = (reason: string, cause?: unknown) =>
     cause === undefined
       ? new ServerSelfUpdateError({ reason })
@@ -197,6 +196,14 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
   const update: ServerSelfUpdate["Service"]["update"] = Effect.fn(
     "cloud.server_self_update.update",
   )(function* (input, reportProgress = () => Effect.void, onHandoffAccepted = () => Effect.void) {
+    const resolvedFeed = resolveFeed();
+    const capability: ServerSelfUpdateCapability | null = !N9_SELF_UPDATE_ENABLED
+      ? null
+      : serverConfig.mode === "desktop"
+        ? "desktop-managed"
+        : launcher.managed && resolvedFeed.ok
+          ? "boot-service"
+          : null;
     const policyRefusal = managedUpdateRefusal(
       policy.document,
       capability === "boot-service" ? cliReleaseChannelOf(input.targetVersion.trim()) : undefined,
@@ -207,10 +214,6 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (!N9_SELF_UPDATE_ENABLED) {
       return yield* failWith("Self-update is turned off in this build.");
     }
-    if (!feed.ok) {
-      return yield* failWith(feed.reason);
-    }
-    const resolvedFeed = feed;
     if (capability === "desktop-managed") {
       const unsafeCrossing = input.channel === undefined ? null : crossesTrackUnsafely(input);
       if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
@@ -225,6 +228,9 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
       return yield* failWith(
         "This server is managed by the N9 desktop app on its machine; update the desktop app to update it.",
       );
+    }
+    if (!resolvedFeed.ok) {
+      return yield* failWith(resolvedFeed.reason);
     }
     // The target must accept the launcher that will run it, which can be older than this server.
     const launcherProtocol = launcher.protocol;
@@ -258,7 +264,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         httpClient,
         platform,
         arch,
-        releaseBaseUrl: resolvedFeed.url,
+        releaseBaseUrls: resolvedFeed.urls,
         allowAnyHttpsFeedHost: resolvedFeed.configuredByPolicy,
         requirePublishedRelease: mirror !== undefined,
         validate: (runtime) =>

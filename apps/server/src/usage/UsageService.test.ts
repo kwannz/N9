@@ -161,6 +161,11 @@ const setup = Effect.gen(function* () {
           driver: ProviderDriverKind.make("codex"),
           config: { homePath: NodePath.join(home, "codex") },
         },
+        // Pi starts enabled and would read the real home.
+        [ProviderInstanceId.make("pi")]: {
+          driver: ProviderDriverKind.make("pi"),
+          enabled: false,
+        },
       },
     },
   };

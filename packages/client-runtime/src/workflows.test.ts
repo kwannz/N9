@@ -5,6 +5,7 @@ import {
   type WorkflowStep,
 } from "@n9tools/contracts";
 import * as fc from "fast-check";
+import type { M } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -15,6 +16,8 @@ import {
   defaultWorkflowListTab,
   defaultWorkflowRunId,
   groupWorkflowRuns,
+  formatWorkflowQuestionChoice,
+  isLongWorkflowQuestionChoice,
   readWorkflowQuestion,
   selectThreadWorkflowQuestions,
   workflowAgentSummary,
@@ -22,6 +25,7 @@ import {
   workflowFlowFocus,
   processStartPlan,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowRunInvolves,
   workflowRunLists,
   workflowRunNow,
@@ -1039,5 +1043,187 @@ describe("composerProcessStartPlan", () => {
     expect(composerProcessStartPlan({ ...base, isEditingQueuedMessage: true })).toBeUndefined();
     expect(composerProcessStartPlan({ ...base, workflowsEnabled: false })).toBeUndefined();
     expect(composerProcessStartPlan({ ...base, threadId: null })).toBeUndefined();
+  });
+});
+
+describe("formatWorkflowQuestionChoice", () => {
+  it("localizes built-in clarify and spec confirmation choices without changing raw values", () => {
+    const zh = ((message: unknown): string => {
+      if (typeof message === "string") {
+        const dict: Record<string, string> = {
+          "Describe a different answer in your own words.": "用你自己的话描述其他回答。",
+          "Approve and write this spec.": "批准并写入此规格说明。",
+          "Send feedback and return to clarification.": "发送反馈并返回继续澄清。",
+          "Stop without writing this spec.": "停止且不写入此规格说明。",
+        };
+        return dict[message] ?? message;
+      }
+      const template = message as {
+        readonly tree?: string | ReadonlyArray<unknown>;
+        readonly values?: Readonly<Record<string, unknown>>;
+        readonly context?: string;
+      };
+      if (template.context === "workflow question choice: write a custom answer") return "自定义";
+      if (template.context === "workflow specification decision") {
+        const raw = typeof template.tree === "string" ? template.tree : "";
+        return raw === "Approve"
+          ? "批准"
+          : raw === "Revise"
+            ? "修改"
+            : raw === "Cancel"
+              ? "取消"
+              : raw;
+      }
+      if (template.context === "workflow gate decision") {
+        const raw = typeof template.tree === "string" ? template.tree : "";
+        return raw === "Reject" ? "拒绝" : raw === "Retry" ? "重试" : raw === "Stop" ? "停止" : raw;
+      }
+      if (template.values !== undefined && "choice" in template.values) {
+        return `（推荐）${String(template.values.choice)}`;
+      }
+      return typeof template.tree === "string" ? template.tree : "";
+    }) as M;
+
+    expect(
+      formatWorkflowQuestionChoice(
+        { value: "custom", description: "Describe a different answer in your own words." },
+        zh,
+      ),
+    ).toEqual({ value: "custom", label: "自定义", description: "用你自己的话描述其他回答。" });
+    expect(
+      formatWorkflowQuestionChoice(
+        { value: "approve", description: "Approve and write this spec." },
+        zh,
+      ),
+    ).toEqual({ value: "approve", label: "批准", description: "批准并写入此规格说明。" });
+    expect(
+      formatWorkflowQuestionChoice(
+        { value: "revise", description: "Send feedback and return to clarification." },
+        zh,
+      ),
+    ).toEqual({ value: "revise", label: "修改", description: "发送反馈并返回继续澄清。" });
+    expect(
+      formatWorkflowQuestionChoice(
+        { value: "cancel", description: "Stop without writing this spec." },
+        zh,
+      ),
+    ).toEqual({ value: "cancel", label: "取消", description: "停止且不写入此规格说明。" });
+    expect(formatWorkflowQuestionChoice({ value: "approve", description: null }, zh)).toEqual({
+      value: "approve",
+      label: "批准",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "reject", description: null }, zh)).toEqual({
+      value: "reject",
+      label: "拒绝",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "retry", description: null }, zh)).toEqual({
+      value: "retry",
+      label: "重试",
+      description: null,
+    });
+    expect(formatWorkflowQuestionChoice({ value: "stop", description: null }, zh)).toEqual({
+      value: "stop",
+      label: "停止",
+      description: null,
+    });
+    expect(
+      formatWorkflowQuestionChoice(
+        { value: "(Recommended) 使用本地 SQLite", description: null },
+        zh,
+      ),
+    ).toEqual({
+      value: "(Recommended) 使用本地 SQLite",
+      label: "（推荐）使用本地 SQLite",
+      description: null,
+    });
+    expect(
+      formatWorkflowQuestionChoice({ value: "approve", description: "Merge PR." }, zh),
+    ).toEqual({ value: "approve", label: "approve", description: "Merge PR." });
+    expect(
+      formatWorkflowQuestionChoice({ value: "reject", description: "Keep branch." }, zh),
+    ).toEqual({ value: "reject", label: "reject", description: "Keep branch." });
+    expect(
+      formatWorkflowQuestionChoice({ value: "(Recommended) Postgres", description: null }),
+    ).toEqual({
+      value: "(Recommended) Postgres",
+      label: "(Recommended) Postgres",
+      description: null,
+    });
+    expect(
+      workflowQuestionChoiceLabel(
+        [
+          { value: "approve", description: null },
+          { value: "reject", description: null },
+        ],
+        "reject",
+        zh,
+      ),
+    ).toBe("拒绝");
+    expect(
+      workflowQuestionChoiceLabel([{ value: "approve", description: null }], "other", zh),
+    ).toBe("other");
+  });
+
+  it("∀ non-empty choice text: (Recommended) prefix localizes while preserving the suffix verbatim", () => {
+    const suffix = fc.string({ minLength: 1 });
+    const resolveRecommended = ((message: unknown): string => {
+      if (typeof message === "string") return message;
+      const values = (message as { readonly values?: Readonly<Record<string, unknown>> }).values;
+      return values && "choice" in values ? `（推荐）${String(values.choice)}` : "";
+    }) as M;
+    fc.assert(
+      fc.property(suffix, (rest) => {
+        const localized = formatWorkflowQuestionChoice(
+          { value: `(Recommended) ${rest}`, description: null },
+          resolveRecommended,
+        );
+        expect(localized).toEqual({
+          value: `(Recommended) ${rest}`,
+          label: `（推荐）${rest}`,
+          description: null,
+        });
+        expect(
+          formatWorkflowQuestionChoice({ value: `(Recommended) ${rest}`, description: null }),
+        ).toEqual({
+          value: `(Recommended) ${rest}`,
+          label: `(Recommended) ${rest}`,
+          description: null,
+        });
+      }),
+    );
+  });
+
+  it("measures East Asian wide characters as 2 columns when deciding stacked choice layout", () => {
+    expect(
+      isLongWorkflowQuestionChoice({
+        label: "使用多智能体并行协同执行开发任务",
+        description: null,
+      }),
+    ).toBe(true);
+    expect(
+      isLongWorkflowQuestionChoice({
+        label: "自定义",
+        description: "请用中文详细说明你期望的多智能体分工策略以及最终的验收标准和风险边界",
+      }),
+    ).toBe(true);
+    expect(
+      isLongWorkflowQuestionChoice({ label: "批准", description: "批准并写入此规格说明。" }),
+    ).toBe(false);
+    expect(isLongWorkflowQuestionChoice({ label: "Bug", description: "Crash on launch" })).toBe(
+      false,
+    );
+
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 40 }), (count) => {
+        const han = "中".repeat(count);
+        const ascii = "a".repeat(count);
+        expect(isLongWorkflowQuestionChoice({ label: han, description: null })).toBe(
+          count * 2 > 28,
+        );
+        expect(isLongWorkflowQuestionChoice({ label: ascii, description: null })).toBe(count > 28);
+      }),
+    );
   });
 });

@@ -115,6 +115,7 @@ interface RecordedStart {
   readonly key: string;
   readonly step: string;
   readonly prompt: string;
+  readonly originalTask: string | undefined;
   readonly model: AgentStartInput["model"];
   readonly project: string | undefined;
   readonly thread: string | undefined;
@@ -142,6 +143,7 @@ const scriptedAgents = () => {
         key: input.key,
         step: input.origin.step,
         prompt: input.prompt,
+        originalTask: input.originalTask,
         model: input.model,
         project: input.project,
         thread: input.thread,
@@ -425,6 +427,9 @@ it.effect(
             assert.strictEqual(starts.length, 2);
             const first = starts[0];
             const second = starts[1];
+            // The evaluator's thread shows what was asked once, not a machine-built prompt.
+            assert.strictEqual(first?.originalTask, "Build a CLI.");
+            assert.isUndefined(second?.originalTask);
             if (entry.expectsChild) {
               assertFirstStart(first, {
                 project: entry.payload.project,

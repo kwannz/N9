@@ -16,7 +16,11 @@ import { serverEnvironment } from "../../state/server";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { GatewayAccountCard, GatewayAccountIcon } from "../settings/GatewayAccountCard";
+import {
+  GatewayAccountCard,
+  GatewayAccountIcon,
+  GatewayCreateAccountLink,
+} from "../settings/GatewayAccountCard";
 import { Button } from "../ui/button";
 
 const NO_SETTINGS_ATOM = Atom.make(null);
@@ -67,7 +71,7 @@ function GatewayAccountGateScreen({
 }) {
   const gt = useGT();
   const gateway = REQUIRED_GATEWAY_ACCOUNT;
-  const { label, topUpUrl } = GATEWAY_ACCOUNTS[gateway];
+  const { label } = GATEWAY_ACCOUNTS[gateway];
   const cannotManage = useEnvironmentScopeDenied(environmentId, AuthProvidersManageScope);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -82,16 +86,15 @@ function GatewayAccountGateScreen({
         </h1>
         <p className="text-sm text-muted-foreground">
           {gt`${{ app: APP_DISPLAY_NAME }} runs its agents through your ${{ label }} account. Sign in or create an account in your browser to continue.`}{" "}
-          <a
-            href={topUpUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <GatewayCreateAccountLink
+            environmentId={environmentId}
+            gateway={gateway}
             className="underline-offset-4 hover:text-foreground hover:underline"
           >
             <T>
               Create a <Var>{label}</Var> account
             </T>
-          </a>
+          </GatewayCreateAccountLink>
         </p>
         <div className="w-full text-left">
           {cannotManage ? (

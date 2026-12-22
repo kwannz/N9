@@ -116,3 +116,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     );
   },
 );
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
+  "ElectronUpdater macOS install",
+  () => {
+    it.effect("never restarts for a download staged after a failed install", () =>
+      Effect.gen(function* () {
+        const updater = autoUpdater as unknown as {
+          readonly nativeUpdater: NodeJS.EventEmitter & Record<string, unknown>;
+          logger: unknown;
+        };
+        updater.logger = null;
+        const native = Object.assign(updater.nativeUpdater, {
+          checkForUpdates: vi.fn(),
+          quitAndInstall: vi.fn(),
+        });
+        using _download = vi.spyOn(autoUpdater, "downloadUpdate").mockResolvedValue([]);
+        const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+        yield* electronUpdater.on("error", () => undefined);
+        const install = electronUpdater.quitAndInstall({ isSilent: true, isForceRunAfter: true });
+
+        yield* electronUpdater.setAutoInstallOnAppQuit(true);
+        yield* electronUpdater.downloadUpdate;
+        native.emit("error", new Error("Squirrel refused the bundle"));
+        assert.isFalse(yield* electronUpdater.installOnQuit);
+        // Squirrel dropped the download, so installing has to hand it over again.
+        yield* install;
+        assert.equal(native.checkForUpdates.mock.calls.length, 1);
+        native.emit("error", new Error("Squirrel refused the bundle"));
+
+        yield* electronUpdater.setAutoInstallOnAppQuit(true);
+        yield* electronUpdater.downloadUpdate;
+        native.emit("update-downloaded");
+        assert.equal(native.quitAndInstall.mock.calls.length, 0);
+        assert.isTrue(yield* electronUpdater.installOnQuit);
+
+        yield* install;
+        assert.equal(native.quitAndInstall.mock.calls.length, 1);
+      }).pipe(Effect.scoped, Effect.provide(ElectronUpdater.layer)),
+    );
+  },
+);

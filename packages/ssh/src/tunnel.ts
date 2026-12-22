@@ -1,6 +1,6 @@
-// 职责：SSH 远程环境隧道与远端 n9 运行时分发，统一三架构归档校验与受信 Feed 下载。
+// 职责：SSH 远程环境隧道与远端 n9 运行时分发，默认优先 R2 镜像并自动回退 GitHub Releases。
 // 边界：只处理 SSH/隧道与远端脚本生成；复用共享 cliRelease 校验，不访问托管服务。
-// 不变量：远端归档只来自受信 HTTPS Feed；下载必须校验 SHA256SUMS，三架构键与共享常量保持一致。
+// 不变量：远端归档只来自受信 HTTPS Feed；逐候选校验 SHA256SUMS，跨域重定向劫持立即 fail-closed 不回退。
 import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
@@ -12,9 +12,10 @@ import type {
 } from "@n9tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@n9tools/shared/httpReadiness";
 import {
-  DEFAULT_RELEASE_FEED_URL,
+  CLI_ARCHIVE_PLATFORM_KEYS,
+  type CliArchivePlatformKey,
   cliReleaseVersionBaseUrl,
-  resolveTrustedReleaseFeedUrl,
+  resolveTrustedReleaseFeedCandidates,
 } from "@n9tools/shared/cliRelease";
 import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
@@ -22,6 +23,7 @@ import * as NetService from "@n9tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@n9tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@n9tools/shared/semver";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
@@ -62,6 +64,7 @@ import {
   SshPasswordPromptError,
   SshReadinessError,
 } from "./errors.ts";
+import { ensureReleaseArchiveFromCandidates, uploadReleaseArchive } from "./releaseArchive.ts";
 
 const DEFAULT_REMOTE_PORT = 3773;
 const REMOTE_PORT_SCAN_WINDOW = 200;
@@ -71,18 +74,27 @@ const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
+// sshd refuses each forwarded channel this way; ExitOnForwardFailure does not catch it.
+const FORWARD_REFUSED_PATTERN = /channel \d+: open failed: administratively prohibited/;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
-// Cold archive launches download and extract ~70 MB and may wait on an install lock.
-// Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
-// Leave slack for verification and extraction, which have no timeout.
-const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
-const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
-const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
-const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
+// A download may run as long as it keeps moving. One that stalls, crawls, or outlives its ceiling
+// fails here and the desktop uploads the archive instead, so waiting longer gains nothing.
+const REMOTE_DOWNLOAD_CONNECT_SECONDS = 30;
+const REMOTE_DOWNLOAD_STALL_SECONDS = 20;
+const REMOTE_DOWNLOAD_MIN_BYTES_PER_SECOND = 50 * 1024;
+const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 180;
+const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 1_800;
+// Verification and extraction have no timeout of their own; the slack covers them on slow disks.
+const remoteArchiveInstallSeconds = (candidateCount: number) =>
+  candidateCount * (REMOTE_ARCHIVE_CHECKSUMS_SECONDS + REMOTE_ARCHIVE_DOWNLOAD_SECONDS) + 300;
+// Exit status of a runner that could not download the archive, with a stderr line naming the
+// platform it needs.
+const REMOTE_DOWNLOAD_FAILED_EXIT_CODE = 76;
+const REMOTE_DOWNLOAD_FAILED_MARKER = "n9-archive-download-failed";
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -116,18 +128,32 @@ const REMOTE_LAUNCH_TIMEOUT_MS =
   REMOTE_UPDATE_WAIT_MS +
   REMOTE_OWNER_WAIT_MS +
   REMOTE_LAUNCH_BASE_TIMEOUT_MS;
+// A launch may wait out another installation that then fails, install the archive itself, and
+// still has to launch.
+const remoteArchiveLaunchTimeoutMs = (candidateCount: number) =>
+  2 * remoteArchiveInstallSeconds(candidateCount) * 1000 + REMOTE_LAUNCH_TIMEOUT_MS;
 
 export interface RemoteN9RunnerOptions {
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
   readonly releaseBaseUrl?: string | null;
+  /** Where this machine keeps archives it uploads to hosts that cannot download them. */
+  readonly archiveCacheDir?: string | null;
+}
+
+/** An archive this machine verified and uploaded for one runner to install. */
+interface UploadedArchive {
+  readonly uploadId: string;
+  readonly sha256: string;
 }
 
 export interface SshEnvironmentManagerOptions {
   readonly resolveCliRunner?: Effect.Effect<RemoteN9RunnerOptions>;
   // Identifies this install to the remote across edits of a connection; null when unknown.
   readonly resolveLauncherId?: Effect.Effect<string | null>;
+  /** Downloads release archives; defaults to the client that also probes the tunnels. */
+  readonly archiveHttpClient?: Layer.Layer<HttpClient.HttpClient>;
 }
 
 interface SshTunnelEntry {
@@ -522,6 +548,12 @@ esac
 n9_runtime_ready() {
   [ -x "$N9_RUNTIME_DIR/$N9_EXE_NAME" ] && [ "$(cat "$N9_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$N9_ARCHIVE_VERSION" ]
 }
+# The desktop names an archive it uploaded for this runner after a download failed here.
+N9_UPLOAD=""
+if [ -n "\${N9_UPLOADED_ARCHIVE:-}" ]; then
+  N9_UPLOAD="$HOME/.n9/runtime/uploads/$N9_UPLOADED_ARCHIVE"
+  trap 'rm -f "$N9_UPLOAD"' EXIT
+fi
 if ! n9_runtime_ready; then
   mkdir -p "$HOME/.n9/runtime/versions"
   N9_LOCK="$HOME/.n9/runtime/versions/.$N9_ARCHIVE_VERSION.install.lock"
@@ -551,7 +583,7 @@ if ! n9_runtime_ready; then
     sleep 1
     N9_LOCK_WAITED=$((N9_LOCK_WAITED + 1))
   done
-  trap 'rm -rf "$N9_LOCK"' EXIT
+  trap 'rm -rf "$N9_LOCK" "$N9_UPLOAD"' EXIT
 fi
 if ! n9_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
@@ -578,26 +610,114 @@ if ! n9_runtime_ready; then
     exit 1
   fi
   N9_STAGING="$(mktemp -d "$HOME/.n9/runtime/versions/.staging-XXXXXX")"
-  trap 'rm -rf "$N9_STAGING" "$N9_LOCK"' EXIT
-  n9_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
-    else printf 'Remote host needs curl or wget to download %s.\\n' "$N9_ARCHIVE" >&2; exit 1
-    fi || {
-      printf 'Could not download n9 %s from %s. If this host cannot reach it, install n9 %s on it with https://n9.codes/install.sh (N9CODE_VERSION=%s; N9CODE_RELEASE_BASE_URL selects a mirror).\\n' "$N9_ARCHIVE_VERSION" "$N9_RELEASE_BASE_URL_SHOWN" "$N9_ARCHIVE_VERSION" "$N9_ARCHIVE_VERSION" >&2
-      exit 1
-    }
+  trap 'rm -rf "$N9_STAGING" "$N9_LOCK" "$N9_UPLOAD"' EXIT
+  n9_download_failed() {
+    printf '%s %s\\n' '@@N9_DOWNLOAD_FAILED_MARKER@@' "$N9_PLATFORM_KEY" >&2
+    exit @@N9_DOWNLOAD_FAILED_EXIT_CODE@@
   }
-  n9_fetch "$N9_RELEASE_DIR_URL/SHA256SUMS" "$N9_STAGING/SHA256SUMS" @@N9_ARCHIVE_CHECKSUMS_SECONDS@@
-  n9_fetch "$N9_RELEASE_DIR_URL/$N9_ARCHIVE" "$N9_STAGING/$N9_ARCHIVE" @@N9_ARCHIVE_DOWNLOAD_SECONDS@@
-  N9_EXPECTED="$(grep " \\*\\{0,1\\}$N9_ARCHIVE$" "$N9_STAGING/SHA256SUMS" | cut -d' ' -f1)"
-  if command -v sha256sum >/dev/null 2>&1; then
-    N9_ACTUAL="$(sha256sum < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
+  n9_url_trusted_redirect() {
+    N9_CANDIDATE_URL="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+    N9_ALLOWED_PREFIX="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+    case "$N9_CANDIDATE_URL" in
+      ""|"$N9_ALLOWED_PREFIX"|"$N9_ALLOWED_PREFIX"/*) return 0 ;;
+    esac
+    if [ "$3" = "1" ]; then
+      case "$N9_CANDIDATE_URL" in
+        "https://release-assets.githubusercontent.com/"*|"https://objects.githubusercontent.com/"*) return 0 ;;
+      esac
+    fi
+    return 1
+  }
+  n9_sha256() {
+    if command -v sha256sum >/dev/null 2>&1; then
+      sha256sum < "$1" | cut -d' ' -f1
+    else
+      shasum -a 256 < "$1" | cut -d' ' -f1
+    fi
+  }
+  n9_fetch() {
+    if command -v curl >/dev/null 2>&1; then
+      N9_CURL_STATUS=0
+      N9_EFFECTIVE_URL="$(curl -fsSL -w '%{url_effective}' --connect-timeout @@N9_DOWNLOAD_CONNECT_SECONDS@@ --speed-limit @@N9_DOWNLOAD_MIN_BYTES_PER_SECOND@@ --speed-time @@N9_DOWNLOAD_STALL_SECONDS@@ --max-time "$3" "$1" -o "$2")" || N9_CURL_STATUS=$?
+      if ! n9_url_trusted_redirect "$N9_EFFECTIVE_URL" "$5" "$6"; then
+        rm -f "$2"
+        printf 'The download from %s was redirected to an untrusted host.\\n' "$4" >&2
+        exit 1
+      fi
+      if [ "$N9_CURL_STATUS" -eq 0 ]; then
+        return 0
+      fi
+    elif command -v wget >/dev/null 2>&1; then
+      # wget's timeout covers DNS, connecting, and each idle read, but not the whole transfer.
+      N9_WGET_STATUS=0
+      if command -v timeout >/dev/null 2>&1; then
+        timeout "$3" wget -S --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" 2>"$2.hdrs" || N9_WGET_STATUS=$?
+      else
+        wget -S --timeout=@@N9_DOWNLOAD_STALL_SECONDS@@ --tries=1 "$1" -O "$2" 2>"$2.hdrs" || N9_WGET_STATUS=$?
+      fi
+      if [ -f "$2.hdrs" ]; then
+        N9_CR="$(printf '\\r')"
+        while IFS= read -r N9_HDR_LINE || [ -n "$N9_HDR_LINE" ]; do
+          N9_HDR_LINE="\${N9_HDR_LINE%"$N9_CR"}"
+          N9_HDR_TRIMMED="\${N9_HDR_LINE#"\${N9_HDR_LINE%%[![:space:]]*}"}"
+          case "$N9_HDR_TRIMMED" in
+            [Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]:*)
+              N9_LOC="\${N9_HDR_TRIMMED#*:}"
+              N9_LOC="\${N9_LOC#"\${N9_LOC%%[![:space:]]*}"}"
+              N9_LOC_LOWER="$(printf '%s' "$N9_LOC" | tr '[:upper:]' '[:lower:]')"
+              case "$N9_LOC_LOWER" in
+                http://*|https://*)
+                  if ! n9_url_trusted_redirect "$N9_LOC" "$5" "$6"; then
+                    rm -f "$2" "$2.hdrs"
+                    printf 'The download from %s was redirected to an untrusted host.\\n' "$4" >&2
+                    exit 1
+                  fi ;;
+                //*)
+                  rm -f "$2" "$2.hdrs"
+                  printf 'The download from %s was redirected to an untrusted host.\\n' "$4" >&2
+                  exit 1 ;;
+              esac ;;
+          esac
+        done < "$2.hdrs"
+        rm -f "$2.hdrs"
+      fi
+      if [ "$N9_WGET_STATUS" -eq 0 ]; then
+        return 0
+      fi
+    else
+      printf 'It has neither curl nor wget to download %s.\\n' "$N9_ARCHIVE" >&2
+      n9_download_failed
+    fi
+    printf 'Could not download n9 %s from %s.\\n' "$N9_ARCHIVE_VERSION" "$4" >&2
+    return 1
+  }
+  n9_download_and_verify() {
+    N9_CANDIDATE_DIR_URL="$1"
+    N9_CANDIDATE_SHOWN="$2"
+    N9_CANDIDATE_ORIGIN="$3"
+    N9_CANDIDATE_IS_GITHUB="$4"
+    rm -f "$N9_STAGING/SHA256SUMS" "$N9_STAGING/$N9_ARCHIVE"
+    n9_fetch "$N9_CANDIDATE_DIR_URL/SHA256SUMS" "$N9_STAGING/SHA256SUMS" @@N9_ARCHIVE_CHECKSUMS_SECONDS@@ "$N9_CANDIDATE_SHOWN" "$N9_CANDIDATE_ORIGIN" "$N9_CANDIDATE_IS_GITHUB" || return 1
+    n9_fetch "$N9_CANDIDATE_DIR_URL/$N9_ARCHIVE" "$N9_STAGING/$N9_ARCHIVE" @@N9_ARCHIVE_DOWNLOAD_SECONDS@@ "$N9_CANDIDATE_SHOWN" "$N9_CANDIDATE_ORIGIN" "$N9_CANDIDATE_IS_GITHUB" || return 1
+    N9_EXPECTED="$(grep " \\*\\{0,1\\}$N9_ARCHIVE$" "$N9_STAGING/SHA256SUMS" | cut -d' ' -f1 || true)"
+    N9_ACTUAL="$(n9_sha256 "$N9_STAGING/$N9_ARCHIVE")"
+    if [ -z "$N9_EXPECTED" ] || [ "$N9_ACTUAL" != "$N9_EXPECTED" ]; then
+      printf 'Checksum mismatch for %s from %s.\\n' "$N9_ARCHIVE" "$N9_CANDIDATE_SHOWN" >&2
+      rm -f "$N9_STAGING/SHA256SUMS" "$N9_STAGING/$N9_ARCHIVE"
+      return 1
+    fi
+  }
+  if [ -n "$N9_UPLOAD" ] && [ -f "$N9_UPLOAD" ]; then
+    mv "$N9_UPLOAD" "$N9_STAGING/$N9_ARCHIVE"
+    N9_EXPECTED="\${N9_UPLOADED_ARCHIVE_SHA256:-}"
+    N9_ACTUAL="$(n9_sha256 "$N9_STAGING/$N9_ARCHIVE")"
+    if [ -z "$N9_EXPECTED" ] || [ "$N9_ACTUAL" != "$N9_EXPECTED" ]; then
+      printf 'Checksum mismatch for %s.\\n' "$N9_ARCHIVE" >&2
+      exit 1
+    fi
   else
-    N9_ACTUAL="$(shasum -a 256 < "$N9_STAGING/$N9_ARCHIVE" | cut -d' ' -f1)"
-  fi
-  if [ -z "$N9_EXPECTED" ] || [ "$N9_ACTUAL" != "$N9_EXPECTED" ]; then
-    printf 'Checksum mismatch for %s.\\n' "$N9_ARCHIVE" >&2; exit 1
+    # A proxy's block page downloads with HTTP 200, so wrong bytes fall through to the next feed.
+    @@N9_DOWNLOAD_ATTEMPTS@@ || n9_download_failed
   fi
   if [ "$N9_PLATFORM_KEY" = "win32-x64" ]; then
     if command -v unzip >/dev/null 2>&1; then
@@ -637,6 +757,7 @@ if [ -n "\${N9_LOCK:-}" ]; then
   rm -rf "$N9_LOCK"
   trap - EXIT
 fi
+[ -z "$N9_UPLOAD" ] || rm -f "$N9_UPLOAD"
 exec "$N9_RUNTIME_DIR/$N9_EXE_NAME" "$@"
 `;
 
@@ -723,7 +844,7 @@ if [ "$N9_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
   # needs no Node at all. Resolving the runner once here also downloads the
   # archive before the port and readiness probes rely on it.
-  "$RUNNER_NEXT" --version >/dev/null
+  @@N9_UPLOADED_ARCHIVE_ENV@@"$RUNNER_NEXT" --version >/dev/null
 elif ! ensure_remote_node_path; then
   if ! command -v node >/dev/null 2>&1; then
     printf 'Remote host is missing node on PATH. Install Node or configure a supported version manager for non-interactive shells.\\n' >&2
@@ -1225,7 +1346,7 @@ cat >"$RUNNER_FILE" <<'SH'
 SH
 chmod 700 "$RUNNER_FILE"
 PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
-"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+@@N9_UPLOADED_ARCHIVE_ENV@@"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
@@ -1301,6 +1422,41 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
   }
 }
 
+function resolveRunnerReleaseBaseUrls(
+  input: RemoteN9RunnerOptions | undefined,
+): ReadonlyArray<string> {
+  const configured = input?.releaseBaseUrl?.trim();
+  const candidates = resolveTrustedReleaseFeedCandidates(configured);
+  if (candidates === undefined) {
+    throw new SshUntrustedReleaseBaseUrlError({ releaseBaseUrl: configured ?? "" });
+  }
+  return candidates;
+}
+
+function buildRunnerCandidateSpecs(releaseBaseUrls: ReadonlyArray<string>, archiveVersion: string) {
+  return releaseBaseUrls.map((baseUrl) => {
+    const parsed = new URL(baseUrl);
+    const isGithub =
+      parsed.protocol === "https:" &&
+      parsed.hostname.toLowerCase() === "github.com" &&
+      /^\/kwannz\/n9\/releases(?:\/latest\/download)?\/*$/iu.test(parsed.pathname);
+    return {
+      dirUrl: archiveVersion === "" ? "" : cliReleaseVersionBaseUrl(archiveVersion, baseUrl),
+      // The download error reaches the desktop's error and trace, so it names the mirror
+      // without its credentials.
+      shownUrl: redactConfiguredUrl(baseUrl),
+      redirectPrefix: isGithub ? baseUrl : parsed.origin,
+      isGithub: isGithub ? "1" : "0",
+    };
+  });
+}
+
+// Passed beside the runner, not inside it: a runner whose text changed replaces the running server.
+const uploadedArchiveEnv = (upload: UploadedArchive | undefined) =>
+  upload === undefined
+    ? ""
+    : `N9_UPLOADED_ARCHIVE=${shellSingleQuote(upload.uploadId)} N9_UPLOADED_ARCHIVE_SHA256=${shellSingleQuote(upload.sha256)} `;
+
 export function buildRemoteN9RunnerScript(input?: RemoteN9RunnerOptions): string {
   const nodeScriptPath = input?.nodeScriptPath?.trim() || "";
   const archiveVersion = input?.archiveVersion?.trim() || "";
@@ -1310,26 +1466,30 @@ export function buildRemoteN9RunnerScript(input?: RemoteN9RunnerOptions): string
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
   }
-  const releaseBaseUrl =
-    input?.releaseBaseUrl?.trim() === undefined || input.releaseBaseUrl.trim() === ""
-      ? resolveTrustedReleaseFeedUrl(DEFAULT_RELEASE_FEED_URL)
-      : resolveTrustedReleaseFeedUrl(input.releaseBaseUrl);
-  if (releaseBaseUrl === undefined) {
-    throw new SshUntrustedReleaseBaseUrlError({
-      releaseBaseUrl: input?.releaseBaseUrl ?? "",
-    });
-  }
+  const releaseBaseUrls = resolveRunnerReleaseBaseUrls(input);
+  const candidateSpecs = buildRunnerCandidateSpecs(releaseBaseUrls, archiveVersion);
+  const primary = candidateSpecs[0]!;
+  const downloadAttempts = candidateSpecs
+    .map((candidate, index) => {
+      const dirExpr = index === 0 ? '"$N9_RELEASE_DIR_URL"' : shellSingleQuote(candidate.dirUrl);
+      const shownExpr =
+        index === 0 ? '"$N9_RELEASE_BASE_URL_SHOWN"' : shellSingleQuote(candidate.shownUrl);
+      return `n9_download_and_verify ${dirExpr} ${shownExpr} ${shellSingleQuote(candidate.redirectPrefix)} ${shellSingleQuote(candidate.isGithub)}`;
+    })
+    .join(" ||\n    ");
   return stripTrailingNewlines(
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       N9_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       N9_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
-      N9_RELEASE_DIR_URL: shellSingleQuote(
-        archiveVersion === "" ? "" : cliReleaseVersionBaseUrl(archiveVersion, releaseBaseUrl),
-      ),
-      // The download error reaches the desktop's error and trace, so it names the mirror
-      // without its credentials.
-      N9_RELEASE_BASE_URL_SHOWN: shellSingleQuote(redactConfiguredUrl(releaseBaseUrl)),
-      N9_ARCHIVE_LOCK_WAIT_SECONDS: String(REMOTE_ARCHIVE_LOCK_WAIT_SECONDS),
+      N9_RELEASE_DIR_URL: shellSingleQuote(primary.dirUrl),
+      N9_RELEASE_BASE_URL_SHOWN: shellSingleQuote(primary.shownUrl),
+      N9_DOWNLOAD_ATTEMPTS: downloadAttempts,
+      N9_ARCHIVE_LOCK_WAIT_SECONDS: String(remoteArchiveInstallSeconds(candidateSpecs.length)),
+      N9_DOWNLOAD_FAILED_MARKER: REMOTE_DOWNLOAD_FAILED_MARKER,
+      N9_DOWNLOAD_FAILED_EXIT_CODE: String(REMOTE_DOWNLOAD_FAILED_EXIT_CODE),
+      N9_DOWNLOAD_CONNECT_SECONDS: String(REMOTE_DOWNLOAD_CONNECT_SECONDS),
+      N9_DOWNLOAD_STALL_SECONDS: String(REMOTE_DOWNLOAD_STALL_SECONDS),
+      N9_DOWNLOAD_MIN_BYTES_PER_SECOND: String(REMOTE_DOWNLOAD_MIN_BYTES_PER_SECOND),
       N9_ARCHIVE_DOWNLOAD_SECONDS: String(REMOTE_ARCHIVE_DOWNLOAD_SECONDS),
       N9_ARCHIVE_CHECKSUMS_SECONDS: String(REMOTE_ARCHIVE_CHECKSUMS_SECONDS),
       N9_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
@@ -1346,8 +1506,12 @@ export function buildRemoteNodeEnvScript(input?: RemoteN9RunnerOptions): string 
   );
 }
 
-export function buildRemoteLaunchScript(input?: RemoteN9RunnerOptions): string {
+export function buildRemoteLaunchScript(
+  input?: RemoteN9RunnerOptions,
+  upload?: UploadedArchive,
+): string {
   return applyScriptPlaceholders(REMOTE_LAUNCH_SCRIPT, {
+    N9_UPLOADED_ARCHIVE_ENV: uploadedArchiveEnv(upload),
     N9_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     N9_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     N9_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
@@ -1370,8 +1534,13 @@ export function buildRemoteLaunchScript(input?: RemoteN9RunnerOptions): string {
   });
 }
 
-function buildRemotePairingScript(stateKey: string, input?: RemoteN9RunnerOptions): string {
+function buildRemotePairingScript(
+  stateKey: string,
+  input?: RemoteN9RunnerOptions,
+  upload?: UploadedArchive,
+): string {
   return applyScriptPlaceholders(REMOTE_PAIRING_SCRIPT, {
+    N9_UPLOADED_ARCHIVE_ENV: uploadedArchiveEnv(upload),
     N9_STATE_KEY: stateKey,
     N9_ENSURE_N9_HOME_SCRIPT: REMOTE_ENSURE_N9_HOME_SCRIPT,
     N9_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteN9RunnerScript(input)),
@@ -1412,6 +1581,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     input?: SshAuth.SshAuthOptions,
     runner?: RemoteN9RunnerOptions,
     launcherId?: string | null,
+    upload?: UploadedArchive,
   ): Effect.fn.Return<
     {
       readonly remotePort: number;
@@ -1431,10 +1601,10 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     });
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
-      stdin: buildRemoteLaunchScript(runner),
+      stdin: buildRemoteLaunchScript(runner, upload),
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+        : remoteArchiveLaunchTimeoutMs(resolveRunnerReleaseBaseUrls(runner).length),
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1479,6 +1649,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
   runner?: RemoteN9RunnerOptions,
+  upload?: UploadedArchive,
 ): Effect.fn.Return<
   {
     readonly credential: string;
@@ -1493,8 +1664,10 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   });
   const result = yield* runSshCommand(target, {
     remoteCommandArgs: remoteLoginShellArgs(),
-    stdin: buildRemotePairingScript(stateKey, runner),
-    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
+    stdin: buildRemotePairingScript(stateKey, runner, upload),
+    ...(isNodeScriptRunner(runner)
+      ? {}
+      : { timeoutMs: remoteArchiveLaunchTimeoutMs(resolveRunnerReleaseBaseUrls(runner).length) }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1529,6 +1702,31 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     credential: parsed.credential,
   };
 });
+
+const isSshCommandError = Schema.is(SshCommandError);
+
+const REMOTE_DOWNLOAD_FAILED_LINE = new RegExp(
+  `^${REMOTE_DOWNLOAD_FAILED_MARKER} (${CLI_ARCHIVE_PLATFORM_KEYS.join("|")})$`,
+  "mu",
+);
+
+/** The platform a runner could not download its archive for, and why; null for any other failure. */
+function parseRemoteDownloadFailure(
+  error: unknown,
+): { readonly platformKey: CliArchivePlatformKey; readonly detail: string } | null {
+  if (!isSshCommandError(error) || error.exitCode !== REMOTE_DOWNLOAD_FAILED_EXIT_CODE) return null;
+  const match = REMOTE_DOWNLOAD_FAILED_LINE.exec(error.stderr.replaceAll("\r", ""));
+  const platformKey = CLI_ARCHIVE_PLATFORM_KEYS.find((key) => key === match?.[1]);
+  if (platformKey === undefined) return null;
+  // A login profile may print before the runner does; its cause is on the last lines.
+  const detail = error.stderr
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith(REMOTE_DOWNLOAD_FAILED_MARKER))
+    .slice(-3)
+    .join(" ");
+  return { platformKey, detail };
+}
 
 const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   target: DesktopSshEnvironmentTarget,
@@ -1682,6 +1880,12 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
     }),
   );
 });
+
+export type TunnelStderrClass = "forwardingRefused" | null;
+
+export function classifyTunnelStderr(stderr: string): TunnelStderrClass {
+  return FORWARD_REFUSED_PATTERN.test(stderr) ? "forwardingRefused" : null;
+}
 
 const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
   readonly key: string;
@@ -1853,11 +2057,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+  const forwardRefused = yield* Deferred.make<void>();
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
         stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
+        return classifyTunnelStderr(stderrTail) === "forwardingRefused"
+          ? Deferred.succeed(forwardRefused, undefined)
+          : Effect.void;
       }),
     ),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
@@ -1904,7 +2112,20 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       }).pipe(Effect.andThen(Effect.fail(error)));
     }),
   );
-  yield* Effect.raceFirst(
+  // Each forwarded connection is refused while ssh keeps running, so fail now, not at the readiness timeout.
+  const forwardRefusedFailure = Deferred.await(forwardRefused).pipe(
+    Effect.andThen(() =>
+      Effect.fail(
+        new SshCommandError({
+          command: tunnelCommand,
+          exitCode: null,
+          stderr: stderrTail,
+          message: `${input.resolvedTarget.alias} refuses SSH port forwarding (sshd AllowTcpForwarding). N9 reaches its remote server through a local forward: set \`AllowTcpForwarding local\` in sshd_config and reload sshd.`,
+        }),
+      ),
+    ),
+  );
+  yield* Effect.raceAllFirst([
     waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
       Effect.andThen(
         waitForHttpReady({
@@ -1914,7 +2135,8 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       ),
     ),
     exitFailure,
-  ).pipe(
+    forwardRefusedFailure,
+  ]).pipe(
     Effect.tap(() =>
       Effect.logInfo("ssh.tunnel.ready", {
         ...sshTargetLogFields(input.resolvedTarget),
@@ -1988,6 +2210,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
+  const archiveLocks = yield* KeyedLock.make<CliArchivePlatformKey>();
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
   const withTargetLock = Effect.fn("ssh/tunnel.withTargetLock")(function* <A, E, R>(
@@ -2175,6 +2398,108 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     });
   });
 
+  // A remote that cannot download the release gets it from this machine, once per operation. The
+  // upload and the second attempt reuse the sign-in the first attempt ended with.
+  const runInstallingRunner = Effect.fn("ssh/tunnel.runInstallingRunner")(function* <T>(input: {
+    readonly key: string;
+    readonly target: DesktopSshEnvironmentTarget;
+    readonly runner: RemoteN9RunnerOptions | undefined;
+    readonly operation: (
+      authOptions: SshAuth.SshAuthOptions,
+      upload?: UploadedArchive,
+    ) => Effect.Effect<T, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
+  }): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    const { key, target, runner } = input;
+    return yield* runWithSshAuth({
+      key,
+      target,
+      operation: (authOptions) => input.operation(authOptions),
+    }).pipe(
+      Effect.catch(
+        Effect.fnUntraced(function* (error): Effect.fn.Return<
+          T,
+          SshEnvironmentEffectError,
+          SshEnvironmentEffectContext
+        > {
+          const failure = parseRemoteDownloadFailure(error);
+          const version = runner?.archiveVersion?.trim();
+          if (failure === null || !version) return yield* error;
+          const host = target.alias.trim() || target.hostname.trim();
+          const remoteDetail = `${host}: ${failure.detail}`;
+          const installFailed = (message: string, cause: unknown) =>
+            new SshLaunchError({
+              message: `N9 ${version} could not be installed on ${host}. ${message}`,
+              stdout: "",
+              cause,
+            });
+          const cacheDir = runner?.archiveCacheDir?.trim();
+          if (!cacheDir) {
+            return yield* installFailed(
+              `Check that ${host} can reach the download site, then try again. ${remoteDetail}`,
+              error,
+            );
+          }
+          yield* Effect.logWarning("ssh.remoteServer.archive.remoteDownloadFailed", {
+            ...sshTargetLogFields(target),
+            platformKey: failure.platformKey,
+            cause: error,
+          });
+          const releaseBaseUrls = resolveRunnerReleaseBaseUrls(runner);
+          const ensureArchive = ensureReleaseArchiveFromCandidates({
+            version,
+            platformKey: failure.platformKey,
+            releaseBaseUrls,
+            cacheDir,
+          });
+          const shownSources = releaseBaseUrls.map(redactConfiguredUrl).join(" or ");
+          const archive = yield* archiveLocks
+            .withLock(
+              failure.platformKey,
+              options.archiveHttpClient === undefined
+                ? ensureArchive
+                : ensureArchive.pipe(Effect.provide(options.archiveHttpClient)),
+            )
+            .pipe(
+              Effect.mapError((cause) =>
+                installFailed(
+                  `Neither ${host} nor this computer could download it from ${shownSources}. Check this computer's internet connection or proxy, then try again. This computer: ${cause.message}. ${remoteDetail}`,
+                  cause,
+                ),
+              ),
+            );
+          const uploadId = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+          yield* runWithSshAuth({
+            key,
+            target,
+            operation: (authOptions) =>
+              uploadReleaseArchive(target, authOptions, archive, uploadId),
+          }).pipe(
+            Effect.catchTags({
+              SshCommandError: (cause) =>
+                Effect.fail(
+                  installFailed(
+                    `${host} could not download it, and copying it there from this computer failed. Check the connection to ${host} and its free disk space, then try again. ${cause.message}`,
+                    cause,
+                  ),
+                ),
+            }),
+          );
+          yield* Effect.logInfo("ssh.remoteServer.archive.uploaded", {
+            ...sshTargetLogFields(target),
+            platformKey: failure.platformKey,
+            size: archive.size,
+          });
+          return yield* runWithSshAuth({
+            key,
+            target,
+            operation: (authOptions) =>
+              input.operation(authOptions, { uploadId, sha256: archive.sha256 }),
+          });
+        }),
+      ),
+    );
+  });
+
   const createTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry.create")(function* (input: {
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
@@ -2186,11 +2511,18 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
     });
     const launcherId = yield* resolveLauncherId;
-    const remoteLaunch = yield* runWithSshAuth({
+    const remoteLaunch = yield* runInstallingRunner({
       key: input.key,
       target: input.resolvedTarget,
-      operation: (authOptions) =>
-        launchOrReuseRemoteServer(input.resolvedTarget, authOptions, input.runner, launcherId),
+      runner: input.runner,
+      operation: (authOptions, upload) =>
+        launchOrReuseRemoteServer(
+          input.resolvedTarget,
+          authOptions,
+          input.runner,
+          launcherId,
+          upload,
+        ),
     });
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
@@ -2459,11 +2791,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         }
 
         const pairingResult = requestOptions?.issuePairingToken
-          ? yield* runWithSshAuth({
+          ? yield* runInstallingRunner({
               key,
               target: entry.target,
-              operation: (authOptions) =>
-                issueRemotePairingToken(entry.target, authOptions, runner),
+              runner,
+              operation: (authOptions, upload) =>
+                issueRemotePairingToken(entry.target, authOptions, runner, upload),
             }).pipe(
               Effect.onExit((exit) =>
                 Exit.isFailure(exit) && claim !== undefined

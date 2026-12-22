@@ -57,6 +57,9 @@ import {
 import { firstManagedDenial, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { threadPopoutsSupported } from "~/threadPopoutStore";
 
+/** Temporarily pause guest links in Labs UI; existing default is already false. */
+const GUEST_LINKS_PAUSED = true;
+
 /** Features still settling in. */
 export function LabsSettingsPanel() {
   const gt = useGT();
@@ -66,7 +69,11 @@ export function LabsSettingsPanel() {
         <ThreadGroupsRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
         {/* Clerk is only mounted when this build has N9 Connect. */}
-        {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
+        {GUEST_LINKS_PAUSED ? null : hasCloudPublicConfig() ? (
+          <GuestLinksRowWithSignIn />
+        ) : (
+          <GuestLinksRow />
+        )}
         <WorkflowsRow />
         <ProcessModelRows />
         <DynamicWorkflowKeywordRow />

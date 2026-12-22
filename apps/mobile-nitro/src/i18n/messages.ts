@@ -7,6 +7,7 @@ import gtConfig from "../../../mobile/gt.config.json" with { type: "json" };
 export type MessageResolver = M;
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
+const DEFAULT_LANGUAGE = "zh";
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = orderSupportedLocales([
   DEFAULT_LOCALE,
   ...gtConfig.locales,
@@ -15,19 +16,9 @@ export const SUPPORTED_LOCALES: ReadonlyArray<string> = orderSupportedLocales([
 // apps/mobile's committed catalogs: apps/mobile's gt.config.json scans this app too, so one
 // `vp run i18n:generate` there keeps both apps' keys. English is the source and loads nothing.
 const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>> = {
-  es: () => import("../../../mobile/src/i18n/translations/es.json", { with: { type: "json" } }),
   zh: () => import("../../../mobile/src/i18n/translations/zh.json", { with: { type: "json" } }),
   "zh-Hant": () =>
     import("../../../mobile/src/i18n/translations/zh-Hant.json", { with: { type: "json" } }),
-  "pt-BR": () =>
-    import("../../../mobile/src/i18n/translations/pt-BR.json", { with: { type: "json" } }),
-  fr: () => import("../../../mobile/src/i18n/translations/fr.json", { with: { type: "json" } }),
-  de: () => import("../../../mobile/src/i18n/translations/de.json", { with: { type: "json" } }),
-  ja: () => import("../../../mobile/src/i18n/translations/ja.json", { with: { type: "json" } }),
-  ko: () => import("../../../mobile/src/i18n/translations/ko.json", { with: { type: "json" } }),
-  pl: () => import("../../../mobile/src/i18n/translations/pl.json", { with: { type: "json" } }),
-  ru: () => import("../../../mobile/src/i18n/translations/ru.json", { with: { type: "json" } }),
-  sv: () => import("../../../mobile/src/i18n/translations/sv.json", { with: { type: "json" } }),
 };
 
 let gtInitPromise: Promise<void> | undefined;
@@ -101,13 +92,13 @@ export function useMessages(): MessageResolver {
   return useSyncExternalStore(subscribe, () => activeResolver);
 }
 
-/** The catalog locale in use, such as "de". */
+/** The catalog locale in use, such as "zh". */
 export function useLocale(): string {
   useSyncExternalStore(subscribe, () => activeResolver);
   return activeLocale;
 }
 
-/** The device tag the chosen language matched (such as "de-AT"), for dates and numbers. */
+/** The device tag the chosen language matched (such as "zh-TW"), for dates and numbers. */
 export function useFormattingLocale(): string {
   useSyncExternalStore(subscribe, () => activeResolver);
   return formattingLocale;
@@ -127,7 +118,7 @@ export async function applyLanguage(
     language,
     systemLocales,
     SUPPORTED_LOCALES,
-    DEFAULT_LOCALE,
+    DEFAULT_LANGUAGE,
   );
   const generation = ++requestedGeneration;
   await ensureGTInitialized();

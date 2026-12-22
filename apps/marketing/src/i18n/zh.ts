@@ -1,3 +1,4 @@
+import { BERSERK_HOST } from "../lib/site";
 import type { Messages } from "./en";
 
 export const zh: Messages = {
@@ -41,10 +42,9 @@ export const zh: Messages = {
     harnessTitle: "自带订阅，或用 Berserk",
     harnessBody:
       "用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。没有订阅？在 N9 里登录 Berserk，它会帮你配好 Claude Code、Codex 和 N9 Harness。",
-    noexpCta: "在 ai.noexp.net 为 NOEXP 充值",
     googleSignIn: "Google 登录",
     harnessPoints: [
-      "用你的套餐，或预付费的 Berserk、NOEXP 余额。",
+      "用你的套餐，或预付费的 Berserk 余额。",
       "线程进行中也能切换模型。",
       "每周都有新的智能体接入。",
     ],
@@ -138,7 +138,7 @@ export const zh: Messages = {
           },
           {
             q: "N9 收费吗？",
-            a: "N9 本身免费。你可以继续向自己的智能体或模型服务商付费，也可以在 api.berserkapi.com:20898 给预付费的 Berserk 账号充值（也可以用 ai.noexp.net 的 NOEXP）。",
+            a: `N9 本身免费。你可以继续向自己的智能体或模型服务商付费，也可以在 ${BERSERK_HOST} 给预付费的 Berserk 账号充值。`,
           },
           {
             q: "为什么不直接用智能体自带的应用？",
@@ -151,11 +151,7 @@ export const zh: Messages = {
         items: [
           {
             q: "Berserk 是什么？",
-            a: "N9 推荐的模型获取方式：位于 api.berserkapi.com:20898 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。",
-          },
-          {
-            q: "NOEXP 是什么？",
-            a: "另一个预付费模型网关，位于 ai.noexp.net，用法和 Berserk 相同：在 Settings → Providers 里登录后，N9 会为每个分组配好 Claude Code、Codex 和 N9 Harness。充值、退款和隐私以 ai.noexp.net/legal 上 NOEXP 的条款为准。",
+            a: `N9 推荐的模型获取方式：位于 ${BERSERK_HOST} 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。`,
           },
           {
             q: "能用我的 Claude Code 或 Codex 订阅吗？",

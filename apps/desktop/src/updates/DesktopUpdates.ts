@@ -1,6 +1,6 @@
-// 职责：桌面端更新状态机与 electron-updater 驱动，解析受信 Generic Feed 的 app-update.yml 与策略覆盖。
+// 职责：桌面端更新状态机与 electron-updater 驱动，解析受信 Generic Feed，并为默认稳定版提供 R2 镜像优先与 GitHub 回退。
 // 边界：只通过 Electron updater 与本地文件系统交互；不直接实现网络下载或改写协议契约。
-// 不变量：仅接受 provider=generic 且 HTTPS/loopback 合法的 Feed；信任校验失败时禁用更新而非回退明文。
+// 不变量：仅接受 provider=generic 且 HTTPS/loopback 合法的 Feed；自定义或 nightly 源保持单源不回退，信任校验失败时禁用更新。
 import {
   DESKTOP_UPDATE_RESTART_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
@@ -14,6 +14,7 @@ import {
 } from "@n9tools/contracts";
 import { errorTag } from "@n9tools/shared/observability";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -37,7 +38,9 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
@@ -49,7 +52,11 @@ import {
   releaseNotesOfOfferedVersion,
 } from "./releaseNotes.ts";
 import {
+  DEFAULT_MIRROR_RELEASE_FEED_URL,
+  DEFAULT_RELEASE_FEED_URL,
   desktopUpdateChannelOf,
+  desktopUpdaterFeedUrl,
+  releaseDownloadPageUrl,
   resolveConfiguredReleaseFeedUrl,
 } from "@n9tools/shared/cliRelease";
 import { compareSemverVersions } from "@n9tools/shared/semver";
@@ -71,7 +78,10 @@ import {
 const CHANNEL_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const CHANNEL_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
-const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
+const AUTO_UPDATE_POLL_INTERVAL = "15 minutes";
+const FOCUS_CHECK_INTERVAL_MS = 5 * 60_000;
+// Polls repeat every few minutes; a download that keeps failing must not repeat with them.
+const AUTO_DOWNLOAD_RETRY_INTERVAL_MS = 60 * 60_000;
 const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
@@ -143,7 +153,7 @@ export class DesktopUpdateChannelPersistenceError extends Schema.TaggedError<Des
 export class DesktopUpdatePollerError extends Schema.TaggedError<DesktopUpdatePollerError>()(
   "DesktopUpdatePollerError",
   {
-    poller: Schema.Literals(["startup", "poll", "resume"]),
+    poller: Schema.Literals(["startup", "poll", "resume", "focus", "automatic-download"]),
     cause: Schema.Defect(),
   },
 ) {
@@ -229,11 +239,16 @@ export class DesktopUpdates extends Context.Service<
       channel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
     ) => Effect.Effect<DesktopUpdateState, DesktopUpdateSetChannelError>;
+    /** Whether offers download in the background and install on quit. */
+    readonly setAutomatic: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopUpdateState, DesktopAppSettings.DesktopSettingsWriteError>;
     /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
     readonly check: (
       reason: string,
       options?: { readonly allowDowngrade?: boolean },
     ) => Effect.Effect<DesktopUpdateCheckResult>;
+    /** Joins a download already running. A build that cannot replace itself opens the release page. */
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
@@ -264,6 +279,17 @@ function redactMessage(message: string): string {
     .replace(/\p{Surrogate}$/u, "");
 }
 
+const UPDATE_MANIFEST_FILE_PATTERN =
+  /\b((?:latest|nightly)(?:-(?:mac|linux|win|arm64|x64))*\.ya?ml)\b/i;
+
+function isInvalidUpdateInfoError(tag: string, code: string, message: string): boolean {
+  return (
+    code === " [ERR_UPDATER_INVALID_UPDATE_INFO]" ||
+    tag === "YAMLException" ||
+    /Cannot parse update info from [\w.-]+\.ya?ml\b/i.test(message)
+  );
+}
+
 function summarizeCause(cause: unknown, depth: number): string {
   if (depth >= 3) return "[truncated cause]";
   if (Cause.isCause(cause)) {
@@ -286,14 +312,22 @@ function summarizeCause(cause: unknown, depth: number): string {
     readonly code?: unknown;
     readonly cause?: unknown;
   };
+  const tag = errorTag(cause);
   const code =
     typeof error.code === "string" && /^[A-Z][A-Z0-9_]{0,127}$/.test(error.code)
       ? ` [${error.code}]`
       : "";
-  const message = typeof error.message === "string" ? `: ${redactMessage(error.message)}` : "";
+  const rawMessage = typeof error.message === "string" ? error.message : "";
+  const redactedMessage = rawMessage === "" ? "" : redactMessage(rawMessage);
+  if (isInvalidUpdateInfoError(tag, code, rawMessage)) {
+    const manifest = rawMessage.match(UPDATE_MANIFEST_FILE_PATTERN)?.[1] ?? "latest.yml";
+    const effectiveCode = code || " [ERR_UPDATER_INVALID_UPDATE_INFO]";
+    return `${tag}${effectiveCode}: Could not parse update manifest ${manifest} from the update feed. An HTTP proxy, firewall, or corrupted response may have intercepted the request.`;
+  }
+  const message = typeof error.message === "string" ? `: ${redactedMessage}` : "";
   const nested =
     error.cause === undefined ? "" : `; caused by ${summarizeCause(error.cause, depth + 1)}`;
-  return `${errorTag(cause)}${code}${message}${nested}`;
+  return `${tag}${code}${message}${nested}`;
 }
 
 export function describeUpdateErrorCause(cause: unknown): string {
@@ -354,6 +388,15 @@ function getCanRetryFromState(state: DesktopUpdateState): boolean {
   return state.availableVersion !== null || state.downloadedVersion !== null;
 }
 
+function hasInstallableDownload(state: DesktopUpdateState): boolean {
+  return (
+    state.downloadedVersion !== null &&
+    (state.status === "downloaded" ||
+      (state.status === "error" &&
+        (state.errorContext === null || state.errorContext === "install")))
+  );
+}
+
 function isOffered(state: DesktopUpdateState): boolean {
   return state.status === "available" || state.status === "downloaded";
 }
@@ -411,6 +454,20 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
 const trackMismatchMessage = (build: DesktopUpdateChannel, saved: DesktopUpdateChannel) =>
   `This ${trackLabel(build)} build can't update from the ${trackLabel(saved)} track on its own. Switch the update track back to ${trackLabel(build)}, or use Review beside Update track to retry the switch to ${trackLabel(saved)}.`;
 
+const DEFAULT_MIRROR_UPDATER_FEED_URL = desktopUpdaterFeedUrl(DEFAULT_MIRROR_RELEASE_FEED_URL);
+const DEFAULT_GITHUB_UPDATER_FEED_URL = desktopUpdaterFeedUrl(DEFAULT_RELEASE_FEED_URL);
+
+export function isBuiltInDefaultFeedUrl(raw: string | undefined): boolean {
+  if (raw === undefined) return false;
+  const normalized = resolveConfiguredReleaseFeedUrl(raw);
+  if (normalized === undefined) return false;
+  const key = normalized.toLowerCase();
+  return (
+    key === DEFAULT_MIRROR_RELEASE_FEED_URL.toLowerCase() ||
+    key === DEFAULT_RELEASE_FEED_URL.toLowerCase()
+  );
+}
+
 function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean {
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
@@ -422,6 +479,8 @@ export const make = Effect.gen(function* () {
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const electronShell = yield* ElectronShell.ElectronShell;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -432,6 +491,9 @@ export const make = Effect.gen(function* () {
   const mockUpdates = config.mockUpdates && policy.message === null;
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
+  const usesBuiltInDefaultFeedRef = yield* Ref.make(false);
+  const activeDefaultFeedRef = yield* Ref.make<"mirror" | "github">("mirror");
+  const offeredDefaultFeedRef = yield* Ref.make<Option.Option<"mirror" | "github">>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
@@ -439,6 +501,12 @@ export const make = Effect.gen(function* () {
   const finishedUpdateActions = yield* PubSub.unbounded<UpdateAction>();
   const updaterConfiguredRef = yield* Ref.make(false);
   const lastCheckFailedRef = yield* Ref.make(false);
+  const lastCheckErrorRef = yield* Ref.make<string | null>(null);
+  const lastCheckStartedAtRef = yield* Ref.make(0);
+  const manualInstallRef = yield* Ref.make(false);
+  const quitRequestedRef = yield* Ref.make(false);
+  const autoDownloadRequests = yield* Queue.sliding<void>(1);
+  const autoDownloadAttemptRef = yield* Ref.make({ version: "", at: 0 });
   const lastLoggedDownloadMilestoneRef = yield* Ref.make(-1);
   const notAppliedVersionRef = yield* Ref.make(Option.none<string>());
   const downloadedFileRef = yield* Ref.make(Option.none<string>());
@@ -605,10 +673,57 @@ export const make = Effect.gen(function* () {
     return admission;
   });
 
+  const setDefaultUpdaterFeed = (feedKind: "mirror" | "github") =>
+    Ref.set(activeDefaultFeedRef, feedKind).pipe(
+      Effect.andThen(
+        electronUpdater.setFeedURL({
+          provider: "generic",
+          url:
+            feedKind === "mirror"
+              ? DEFAULT_MIRROR_UPDATER_FEED_URL
+              : DEFAULT_GITHUB_UPDATER_FEED_URL,
+        } as ElectronUpdater.ElectronUpdaterFeedUrl),
+      ),
+    );
+
+  const canFallbackToGithub = (channel: DesktopUpdateChannel) =>
+    Effect.all([Ref.get(usesBuiltInDefaultFeedRef), Ref.get(activeDefaultFeedRef)]).pipe(
+      Effect.map(
+        ([usesBuiltInDefaultFeed, activeDefaultFeed]) =>
+          usesBuiltInDefaultFeed && channel === "latest" && activeDefaultFeed === "mirror",
+      ),
+    );
+
+  const canFallbackDownloadToGithub = (channel: DesktopUpdateChannel) =>
+    Effect.all([Ref.get(usesBuiltInDefaultFeedRef), Ref.get(offeredDefaultFeedRef)]).pipe(
+      Effect.map(
+        ([usesBuiltInDefaultFeed, offeredDefaultFeed]) =>
+          usesBuiltInDefaultFeed &&
+          channel === "latest" &&
+          Option.getOrElse(offeredDefaultFeed, () => "mirror" as const) === "mirror",
+      ),
+    );
+
+  const switchDefaultFeedToGithub = Effect.fn("desktop.updates.switchDefaultFeedToGithub")(
+    function* (reason: "check" | "download", cause: string) {
+      yield* setDefaultUpdaterFeed("github");
+      yield* logUpdaterWarning(
+        `mirror feed failed during ${reason}; falling back to GitHub releases`,
+        {
+          cause,
+          fallbackFeedUrl: DEFAULT_GITHUB_UPDATER_FEED_URL,
+        },
+      );
+    },
+  );
+
   const applyAutoUpdaterChannel = Effect.fn("desktop.updates.applyAutoUpdaterChannel")(function* (
     channel: DesktopUpdateChannel,
   ) {
     yield* Effect.annotateCurrentSpan({ channel });
+    if (yield* Ref.get(usesBuiltInDefaultFeedRef)) {
+      yield* setDefaultUpdaterFeed(channel === "latest" ? "mirror" : "github");
+    }
     const allowsPrerelease = channel === "nightly";
     yield* electronUpdater.setChannel(channel);
     yield* electronUpdater.setAllowPrerelease(allowsPrerelease);
@@ -624,13 +739,49 @@ export const make = Effect.gen(function* () {
   });
 
   // The flag is shared updater state, so callers flip it only while holding a reservation.
-  const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
+  const runSingleUpdaterCheck = Effect.fn("desktop.updates.runSingleUpdaterCheck")(function* (
     allowDowngrade: boolean,
   ) {
     const restoreDowngrade = yield* electronUpdater.allowDowngrade;
     if (allowDowngrade) yield* electronUpdater.setAllowDowngrade(true);
     return yield* electronUpdater.checkForUpdates.pipe(
       Effect.ensuring(electronUpdater.setAllowDowngrade(restoreDowngrade).pipe(Effect.ignore)),
+    );
+  });
+
+  const runUpdaterCheck = Effect.fn("desktop.updates.runUpdaterCheck")(function* (
+    allowDowngrade: boolean,
+  ) {
+    const channel = (yield* Ref.get(updateStateRef)).channel;
+    const usesBuiltInDefaultFeed = yield* Ref.get(usesBuiltInDefaultFeedRef);
+    if (
+      usesBuiltInDefaultFeed &&
+      channel === "latest" &&
+      (yield* Ref.get(activeDefaultFeedRef)) !== "mirror"
+    ) {
+      yield* setDefaultUpdaterFeed("mirror");
+    }
+    return yield* runSingleUpdaterCheck(allowDowngrade).pipe(
+      Effect.tap(() =>
+        usesBuiltInDefaultFeed
+          ? Ref.get(activeDefaultFeedRef).pipe(
+              Effect.flatMap((feed) => Ref.set(offeredDefaultFeedRef, Option.some(feed))),
+            )
+          : Effect.void,
+      ),
+      Effect.catchTags({
+        ElectronUpdaterCheckForUpdatesError: (error) =>
+          canFallbackToGithub(channel).pipe(
+            Effect.flatMap((shouldFallback) =>
+              shouldFallback
+                ? switchDefaultFeedToGithub("check", describeUpdateErrorCause(error.cause)).pipe(
+                    Effect.andThen(runSingleUpdaterCheck(allowDowngrade)),
+                    Effect.tap(() => Ref.set(offeredDefaultFeedRef, Option.some("github"))),
+                  )
+                : Effect.fail(error),
+            ),
+          ),
+      }),
     );
   });
 
@@ -660,6 +811,7 @@ export const make = Effect.gen(function* () {
     }
 
     const check = Effect.gen(function* () {
+      yield* Ref.set(lastCheckStartedAtRef, yield* Clock.currentTimeMillis);
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
@@ -667,23 +819,31 @@ export const make = Effect.gen(function* () {
       yield* logUpdaterInfo("checking for updates", { reason });
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
-        Effect.andThen(Ref.set(lastCheckFailedRef, false)),
+        Effect.andThen(
+          Effect.gen(function* () {
+            yield* Ref.set(lastCheckFailedRef, false);
+            yield* Ref.set(lastCheckErrorRef, null);
+          }),
+        ),
         Effect.as(true),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
           )(function* (error) {
+            const cause = describeUpdateErrorCause(error.cause);
+            const failureMessage = `${error.message} ${cause}`;
             yield* Ref.set(lastCheckFailedRef, true);
+            yield* Ref.set(lastCheckErrorRef, failureMessage);
             const failedAt = yield* currentIsoTimestamp;
             yield* updateState((current) =>
               // A failed check does not withdraw the offer an earlier check found.
               current.status === "available"
                 ? { ...current, checkedAt: failedAt }
-                : reduceDesktopUpdateStateOnCheckFailure(current, error.message, failedAt),
+                : reduceDesktopUpdateStateOnCheckFailure(current, failureMessage, failedAt),
             );
             yield* logUpdaterError(error.message, {
               errorTag: error._tag,
-              cause: describeUpdateErrorCause(error.cause),
+              cause,
               channel: error.channel,
             });
             return true;
@@ -775,8 +935,63 @@ export const make = Effect.gen(function* () {
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
+      // Squirrel.Mac installs on quit only a build it already holds, so it takes it while downloading.
+      yield* electronUpdater.setAutoInstallOnAppQuit(
+        environment.platform === "darwin" && state.automaticUpdates === true,
+      );
       yield* logUpdaterInfo("downloading update");
-      yield* electronUpdater.downloadUpdate;
+      yield* electronUpdater.downloadUpdate.pipe(
+        Effect.catchTags({
+          ElectronUpdaterDownloadUpdateError: (error) =>
+            canFallbackDownloadToGithub(state.channel).pipe(
+              Effect.flatMap((shouldFallback) => {
+                if (!shouldFallback) return Effect.fail(error);
+                return Effect.gen(function* () {
+                  // electron-updater pins downloadUpdate to the provider from the last checkForUpdates call.
+                  yield* switchDefaultFeedToGithub(
+                    "download",
+                    describeUpdateErrorCause(error.cause),
+                  );
+                  yield* runSingleUpdaterCheck(
+                    offered.channel !== desktopUpdateChannelOf(environment.appVersion),
+                  ).pipe(
+                    Effect.mapError(
+                      (checkError) =>
+                        new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                          channel: error.channel,
+                          cause: checkError.cause,
+                        }),
+                    ),
+                  );
+                  yield* Ref.set(offeredDefaultFeedRef, Option.some("github"));
+                  const refreshedState = yield* Ref.get(updateStateRef);
+                  if (refreshedState.status === "up-to-date" || refreshedState.status === "error") {
+                    return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                      channel: error.channel,
+                      cause: new Error("The GitHub fallback feed did not offer the update."),
+                    });
+                  }
+                  if (
+                    minimumVersion !== undefined &&
+                    (refreshedState.availableVersion === null ||
+                      compareSemverVersions(refreshedState.availableVersion, minimumVersion) < 0)
+                  ) {
+                    return yield* new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
+                      channel: error.channel,
+                      cause: new Error(
+                        `The GitHub fallback feed no longer offers ${minimumVersion}.`,
+                      ),
+                    });
+                  }
+                  if (refreshedState.status === "available") {
+                    yield* setState(reduceDesktopUpdateStateOnDownloadStart(refreshedState));
+                  }
+                  yield* electronUpdater.downloadUpdate;
+                });
+              }),
+            ),
+        }),
+      );
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
@@ -820,6 +1035,73 @@ export const make = Effect.gen(function* () {
       Effect.ensuring(finishUpdateAction("download")),
     );
   });
+
+  const openManualDownloadPage = Effect.fn("desktop.updates.openManualDownloadPage")(function* (
+    version: string,
+  ) {
+    const packagedUrl = Option.getOrUndefined(
+      Option.map(yield* Ref.get(appUpdateYmlConfigRef), ({ url }) => url),
+    );
+    const isStableVersion = desktopUpdateChannelOf(version) === "latest";
+    const isDefaultFeed = packagedUrl === undefined || isBuiltInDefaultFeedUrl(packagedUrl);
+    const offeredDefaultFeed = Option.getOrUndefined(yield* Ref.get(offeredDefaultFeedRef));
+    const downloadFeedUrl =
+      policy.feedUrl ??
+      (isDefaultFeed
+        ? isStableVersion && offeredDefaultFeed !== "github"
+          ? DEFAULT_MIRROR_RELEASE_FEED_URL
+          : DEFAULT_RELEASE_FEED_URL
+        : packagedUrl);
+    const page = releaseDownloadPageUrl(version, downloadFeedUrl);
+    if (!(yield* electronShell.openExternal(page))) {
+      yield* failDownload(`Could not open the download page ${page}`);
+      return;
+    }
+    yield* updateState((state) =>
+      state.message === null ? state : { ...state, message: null, errorContext: null },
+    );
+  });
+
+  const downloadOrJoin = Effect.gen(function* () {
+    const offered = yield* Ref.get(updateStateRef);
+    if (offered.manualInstall && offered.availableVersion !== null) {
+      yield* openManualDownloadPage(offered.availableVersion);
+      return { accepted: true, completed: false };
+    }
+    const finishedActions = yield* PubSub.subscribe(finishedUpdateActions);
+    const result = yield* downloadAvailableUpdate(true);
+    if (result.accepted) return result;
+    // A background download can start between the offer on screen and the click on it.
+    if (Option.contains(yield* Ref.get(activeUpdateActionRef), "download")) {
+      yield* PubSub.take(finishedActions).pipe(
+        Effect.repeat({ until: (action) => action === "download" }),
+      );
+      const completed = hasInstallableDownload(yield* Ref.get(updateStateRef));
+      return { accepted: true, completed };
+    }
+    const completed = hasInstallableDownload(yield* Ref.get(updateStateRef));
+    return { accepted: completed, completed };
+  }).pipe(Effect.scoped, Effect.withSpan("desktop.updates.downloadOrJoin"));
+
+  const downloadOfferAutomatically = Effect.fn("desktop.updates.downloadOfferAutomatically")(
+    function* () {
+      const { automaticUpdates, status, availableVersion, notAppliedVersion } =
+        yield* Ref.get(updateStateRef);
+      if (automaticUpdates !== true || status !== "available" || availableVersion === null) return;
+      // Installing it on quit already failed once; another try is the user's choice.
+      if (availableVersion === notAppliedVersion) return;
+      const now = yield* Clock.currentTimeMillis;
+      const attempt = yield* Ref.get(autoDownloadAttemptRef);
+      if (
+        attempt.version === availableVersion &&
+        now - attempt.at < AUTO_DOWNLOAD_RETRY_INTERVAL_MS
+      ) {
+        return;
+      }
+      yield* Ref.set(autoDownloadAttemptRef, { version: availableVersion, at: now });
+      yield* downloadAvailableUpdate(false);
+    },
+  );
 
   const updateRestartMarkerDir = environment.path.join(environment.baseDir, "runtime");
   const updateRestartMarkerPath = environment.path.join(
@@ -881,6 +1163,7 @@ export const make = Effect.gen(function* () {
           startedAt: DateTime.toEpochMillis(now),
         }),
       ),
+      Effect.tap(() => fileSystem.makeDirectory(updateRestartMarkerDir, { recursive: true })),
       Effect.flatMap((text) => fileSystem.writeFileString(installRecordPath, text)),
       Effect.catch((error) =>
         logUpdaterWarning("Could not record the update install.", { errorTag: error._tag }),
@@ -889,6 +1172,40 @@ export const make = Effect.gen(function* () {
   const removeInstallRecord = fileSystem
     .remove(installRecordPath, { force: true })
     .pipe(Effect.ignore);
+
+  const downloadedFileMissing = Ref.get(downloadedFileRef).pipe(
+    Effect.flatMap(
+      Option.match({
+        onNone: () => Effect.succeed(false),
+        onSome: (path) =>
+          fileSystem.exists(path).pipe(
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => false),
+          ),
+      }),
+    ),
+  );
+
+  // Runs while the app shuts down; the caller stops the backends before Electron quits.
+  const installOnQuit = Effect.gen(function* () {
+    const state = yield* Ref.get(updateStateRef);
+    if (
+      !(yield* Ref.get(quitRequestedRef)) ||
+      Option.isSome(yield* Ref.get(activeUpdateActionRef)) ||
+      state.automaticUpdates !== true ||
+      state.downloadedVersion === null ||
+      state.downloadedVersion === state.notAppliedVersion ||
+      !hasInstallableDownload(state) ||
+      (yield* downloadedFileMissing)
+    ) {
+      return;
+    }
+    if (!(yield* electronUpdater.installOnQuit)) return;
+    yield* writeInstallRecord(state.downloadedVersion);
+    yield* logUpdaterInfo("installing the downloaded update on quit", {
+      version: state.downloadedVersion,
+    });
+  }).pipe(Effect.withSpan("desktop.updates.installOnQuit"));
 
   const readNotAppliedInstall = Effect.gen(function* () {
     const record = yield* fileSystem
@@ -920,14 +1237,21 @@ export const make = Effect.gen(function* () {
     );
 
   const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
-    Ref.get(notAppliedVersionRef).pipe(
-      Effect.map((notAppliedVersion) => ({
+    Effect.all([
+      Ref.get(notAppliedVersionRef),
+      Ref.get(manualInstallRef),
+      desktopSettings.get,
+    ]).pipe(
+      Effect.map(([notAppliedVersion, manualInstall, { automaticUpdates }]) => ({
         ...createBaseUpdateState(channel, disabledReason, environment),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
           ? { channelBlockedByPolicy: true as const }
           : {}),
+        ...(manualInstall ? { manualInstall: true as const } : {}),
+        // A managed `auto` policy promises that updates install only when a user asks.
+        ...(manualInstall || policy.message !== null ? {} : { automaticUpdates }),
         ...Option.match(notAppliedVersion, {
           onNone: () => ({}),
           onSome: (version) => ({ notAppliedVersion: version }),
@@ -1004,11 +1328,7 @@ export const make = Effect.gen(function* () {
                 ? ("wait-for-check" as const)
                 : ("refused" as const);
             }
-            const hasInstallableDownload =
-              state.status === "downloaded" ||
-              (state.status === "error" &&
-                (state.errorContext === null || state.errorContext === "install"));
-            if (!hasInstallableDownload) return "refused" as const;
+            if (!hasInstallableDownload(state)) return "refused" as const;
             return (yield* tryStartUpdateAction("install"))
               ? ("admitted" as const)
               : ("refused" as const);
@@ -1085,19 +1405,6 @@ export const make = Effect.gen(function* () {
         );
       }),
     ).pipe(Effect.withSpan("desktop.updates.installDownloadedUpdate"));
-
-  const downloadedFileMissing = Ref.get(downloadedFileRef).pipe(
-    Effect.flatMap(
-      Option.match({
-        onNone: () => Effect.succeed(false),
-        onSome: (path) =>
-          fileSystem.exists(path).pipe(
-            Effect.map((exists) => !exists),
-            Effect.orElseSucceed(() => false),
-          ),
-      }),
-    ),
-  );
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
@@ -1180,9 +1487,11 @@ export const make = Effect.gen(function* () {
     poller: DesktopUpdatePollerError["poller"],
   ) {
     if (!(yield* checkForUpdates(poller))) return;
-    if (!(yield* Ref.get(lastCheckFailedRef))) return;
-    yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
-    if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+    if (yield* Ref.get(lastCheckFailedRef)) {
+      yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
+      if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+    }
+    if (!(yield* Ref.get(lastCheckFailedRef))) yield* Queue.offer(autoDownloadRequests, undefined);
   });
 
   const forkPoller = (
@@ -1210,6 +1519,25 @@ export const make = Effect.gen(function* () {
     );
     yield* forkPoller("poll", (poll) =>
       Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(Effect.andThen(poll), Effect.forever),
+    );
+    // A user back from another app sees a release published meanwhile without waiting for the poll.
+    const focuses = yield* Queue.sliding<void>(1);
+    yield* electronApp.on("browser-window-focus", () => {
+      Queue.offerUnsafe(focuses, undefined);
+    });
+    yield* Ref.set(lastCheckStartedAtRef, yield* Clock.currentTimeMillis);
+    yield* forkPoller("focus", (poll) =>
+      Effect.gen(function* () {
+        yield* Queue.take(focuses);
+        const elapsed = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastCheckStartedAtRef));
+        if (elapsed >= FOCUS_CHECK_INTERVAL_MS) yield* poll;
+      }).pipe(Effect.forever),
+    );
+    yield* forkPoller("automatic-download", () =>
+      Queue.take(autoDownloadRequests).pipe(
+        Effect.andThen(downloadOfferAutomatically()),
+        Effect.forever,
+      ),
     );
     // A machine that slept through releases checks when it wakes, not at the next interval.
     const resumes = yield* Queue.sliding<void>(1);
@@ -1239,8 +1567,13 @@ export const make = Effect.gen(function* () {
             });
             const checkedAt = yield* currentIsoTimestamp;
             yield* setState(yield* noOfferState(state, checkedAt));
+            yield* Ref.set(offeredDefaultFeedRef, Option.none());
             yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
             return;
+          }
+          if (yield* Ref.get(usesBuiltInDefaultFeedRef)) {
+            const activeFeed = yield* Ref.get(activeDefaultFeedRef);
+            yield* Ref.set(offeredDefaultFeedRef, Option.some(activeFeed));
           }
           if (isOffered(state) && state.availableVersion === info.version) return;
 
@@ -1287,6 +1620,7 @@ export const make = Effect.gen(function* () {
     const checkedAt = yield* currentIsoTimestamp;
     const state = yield* Ref.get(updateStateRef);
     yield* setState(yield* noOfferState(state, checkedAt));
+    yield* Ref.set(offeredDefaultFeedRef, Option.none());
     yield* Ref.set(lastLoggedDownloadMilestoneRef, -1);
     yield* logUpdaterInfo("no updates available");
   }).pipe(Effect.withSpan("desktop.updates.handleUpdateNotAvailable"));
@@ -1317,7 +1651,7 @@ export const make = Effect.gen(function* () {
       yield* updateState(({ trackMismatch: _trackMismatch, ...current }) => ({
         ...current,
         status: "error",
-        message: error.message,
+        message: `${error.message} ${describeUpdateErrorCause(error.cause)}`,
         checkedAt,
         downloadPercent: null,
         errorContext: current.errorContext,
@@ -1464,14 +1798,34 @@ export const make = Effect.gen(function* () {
         // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
         yield* electronUpdater.setFeedURL({
           provider: "generic",
-          url: policy.feedUrl,
+          url: desktopUpdaterFeedUrl(policy.feedUrl),
         } as ElectronUpdater.ElectronUpdaterFeedUrl);
       }
+      const usesBuiltInDefaultFeed =
+        !mockUpdates &&
+        policy.feedUrl === undefined &&
+        isBuiltInDefaultFeedUrl(
+          Option.getOrUndefined(Option.map(appUpdateYmlConfig, ({ url }) => url)),
+        );
+      yield* Ref.set(usesBuiltInDefaultFeedRef, usesBuiltInDefaultFeed);
 
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
+      const manualInstall =
+        Option.isNone(disabledReason) &&
+        environment.platform === "darwin" &&
+        !(yield* electronUpdater.canReplaceApp(
+          environment.path.resolve(environment.resourcesPath, "..", ".."),
+        ));
+      yield* Ref.set(manualInstallRef, manualInstall);
+      if (manualInstall) {
+        yield* logUpdaterInfo("this build's ad hoc signature rules out replacing itself");
+      }
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
+      yield* Ref.set(
+        desktopState.canInstallUpdates,
+        Option.isNone(disabledReason) && !manualInstall,
+      );
       yield* setState(
         yield* baseUpdateState(
           settings.updateChannel,
@@ -1519,8 +1873,23 @@ export const make = Effect.gen(function* () {
         runEffect(handleUpdateDownloaded(info));
       });
 
+      yield* electronApp.on("before-quit", () => {
+        runEffect(Ref.set(quitRequestedRef, true));
+      });
+      yield* Effect.addFinalizer(() => installOnQuit);
+
       yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
+    setAutomatic: Effect.fn("desktop.updates.setAutomatic")(function* (enabled: boolean) {
+      yield* desktopSettings.setAutomaticUpdates(enabled);
+      const state = yield* updateState((current) =>
+        current.automaticUpdates === undefined
+          ? current
+          : { ...current, automaticUpdates: enabled },
+      );
+      yield* Queue.offer(autoDownloadRequests, undefined);
+      return state;
+    }),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
@@ -1599,14 +1968,69 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
+      const allowDowngrade = options?.allowDowngrade === true;
+      let waitedForCheck = false;
+      let joinedCheck = false;
+      let acquiredCheck = false;
+      const checked = yield* Effect.gen(function* () {
+        const admission = yield* Effect.scoped(
+          admitAfterCheck(
+            Effect.gen(function* () {
+              if (yield* Ref.get(desktopState.quitting)) return "refused" as const;
+              if (!(yield* Ref.get(updaterConfiguredRef))) return "refused" as const;
+              const state = yield* Ref.get(updateStateRef);
+              if (state.status === "disabled" || state.status === "downloading") {
+                return "refused" as const;
+              }
+              const activeAction = yield* Ref.get(activeUpdateActionRef);
+              if (Option.isSome(activeAction)) {
+                if (activeAction.value === "check") {
+                  waitedForCheck = true;
+                  return "wait-for-check" as const;
+                }
+                return "refused" as const;
+              }
+              if (waitedForCheck && !allowDowngrade) {
+                joinedCheck = true;
+                return "admitted" as const;
+              }
+              return yield* Effect.uninterruptible(
+                tryStartUpdateAction("check").pipe(
+                  Effect.map((started) => {
+                    if (started) acquiredCheck = true;
+                    return started ? ("admitted" as const) : ("refused" as const);
+                  }),
+                ),
+              );
+            }),
+          ),
+        );
+        if (admission === "refused") return false;
+        if (joinedCheck) return true;
+        const previousState = yield* Ref.get(updateStateRef);
+        return yield* checkForUpdates(reason, "held", allowDowngrade).pipe(
+          Effect.onInterrupt(() => setState(previousState)),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => (acquiredCheck ? finishUpdateAction("check") : Effect.void)),
+        ),
+      );
+      if (checked && !(yield* Ref.get(lastCheckFailedRef))) {
+        yield* Queue.offer(autoDownloadRequests, undefined);
+      }
+      const latestState = yield* Ref.get(updateStateRef);
+      const checkError = checked ? yield* Ref.get(lastCheckErrorRef) : null;
       return {
         checked,
-        state: yield* Ref.get(updateStateRef),
+        state:
+          checkError !== null && latestState.status !== "error"
+            ? { ...latestState, errorContext: "check", message: checkError }
+            : latestState,
       };
     }),
     download: Effect.gen(function* () {
-      const result = yield* downloadAvailableUpdate(true);
+      const result = yield* downloadOrJoin;
       return {
         accepted: result.accepted,
         completed: result.completed,

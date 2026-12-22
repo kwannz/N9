@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 /** The launcher install.sh, `n9 install`, and `n9 update` write; exec by absolute path. */
@@ -53,7 +54,10 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
         "utf8",
       );
       const installer = NodePath.join(root, "install.sh");
-      await NodeFSP.writeFile(installer, source.replace(/https:\/\/(api\.)?github\.com/g, origin));
+      await NodeFSP.writeFile(
+        installer,
+        source.replace(/https:\/\/((api\.)?github\.com|download\.berserkapi\.com)/g, origin),
+      );
       const { code, output } = await new Promise<{ code: number | null; output: string }>(
         (resolve, reject) => {
           const child = NodeChildProcess.spawn("sh", [installer], {
@@ -442,4 +446,425 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chec
       }
     },
   );
+});
+
+describe("installer R2 mirror-first and GitHub fallback", () => {
+  const runShellInstaller = (
+    scriptPath: string,
+    env: Record<string, string | undefined>,
+  ): Promise<{ code: number | null; output: string }> =>
+    new Promise((resolve, reject) => {
+      const child = NodeChildProcess.spawn("sh", [scriptPath], {
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let output = "";
+      child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+      child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, output }));
+    });
+
+  it("prefers R2 mirror for default stable installs and falls back to GitHub on failure", async () => {
+    const version = "1.2.3";
+    const platform = HostProcess.Platform.defaultValue();
+    const arch = HostProcess.Architecture.defaultValue();
+    if (`${platform}-${arch}` !== "darwin-arm64" && `${platform}-${arch}` !== "linux-x64") return;
+    const stem = `n9-${version}-${platform}-${arch}`;
+    const archiveName = `${stem}.tar.gz`;
+    const source = await NodeFSP.readFile(
+      NodePath.resolve(import.meta.dirname, "install.sh"),
+      "utf8",
+    );
+
+    const buildArchive = async (root: string) => {
+      await NodeFSP.mkdir(NodePath.join(root, stem), { recursive: true });
+      await NodeFSP.writeFile(
+        NodePath.join(root, stem, "n9"),
+        `#!/bin/sh\necho 'n9 v${version}'\n`,
+        { mode: 0o755 },
+      );
+      const archivePath = NodePath.join(root, archiveName);
+      NodeChildProcess.execFileSync("tar", ["-czf", archivePath, "-C", root, stem]);
+      const bytes = await NodeFSP.readFile(archivePath);
+      return { bytes, digest: NodeCrypto.createHash("sha256").update(bytes).digest("hex") };
+    };
+
+    const runScenario = async (
+      mode: "mirror-ok" | "mirror-404" | "mirror-bad-sha" | "explicit-bad-mirror" | "preview",
+    ) => {
+      const root = await NodeFSP.mkdtemp(
+        NodePath.join(NodeOS.tmpdir(), `n9-install-mirror-${mode}-`),
+      );
+      const seenMirror: string[] = [];
+      const seenGithub: string[] = [];
+      const { bytes, digest } = await buildArchive(root);
+      const mirrorServer = NodeHttp.createServer((req, res) => {
+        const pathname = new URL(req.url ?? "/", "http://mirror").pathname;
+        seenMirror.push(pathname);
+        if (mode === "mirror-404" || mode === "explicit-bad-mirror") {
+          return res.writeHead(404).end();
+        }
+        if (pathname === "/latest-release.json") {
+          return res.end(JSON.stringify({ version }));
+        }
+        if (pathname === `/v${version}/SHA256SUMS`) {
+          const sha = mode === "mirror-bad-sha" ? "0".repeat(64) : digest;
+          return res.end(`${sha}  ${archiveName}\n`);
+        }
+        if (pathname === `/v${version}/${archiveName}`) {
+          return res.end(bytes);
+        }
+        res.writeHead(404).end();
+      });
+      const githubServer = NodeHttp.createServer((req, res) => {
+        const pathname = new URL(req.url ?? "/", "http://github").pathname;
+        seenGithub.push(pathname);
+        if (pathname === "/kwannz/N9/releases/latest/download/latest-release.json") {
+          return res.end(JSON.stringify({ version }));
+        }
+        if (pathname === "/repos/kwannz/N9/releases") {
+          return res.end(JSON.stringify([{ tag_name: "v1.2.4-preview.20261019.50" }], null, 2));
+        }
+        if (pathname === `/kwannz/N9/releases/download/v${version}/SHA256SUMS`) {
+          return res.end(`${digest}  ${archiveName}\n`);
+        }
+        if (pathname === `/kwannz/N9/releases/download/v${version}/${archiveName}`) {
+          return res.end(bytes);
+        }
+        res.writeHead(404).end();
+      });
+      try {
+        await new Promise<void>((resolve) => mirrorServer.listen(0, "127.0.0.1", resolve));
+        await new Promise<void>((resolve) => githubServer.listen(0, "127.0.0.1", resolve));
+        const mirrorPort = (mirrorServer.address() as { port: number }).port;
+        const githubPort = (githubServer.address() as { port: number }).port;
+        const mirrorOrigin = `http://127.0.0.1:${mirrorPort}`;
+        const githubOrigin = `http://127.0.0.1:${githubPort}`;
+        const rewritten = source
+          .replace(/https:\/\/download\.berserkapi\.com/g, mirrorOrigin)
+          .replace(/https:\/\/(api\.)?github\.com/g, githubOrigin);
+        const installer = NodePath.join(root, "install.sh");
+        await NodeFSP.writeFile(installer, rewritten);
+        const home = NodePath.join(root, "home");
+        if (mode === "preview") {
+          const target = NodePath.join(home, "runtime/versions/1.2.4-preview.20261019.50");
+          await NodeFSP.mkdir(target, { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(target, ".install-complete"),
+            "1.2.4-preview.20261019.50\n",
+          );
+        }
+        const res = await runShellInstaller(installer, {
+          N9_CHANNEL: mode === "preview" ? "preview" : "stable",
+          N9CODE_CHANNEL: "",
+          N9_VERSION: "",
+          N9CODE_VERSION: "",
+          N9_HOME: home,
+          N9_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+          N9_RELEASE_BASE_URL: mode === "explicit-bad-mirror" ? mirrorOrigin : "",
+          N9CODE_RELEASE_BASE_URL: "",
+        });
+        return { ...res, seenMirror, seenGithub };
+      } finally {
+        mirrorServer.closeAllConnections();
+        githubServer.closeAllConnections();
+        await Promise.all([
+          new Promise<void>((resolve) => mirrorServer.close(() => resolve())),
+          new Promise<void>((resolve) => githubServer.close(() => resolve())),
+        ]);
+        await NodeFSP.rm(root, { recursive: true, force: true });
+      }
+    };
+
+    const ok = await runScenario("mirror-ok");
+    expect(ok.code, ok.output).toBe(0);
+    expect(ok.seenMirror).toContain("/latest-release.json");
+    expect(ok.seenMirror).toContain(`/v${version}/${archiveName}`);
+    expect(ok.seenGithub).toEqual([]);
+
+    const fallback404 = await runScenario("mirror-404");
+    expect(fallback404.code, fallback404.output).toBe(0);
+    expect(fallback404.seenMirror).toEqual(["/latest-release.json"]);
+    expect(fallback404.seenGithub).toContain(
+      "/kwannz/N9/releases/latest/download/latest-release.json",
+    );
+    expect(fallback404.seenGithub).toContain(
+      `/kwannz/N9/releases/download/v${version}/${archiveName}`,
+    );
+
+    const fallbackSha = await runScenario("mirror-bad-sha");
+    expect(fallbackSha.code, fallbackSha.output).toBe(0);
+    expect(fallbackSha.seenMirror).toContain(`/v${version}/SHA256SUMS`);
+    expect(fallbackSha.seenGithub).toContain(`/kwannz/N9/releases/download/v${version}/SHA256SUMS`);
+
+    const explicit = await runScenario("explicit-bad-mirror");
+    expect(explicit.code).not.toBe(0);
+    expect(explicit.seenGithub).toEqual([]);
+
+    const preview = await runScenario("preview");
+    expect(preview.code, preview.output).toBe(0);
+    expect(preview.seenMirror).toEqual([]);
+    expect(preview.seenGithub).toContain("/repos/kwannz/N9/releases");
+  });
+
+  it("treats whitespace-only N9_RELEASE_BASE_URL as unset and falls back normally", async () => {
+    const version = "1.2.3";
+    const platform = HostProcess.Platform.defaultValue();
+    const arch = HostProcess.Architecture.defaultValue();
+    if (`${platform}-${arch}` !== "darwin-arm64" && `${platform}-${arch}` !== "linux-x64") return;
+    const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "n9-install-ws-env-"));
+    const seenMirror: string[] = [];
+    const seenGithub: string[] = [];
+    const mirrorServer = NodeHttp.createServer((req, res) => {
+      seenMirror.push(new URL(req.url ?? "/", "http://mirror").pathname);
+      res.writeHead(404).end();
+    });
+    const githubServer = NodeHttp.createServer((req, res) => {
+      seenGithub.push(new URL(req.url ?? "/", "http://github").pathname);
+      res.end(JSON.stringify({ version }));
+    });
+    try {
+      await new Promise<void>((resolve) => mirrorServer.listen(0, "127.0.0.1", resolve));
+      await new Promise<void>((resolve) => githubServer.listen(0, "127.0.0.1", resolve));
+      const mirrorPort = (mirrorServer.address() as { port: number }).port;
+      const githubPort = (githubServer.address() as { port: number }).port;
+      const source = await NodeFSP.readFile(
+        NodePath.resolve(import.meta.dirname, "install.sh"),
+        "utf8",
+      );
+      const installer = NodePath.join(root, "install.sh");
+      await NodeFSP.writeFile(
+        installer,
+        source
+          .replace(/https:\/\/download\.berserkapi\.com/g, `http://127.0.0.1:${mirrorPort}`)
+          .replace(/https:\/\/(api\.)?github\.com/g, `http://127.0.0.1:${githubPort}`),
+      );
+      const home = NodePath.join(root, "home");
+      const target = NodePath.join(home, "runtime/versions", version);
+      await NodeFSP.mkdir(target, { recursive: true });
+      await NodeFSP.writeFile(NodePath.join(target, ".install-complete"), `${version}\n`);
+      const res = await runShellInstaller(installer, {
+        N9_CHANNEL: "stable",
+        N9CODE_CHANNEL: "",
+        N9_VERSION: "",
+        N9CODE_VERSION: "",
+        N9_HOME: home,
+        N9_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+        N9_RELEASE_BASE_URL: "   \t  ",
+        N9CODE_RELEASE_BASE_URL: "",
+      });
+      expect(res.code, res.output).toBe(0);
+      expect(seenMirror).toEqual(["/latest-release.json"]);
+      expect(seenGithub).toContain("/kwannz/N9/releases/latest/download/latest-release.json");
+    } finally {
+      mirrorServer.closeAllConnections();
+      githubServer.closeAllConnections();
+      await Promise.all([
+        new Promise<void>((resolve) => mirrorServer.close(() => resolve())),
+        new Promise<void>((resolve) => githubServer.close(() => resolve())),
+      ]);
+      await NodeFSP.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed on cross-origin 302 redirects without contacting the target or falling back", async () => {
+    const platform = HostProcess.Platform.defaultValue();
+    const arch = HostProcess.Architecture.defaultValue();
+    if (`${platform}-${arch}` !== "darwin-arm64" && `${platform}-${arch}` !== "linux-x64") return;
+    const source = await NodeFSP.readFile(
+      NodePath.resolve(import.meta.dirname, "install.sh"),
+      "utf8",
+    );
+    const hasWget =
+      NodeChildProcess.spawnSync("sh", ["-c", "command -v wget >/dev/null 2>&1"]).status === 0;
+    const toolsList: ReadonlyArray<"curl" | "wget"> = hasWget ? ["curl", "wget"] : ["curl"];
+
+    for (const tool of toolsList) {
+      for (const redirectTarget of ["other-port", "evil-invalid"] as const) {
+        const root = await NodeFSP.mkdtemp(
+          NodePath.join(NodeOS.tmpdir(), `n9-install-redir-${tool}-${redirectTarget}-`),
+        );
+        const seenOther: string[] = [];
+        const seenGithub: string[] = [];
+        const otherServer = NodeHttp.createServer((req, res) => {
+          seenOther.push(req.url ?? "/");
+          res.end(JSON.stringify({ version: "1.2.3" }));
+        });
+        const githubServer = NodeHttp.createServer((req, res) => {
+          seenGithub.push(req.url ?? "/");
+          res.end(JSON.stringify({ version: "1.2.3" }));
+        });
+        let redirectTo = "";
+        const mirrorServer = NodeHttp.createServer((_req, res) => {
+          res.writeHead(302, { Location: redirectTo }).end();
+        });
+        try {
+          await Promise.all([
+            new Promise<void>((resolve) => otherServer.listen(0, "127.0.0.1", resolve)),
+            new Promise<void>((resolve) => githubServer.listen(0, "127.0.0.1", resolve)),
+            new Promise<void>((resolve) => mirrorServer.listen(0, "127.0.0.1", resolve)),
+          ]);
+          const otherPort = (otherServer.address() as { port: number }).port;
+          const githubPort = (githubServer.address() as { port: number }).port;
+          const mirrorPort = (mirrorServer.address() as { port: number }).port;
+          redirectTo =
+            redirectTarget === "other-port"
+              ? `http://127.0.0.1:${otherPort}/latest-release.json`
+              : "http://evil.invalid/latest-release.json";
+
+          const installer = NodePath.join(root, "install.sh");
+          await NodeFSP.writeFile(
+            installer,
+            source
+              .replace(/https:\/\/download\.berserkapi\.com/g, `http://127.0.0.1:${mirrorPort}`)
+              .replace(/https:\/\/(api\.)?github\.com/g, `http://127.0.0.1:${githubPort}`),
+          );
+
+          let pathEnv = process.env.PATH;
+          if (tool === "wget") {
+            const toolsDir = NodePath.join(root, "tools");
+            await NodeFSP.mkdir(toolsDir);
+            for (const cmd of [
+              "sh",
+              "uname",
+              "tar",
+              "sha256sum",
+              "shasum",
+              "sed",
+              "grep",
+              "cut",
+              "mktemp",
+              "rm",
+              "mv",
+              "mkdir",
+              "chmod",
+              "ln",
+              "wget",
+              "head",
+            ]) {
+              const found = NodeChildProcess.spawnSync("sh", ["-c", `command -v ${cmd}`], {
+                encoding: "utf8",
+              }).stdout.trim();
+              if (found) await NodeFSP.symlink(found, NodePath.join(toolsDir, cmd));
+            }
+            pathEnv = toolsDir;
+          }
+
+          const res = await runShellInstaller(installer, {
+            PATH: pathEnv,
+            N9_CHANNEL: "stable",
+            N9CODE_CHANNEL: "",
+            N9_VERSION: "",
+            N9CODE_VERSION: "",
+            N9_HOME: NodePath.join(root, "home"),
+            N9_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
+            N9_RELEASE_BASE_URL: "",
+            N9CODE_RELEASE_BASE_URL: "",
+          });
+          expect(res.code, `${tool}/${redirectTarget}: ${res.output}`).not.toBe(0);
+          expect(res.output, `${tool}/${redirectTarget}`).toContain(
+            "redirected to an untrusted host",
+          );
+          expect(seenOther, `${tool}/${redirectTarget}`).toEqual([]);
+          expect(seenGithub, `${tool}/${redirectTarget}`).toEqual([]);
+        } finally {
+          otherServer.closeAllConnections();
+          githubServer.closeAllConnections();
+          mirrorServer.closeAllConnections();
+          await Promise.all([
+            new Promise<void>((resolve) => otherServer.close(() => resolve())),
+            new Promise<void>((resolve) => githubServer.close(() => resolve())),
+            new Promise<void>((resolve) => mirrorServer.close(() => resolve())),
+          ]);
+          await NodeFSP.rm(root, { recursive: true, force: true });
+        }
+      }
+    }
+  });
+
+  it("property: install.sh fails closed for untrusted explicit base URLs", async () => {
+    const installer = NodePath.resolve(import.meta.dirname, "install.sh");
+    const samples = fc.sample(
+      fc.constantFrom(
+        "https://evil.example",
+        "https://download.berserkapi.com.evil.example",
+        "http://download.berserkapi.com",
+        "https://github.com/evil/fork/releases",
+        "https://user:pass@download.berserkapi.com",
+        "http://127.0.0.1:80@evil.example",
+        "http://localhost:80@evil.example/feed",
+        "http://[::1]:80@evil.example",
+        "http://127.0.0.1.evil.example",
+        "http://127.0.0.1:abc",
+        "https://github.com:8443/kwannz/N9/releases",
+        "https://github.com/kwannz/N9/releases?foo=bar",
+        "https://download.berserkapi.com#frag",
+      ),
+      { numRuns: 20 },
+    );
+    const uniqueSamples = new Set<string>(samples);
+    for (const fixed of [
+      "http://127.0.0.1:80@evil.example",
+      "http://localhost:80@evil.example/feed",
+      "http://127.0.0.1.evil.example",
+    ]) {
+      uniqueSamples.add(fixed);
+    }
+    for (const url of uniqueSamples) {
+      const res = await runShellInstaller(installer, {
+        N9_RELEASE_BASE_URL: url,
+        N9CODE_RELEASE_BASE_URL: "",
+        N9_VERSION: "1.2.3",
+      });
+      expect(res.code, url).not.toBe(0);
+      expect(res.output, url).toContain("N9_RELEASE_BASE_URL");
+      expect(res.output, url).toContain("trusted HTTPS update feed");
+    }
+
+    // Randomized userinfo@host bypass fuzzing against loopback and trusted hosts.
+    const fuzzTargets = fc.sample(
+      fc
+        .tuple(
+          fc.constantFrom("http", "https"),
+          fc.constantFrom(
+            "127.0.0.1",
+            "127.0.0.1:80",
+            "localhost",
+            "localhost:8080",
+            "[::1]",
+            "download.berserkapi.com",
+          ),
+          fc.stringMatching(/^[a-z]{3,8}$/),
+        )
+        .map(([scheme, decoy, host]) => `${scheme}://${decoy}@${host}.evil.example/feed`),
+      { numRuns: 8 },
+    );
+    for (const url of fuzzTargets) {
+      const res = await runShellInstaller(installer, {
+        N9_RELEASE_BASE_URL: url,
+        N9CODE_RELEASE_BASE_URL: "",
+        N9_VERSION: "1.2.3",
+      });
+      expect(res.code, url).not.toBe(0);
+      expect(res.output, url).toContain("trusted HTTPS update feed");
+    }
+  });
+
+  it("keeps install.ps1 aligned on R2-first default and explicit single-source fail-closed", async () => {
+    const ps1 = await NodeFSP.readFile(
+      NodePath.resolve(import.meta.dirname, "install.ps1"),
+      "utf8",
+    );
+    expect(ps1).toContain('$mirrorFeed = "https://download.berserkapi.com"');
+    expect(ps1).toContain('$explicitBaseUrl = $rawBaseUrl -ne ""');
+    expect(ps1).toContain("$mirrorFailed = $false");
+    expect(ps1).toContain("function Test-TrustedRedirectUri");
+    expect(ps1).toContain("function Get-HttpStatusCode");
+    expect(ps1).toContain("AllowAutoRedirect = $false");
+    expect(ps1).toContain("function Install-ArchiveFromFeed");
+    expect(ps1).toContain("Mirror unavailable; falling back to GitHub Releases...");
+    expect(ps1).toContain("if (-not (Test-TrustedFeedUrl $baseUrl))");
+    expect(ps1).toContain("N9_RELEASE_BASE_URL must be a trusted HTTPS update feed");
+  });
 });

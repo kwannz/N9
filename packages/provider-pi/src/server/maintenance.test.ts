@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import { BUNDLED_PI_ENTRY } from "@n9tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -47,6 +48,21 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
         assert.isNull((yield* resolveStandalone({}, { quotedWrapper: true })).update);
         const configured = yield* resolveStandalone({ PI_SELF_UPDATE_COMMAND: "my-updater" });
         assert.deepEqual(configured.update?.args, ["update", "--self"]);
+
+        // The Pi the desktop app bundles never updates itself, even with that command set.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const bin = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-bundled-pi-" });
+        yield* fileSystem.writeFileString(
+          `${bin}/pi`,
+          `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 exec '/app/N9' '/app/pi.asar/${BUNDLED_PI_ENTRY}' "$@"\n`,
+          { mode: 0o755 },
+        );
+        const bundled = yield* resolveProviderMaintenanceCapabilitiesEffect(PiMaintenanceResolver, {
+          binaryPath: `${bin}/pi`,
+          env: { PATH: "", PI_SELF_UPDATE_COMMAND: "my-updater" },
+        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn));
+        assert.isNull(bundled.update);
+        assert.isNull(bundled.packageName);
       }).pipe(Effect.scoped),
   );
 });

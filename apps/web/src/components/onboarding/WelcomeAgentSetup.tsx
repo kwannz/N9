@@ -14,7 +14,7 @@ import {
   type AtomCommandResult,
 } from "@n9tools/client-runtime/state/runtime";
 import { vendorCliInstallCommand } from "@n9tools/shared/vendorCliInstall";
-import type { Atom } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -191,6 +191,8 @@ export function useWelcomeSetup({
   // The flow and operation ids each agent's current sign-in and install starts return.
   const heldFlowsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
   const heldInstallsRef = useRef(new Map<ProviderInstanceId, Promise<string | null>>());
+  // The installs N9 started on first run that this page already took up, so Cancel sticks.
+  const followedInstallsRef = useRef(new Set<string>());
   // Set once the page unmounts, so no sign-in starts on its behalf afterwards.
   const closedRef = useRef(false);
   // The sign-in method the user picked under Other ways to sign in.
@@ -275,9 +277,16 @@ export function useWelcomeSetup({
       check();
     });
 
-  const install = async (provider: ServerProvider, signal: AbortSignal) => {
+  const install = async (
+    provider: ServerProvider,
+    signal: AbortSignal,
+    following: ProviderInstallState | undefined,
+  ) => {
     const instanceId = provider.instanceId;
-    const request = startInstall({ environmentId, input: { instanceId } });
+    const request =
+      following === undefined
+        ? startInstall({ environmentId, input: { instanceId } })
+        : Promise.resolve(AsyncResult.success(following));
     const runningId = (result: Awaited<typeof request>) =>
       result._tag === "Success" && isInstallRunning(result.value) ? result.value.operationId : null;
     heldInstallsRef.current.set(instanceId, request.then(runningId));
@@ -318,7 +327,11 @@ export function useWelcomeSetup({
   };
 
   // Turns the agent on and installs it. The step list shows how far it got.
-  const prepare = async (instanceId: ProviderInstanceId, signal: AbortSignal) => {
+  const prepare = async (
+    instanceId: ProviderInstanceId,
+    signal: AbortSignal,
+    following?: ProviderInstallState,
+  ) => {
     let snapshot = await waitFor(instanceId, ({ step }) => step !== "wait", signal);
     // Each pass takes one step; a step the status does not move past in time ends the run.
     for (let pass = 0; snapshot !== null && pass < 4; pass += 1) {
@@ -328,8 +341,8 @@ export function useWelcomeSetup({
       } else if (step === "install") {
         // The server picks an install stream when it is subscribed, and Set up can have moved
         // Codex from its ChatGPT account installer to the CLI's since then.
-        appAtomRegistry.refresh(installAtom(instanceId));
-        if (!(await install(provider, signal))) return;
+        if (following === undefined) appAtomRegistry.refresh(installAtom(instanceId));
+        if (!(await install(provider, signal, following))) return;
         void refreshProviders({ environmentId, input: { instanceId } });
       } else {
         return;
@@ -343,12 +356,12 @@ export function useWelcomeSetup({
     }
   };
 
-  const runPrepare = (instanceId: ProviderInstanceId) => {
+  const runPrepare = (instanceId: ProviderInstanceId, following?: ProviderInstallState) => {
     if (controllersRef.current.has(instanceId)) return;
     const controller = new AbortController();
     controllersRef.current.set(instanceId, controller);
     setPreparing((current) => withId(current, instanceId, true));
-    void prepare(instanceId, controller.signal)
+    void prepare(instanceId, controller.signal, following)
       .catch(() => undefined)
       .then(() => {
         if (controllersRef.current.get(instanceId) === controller) {
@@ -366,6 +379,15 @@ export function useWelcomeSetup({
     for (const id of instanceIds) if (!queue.includes(id)) signInBegunRef.current.delete(id);
     setQueue((current) => enqueueSetup(current, instanceIds));
     for (const id of instanceIds) runPrepare(id);
+  };
+
+  /** Opens Set up on the install N9 started by itself on first run, instead of starting one. */
+  const followInstall = (instanceId: ProviderInstanceId, state: ProviderInstallState) => {
+    if (state.operationId === null || followedInstallsRef.current.has(state.operationId)) return;
+    followedInstallsRef.current.add(state.operationId);
+    if (controllersRef.current.has(instanceId)) return;
+    setQueue((current) => enqueueSetup(current, [instanceId]));
+    runPrepare(instanceId, state);
   };
 
   /** Tries the install again after it failed or stopped. */
@@ -490,6 +512,7 @@ export function useWelcomeSetup({
     methods,
     start,
     cancel,
+    followInstall,
     retryInstall,
     beginSignIn,
     restartSignIn: (provider: ServerProvider) =>
@@ -564,6 +587,15 @@ export function SetupAgentRow({
   const auth = authQuery.data;
   const name = agentName(provider);
   const state = welcomeAgentState(provider, settings);
+
+  const automaticInstall =
+    phase === "install" && canSetUp && installQuery.data?.automatic === true
+      ? installQuery.data
+      : null;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- takes up the install the server started on first run once its stream shows it
+  useEffect(() => {
+    if (isInstallRunning(automaticInstall)) setup.followInstall(instanceId, automaticInstall!);
+  }, [automaticInstall, instanceId, setup]);
 
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- starts the server's sign-in flow when its step becomes current, so the vendor's link is ready before the user presses Open
   useEffect(() => {

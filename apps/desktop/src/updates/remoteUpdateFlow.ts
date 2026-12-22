@@ -48,6 +48,14 @@ export function nextRemoteDesktopUpdateStep(
       reason: disabledReason ?? "Automatic updates are disabled on this machine.",
     };
   }
+  if (state.manualInstall) {
+    return {
+      action: "done",
+      outcome: "failed",
+      reason:
+        "This copy of N9 cannot replace itself. Download the new version on that machine and install it there.",
+    };
+  }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   // The feed may have a replacement by now, so only refuse after this request's own check.
   if (offersNotAppliedVersion(state)) {

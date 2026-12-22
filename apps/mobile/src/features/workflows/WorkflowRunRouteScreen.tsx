@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   allWorkflowRunNodes,
+  formatWorkflowQuestionChoice,
   groupWorkflowRuns,
   readWorkflowQuestion,
   workflowAnswer,
   workflowPausedBeat,
+  workflowQuestionChoiceLabel,
   workflowResultLines,
   workflowRunState,
   type WorkflowBeat,
@@ -68,6 +70,9 @@ function QuestionCard(props: {
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const gt = useGT();
+  const m = useMessages();
+  const formattedChoices = view.choices.map((choice) => formatWorkflowQuestionChoice(choice, m));
+  const choiceLabel = (value: string) => workflowQuestionChoiceLabel(view.choices, value, m);
   const [busy, setBusy] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
@@ -124,10 +129,10 @@ function QuestionCard(props: {
         />
       ))}
       <View className="gap-2 pt-1">
-        {view.choices.map((choice, index) => (
+        {formattedChoices.map((choice, index) => (
           <View key={choice.value} className="gap-1">
             <Button
-              label={choice.value}
+              label={choice.label}
               tone={index === 0 ? "primary" : "secondary"}
               fullWidth
               disabled={!props.canAnswer || (busy !== null && busy !== choice.value)}
@@ -152,7 +157,7 @@ function QuestionCard(props: {
             {reason.text.trim() !== "" ? null : (
               <Text className="text-xs text-foreground-muted">
                 <T>
-                  <Var>{reason.for}</Var> needs a reason.
+                  <Var>{choiceLabel(reason.for)}</Var> needs a reason.
                 </T>
               </Text>
             )}
