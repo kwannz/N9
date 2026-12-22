@@ -9,9 +9,27 @@ import { AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 
-vi.mock("../platform/native.ts", () => ({
-  n9Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
+/** The phone's files. `stepsLeft` file operations succeed, then the app counts as killed. */
+const device = vi.hoisted(() => ({
+  cache: new Map<string, string>(),
+  data: new Map<string, string>(),
+  stepsLeft: Number.POSITIVE_INFINITY,
 }));
+vi.mock("../platform/native.ts", () => {
+  const step = async <A>(run: () => A) => {
+    if (device.stepsLeft-- <= 0) throw new Error("the app was killed");
+    return run();
+  };
+  return {
+    n9Platform: () => ({
+      readCacheFile: (path: string) => step(() => device.cache.get(path)),
+      removeCacheFiles: (path: string) => step(() => void device.cache.delete(path)),
+      readDataFile: (path: string) => step(() => device.data.get(path)),
+      writeDataFile: (path: string, contents: string) =>
+        step(() => void device.data.set(path, contents)),
+    }),
+  };
+});
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const EnvironmentOwnedData = await import("../connection/environmentOwnedData.ts");
@@ -67,3 +85,32 @@ it.effect("drops the drafts of a removed environment only", () =>
     expect(readComposerDraft("env-2:thread").text).toBe("kept");
   }).pipe(Effect.provide(EnvironmentOwnedData.layer)),
 );
+
+it("saves drafts outside the cache directory", async () => {
+  setComposerDraftText("env-2:durable", "keep me");
+
+  await vi.waitFor(() =>
+    expect(device.data.get("composer-drafts.json") ?? "").toContain("keep me"),
+  );
+});
+
+it("carries a file older builds cached over whole, whichever step the app is killed at", async () => {
+  const { readDurableFile, writeDurableFile } = await import("../platform/durableFiles.ts");
+  for (let steps = 0; steps <= 4; steps++) {
+    device.data.delete("carried.json");
+    device.cache.set("carried.json", "saved by an older build");
+    device.stepsLeft = steps;
+    await readDurableFile("carried.json").catch(() => undefined);
+
+    device.stepsLeft = Number.POSITIVE_INFINITY;
+    expect(await readDurableFile("carried.json"), `killed after ${steps} steps`).toBe(
+      "saved by an older build",
+    );
+    expect(device.cache.has("carried.json")).toBe(false);
+
+    // A cached copy left behind never replaces what was saved since.
+    await writeDurableFile("carried.json", "newer");
+    device.cache.set("carried.json", "stale");
+    expect(await readDurableFile("carried.json")).toBe("newer");
+  }
+});

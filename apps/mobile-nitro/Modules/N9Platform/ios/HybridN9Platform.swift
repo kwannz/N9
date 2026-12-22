@@ -149,6 +149,23 @@ final class HybridN9Platform: HybridN9PlatformSpec {
     }
   }
 
+  func readDataFile(path: String) throws -> any Promise<String?> {
+    return .async {
+      let url = try Self.dataURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+      return try String(contentsOf: url, encoding: .utf8)
+    }
+  }
+
+  func writeDataFile(path: String, contents: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.dataURL(path)
+      try FileManager.default.createDirectory(
+        at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try Data(contents.utf8).write(to: url, options: .atomic)
+    }
+  }
+
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
       try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
@@ -426,12 +443,28 @@ final class HybridN9Platform: HybridN9PlatformSpec {
 
   /// Caches/n9code/<path>. The system may purge it, which only costs a refetch.
   private static func cacheURL(_ path: String) throws -> URL {
+    try fileURL(path, in: .cachesDirectory)
+  }
+
+  private static func dataURL(_ path: String) throws -> URL {
+    var base = try fileURL("data", in: .applicationSupportDirectory)
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+    // On the directory: an atomic write replaces the file and would drop its own flag.
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try base.setResourceValues(values)
+    return try fileURL("data/\(path)", in: .applicationSupportDirectory)
+  }
+
+  private static func fileURL(
+    _ path: String, in directory: FileManager.SearchPathDirectory
+  ) throws -> URL {
     let components = path.split(separator: "/")
     guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else {
-      throw RuntimeError("Invalid cache path \(path)")
+      throw RuntimeError("Invalid file path \(path)")
     }
     let base = try FileManager.default
-      .url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      .url(for: directory, in: .userDomainMask, appropriateFor: nil, create: true)
       .appendingPathComponent("n9code", isDirectory: true)
     return components.reduce(base) { $0.appendingPathComponent(String($1)) }
   }

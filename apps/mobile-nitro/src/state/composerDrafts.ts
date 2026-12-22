@@ -8,14 +8,14 @@ import { collectComposerContextReferences } from "@n9tools/shared/composerContex
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { n9Platform } from "../platform/native.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
- * chips name, kept as a file beside the environment caches so a draft survives leaving the thread
- * and relaunching. Attachments stay in `composerAttachments.ts`.
+ * chips name, kept as a file outside the environment caches so a draft survives leaving the thread,
+ * relaunching and the system clearing caches. Attachments stay in `composerAttachments.ts`.
  */
 const DRAFTS_FILE = "composer-drafts.json";
 const SAVE_DELAY_MS = 300;
@@ -47,8 +47,7 @@ let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 function load() {
-  loading ??= n9Platform()
-    .readCacheFile(DRAFTS_FILE)
+  loading ??= readDurableFile(DRAFTS_FILE)
     .catch(() => undefined)
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
@@ -89,7 +88,7 @@ function scheduleSave() {
                 ],
           ),
         );
-        return n9Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+        return writeDurableFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
       })
       // A failed write leaves the draft in memory; the next edit writes again.
       .catch(() => undefined);

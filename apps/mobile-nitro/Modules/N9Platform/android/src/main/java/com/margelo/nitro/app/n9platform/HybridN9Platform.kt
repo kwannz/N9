@@ -158,27 +158,16 @@ class HybridN9Platform : HybridN9PlatformSpec() {
   }
 
   override fun readCacheFile(path: String): Promise<String?> =
-    Promise.async {
-      val file = cacheFile(path)
-      if (!file.isFile) null else file.readText(Charsets.UTF_8)
-    }
+    Promise.async { readTextFile(cacheFile(path)) }
 
   override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
-    Promise.async {
-      val file = cacheFile(path)
-      file.parentFile?.mkdirs()
-      val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
-      try {
-        temp.writeText(contents, Charsets.UTF_8)
-        if (!temp.renameTo(file)) {
-          temp.copyTo(file, overwrite = true)
-          temp.delete()
-        }
-      } catch (error: Throwable) {
-        temp.delete()
-        throw error
-      }
-    }
+    Promise.async { writeTextFile(cacheFile(path), contents) }
+
+  override fun readDataFile(path: String): Promise<String?> =
+    Promise.async { readTextFile(dataFile(path)) }
+
+  override fun writeDataFile(path: String, contents: String): Promise<Unit> =
+    Promise.async { writeTextFile(dataFile(path), contents) }
 
   override fun removeCacheFiles(path: String): Promise<Unit> =
     Promise.async {
@@ -612,13 +601,36 @@ class HybridN9Platform : HybridN9PlatformSpec() {
       return AndroidAppEvents.suppressedDeepLink == deepLink
     }
 
-    private fun cacheFile(path: String): File {
+    private fun cacheFile(path: String): File =
+      resolveFile(File(AndroidHost.context.cacheDir, "n9code"), path)
+
+    private fun dataFile(path: String): File =
+      resolveFile(File(AndroidHost.context.noBackupFilesDir, "n9code"), path)
+
+    private fun resolveFile(base: File, path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
       if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
-        throw IllegalArgumentException("Invalid cache path $path")
+        throw IllegalArgumentException("Invalid file path $path")
       }
-      val base = File(AndroidHost.context.cacheDir, "n9code")
       return parts.fold(base) { acc, segment -> File(acc, segment) }
+    }
+
+    private fun readTextFile(file: File): String? =
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+
+    private fun writeTextFile(file: File, contents: String) {
+      file.parentFile?.mkdirs()
+      val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
+      try {
+        temp.writeText(contents, Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+          temp.copyTo(file, overwrite = true)
+          temp.delete()
+        }
+      } catch (error: Throwable) {
+        temp.delete()
+        throw error
+      }
     }
 
     private fun totalSize(file: File): Long {
