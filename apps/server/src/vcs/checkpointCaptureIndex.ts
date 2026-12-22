@@ -191,9 +191,9 @@ export const make = (
   };
 
   /**
-   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index, where
-   * they are untracked: it skips them once ignored, and stages a directory that became a
-   * repository as one gitlink. Undefined when Git cannot say.
+   * Of captured paths HEAD lacks, the ones a rebuilt index would leave out: unstaged paths that
+   * are now ignored, and paths inside a directory that became a repository. Undefined when Git
+   * cannot say.
    */
   const noLongerStaged = Effect.fnUntraced(function* (
     topLevel: string,
@@ -204,7 +204,7 @@ export const make = (
     const ignored = yield* execute({
       operation,
       cwd: topLevel,
-      args: ["check-ignore", "--no-index", "-z", "--stdin"],
+      args: ["check-ignore", "-z", "--stdin"],
       stdin,
       allowNonZeroExit: true,
       maxOutputBytes: Buffer.byteLength(stdin),
@@ -506,7 +506,7 @@ export const make = (
       const staged = stagedPaths(input);
       if (staged === undefined) return false;
       // The first column compares the index with HEAD, the second the files with the index.
-      const status = yield* execute({
+      const readStatus = execute({
         operation,
         cwd: input.location.cwd,
         args: [
@@ -529,6 +529,36 @@ export const make = (
         },
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
+      });
+      // Status on the kept index omits ignored paths staged with git add -f since; only the
+      // user's own index shows them.
+      const readAdditions = execute({
+        operation,
+        cwd: input.location.cwd,
+        args: [
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--cached",
+          "--name-only",
+          "-z",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ita-visible-in-index",
+          "--diff-filter=A",
+          "--",
+          ".",
+          ...input.excludePaths.map((relativePath) => `:(exclude,literal)${relativePath}`),
+        ],
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      const [status, additions] = yield* Effect.all([readStatus, readAdditions], {
+        concurrency: 2,
       });
       if (status.stdoutTruncated) return false;
       let head: string | undefined;
@@ -583,6 +613,14 @@ export const make = (
         { concurrency: 64 },
       );
       if (restored.includes(true)) return false;
+      const capturedAdded = new Set(added);
+      if (
+        additions.stdout
+          .split("\0")
+          .some((entryPath) => entryPath !== "" && !capturedAdded.has(entryPath))
+      ) {
+        return false;
+      }
       if (added.length === 0) return true;
       if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
         return false;
