@@ -313,6 +313,7 @@
   "0521b5748d7f17ca": "Request changes",
   "052f42fe57914893": "Install on an organization",
   "053322d31afcd8d2": "Opening in file viewer...",
+  "45107efd7c6294d5": "Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
   "f3dbb3a24dae50fb": "This environment does not support this setting. Update N9 on it.",
   "053874d81eaeaa89": "Usage limits",
   "055014fc8f5555d6": [
@@ -14057,7 +14058,6 @@
   "fbc4eeaff3065c7c": "Danger",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "fbe5b2ed4be9d1cc": "Hide device controls",
-  "fc01100c044cd4b5": "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
   "fc03ea4f0b8998b7": "Same as /side",
   "fc064ca26ee7531b": "Add an optional comment…",
   "fc080539514cc277": "Search commands, projects, and threads",

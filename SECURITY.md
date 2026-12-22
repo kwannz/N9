@@ -101,16 +101,16 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - A full-access agent can do whatever the user can. Prompt injection that stays
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
-- Agent computer use. With `enableAgentComputerUse` on (the default), a
-  full-access agent can read and control every app in the server machine's
-  desktop session, as the signed-in user. A full-access agent already has a
-  shell there, but the desktop adds what the shell lacks: signed-in app
-  windows and the macOS Accessibility and Screen Recording grants. The setting
-  and the thread's mode are checked on every call, reads included. N9's own
-  windows are controllable by design, so such an agent can answer another
-  thread's approval prompt or change settings; that is not a finding. It is a
-  finding when a call runs with the setting off, from a thread below full
-  access or in plan mode, or from a linked environment; when a client without
+- Agent computer use. With `enableAgentComputerUse` on (the default), an
+  agent in any mode, plan mode included, can read and control every app in the
+  server machine's desktop session, as the signed-in user. This is a deliberate
+  product decision. N9's own windows are controllable by design, so such an
+  agent can answer approval prompts, its own included, change settings, or act
+  above its mode or a managed `maxRuntimeMode` through another app; none of
+  that is a finding while the setting is on. The setting is the boundary and is
+  checked on every call, reads included. It is a finding when a call runs with
+  the setting off, without a live run of an unarchived thread, or from a linked
+  environment; when a client without
   `settings:write` turns it on or opens or resets the permissions; or when
   another process can drive the helper through N9. The password manager
   blocklist is a guard against accidents, not a boundary. App content the agent

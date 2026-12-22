@@ -28,7 +28,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
-import { assertFullAccess, assertLiveCaller, loadCaller } from "../../threadAccess.ts";
+import { assertLiveCaller, loadCaller } from "../../threadAccess.ts";
 import { type ComputerActionPlan, launchProblem, planComputerAction } from "./actions.ts";
 import {
   insideScreenshot,
@@ -105,8 +105,6 @@ const denied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
 
 const TURNED_OFF = `Agent computer use is turned off for this environment. Only the user can turn it on, in ${COMPUTER_USE_SETTINGS}; it applies when the agent session next starts, such as in a new thread.`;
-const NEEDS_FULL_ACCESS =
-  "Computer tools, reads included, need this thread in full access mode and not in plan mode, because they reach every app on the machine. Ask the user to change the mode, or work without them.";
 
 interface Access {
   readonly threadId: ThreadId;
@@ -130,7 +128,6 @@ const requireComputerAccess = Effect.fn("ComputerToolkit.requireAccess")(functio
       "This thread was started from another environment through a link, so it cannot use the desktop apps of this machine.",
     );
   }
-  yield* assertFullAccess(caller, NEEDS_FULL_ACCESS);
   const model = caller.caller?.modelSelection;
   return {
     threadId: thread.threadId,

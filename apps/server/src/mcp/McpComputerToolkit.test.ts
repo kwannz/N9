@@ -351,21 +351,6 @@ it.effect.each<{ readonly name: string; readonly setup: Setup; readonly says: st
   { name: "without the capability", setup: { capabilities: ["device"] }, says: "not found" },
   { name: "once the setting is off", setup: { enabled: false }, says: "turned off" },
   {
-    name: "in supervised mode",
-    setup: { shell: { runtimeMode: "approval-required" } },
-    says: "need this thread in full access mode",
-  },
-  {
-    name: "in auto mode",
-    setup: { shell: { runtimeMode: "auto" } },
-    says: "need this thread in full access mode",
-  },
-  {
-    name: "in plan mode",
-    setup: { shell: { interactionMode: "plan" } },
-    says: "need this thread in full access mode",
-  },
-  {
     name: "to a thread a linked environment started, even at full access",
     setup: {
       shell: { linkOrigin: { sessionId: "link", label: "Laptop", access: "full-access" } },
@@ -399,8 +384,15 @@ it.effect.each<{ readonly name: string; readonly setup: Setup; readonly says: st
   ),
 );
 
-it.effect("runs those same calls for a full access thread", () =>
-  withComputer({}, ({ desktop, call }) =>
+it.effect.each<Partial<OrchestrationV2ThreadShell>>([
+  {},
+  { runtimeMode: "approval-required" },
+  { runtimeMode: "auto-accept-edits" },
+  { runtimeMode: "auto" },
+  { interactionMode: "plan" },
+  { runtimeMode: "approval-required", interactionMode: "plan" },
+])("runs those same calls whatever the thread's mode: %o", (shell) =>
+  withComputer({ shell }, ({ desktop, call }) =>
     Effect.gen(function* () {
       for (const [name, args] of CALLS) {
         expect(yield* call(name, args), name).toMatchObject({ isError: false });
@@ -412,13 +404,10 @@ it.effect("runs those same calls for a full access thread", () =>
   ),
 );
 
-it.effect("reads the thread's mode and the setting again on every call", () =>
-  withComputer({}, ({ settings, shell, call }) =>
+it.effect("reads the setting again on every call", () =>
+  withComputer({}, ({ settings, call }) =>
     Effect.gen(function* () {
       expect((yield* call("computer_state", { app: "Notes" })).isError).toBe(false);
-      shell.overrides = { interactionMode: "plan" };
-      expect((yield* call("computer_state", { app: "Notes" })).isError).toBe(true);
-      shell.overrides = {};
       yield* settings.updateSettings({ enableAgentComputerUse: false });
       expect((yield* call("computer_state", { app: "Notes" })).isError).toBe(true);
     }),
@@ -847,7 +836,6 @@ const NARROWED: ReadonlyArray<{
     shell: { archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z") },
     says: "no longer owns an active thread",
   },
-  { name: "it moved to plan mode", shell: { interactionMode: "plan" }, says: "full access mode" },
   { name: "the user turned the setting off", says: "turned off" },
 ];
 
@@ -905,55 +893,53 @@ it.effect.each([
       ];
       const waiting = yield* Effect.forkChild(call(name, args));
       yield* Deferred.await(held);
-      shell.overrides = { interactionMode: "plan" };
+      shell.overrides = { activeRunId: null };
       yield* Deferred.succeed(release, undefined);
       const refused = yield* Fiber.join(waiting);
       expect(refused.isError).toBe(true);
-      expect(refused.text).toContain("full access mode");
+      expect(refused.text).toContain("no longer owns an active thread");
       expect(desktop.calls).toEqual([]);
     }),
   ),
 );
 
-it.effect(
-  "stops a wait at its limit with what it last saw, or when the user takes access away",
-  () =>
-    withComputer({}, ({ desktop, shell, call }) =>
-      Effect.gen(function* () {
-        const wait = (args: object) =>
-          Effect.forkChild(call("computer_wait", { app: "Notes", ...args }));
-        const timedOut = yield* wait({ until: "window_title", text: "Export", timeoutMs: 1_000 });
-        yield* TestClock.adjust("1 second");
-        expect((yield* Fiber.join(timedOut)).text).toContain(
-          'wait_timeout: 1000 ms passed without a window titled "Export". Last check: its windows are "All iCloud".',
-        );
+it.effect("stops a wait at its limit with what it last saw, or when its run ends", () =>
+  withComputer({}, ({ desktop, shell, call }) =>
+    Effect.gen(function* () {
+      const wait = (args: object) =>
+        Effect.forkChild(call("computer_wait", { app: "Notes", ...args }));
+      const timedOut = yield* wait({ until: "window_title", text: "Export", timeoutMs: 1_000 });
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(timedOut)).text).toContain(
+        'wait_timeout: 1000 ms passed without a window titled "Export". Last check: its windows are "All iCloud".',
+      );
 
-        desktop.failure = new ComputerUseError({ code: "app_not_found", reason: "Not running." });
-        const starting = yield* wait({ until: "text", text: "Save" });
-        yield* TestClock.adjust("500 millis");
-        desktop.failure = undefined;
-        yield* TestClock.adjust("250 millis");
-        expect((yield* Fiber.join(starting)).isError).toBe(false);
+      desktop.failure = new ComputerUseError({ code: "app_not_found", reason: "Not running." });
+      const starting = yield* wait({ until: "text", text: "Save" });
+      yield* TestClock.adjust("500 millis");
+      desktop.failure = undefined;
+      yield* TestClock.adjust("250 millis");
+      expect((yield* Fiber.join(starting)).isError).toBe(false);
 
-        const narrowed = yield* wait({ until: "text", text: "Never" });
-        yield* TestClock.adjust("500 millis");
-        shell.overrides = { runtimeMode: "approval-required" };
-        yield* TestClock.adjust("250 millis");
-        expect((yield* Fiber.join(narrowed)).text).toContain("full access mode");
+      const narrowed = yield* wait({ until: "text", text: "Never" });
+      yield* TestClock.adjust("500 millis");
+      shell.overrides = { activeRunId: null };
+      yield* TestClock.adjust("250 millis");
+      expect((yield* Fiber.join(narrowed)).text).toContain("no longer owns an active thread");
 
-        shell.overrides = {};
-        expect(
-          (yield* call("computer_wait", {
-            app: "Notes",
-            until: "text",
-            text: "Save",
-            timeoutMs: 120_001,
-          })).text,
-        ).toContain("timeoutMs must be from 1 to 120000");
-        const oneWindow = { until: "window_title", text: "Save", windowId: 44 };
-        expect((yield* call("computer_wait", { app: "Notes", ...oneWindow })).text).toContain(
-          "Drop windowId and windowIndex",
-        );
-      }),
-    ),
+      shell.overrides = {};
+      expect(
+        (yield* call("computer_wait", {
+          app: "Notes",
+          until: "text",
+          text: "Save",
+          timeoutMs: 120_001,
+        })).text,
+      ).toContain("timeoutMs must be from 1 to 120000");
+      const oneWindow = { until: "window_title", text: "Save", windowId: 44 };
+      expect((yield* call("computer_wait", { app: "Notes", ...oneWindow })).text).toContain(
+        "Drop windowId and windowIndex",
+      );
+    }),
+  ),
 );

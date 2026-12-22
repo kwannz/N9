@@ -1576,8 +1576,8 @@ export const ServerSettings = Schema.Struct({
 
   enableAgentDeviceAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /**
-   * Agents may read and control apps on this machine, N9's own windows included. On by default;
-   * a full-access thread is still required at every call.
+   * Agents may read and control apps on this machine, N9's own windows included. On by default,
+   * in every permission mode and in plan mode.
    */
   enableAgentComputerUse: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Enabling the Device panel must not grant providers device control. */

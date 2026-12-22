@@ -427,7 +427,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         ? gt`Environment-wide setting. Select All projects to change it.`
                         : computerUseUnsupported
                           ? gt`This environment does not support this setting. Update N9 on it.`
-                          : gt`Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`,
+                          : gt`Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`,
                     )}
                     value={
                       computerUseUnsupported
