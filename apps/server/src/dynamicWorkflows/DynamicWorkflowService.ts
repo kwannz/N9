@@ -32,6 +32,7 @@ import {
   type DynamicWorkflowStartInput,
   type DynamicWorkflowStartResult,
   MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   ProviderInstanceId,
@@ -55,6 +56,7 @@ import {
   type DynamicWorkflowRun as RuntimeRun,
   type DynamicWorkflowRunResult,
 } from "@n9tools/dynamic-workflow/runtime";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -71,6 +73,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import * as ServerConfig from "../config.ts";
 import { dynamicWorkflowInstanceConfig } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { disarmLimitRecoveryCommand } from "../orchestration-v2/usageLimitRecovery.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -465,6 +468,27 @@ const phasesFromApproval = (
 
 const isTerminalRunStatus = (status: DynamicWorkflowRunStatus): boolean =>
   status === "completed" || status === "failed" || status === "stopped" || status === "denied";
+
+/**
+ * 子线程里最新一个由工作流发起的回合，含重启与用量上限恢复自动续出的回合。
+ * 人发的消息不归这次运行管，所以只沿自动续跑的链接往后走。
+ */
+const latestWorkflowTurn = (runs: ReadonlyArray<OrchestrationV2Run>): string | undefined => {
+  const own = new Set<string>();
+  let latest: string | undefined;
+  for (const run of runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
+    const continued = run.restartContinuationOfRunId ?? run.usageLimitContinuationOfRunId;
+    if (
+      !run.userMessageId.startsWith(AGENT_TURN_ID_PREFIX) &&
+      (continued === undefined || !own.has(continued))
+    ) {
+      continue;
+    }
+    own.add(run.id);
+    latest = run.id;
+  }
+  return latest;
+};
 
 /**
  * 已写终态但代理端口仍未退出的运行（I31）：resume 在这些运行清空前一律拒绝，
@@ -946,23 +970,35 @@ const make = Effect.gen(function* () {
     return locations;
   });
 
-  /** 有界中断一个孤儿子线程里属于本运行的回合；返回它是否确已停下。 */
+  /** 工作流的子线程撞上用量上限后由运行自己决定重试；不让服务器的自动恢复把旧代理再叫醒。 */
+  const disarmLimitRecovery = Effect.fn("DynamicWorkflowService.disarmLimitRecovery")(function* (
+    child: OrchestrationV2ThreadShell,
+    turnId: string,
+  ) {
+    if (child.latestRunId !== turnId) return;
+    const command = disarmLimitRecoveryCommand(child, yield* Clock.currentTimeMillis);
+    if (command !== null) yield* threads.dispatch(command);
+  });
+
+  /** 中断一个孤儿子线程里属于本运行的回合，直到确认它既没在跑、也不会自己再醒来。 */
   const endOrphanedChild = Effect.fn("DynamicWorkflowService.endOrphanedChild")(function* (
     childThreadId: string,
   ) {
     const threadId = ThreadId.make(childThreadId);
-    const child = yield* threads.getThreadShell(threadId);
-    if (child === null || child.deletedAt !== null) return true;
-    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
-    // 只认工作流自己发起的回合：人在子线程里发的消息不归这次运行管。重启续跑由 interrupt/result 跟随。
-    const turn = runs
-      .filter((run) => run.userMessageId.startsWith(AGENT_TURN_ID_PREFIX))
-      .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-    if (turn === undefined) return true;
-    const target = { threadId: childThreadId, turnId: turn.id };
-    yield* agents.interrupt(target).pipe(Effect.retry({ times: 2 }));
-    yield* agents.result(target);
-    return true;
+    let endedTurnId: string | undefined;
+    while (true) {
+      const child = yield* threads.getThreadShell(threadId);
+      if (child === null || child.deletedAt !== null) return;
+      if (endedTurnId !== undefined) yield* disarmLimitRecovery(child, endedTurnId);
+      const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+      const turnId = latestWorkflowTurn(runs);
+      // 解除自动恢复之前它可能刚好续跑出新回合，所以每次都重读，直到没有更新的回合。
+      if (turnId === undefined || turnId === endedTurnId) return;
+      const target = { threadId: childThreadId, turnId };
+      yield* agents.interrupt(target).pipe(Effect.retry({ times: 2 }));
+      yield* agents.result(target);
+      endedTurnId = turnId;
+    }
   });
 
   /**
@@ -1407,6 +1443,15 @@ const make = Effect.gen(function* () {
         if (childShell.latestRunId === null || String(childShell.latestRunId) !== turn.turnId) {
           return undefined;
         }
+        yield* disarmLimitRecovery(childShell, turn.turnId).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not turn off usage-limit recovery for a workflow's agent", {
+              runId: row.runId,
+              threadId: turn.threadId,
+              cause,
+            }),
+          ),
+        );
         return {
           resetAt: childShell.usageLimitResetAt ?? null,
         } satisfies UsageLimitFailure;

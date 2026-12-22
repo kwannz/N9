@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeMode,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   ThreadId,
@@ -100,8 +101,19 @@ interface AgentState {
   /** 上一个进程留下的子线程及其回合；只有登记过的子线程才查得到线程壳。 */
   readonly childRuns: Map<
     string,
-    ReadonlyArray<{ id: string; userMessageId: string; ordinal: number }>
+    ReadonlyArray<{
+      id: string;
+      userMessageId: string;
+      ordinal: number;
+      restartContinuationOfRunId?: string;
+      usageLimitContinuationOfRunId?: string;
+    }>
   >;
+  /** 覆盖子线程壳的字段，用来模拟撞上用量上限的子线程。 */
+  readonly childShells: Map<string, Readonly<Record<string, unknown>>>;
+  readonly commands: Array<OrchestrationV2ServerCommand>;
+  /** 派发命令前运行一次，用来插入与自动恢复 worker 的竞态。 */
+  beforeDispatch: (() => void) | undefined;
   readonly interruptTargets: Array<AgentTarget>;
 }
 
@@ -256,6 +268,9 @@ const withHarness = <A, E>(
       runs: [],
       held,
       childRuns: new Map(),
+      childShells: new Map(),
+      commands: [],
+      beforeDispatch: undefined,
       interruptTargets: [],
     };
     const shell = shellOf({
@@ -379,9 +394,16 @@ const withHarness = <A, E>(
                   threadId === shell.id
                     ? shell
                     : state.childRuns.has(threadId)
-                      ? { ...shell, id: threadId }
+                      ? ({ ...shell, id: threadId, ...state.childShells.get(threadId) } as never)
                       : null,
                 ),
+              dispatch: (command: OrchestrationV2ServerCommand) =>
+                Effect.sync(() => {
+                  state.beforeDispatch?.();
+                  state.beforeDispatch = undefined;
+                  state.commands.push(command);
+                  return { sequence: 1, storedEvents: [] };
+                }),
               getThreadRecords: (
                 threadId: ThreadId,
                 fields: ReadonlyArray<string>,
@@ -1239,6 +1261,119 @@ it.live("a resume that fails validation leaves the old agents working", () =>
       assert.strictEqual(refused.reason, "preflight");
       assert.deepStrictEqual(h.state.interrupts, []);
       assert.strictEqual((yield* h.service.get({ runId: "run-old" })).run.status, "running");
+    }),
+  ),
+);
+
+it("∀ automatic follow-ups: stopping an orphaned run ends the last turn no person sent", async () => {
+  const links = fc.array(fc.constantFrom("restart", "limit", "person"), { maxLength: 5 });
+  await fc.assert(
+    fc.asyncProperty(links, async (kinds) => {
+      // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- 每个样本都要新建一套带 sqlite 的 layer，无法复用单一测试 layer。
+      await Effect.runPromise(
+        withHarness({}, (h) =>
+          Effect.gen(function* () {
+            yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+            let expected = "turn-0";
+            const runs = [
+              { id: expected, userMessageId: "workflow:old-1", ordinal: 1 },
+              ...kinds.map((kind, index) => {
+                const id = `turn-${index + 1}`;
+                const previous = expected;
+                if (kind !== "person") expected = id;
+                return {
+                  id,
+                  userMessageId: `${kind}:${id}`,
+                  ordinal: index + 2,
+                  ...(kind === "restart" ? { restartContinuationOfRunId: previous } : {}),
+                  ...(kind === "limit" ? { usageLimitContinuationOfRunId: previous } : {}),
+                };
+              }),
+            ];
+            h.state.childRuns.set("old-1", runs.toReversed());
+            yield* h.service.stop({ runId: "run-old" });
+            assert.deepStrictEqual(
+              h.state.interruptTargets.map((target) => target.turnId),
+              [expected],
+            );
+          }),
+        ),
+      );
+    }),
+    { numRuns: 12, examples: [[["limit"]], [["limit", "person"]], [["restart", "limit"]]] },
+  );
+});
+
+it.live("stopping an orphaned run keeps a usage-limited agent from waking at the reset", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+      const own = { id: "own", userMessageId: "workflow:old-1", ordinal: 1 };
+      const limited = {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: "own",
+        latestRunCompletedAt: DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"),
+        usageLimitResetAt: "2030-01-01T05:00:00.000Z",
+        archivedAt: null,
+        pendingRuntimeRequest: null,
+      };
+      h.state.childRuns.set("old-1", [own]);
+      h.state.childShells.set("old-1", limited);
+      // The worker resumes the thread just before the recovery is turned off.
+      h.state.beforeDispatch = () => {
+        h.state.childRuns.set("old-1", [
+          own,
+          {
+            id: "resumed",
+            userMessageId: "limit-resume:own",
+            ordinal: 2,
+            usageLimitContinuationOfRunId: "own",
+          },
+        ]);
+        h.state.childShells.set("old-1", { status: "running", latestRunId: "resumed" });
+      };
+      yield* h.service.stop({ runId: "run-old" });
+      const updates = h.state.commands.flatMap((command) =>
+        command.type === "thread.metadata.update" ? [command.limitRecovery] : [],
+      );
+      assert.deepStrictEqual(updates, [
+        { runId: "own", resetAt: limited.usageLimitResetAt, autoResume: false },
+      ] as never);
+      assert.deepStrictEqual(
+        h.state.interruptTargets.map((target) => target.turnId),
+        ["own", "resumed"],
+      );
+    }),
+  ),
+);
+
+it.live("a live run retries a usage-limited agent itself, so the server must not resume it", () =>
+  withHarness({ failureClass: "provider_error" }, (h) =>
+    Effect.gen(function* () {
+      h.state.childRuns.set("child-1", [
+        { id: "turn-1", userMessageId: "workflow:child-1", ordinal: 1 },
+      ]);
+      h.state.childShells.set("child-1", {
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        latestRunId: "turn-1",
+        latestRunCompletedAt: DateTime.makeUnsafe("2100-01-01T00:00:00.000Z"),
+        usageLimitResetAt: "2100-01-01T05:00:00.000Z",
+        archivedAt: null,
+        pendingRuntimeRequest: null,
+      });
+      const dispatched = Deferred.makeUnsafe<void>();
+      h.state.beforeDispatch = () => Deferred.doneUnsafe(dispatched, Effect.void);
+      const started = yield* startInline(h.service, script(["one"]));
+      yield* Deferred.await(dispatched);
+      yield* h.service.stop({ runId: started.runId });
+      assert.deepStrictEqual(
+        h.state.commands.map((command) =>
+          command.type === "thread.metadata.update" ? command.limitRecovery?.autoResume : null,
+        ),
+        [false],
+      );
     }),
   ),
 );
