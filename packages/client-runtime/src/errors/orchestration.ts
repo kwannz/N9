@@ -2,6 +2,7 @@ import {
   OrchestrationDispatchCommandError,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2ThreadLaunchError,
+  ProjectMutationError,
 } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -11,6 +12,7 @@ import { withI18nMessage } from "./translatable.ts";
 const isOrchestrationDispatchCommandError = Schema.is(OrchestrationDispatchCommandError);
 const isOrchestrationV2DispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
 const isOrchestrationV2ThreadLaunchError = Schema.is(OrchestrationV2ThreadLaunchError);
+const isProjectMutationError = Schema.is(ProjectMutationError);
 
 export function wasBootstrapThreadDeleted(error: unknown): boolean {
   return (
@@ -39,4 +41,13 @@ export function localizeRuntimeModeError<E>(error: E): E {
     return error;
   }
   return withI18nMessage(error, msg("Stop the current turn to change the permission mode."));
+}
+
+/** Gives a project removal refused because of unconfirmed threads its marked text. */
+export function localizeProjectDeleteError<E>(error: E): E {
+  if (!isProjectMutationError(error) || error.hasUnconfirmedThreads !== true) return error;
+  return withI18nMessage(
+    error,
+    msg("The project has new threads since removal was confirmed. Review them and try again."),
+  );
 }

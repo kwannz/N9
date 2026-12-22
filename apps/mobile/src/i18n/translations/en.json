@@ -9021,6 +9021,7 @@
   "9f2be60c5c4088af": "command",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
+  "9f03fbedd0b69e13": "The project has new threads since removal was confirmed. Review them and try again.",
   "9f42e4d4e7c6d292": "Checked linked pull requests",
   "9f57a1daf0a75a15": "Session history and sign-in",
   "9f5803fbf9c4c9f2": "Try loading the diff view again.",

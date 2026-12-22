@@ -645,6 +645,7 @@ it.effect("force-delete refuses threads that changed after the confirm's snapsho
         })
         .pipe(Effect.flip);
       assert.equal(refused._tag, "ProjectInvalidError");
+      if (refused._tag === "ProjectInvalidError") assert.isTrue(refused.hasUnconfirmedThreads);
       assert.isTrue(Option.isSome(yield* service.getById(projectId)));
       for (const threadId of [shown, older, added]) {
         assert.isNull((yield* projections.getThread(threadId)).deletedAt);

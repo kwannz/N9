@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { localizeRuntimeModeError } from "../errors/orchestration.ts";
+import { localizeProjectDeleteError, localizeRuntimeModeError } from "../errors/orchestration.ts";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@n9tools/shared/composerContextReferences";
 import {
@@ -591,7 +591,7 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
       ? {}
       : { expectedThreadIds: input.expectedThreadIds }),
     ...(input.snapshotSequence === undefined ? {} : { snapshotSequence: input.snapshotSequence }),
-  });
+  }).pipe(Effect.mapError(localizeProjectDeleteError));
 });
 
 export const createThread = Effect.fn("EnvironmentCommands.createThread")(function* (

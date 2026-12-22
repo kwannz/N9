@@ -3,11 +3,13 @@ import {
   OrchestrationV2DispatchCommandError,
   OrchestrationV2ThreadLaunchError,
   ProjectId,
+  ProjectMutationError,
 } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  localizeProjectDeleteError,
   localizeRuntimeModeError,
   wasBlockedByActiveTurn,
   wasLaunchThreadIdTaken,
@@ -55,5 +57,26 @@ describe("localizeRuntimeModeError", () => {
     expect(shown(blocked)).toBe("Stop the current turn to change the permission mode.");
     expect(wasBlockedByActiveTurn(refusal({}))).toBe(false);
     expect(shown(refusal({}))).toBe("From the server");
+  });
+});
+
+describe("localizeProjectDeleteError", () => {
+  it("marks only a removal refused over unconfirmed threads, after a wire round trip", () => {
+    const codec = Schema.toCodecJson(ProjectMutationError);
+    const shown = (fields: { readonly hasUnconfirmedThreads?: true }) => {
+      const error = new ProjectMutationError({
+        commandId: CommandId.make("command-1"),
+        message: "From the server",
+        ...fields,
+      });
+      return errorDisplayMessage(
+        localizeProjectDeleteError(Schema.decodeSync(codec)(Schema.encodeSync(codec)(error))),
+      );
+    };
+
+    expect(shown({ hasUnconfirmedThreads: true })).toBe(
+      "The project has new threads since removal was confirmed. Review them and try again.",
+    );
+    expect(shown({})).toBe("From the server");
   });
 });
