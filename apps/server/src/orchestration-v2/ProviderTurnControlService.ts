@@ -35,6 +35,8 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
     providerTurnId: ProviderTurnId,
     turnCompleted: Schema.optional(Schema.Boolean),
     steerDeclined: Schema.optional(Schema.Boolean),
+    /** The provider was asked to steer and did not prove that the agent got nothing. */
+    deliveryUnknown: Schema.optional(Schema.Boolean),
     /** The provider never confirmed the stop; Force stop is the way out. */
     unresponsive: Schema.optional(Schema.Boolean),
     cause: Schema.optional(Schema.Defect()),
@@ -480,16 +482,21 @@ export const layer: Layer.Layer<
               Effect.catch((cause) =>
                 Effect.gen(function* () {
                   if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
+                  const deliveryUnknown =
+                    cause._tag === "ProviderAdapterSteerRunError" && cause.undelivered !== true;
+                  const status = yield* projections
+                    .getProviderControlContext(input.threadId, input)
+                    .pipe(
+                      Effect.map((current) => current.providerTurn?.status),
+                      // A failed read must not hide what is known about the delivery.
+                      Effect.orElseSucceed(() => undefined),
+                    );
                   return yield* new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
                     turnCompleted: status === "completed",
+                    deliveryUnknown,
                     cause,
                   });
                 }),

@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { limitCommandOutput } from "@n9tools/provider-core/server/handoffBudget";
+import { historicalMessage, limitCommandOutput } from "@n9tools/provider-core/server/handoffBudget";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -486,6 +486,56 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      yield* store.apply({
+        id: EventId.make("attachment:fetch-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:fetch"),
+          type: "web_search",
+          results: [{ url: "https://example.com/docs", snippet: "page body" }],
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("attachment:grep-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:grep"),
+          type: "file_search",
+          pattern: "TODO",
+          results: [{ fileName: "src/a.ts", preview: "// TODO" }],
+        },
+      });
+      const textOf = (entry: ProjectionStore.ProviderSwitchHistoryItem | undefined) =>
+        entry === undefined || "skipped" in entry ? undefined : historicalMessage(entry)?.text;
+      const reference =
+        "Tool call: mcp__n9-code__preview_recording_stop (arguments and result not included)";
+      for (const items of [
+        yield* store.getProviderSwitchHistory(threadId, [oldRunId]),
+        yield* store.getTurnStartHistory(threadId, [oldRunId]),
+      ]) {
+        assert.equal(textOf(items.find((entry) => entry.id === "attachment:recording")), reference);
+        assert.equal(
+          textOf(items.find((entry) => entry.id === "attachment:grep")),
+          "File search: TODO (results not included)",
+        );
+        const fetch = items.find(({ id }) => id === "attachment:fetch");
+        assert.ok(fetch && !("skipped" in fetch) && fetch.type === "web_search");
+        assert.deepEqual(fetch.results, [{ url: "https://example.com/docs" }]);
+      }
+      assert.equal(
+        yield* store.sumTurnStartHistory(threadId, (row) =>
+          row.type === "dynamic_tool" ? textOf(row)!.length : 0,
+        ),
+        reference.length,
+      );
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",

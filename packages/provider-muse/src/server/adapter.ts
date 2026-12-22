@@ -2384,7 +2384,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               input: parts,
             }).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
             if (result.turnId !== turn.nativeId)
-              return yield* protocolError("Muse steering targeted a different turn");
+              return yield* protocolError("Muse steering targeted a different turn", result);
           },
           (effect, args) =>
             effect.pipe(
@@ -2396,6 +2396,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     providerThreadId: args.providerThread.id,
                     providerTurnId: args.providerTurnId,
                     cause,
+                    // A payload that is not an MSP reply is a failure after the request went out.
+                    undelivered: cause.payload === undefined || cause.payload instanceof MspError,
                   }),
               ),
             ),
