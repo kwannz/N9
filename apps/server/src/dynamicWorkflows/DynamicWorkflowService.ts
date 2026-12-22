@@ -2305,7 +2305,6 @@ const make = Effect.gen(function* () {
         input.runId,
       );
     }
-    yield* requireNoOtherGeneration(input.runId);
     const shell = yield* shellOf(old.value.parentThreadId as ThreadId);
     yield* requireWebSearchForBuiltin(old.value, shell);
     const project = yield* projectOf(shell);
@@ -2335,6 +2334,8 @@ const make = Effect.gen(function* () {
       prepared.sourcePath !== undefined || old.value.approval?.sourcePath === undefined
         ? prepared
         : { ...prepared, sourcePath: old.value.approval.sourcePath };
+    // 放在全部校验之后：写错脚本的 resume 不该先把还在干活的旧代理停掉。
+    yield* requireNoOtherGeneration(input.runId);
     return yield* startRun({
       shell,
       project,

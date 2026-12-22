@@ -1229,6 +1229,20 @@ it.live("refuses to resume until a previous process's agent is confirmed stopped
   ),
 );
 
+it.live("a resume that fails validation leaves the old agents working", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      yield* insertOrphanedGeneration(h, "run-old", ["old-1"]);
+      const refused = yield* Effect.flip(
+        h.service.resume({ runId: "run-old", script: "not a workflow" }),
+      );
+      assert.strictEqual(refused.reason, "preflight");
+      assert.deepStrictEqual(h.state.interrupts, []);
+      assert.strictEqual((yield* h.service.get({ runId: "run-old" })).run.status, "running");
+    }),
+  ),
+);
+
 it.live("starts at most one resumed generation of the same run", () =>
   withHarness({}, (h) =>
     Effect.gen(function* () {
