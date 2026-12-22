@@ -22,6 +22,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as fc from "fast-check";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -525,6 +526,80 @@ it.effect("a deleted run-fork source stays until its last live fork is deleted",
     yield* maintenance.purgeDeletedThread(fork.id);
     assert.equal(yield* contentRowCount(source.id), 0);
     assert.equal(yield* contentRowCount(fork.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("property: the sweep keeps exactly the deleted threads that a live run fork shows", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const forests = fc.sample(
+      fc.array(
+        fc.record({
+          deleted: fc.boolean(),
+          source: fc.option(fc.nat({ max: 7 })),
+          fork: fc.constantFrom("run", "run", "run", "node"),
+        }),
+        { minLength: 2, maxLength: 8 },
+      ),
+      { numRuns: 60, seed: 58_492 },
+    );
+    const expected = new Set<string>();
+    let keptThroughDeletedFork = 0;
+    let purged = 0;
+    yield* sql.withTransaction(
+      Effect.forEach(forests, (forest, sample) =>
+        Effect.gen(function* () {
+          const id = (index: number) => `thread:forest:${sample}:${index}`;
+          const shown = new Set<number>();
+          const showSourceOf = (index: number, throughDeleted: boolean) => {
+            const { source, fork } = forest[index]!;
+            if (source === null || fork !== "run" || source >= forest.length) return;
+            if (shown.has(source)) return;
+            shown.add(source);
+            if (throughDeleted && forest[source]!.deleted) keptThroughDeletedFork += 1;
+            showSourceOf(source, forest[source]!.deleted);
+          };
+          for (const [index, thread] of forest.entries()) {
+            if (!thread.deleted) showSourceOf(index, false);
+          }
+          for (const [index, { deleted, source, fork }] of forest.entries()) {
+            if (!deleted || shown.has(index)) expected.add(id(index));
+            else purged += 1;
+            yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+              thread_id: id(index),
+              project_id: "project:forest",
+              title: id(index),
+              default_provider: "codex",
+              runtime_mode: "full-access",
+              interaction_mode: "default",
+              created_at: now,
+              updated_at: now,
+              archived_at: null,
+              deleted_at: deleted ? now : null,
+              payload_json: JSON.stringify({
+                forkedFrom: source === null ? null : { type: fork, threadId: id(source) },
+              }),
+            })}`;
+            yield* sql`
+              INSERT INTO orchestration_v2_projection_turn_items
+                (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+              VALUES (${`item:${id(index)}`}, ${id(index)}, 0, 'reasoning', 'completed', ${now}, '{}')
+            `;
+          }
+        }),
+      ),
+    );
+    assert.isAbove(keptThroughDeletedFork, 0);
+    assert.isAbove(purged, 0);
+
+    yield* maintenance.pruneEventStore();
+
+    const kept = yield* sql<{ readonly thread_id: string }>`
+      SELECT thread_id FROM orchestration_v2_projection_turn_items
+    `;
+    assert.deepStrictEqual(kept.map((row) => row.thread_id).sort(), [...expected].sort());
   }).pipe(Effect.provide(layerTest)),
 );
 

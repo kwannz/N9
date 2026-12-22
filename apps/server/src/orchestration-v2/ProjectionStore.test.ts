@@ -4,6 +4,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestShareId,
   CommandId,
   CheckpointId,
   ContextTransferId,
@@ -1967,6 +1968,75 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
   return threadId;
 });
 
+const guestShareLookupUsesAnIndex = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const create = (id: string, shareId: string | null) => {
+    const threadId = ThreadId.make(id);
+    return store.apply({
+      id: EventId.make(`event:${id}:created`),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id: threadId,
+        projectId: ProjectId.make("project:guest-share-lookup"),
+        title: `Title for ${id}`,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+        guestShare:
+          shareId === null
+            ? null
+            : {
+                id: GuestShareId.make(shareId),
+                host: "guest.example.test",
+                createdAt: DateTime.formatIso(now),
+                expiresAt: DateTime.formatIso(now),
+                guestName: null,
+                messages: [],
+              },
+      },
+    });
+  };
+  yield* create("thread:unshared", null);
+  yield* create("thread:shared", "share-1");
+
+  const traced = traceSqlStatements();
+  assert.strictEqual(
+    yield* store
+      .findGuestShareThreadId(GuestShareId.make("share-1"))
+      .pipe(Effect.withTracer(traced.tracer)),
+    ThreadId.make("thread:shared"),
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 1);
+  const query = queries[0]!.replace("?", "'share-1'");
+  const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+    .map((row) => row.detail)
+    .join("\n");
+  assert.notInclude(plan, "SCAN orchestration_v2_projection_threads");
+  assert.include(plan, "USING INDEX");
+});
+
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -3194,6 +3264,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
         threadPlan.join("\n"),
       );
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.group', json_object('id', 'review', 'name', 'Review'))
+      WHERE thread_id IN (${id("root")}, ${id("archived-child")})`;
+    const group = traceSqlStatements();
+    const grouped = yield* store
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: "review" })
+      .pipe(Effect.withTracer(group.tracer));
+    assert.deepEqual(
+      grouped.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    const plan = yield* queryPlan(
+      group.statements.find((query) => query.includes("AS latest_run_stop_requested")),
+    );
+    assert.isTrue(
+      plan.some(
+        (detail) =>
+          detail.includes("orchestration_v2_projection_threads_active_group_idx") &&
+          detail.includes("<expr>=?"),
+      ),
+      plan.join("\n"),
+    );
     // A fork keeps its deleted source's root, so the deleted root still names the live tree.
     yield* store.apply({
       id: EventId.make("event:family:root-deleted"),
@@ -3306,6 +3398,21 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A page must not read thread payloads: they are large, and the index holds every field.
+    for (const [projectIds, index] of [
+      [undefined, "orchestration_v2_projection_threads_active_shell_idx"],
+      [[ProjectId.make("project:a")], "orchestration_v2_projection_threads_project_settled_idx"],
+    ] as const) {
+      for (const limit of [0, 25]) {
+        const { statements, tracer } = traceSqlStatements();
+        yield* list(before, limit, projectIds).pipe(Effect.withTracer(tracer));
+        const plan = yield* queryPlan(statements.find((query) => query.includes("WITH older AS")));
+        assert.isTrue(
+          plan.some((detail) => detail.includes(`COVERING INDEX ${index}`)),
+          plan.join("\n"),
+        );
+      }
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4161,6 +4268,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect(
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
+  );
+  it.effect(
+    "resolves a guest share id through an index instead of scanning every thread",
+    () => guestShareLookupUsesAnIndex,
   );
   it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
     Effect.gen(function* () {

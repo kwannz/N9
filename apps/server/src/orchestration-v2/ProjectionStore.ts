@@ -6458,18 +6458,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.origin') END) = 'app_owned'
                       AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.result') END) IS NULL
                   ) OR (
-                    -- The original task still waits for the latest unheld work.
-                    (SELECT status FROM orchestration_v2_projection_runs
-                     WHERE thread_id = child.thread_id
-                       AND NOT (status = 'queued' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1)
-                     ORDER BY ordinal DESC LIMIT 1
+                    -- Check the transfer first so delivered tasks need no latest-run lookup.
+                    NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_context_transfers
+                      WHERE source_thread_id = child.thread_id
+                        AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
+                        AND type = 'subagent_result'
+                    )
+                    AND (SELECT status FROM orchestration_v2_projection_runs
+                         WHERE thread_id = child.thread_id
+                           AND NOT (status = 'queued' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1)
+                         ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-                    AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_context_transfers
-                    WHERE source_thread_id = child.thread_id
-                      AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
-                      AND type = 'subagent_result'
-                  )))
+                  ))
               `;
             case "restart-continuations":
               return sql`
@@ -10720,7 +10721,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
-    // Migration 98 (and 138) indexes these exact expressions, so reads take them from the index
+    // Migrations 98, 138, 150 and 160 index these exact expressions, so reads take them from the index
     // instead of parsing every active thread's payload. Changing one here needs a matching index change.
     const indexedField = (path: string, read: "json_extract" | "json_type" = "json_extract") =>
       sql.literal(
@@ -10996,9 +10997,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/'))
                   END = lower(rtrim(replace(trim(${worktreePath}), '\\', '/'), '/'))`
             }${threadIds === undefined ? sql`` : sql` AND t.thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))`}${
-              groupId === undefined
-                ? sql``
-                : sql` AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.group.id') END) = ${groupId}`
+              groupId === undefined ? sql`` : sql` AND ${indexedField("$.group.id")} = ${groupId}`
             }
             ORDER BY t.updated_at ASC, t.thread_id ASC
           `;
@@ -12414,7 +12413,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id
         FROM orchestration_v2_projection_threads
-        WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END) = ${shareId}
+        WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END = ${shareId}
+          AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.guestShare.id') END IS NOT NULL
         LIMIT 1
       `;
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
@@ -12423,20 +12423,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
+      // Both indexes cover every field read here, so neither path seeks thread payloads.
+      const index =
+        projectIds === undefined
+          ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+          : sql`INDEXED BY orchestration_v2_projection_threads_project_settled_idx`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
-        SELECT t.thread_id, t.project_id,
-          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) AS settled_at
-        FROM orchestration_v2_projection_threads t
+        SELECT t.thread_id, t.project_id, ${indexedField("$.settledAt")} AS settled_at
+        FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.sideChat') END) IS NOT 1
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.delegatedFrom') END) IS NOT 'object'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) = 'settled'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) IS NOT NULL${
-            projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
-          }
+          AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+          AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+          AND (${indexedField("$.delegatedFrom.environmentId")} IS NULL
+            OR ${indexedField("$.delegatedFrom.threadId")} IS NULL)
+          AND ${indexedField("$.settledOverride")} = 'settled'
+          AND ${indexedField("$.settledAt")} IS NOT NULL
+          ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
       const belowCursor =
         before.threadId === undefined

@@ -211,7 +211,7 @@ it.effect("firstSteer uses the partial messageId index and ignores malformed JSO
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 
-it.effect("pruneSettled ignores malformed recovery run payloads", () =>
+it.effect("pruneSettled seeks old rows by index and ignores malformed recovery payloads", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const sql = yield* SqlClient.SqlClient;
@@ -231,10 +231,31 @@ it.effect("pruneSettled ignores malformed recovery run payloads", () =>
         attempt_count, available_at, lease_owner, created_at, updated_at, completed_at
       ) VALUES (
         'effect:prune-corrupt', 'command:prune-corrupt', ${threadId}, 'provider-runtime.continue',
-        '{}', 'succeeded', 0, ${now}, NULL, ${now}, ${now}, '2020-01-01T00:00:00.000Z'
+        '{}', 'succeeded', 0, ${now}, NULL, ${now}, ${now}, '1960-01-01T00:00:00.000Z'
       )
     `;
-    assert.isAtLeast(yield* outbox.pruneSettled, 0);
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    yield* outbox.pruneSettled.pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id = 'effect:prune-corrupt'`,
+      0,
+    );
+    const [query, params] = statements[0]!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(
+      plan,
+      "orchestration_v2_effect_outbox_prune_settled_idx (status=? AND completed_at<?)",
+    );
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 

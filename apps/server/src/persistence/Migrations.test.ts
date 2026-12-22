@@ -17,6 +17,7 @@ import {
 } from "@n9tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
+import { runForkMigrations } from "./ForkMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
@@ -145,6 +146,142 @@ describe("runMigrations", () => {
       const failure = yield* Effect.flip(runMigrations());
       assert.equal(failure._tag, "MigrationError");
       assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("upgrades a database at 143 to the same schema as a new one, keeping rows", () =>
+    Effect.gen(function* () {
+      const quoted = (name: string) => `"${name}"`;
+      const columnsOf = (table: string) =>
+        Effect.flatMap(SqlClient.SqlClient, (sql) =>
+          sql.unsafe<{ readonly name: string; readonly type: string; readonly notnull: number }>(
+            `SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_xinfo('${table}') ORDER BY name`,
+          ),
+        );
+      // The two ledgers add scheduled_tasks columns in either order, so compare columns by name.
+      const schema = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const objects = yield* sql<{ readonly type: string; readonly name: string; sql: string }>`
+          SELECT type, name, sql FROM sqlite_schema ORDER BY type, name
+        `;
+        return yield* Effect.forEach(objects, (object) =>
+          Effect.gen(function* () {
+            return object.type === "table"
+              ? { name: object.name, columns: yield* columnsOf(object.name) }
+              : object;
+          }),
+        );
+      });
+      const newSchema = yield* Effect.andThen(runMigrations(), schema).pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
+      );
+
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 143 });
+      yield* runForkMigrations();
+      const tables = (yield* sql<{ readonly name: string }>`
+        SELECT name FROM pragma_table_list
+        WHERE schema = 'main' AND type = 'table'
+          AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_sql_migrations'
+      `).map((row) => row.name);
+      const payload = JSON.stringify({
+        type: "dynamic_tool",
+        toolName: "mcp__n9__thread_list",
+        group: { id: "group" },
+        guestShare: { id: "share" },
+        forkedFrom: { type: "run", threadId: "source" },
+        freshContext: true,
+      });
+      yield* sql`PRAGMA foreign_keys = OFF`;
+      for (const table of tables) {
+        const columns = yield* columnsOf(table);
+        for (const index of [1, 2, 3]) {
+          const values = columns.map(({ name, type }) =>
+            name.endsWith("_json")
+              ? // The upgrade must also carry payloads that earlier bugs or crashes left malformed.
+                index === 3 && table === "orchestration_v2_projection_threads"
+                ? "{broken"
+                : payload
+              : name === "type"
+                ? "dynamic_tool"
+                : name.endsWith("_at")
+                  ? "2026-12-20T00:00:00.000Z"
+                  : /INT|REAL/.test(type)
+                    ? index
+                    : `${name}-${index}`,
+          );
+          // Tables with CHECK constraints skip these rows; the witnesses below must not be among them.
+          yield* sql.unsafe(
+            `INSERT OR IGNORE INTO ${quoted(table)} (${columns.map((column) => quoted(column.name)).join(", ")})
+             VALUES (${columns.map(() => "?").join(", ")})`,
+            values,
+          );
+        }
+      }
+      yield* sql`UPDATE orchestration_v2_projection_turn_items SET inline_work_output = 0`;
+      const readers = yield* Effect.forEach(tables, (table) =>
+        Effect.map(columnsOf(table), (columns) => ({
+          table,
+          query: `SELECT ${columns.map((column) => quoted(column.name)).join(", ")} FROM ${quoted(table)}`,
+        })),
+      );
+      const readRows = Effect.forEach(readers, ({ table, query }) =>
+        Effect.map(sql.unsafe(query), (rows) => ({
+          table,
+          rows: rows.map((row) => JSON.stringify(row)).sort(),
+        })),
+      );
+      const before = yield* readRows;
+      const filled = new Set(
+        before.filter(({ rows }) => rows.length > 0).map(({ table }) => table),
+      );
+      for (const table of [
+        "orchestration_events",
+        "orchestration_v2_projection_threads",
+        "orchestration_v2_projection_runs",
+        "orchestration_v2_projection_turn_items",
+        "scheduled_tasks",
+        "workflow_runs",
+        "workflow_steps",
+        "dynamic_workflow_journal",
+      ]) {
+        assert.isTrue(filled.has(table), table);
+      }
+
+      assert.deepStrictEqual(
+        yield* runMigrations(),
+        migrationManifest.filter(([id]) => id > 143),
+      );
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(yield* readRows, before);
+      assert.deepStrictEqual(yield* schema, newSchema);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+      assert.deepStrictEqual(yield* readRows, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("seeks one webhook task's claimed deliveries in delivery order", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      const rows = yield* sql<{ readonly detail: string }>`
+        EXPLAIN QUERY PLAN
+        SELECT delivery_id, task_json, request_json, state FROM scheduled_task_webhook_pending
+        WHERE task_id = 'task' AND state IN ('dispatching', 'running', 'completed', 'failed')
+        ORDER BY due_at, rowid LIMIT 1
+      `;
+      const details = rows.map((row) => row.detail);
+      assert.isTrue(
+        details.some(
+          (detail) =>
+            detail.includes("idx_webhook_pending_task_due") && detail.includes("task_id=?"),
+        ),
+        details.join("\n"),
+      );
+      assert.isFalse(
+        details.some((detail) => detail.includes("TEMP B-TREE")),
+        details.join("\n"),
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

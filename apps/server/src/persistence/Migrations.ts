@@ -160,6 +160,23 @@ import Migration0140 from "./Migrations/140_LimitRecoveryWakeIndex.ts";
 import Migration0141 from "./Migrations/141_PendingHandoffIndex.ts";
 import Migration0142 from "./Migrations/142_ThreadWorktreeLookupIndex.ts";
 import Migration0143 from "./Migrations/143_IssueThreadIndex.ts";
+import Migration0144 from "./Migrations/144_ScheduledTaskSendMode.ts";
+import Migration0145 from "./Migrations/145_SubagentResultTransferIndex.ts";
+import Migration0146 from "./Migrations/146_EffectOutboxPruneIndex.ts";
+import Migration0147 from "./Migrations/147_WorkflowStepThreadIndex.ts";
+import Migration0148 from "./Migrations/148_HomeWidgets.ts";
+import Migration0149 from "./Migrations/149_HomeWidgetInlineWorkOutput.ts";
+import Migration0150 from "./Migrations/150_ActiveThreadGroupIndex.ts";
+import Migration0151 from "./Migrations/151_WebhookTaskDueIndex.ts";
+import Migration0152 from "./Migrations/152_GuestShareLookupIndex.ts";
+import Migration0153 from "./Migrations/153_RunUpdatedEventIndex.ts";
+import Migration0154 from "./Migrations/154_WorkflowRunsByWorkflowIndex.ts";
+import Migration0155 from "./Migrations/155_WorkflowExpiryIndexes.ts";
+import Migration0156 from "./Migrations/156_WorkflowRunningStepIndex.ts";
+import Migration0157 from "./Migrations/157_FreshContextRunIndex.ts";
+import Migration0158 from "./Migrations/158_WorkflowRunsParentWaitIndex.ts";
+import Migration0159 from "./Migrations/159_LiveRunForkIndex.ts";
+import Migration0160 from "./Migrations/160_ProjectSettledThreadsIndex.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -306,6 +323,23 @@ const migrationEntries = [
   [141, "PendingHandoffIndex", Migration0141],
   [142, "ThreadWorktreeLookupIndex", Migration0142],
   [143, "IssueThreadIndex", Migration0143],
+  [144, "ScheduledTaskSendMode", Migration0144],
+  [145, "SubagentResultTransferIndex", Migration0145],
+  [146, "EffectOutboxPruneIndex", Migration0146],
+  [147, "WorkflowStepThreadIndex", Migration0147],
+  [148, "HomeWidgets", Migration0148],
+  [149, "HomeWidgetInlineWorkOutput", Migration0149],
+  [150, "ActiveThreadGroupIndex", Migration0150],
+  [151, "WebhookTaskDueIndex", Migration0151],
+  [152, "GuestShareLookupIndex", Migration0152],
+  [153, "RunUpdatedEventIndex", Migration0153],
+  [154, "WorkflowRunsByWorkflowIndex", Migration0154],
+  [155, "WorkflowExpiryIndexes", Migration0155],
+  [156, "WorkflowRunningStepIndex", Migration0156],
+  [157, "FreshContextRunIndex", Migration0157],
+  [158, "WorkflowRunsParentWaitIndex", Migration0158],
+  [159, "LiveRunForkIndex", Migration0159],
+  [160, "ProjectSettledThreadsIndex", Migration0160],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
