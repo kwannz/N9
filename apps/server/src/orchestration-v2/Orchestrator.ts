@@ -168,6 +168,7 @@ import {
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
+  delegatedDeliveryStartRetry,
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
@@ -2329,7 +2330,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
-    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
+    Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId, delayMs?: number) {
       const controls = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
         runIds: [parentRunId],
       });
@@ -2379,6 +2380,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
+        ...(delayMs === undefined ? {} : { delayMs }),
         delegatedCompletion: {
           parentRunId,
           generation: delivery.generation,
@@ -9053,7 +9055,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !followsCurrentConversation(incomingMessage) &&
       !isBufferedProviderNotification(incomingMessage)
     ) {
-      modelSelection = queueTailModelSelection(projection);
+      const tail = queueTailModelSelection(projection);
+      // A queued run can name an instance removed from settings since; it fails when it starts.
+      modelSelection = (yield* providerAdapters.list()).includes(tail.instanceId)
+        ? tail
+        : projection.thread.modelSelection;
     }
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     // Client messages resume held queues; server continuations and scheduled tasks do not.
@@ -12137,7 +12143,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
     const { subagents } = yield* projectionStore
-      .getThreadRecords(command.parentThreadId, ["subagents"])
+      .getThreadRecords(command.parentThreadId, ["subagents"], { subagentIds: [command.taskId] })
       .pipe(
         Effect.mapError(
           (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
@@ -16857,6 +16863,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
 
+  const restartBlocksAutoSettlement = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const continuation = yield* getRestartContinuation(run);
+    if (Option.isSome(continuation)) return isPendingRestartContinuation(continuation.value);
+    // A failed start and its retry are committed separately. Give the failure reaction
+    // the same grace as queued work, without keeping an abandoned failure open forever.
+    return (
+      run.status === "failed" &&
+      run.restartContinuationOfRunId !== undefined &&
+      run.completedAt !== null &&
+      Math.abs(
+        DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(run.completedAt),
+      ) < QUEUED_TURN_START_GRACE_MS &&
+      !(yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id)) &&
+      (yield* readContinuationStartRetry(run.threadId, run.id)) !== undefined
+    );
+  });
+
   const childAwaitsRestartContinuation = (
     runs: ReadonlyArray<OrchestrationV2Run>,
     resultRun: OrchestrationV2Run,
@@ -17630,6 +17653,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       >;
       readonly now: DateTime.Utc;
       readonly leadingEvents?: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>;
+      readonly retryDelayMs?: number;
     }) {
       const { projection, parentRun, cohort, now } = input;
       const threadId = projection.thread.id;
@@ -17717,7 +17741,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       ]);
       if (nextDelivery !== null) {
-        yield* offerDelegatedCompletionDelivery(threadId, parentRun.id);
+        yield* offerDelegatedCompletionDelivery(threadId, parentRun.id, input.retryDelayMs);
       }
     },
   );
@@ -17763,11 +17787,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
+    const retryPlan =
+      (deliveryRun.status === "failed" || deliveryRun.status === "interrupted") &&
+      cohort.disposition === "open" &&
+      projection.thread.archivedAt === null &&
+      projection.thread.deletedAt === null &&
+      !(yield* projectionStore.hasRunInterruptRequest(threadId, runId))
+        ? delegatedDeliveryStartRetry(
+            deliveryRun,
+            parentRun.id,
+            delivery.taskIds,
+            yield* projectionStore.getThreadRecords(
+              threadId,
+              ["runs", "messages", "providerTurns", "turnItems"],
+              {
+                messageRoles: ["user"],
+                turnItemTypes: ["error"],
+                turnItemRunIds: [runId],
+              },
+            ),
+          )
+        : undefined;
     const now = yield* DateTime.now;
     const nextTaskStates = new Map<
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
+    let reopenedForRetry = false;
     for (const task of projection.subagents) {
       if (
         task.origin !== "app_owned" ||
@@ -17777,8 +17823,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         continue;
       }
+      const retryTask = retryPlan?.retryTaskIds.has(task.id) === true;
+      if (retryTask) reopenedForRetry = true;
       nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" ? "pending" : "delivered",
+        state: deliveryRun.status === "cancelled" || retryTask ? "pending" : "delivered",
         observedByRunId: null,
       });
     }
@@ -17788,6 +17836,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cohort: { ...cohort, delivery: null },
       nextTaskStates,
       now,
+      ...(reopenedForRetry && retryPlan !== undefined ? { retryDelayMs: retryPlan.delayMs } : {}),
     });
   });
 
@@ -18063,6 +18112,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const latest = latestExecutedRun(runs);
+        // latestExecutedRun skips a continuation cancelled by another restart before it started.
+        if (
+          latest !== null &&
+          (yield* restartBlocksAutoSettlement(latestRestartContinuation(runs, latest)).pipe(
+            mapDispatchError(command),
+          ))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread is waiting for a restart continuation.",
+          });
+        }
         if (
           isDelegatedAppThread(thread) &&
           latest?.status === "failed" &&
@@ -18148,7 +18210,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const projection = yield* projectionStore
             .getThreadRecords(
               deletion.threadId,
-              ["runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"],
+              [
+                "runs",
+                "attempts",
+                "nodes",
+                "providerTurns",
+                "runtimeRequests",
+                "subagents",
+                "providerSessions",
+              ],
               // The plan cancels only active runs' work, so finished runs' history stays unread.
               { recentCommandRuns: { keepRunIds: [] }, runtimeRequestStatuses: ["pending"] },
             )

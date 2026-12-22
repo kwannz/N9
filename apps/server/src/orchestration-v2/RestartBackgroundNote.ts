@@ -1,6 +1,7 @@
 import {
   isDeliveredProviderTurn,
   latestProviderTurnForAttempt,
+  type MessageId,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -11,6 +12,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  type RunId,
 } from "@n9tools/contracts";
 import { subagentHoldsCompletion } from "@n9tools/provider-core/server/subagentProjection";
 import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
@@ -60,7 +62,11 @@ export function cancelledTurnItemWork(
               ? ` (id ${nativeId}; resume it with SendMessage to '${nativeId}')`
               : ` (id ${nativeId})`,
         ),
-        id: item.id,
+        // Resuming a native child can give it a new turn item on each restart.
+        id:
+          item.origin === "provider_native" && resumeId !== undefined
+            ? `resume:${item.driver}:${resumeId}`
+            : item.id,
       };
     }
     case "command_execution":
@@ -469,6 +475,89 @@ export function continuationStartRetryDelayMs(
   return CONTINUATION_START_RETRY_DELAYS_MS[failedStarts - 1];
 }
 
+const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS = [5_000, 30_000];
+
+export interface DelegatedDeliveryStartRetryPlan {
+  readonly retryTaskIds: ReadonlySet<NodeId>;
+  readonly delayMs: number;
+}
+
+/** The provider never accepted this delegated completion wake's prompt, so retrying repeats nothing. */
+export function delegatedDeliveryFailedBeforePrompt(
+  run: Pick<OrchestrationV2Run, "status" | "activeAttemptId">,
+  providerTurns: ReadonlyArray<Pick<ProviderTurnState, "runAttemptId" | "promptDropped">>,
+): boolean {
+  if (run.status === "failed") {
+    return !providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && isDeliveredProviderTurn(turn),
+    );
+  }
+  return (
+    run.status === "interrupted" &&
+    providerTurns.some(
+      (turn) => turn.runAttemptId === run.activeAttemptId && turn.promptDropped === true,
+    )
+  );
+}
+
+/** Backoff and remaining retryable tasks for a delegated completion wake that failed before its prompt landed. */
+export function delegatedDeliveryStartRetry(
+  deliveryRun: OrchestrationV2Run,
+  parentRunId: RunId,
+  deliveryTaskIds: ReadonlyArray<NodeId>,
+  projection: {
+    readonly runs: ReadonlyArray<OrchestrationV2Run>;
+    readonly messages: ReadonlyArray<
+      Pick<OrchestrationV2ConversationMessage, "id" | "delegatedCompletion">
+    >;
+    readonly providerTurns: ReadonlyArray<
+      Pick<ProviderTurnState, "runAttemptId" | "promptDropped">
+    >;
+    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+  },
+): DelegatedDeliveryStartRetryPlan | undefined {
+  if (!delegatedDeliveryFailedBeforePrompt(deliveryRun, projection.providerTurns)) return;
+  // These fail the same way however often they start.
+  const failureClass = latestRootProviderFailure(deliveryRun, projection.turnItems)?.class;
+  if (
+    failureClass === "usage_limit" ||
+    failureClass === "permission_error" ||
+    failureClass === "validation_error"
+  ) {
+    return;
+  }
+  const messageTaskIdsById = new Map<MessageId, ReadonlySet<NodeId>>();
+  for (const message of projection.messages) {
+    if (message.delegatedCompletion?.parentRunId === parentRunId) {
+      messageTaskIdsById.set(message.id, new Set(message.delegatedCompletion.taskIds));
+    }
+  }
+  const failedStartsByTaskId = new Map<NodeId, number>();
+  for (const candidate of projection.runs) {
+    if (
+      candidate.ordinal > deliveryRun.ordinal ||
+      !delegatedDeliveryFailedBeforePrompt(candidate, projection.providerTurns)
+    ) {
+      continue;
+    }
+    const taskIds = messageTaskIdsById.get(candidate.userMessageId);
+    if (taskIds === undefined) continue;
+    for (const taskId of taskIds) {
+      failedStartsByTaskId.set(taskId, (failedStartsByTaskId.get(taskId) ?? 0) + 1);
+    }
+  }
+  const retryTaskIds = new Set<NodeId>();
+  let delayMs = 0;
+  for (const taskId of deliveryTaskIds) {
+    const failedStarts = failedStartsByTaskId.get(taskId) ?? 0;
+    const taskDelay = DELEGATED_DELIVERY_START_RETRY_DELAYS_MS[failedStarts - 1];
+    if (taskDelay === undefined) continue;
+    retryTaskIds.add(taskId);
+    if (taskDelay > delayMs) delayMs = taskDelay;
+  }
+  return retryTaskIds.size === 0 ? undefined : { retryTaskIds, delayMs };
+}
+
 export function latestRestartContinuation(
   runs: ReadonlyArray<OrchestrationV2Run>,
   run: OrchestrationV2Run,
@@ -528,7 +617,7 @@ function continuationNote(
   { runsById, completedAttempts, cancelledAttempts, completedRuns }: ContinuationLookup,
 ): { readonly work: ReadonlyArray<Work>; readonly settled: boolean } {
   let current = source;
-  let work = current.restartCancelledBackgroundWork ?? [];
+  const work = [current.restartCancelledBackgroundWork ?? []];
   const visited = new Set([current.id]);
   while (
     current.restartContinuationOfRunId !== undefined &&
@@ -539,10 +628,10 @@ function continuationNote(
     if (previous === undefined || visited.has(previous.id)) break;
     visited.add(previous.id);
     current = previous;
-    work = mergeRestartCancelledBackgroundWork(current.restartCancelledBackgroundWork ?? [], work);
+    work.push(current.restartCancelledBackgroundWork ?? []);
   }
   return {
-    work,
+    work: mergeRestartCancelledBackgroundWork(...work.reverse()),
     settled: isNoteSource(current, (attemptId) => cancelledAttempts.has(attemptId)),
   };
 }
@@ -647,17 +736,27 @@ export function pendingRestartCancelledBackgroundWork(input: {
 }
 
 export function mergeRestartCancelledBackgroundWork(
-  current: ReadonlyArray<Work>,
-  added: ReadonlyArray<Work>,
+  ...groups: ReadonlyArray<ReadonlyArray<Work>>
 ): ReadonlyArray<Work> {
-  const identity = (entry: Work) => entry.id ?? `${entry.kind}\u0000${entry.label}`;
-  const seen = new Set(current.map(identity));
-  const merged = [...current];
-  for (const entry of added) {
-    const key = identity(entry);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(entry);
+  const identity = ({ kind, id, label }: Work) => {
+    if (id === undefined) return `label:${kind}:${label}`;
+    if (kind !== "subagent") return `work:${id}`;
+    // Older Codex records stored the turn item for "<call id>:<child thread id>".
+    const subagentId = id.replace(
+      /^turn-item:provider:codex:native-item:[^:]+%3A([\w-]+)$/,
+      "resume:codex:$1",
+    );
+    return `subagent:${subagentId}`;
+  };
+  const seen = new Set<string>();
+  const merged: Work[] = [];
+  for (const group of groups) {
+    for (const entry of group) {
+      const key = identity(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(entry);
+    }
   }
   return merged;
 }

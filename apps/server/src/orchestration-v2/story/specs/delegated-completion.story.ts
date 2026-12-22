@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 
-import { Provider, Story, Thread } from "../Story.ts";
+import { Provider, type Steps, Story, Thread } from "../Story.ts";
 
 describe("Spec: Delegated Completion Delivery", () => {
   const story = Story.make({ name: "delegated-completion" });
@@ -189,4 +191,328 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.runs(parent, ["completed", "completed"]),
     );
   });
+
+  it.effect(
+    "retries a delegated completion wake after backoff when the delivery run fails before its prompt lands",
+    () => {
+      const parent = Thread.ref("wake-retry-parent");
+      const child = Thread.ref("wake-retry-child");
+      const startStory = Story.make({ name: "delegated-wake-start-retry" });
+      return startStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // First wake run fails before the provider accepts the prompt.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+
+        // Still claimed (not falsely marked delivered) while waiting for backoff.
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "claimed");
+        }),
+
+        // After 5s backoff, the retry wake starts and delivers the child result.
+        Story.advance("5 seconds"),
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.runs(parent, ["completed", "failed", "completed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "stops retrying a delegated completion wake after the retry budget is exhausted",
+    () => {
+      const parent = Thread.ref("wake-retry-cap-parent");
+      const child = Thread.ref("wake-retry-cap-child");
+      const capStory = Story.make({ name: "delegated-wake-start-retry-cap" });
+      return capStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        // Attempt 1 fails -> 5s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 1", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("5 seconds"),
+
+        // Attempt 2 fails -> 30s backoff.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 2", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("30 seconds"),
+
+        // Attempt 3 fails -> budget exhausted, no further retry.
+        Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError("transient failure 3", { refusedBeforePrompt: true }),
+        ),
+        Story.advance("10 minutes"),
+
+        Story.runs(parent, ["completed", "failed", "failed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+
+  it.effect(
+    "does not retry a delegated completion wake that failed after the provider accepted its prompt",
+    () => {
+      const parent = Thread.ref("wake-delivered-fail-parent");
+      const child = Thread.ref("wake-delivered-fail-child");
+      const deliveredFailStory = Story.make({ name: "delegated-wake-delivered-fail" });
+      return deliveredFailStory(
+        Story.runningTurn(parent, "Delegate work"),
+        Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /Run checks/),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+        Story.emit(Provider.turnCompleted(child)),
+
+        Story.turnStarts(parent, /CHECKS_PASSED/),
+        Story.emit(Provider.turnFailed(parent, { message: "mid-turn provider failure" })),
+        Story.advance("1 minute"),
+
+        Story.runs(parent, ["completed", "failed"]),
+        Story.projection(parent, (p) => {
+          const task = p.subagents[0];
+          assert.isDefined(task);
+          assert.equal(task.completionDelivery?.state, "delivered");
+        }),
+      );
+    },
+  );
+  it.effect("Stop during the backoff cancels the retried completion wake", () => {
+    const parent = Thread.ref("wake-retry-stop-parent");
+    const child = Thread.ref("wake-retry-stop-child");
+    return story(
+      Story.runningTurn(parent, "Delegate work"),
+      Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /Run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+      Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+
+      Story.when(Thread.stop(parent)),
+      Story.advance("10 minutes"),
+      Story.runs(parent, ["completed", "failed"]),
+      Story.projection(parent, (p) => {
+        assert.equal(p.subagents[0]?.completionDelivery?.state, "disposed");
+      }),
+    );
+  });
+
+  it.effect("a server restart during the backoff delivers the wake once", () => {
+    const parent = Thread.ref("wake-retry-restart-parent");
+    const child = Thread.ref("wake-retry-restart-child");
+    return story(
+      Story.runningTurn(parent, "Delegate work"),
+      Story.when(Thread.delegate(parent, "Run checks", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /Run checks/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.assistantMessage(child, "CHECKS_PASSED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.call(Provider.startTurn, { threadId: parent, text: /CHECKS_PASSED/ }),
+      Story.fail(Provider.startTurn, Provider.startError("transient session busy")),
+
+      Story.reconcile(),
+      Story.advance("5 seconds"),
+      Story.turnStarts(parent, /CHECKS_PASSED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("10 minutes"),
+      Story.runs(parent, ["completed", "failed", "completed"]),
+    );
+  });
+
+  it.effect(
+    "any order of finishes, failed starts and Stop delivers each result once, unless stopped or out of retries",
+    () =>
+      Effect.gen(function* () {
+        type Op = "finish" | "refuse" | "accept" | "fail-turn" | "stop";
+        const scenarios = fc.sample(
+          fc.array(
+            fc.oneof(
+              { arbitrary: fc.constant<Op>("finish"), weight: 2 },
+              { arbitrary: fc.constant<Op>("refuse"), weight: 4 },
+              { arbitrary: fc.constantFrom<Op>("accept", "fail-turn", "stop"), weight: 1 },
+            ),
+            { minLength: 4, maxLength: 8 },
+          ),
+          { numRuns: 7, seed: 59_705 },
+        );
+        const witness = { retried: 0, batched: 0, exhausted: 0, stoppedInBackoff: 0 };
+
+        for (const ops of scenarios) {
+          // The report names the thread, so a failure shows its sequence.
+          const name = `wake-${ops.join("-")}`;
+          const parent = Thread.ref(name);
+          const children = [0, 1].map((n) => ({
+            ref: Thread.ref(`${name}-child-${n}`),
+            result: `RESULT_${n}_DONE`,
+            refusals: 0,
+            state: "working" as "working" | "pending" | "delivered" | "exhausted" | "stopped",
+          }));
+          type Child = (typeof children)[number];
+          const steps: Array<Steps> = [Story.runningTurn(parent, "Delegate work")];
+          for (const child of children) {
+            steps.push(
+              Story.when(
+                Thread.delegate(parent, `job ${child.result}`, {
+                  as: child.ref,
+                  completionWake: "always",
+                }),
+              ),
+              Story.turnStarts(child.ref, new RegExp(`job ${child.result}`)),
+            );
+          }
+          steps.push(Story.emit(Provider.turnCompleted(parent)));
+
+          const runs: Array<"completed" | "failed"> = ["completed"];
+          let calling: ReadonlyArray<Child> | undefined;
+          let backoff: "5 seconds" | "30 seconds" | undefined;
+          let stopped = false;
+          const pending = () => children.filter((child) => child.state === "pending");
+          const callProvider = () => {
+            calling = pending();
+            backoff = undefined;
+            if (calling.length === 0) {
+              calling = undefined;
+              return;
+            }
+            const included = calling;
+            if (included.length > 1) witness.batched++;
+            const text = children
+              .map((child) => `(?${included.includes(child) ? "=" : "!"}[\\s\\S]*${child.result})`)
+              .join("");
+            steps.push(
+              Story.call(Provider.startTurn, { threadId: parent, text: new RegExp(`^${text}`) }),
+            );
+          };
+          const apply = (op: Op) => {
+            if (stopped) return;
+            if (op === "finish") {
+              const child = children.find((candidate) => candidate.state === "working");
+              if (child === undefined) return;
+              child.state = "pending";
+              steps.push(
+                Story.emit(Provider.assistantMessage(child.ref, child.result)),
+                Story.emit(Provider.turnCompleted(child.ref)),
+              );
+              if (calling === undefined && backoff === undefined) callProvider();
+              return;
+            }
+            if (op === "stop") {
+              // A working child would add interrupts to answer; the interrupt spec covers it.
+              if (calling !== undefined || children.some(({ state }) => state === "working")) {
+                return;
+              }
+              if (backoff !== undefined) witness.stoppedInBackoff++;
+              steps.push(Story.when(Thread.stop(parent)));
+              for (const child of pending()) child.state = "stopped";
+              backoff = undefined;
+              stopped = true;
+              return;
+            }
+            if (backoff !== undefined) {
+              steps.push(Story.advance(backoff));
+              witness.retried++;
+              callProvider();
+            }
+            if (calling !== undefined && op === "refuse") {
+              steps.push(
+                Story.fail(
+                  Provider.startTurn,
+                  // Otherwise repeated failures ask for a fresh session, which the stub cannot give.
+                  Provider.startError("session busy", { refusedBeforePrompt: true }),
+                ),
+              );
+              runs.push("failed");
+              const refused = calling;
+              calling = undefined;
+              for (const child of refused) {
+                child.refusals++;
+                if (child.refusals === 3) {
+                  child.state = "exhausted";
+                  witness.exhausted++;
+                }
+              }
+              const retried = refused.filter((child) => child.state === "pending");
+              if (retried.length === 0) callProvider();
+              else {
+                backoff = retried.some((child) => child.refusals === 2)
+                  ? "30 seconds"
+                  : "5 seconds";
+              }
+            } else if (calling !== undefined) {
+              for (const child of calling) child.state = "delivered";
+              calling = undefined;
+              steps.push(
+                Story.succeed(Provider.startTurn),
+                Story.emit(Provider.turnRunning(parent)),
+                Story.emit(
+                  op === "accept"
+                    ? Provider.turnCompleted(parent)
+                    : Provider.turnFailed(parent, { message: "mid-turn failure" }),
+                ),
+              );
+              runs.push(op === "accept" ? "completed" : "failed");
+              callProvider();
+            }
+          };
+          for (const op of ops) apply(op);
+          // Let everything still owed arrive.
+          for (let turn = 0; turn < 4; turn++) {
+            for (const op of ["finish", "accept"] as const) apply(op);
+          }
+          assert.isTrue(
+            children.every(({ state }) => state !== "working" && state !== "pending"),
+            `${ops.join(",")} left a result undelivered`,
+          );
+          yield* story(
+            ...steps,
+            Story.advance("10 minutes"),
+            // A second delivery would add a run and leave its provider call unanswered.
+            Story.runs(parent, runs),
+            Story.projection(parent, (p) => {
+              assert.deepEqual(
+                p.subagents.map((task) => task.completionDelivery?.state),
+                children.map(({ state }) => (state === "stopped" ? "disposed" : "delivered")),
+              );
+            }),
+          );
+        }
+        for (const [name, count] of Object.entries(witness)) assert.isAbove(count, 0, name);
+      }),
+  );
 });
