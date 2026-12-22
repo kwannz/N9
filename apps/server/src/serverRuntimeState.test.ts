@@ -102,7 +102,10 @@ const startBesideBootService = Effect.fn("test.startBesideBootService")(function
         const probe = `${path.basename(run.command)} ${run.args.find((arg) => !arg.startsWith("--"))}`;
         probes.push(probe);
         const output =
-          probe === "busctl get-property" && input.customConfigHome === "manager"
+          probe === "busctl get-property" &&
+          input.customConfigHome === "manager" &&
+          // Without the user bus address, busctl cannot reach the manager.
+          run.env?.XDG_RUNTIME_DIR === "/run/user/501"
             ? {
                 code: 0,
                 stdout: JSON.stringify({
