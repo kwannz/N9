@@ -1,9 +1,10 @@
-import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@n9tools/shared/composerContextReferences";
-import { Persistence } from "@n9tools/client-runtime/platform";
+import { Persistence, ThreadTriageOutboxStore } from "@n9tools/client-runtime/platform";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
@@ -27,6 +28,7 @@ vi.mock("../platform/native.ts", () => {
       readDataFile: (path: string) => step(() => device.data.get(path)),
       writeDataFile: (path: string, contents: string) =>
         step(() => void device.data.set(path, contents)),
+      getSecureItem: () => undefined,
     }),
   };
 });
@@ -114,3 +116,40 @@ it("carries a file older builds cached over whole, whichever step the app is kil
     expect(await readDurableFile("carried.json")).toBe("newer");
   }
 });
+
+/** What a freshly started app reads through its connection storage. */
+const startApp = Effect.gen(function* () {
+  vi.resetModules();
+  const storage = yield* Effect.promise(() => import("../connection/storage.ts"));
+  const owned = yield* Effect.promise(() => import("../connection/environmentOwnedData.ts"));
+  const outbox = yield* ThreadTriageOutboxStore.pipe(Effect.provide(storage.layer));
+  return {
+    outbox,
+    cleanup: yield* Persistence.EnvironmentOwnedDataCleanup.pipe(Effect.provide(owned.layer)),
+    environments: outbox
+      .update((stored) => stored)
+      .pipe(Effect.map((stored) => stored.map((entry) => entry.environmentId))),
+  };
+});
+
+it.effect("keeps settles taken offline across a restart until their environment is removed", () =>
+  Effect.gen(function* () {
+    const settle = (environmentId: string) => ({
+      environmentId: EnvironmentId.make(environmentId),
+      threadId: ref.threadId,
+      commandId: CommandId.make(`command-${environmentId}`),
+      action: { type: "settle" as const },
+      queuedAt: DateTime.makeUnsafe("2026-12-01T12:00:00.000Z"),
+      seen: "[]",
+    });
+    const first = yield* startApp;
+    yield* first.outbox.update((stored) => [...stored, settle("removed"), settle("kept")]);
+    expect(device.data.get("thread-triage-outbox.json") ?? "").toContain("command-kept");
+
+    const second = yield* startApp;
+    expect(yield* second.environments).toEqual(["removed", "kept"]);
+
+    yield* second.cleanup.clear(EnvironmentId.make("removed"));
+    expect(yield* (yield* startApp).environments).toEqual(["kept"]);
+  }),
+);
