@@ -270,6 +270,12 @@ describe("handoff budget", () => {
         type: "web_search" as const,
         results: [{ ...result, url: "https://example.com/docs" }],
       })),
+      fc.record({ pattern: text, preview: text }).map(({ pattern, preview }) => ({
+        ...base,
+        type: "file_search" as const,
+        pattern,
+        results: [{ fileName: "src/a.ts", preview }],
+      })),
       text.map((diffStr) => ({
         ...base,
         type: "file_change" as const,

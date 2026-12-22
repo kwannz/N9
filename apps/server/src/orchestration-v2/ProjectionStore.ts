@@ -394,6 +394,7 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "assistant_message",
   "command_execution",
   "dynamic_tool",
+  "file_search",
   "web_search",
   "error",
   "run_interrupt_result",

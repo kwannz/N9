@@ -245,6 +245,10 @@ export function compactHandoffItem(item: OrchestrationV2TurnItem): Orchestration
       return item.results === undefined
         ? item
         : { ...item, results: item.results.map(({ url }) => (url === undefined ? {} : { url })) };
+    case "file_search": {
+      const { results: _results, ...search } = item;
+      return search;
+    }
     case "reasoning":
       return { ...item, text: "" };
     case "subagent":
@@ -325,6 +329,9 @@ export function historicalMessage(
       text = `Web search: ${listed.join(", ") || item.title || "unknown"} (results not included)`;
       break;
     }
+    case "file_search":
+      text = `File search: ${limitHeadText(item.pattern || item.title || "unknown", 300)} (results not included)`;
+      break;
     case "subagent": {
       const result = item.result ?? item.progress ?? "";
       text = [
@@ -401,6 +408,7 @@ const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "propos
 // References carry only a name and an item ID, so they never stand in for the newest outcome.
 const isReference = (message: OrchestrationV2HistoricalMessage) =>
   message.kind === "web_search" ||
+  message.kind === "file_search" ||
   (message.kind === "dynamic_tool" && message.text.startsWith(TOOL_REFERENCE_PREFIX));
 
 export function selectHistory(input: {
