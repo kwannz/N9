@@ -1,7 +1,8 @@
 import { Editor, type Extensions } from "@tiptap/core";
 import { redo, undo } from "@tiptap/pm/history";
-import { TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
+import fc from "fast-check";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
@@ -211,5 +212,75 @@ describe("composer list normalization", () => {
     ).toBe(true);
     expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     expect(editor.state.doc.textContent).toBe(marker);
+  });
+
+  it("forgets pending list positions when the editor switches to another draft", () => {
+    const editor = createEditor("12345678901234567\n");
+    editor.view.dispatch(editor.state.tr.insertText("-"));
+    editor.view.updateState(
+      EditorState.create({
+        doc: editor.schema.nodeFromJSON(
+          buildDocJson("", (name) => ({ label: name, description: null })),
+        ),
+        plugins: editor.state.plugins,
+      }),
+    );
+    expect(() => {
+      editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    }).not.toThrow();
+    expect(serializeEditorDoc(editor.state.doc).value).toBe("");
+  });
+
+  it("edits each draft the same whether or not the editor switches between drafts", () => {
+    const edit = fc.oneof(
+      { weight: 6, arbitrary: fc.constantFrom("-", "- ", " ", "1. ", "+", "[ ]", "x", "中") },
+      { weight: 1, arbitrary: fc.constantFrom("newline", "start", "end") },
+    );
+    const step = fc.record({ draft: fc.nat(1), edit, composing: fc.boolean() });
+    const apply = (editor: Editor, { edit, composing }: { edit: string; composing: boolean }) => {
+      const { tr, doc } = editor.state;
+      if (edit === "newline") return void editor.commands.splitBlock();
+      if (edit === "start")
+        return editor.view.dispatch(tr.setSelection(TextSelection.atStart(doc)));
+      if (edit === "end") return editor.view.dispatch(tr.setSelection(TextSelection.atEnd(doc)));
+      tr.insertText(edit);
+      editor.view.dispatch(composing ? tr.setMeta("composition", 1) : tr);
+    };
+    const drafts = ["12345678901234567\n", ""];
+    let switchesAwayFromPendingMarker = 0;
+    fc.assert(
+      fc.property(fc.array(step, { minLength: 2, maxLength: 16 }), (steps) => {
+        const shared = createEditor(drafts[0]!);
+        const alone = drafts.map((value) => createEditor(value));
+        const states = alone.map((editor) =>
+          EditorState.create({
+            doc: shared.schema.nodeFromJSON(editor.state.doc.toJSON()),
+            plugins: shared.state.plugins,
+          }),
+        );
+        shared.view.updateState(states[0]!);
+        for (const editor of alone) {
+          editor.view.updateState(
+            EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins }),
+          );
+        }
+        let shown = 0;
+        for (const current of steps) {
+          if (current.draft !== shown) {
+            if (/^-\s*$/.test(shared.state.doc.lastChild?.textContent ?? "")) {
+              switchesAwayFromPendingMarker += 1;
+            }
+            states[shown] = shared.state;
+            shown = current.draft;
+            shared.view.updateState(states[shown]!);
+          }
+          apply(shared, current);
+          apply(alone[shown]!, current);
+          expect(shared.state.doc.toJSON()).toEqual(alone[shown]!.state.doc.toJSON());
+        }
+      }),
+      { numRuns: 200, seed: 57739 },
+    );
+    expect(switchesAwayFromPendingMarker).toBeGreaterThan(5);
   });
 });

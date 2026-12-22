@@ -35,6 +35,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
     }),
   );
 
+const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/bin/sh" && input.args[2] === "lsof";
+
+const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
+  stdout: "",
+  stderr: "sh: exec: lsof: not found\n",
+  code: ChildProcessSpawner.ExitCode(127),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
+
 const layerNoProc = FileSystem.layerNoop({});
 
 const layerForeground = Layer.mock(BackgroundPolicy.BackgroundPolicy)({
@@ -112,6 +126,38 @@ const layerLsofScanner = (input: {
       ),
     ),
   );
+
+effectIt.effect("does no polling work before the first or after the last retention", () => {
+  let policyReads = 0;
+  const layer = layerLsofScanner({
+    pid: () => 1234,
+    fetch: () => Promise.resolve(new Response("not found", { status: 404 })),
+    backgroundPolicy: Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunOpportunisticWork: Effect.sync(() => {
+        policyReads += 1;
+        return true;
+      }),
+    }),
+  });
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    yield* TestClock.adjust(Duration.minutes(1));
+    expect(policyReads).toBe(0);
+    // A second retention checks that polling resumes after a pause.
+    for (let round = 0; round < 2; round += 1) {
+      policyReads = 0;
+      yield* scanner.retain.pipe(
+        Effect.andThen(TestClock.adjust(Duration.seconds(9))),
+        Effect.scoped,
+      );
+      expect(policyReads).toBeGreaterThanOrEqual(2);
+      policyReads = 0;
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(policyReads).toBe(0);
+    }
+  }).pipe(Effect.provide(layer));
+});
 
 effectIt.effect("projects configured paths independently for simultaneous subscribers", () => {
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
@@ -442,9 +488,9 @@ effectIt.effect.each([
                 : missing.readLink(path),
         }),
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
+          run: () => {
             lsofSpawns += 1;
-            if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+            if (mode === "fd-budget-no-lsof") return lsofNotInstalled;
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -529,8 +575,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
+      isLsofProbe(input)
+        ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
@@ -616,7 +662,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 lsofCalls += 1;
                 return lsofFails
                   ? Effect.fail(
@@ -742,7 +788,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
                         "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
@@ -834,7 +880,7 @@ effectIt.effect.each([
         layerNoProc,
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            if (input.command === "lsof") {
+            if (isLsofProbe(input)) {
               return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
             }
             if (input.args[0] === "-A") {
@@ -996,7 +1042,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     "p4242\ncnode\nn127.0.0.1:43130\n" +
