@@ -148,6 +148,20 @@ function buildDispatchPrompt(input: {
 const WORKSPACE_RELEASE_TIMEOUT = Duration.seconds(30);
 const WORKSPACE_SETUP_TIMEOUT = Duration.seconds(30);
 
+const PREPARATION_FAILED_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "failed",
+  "interrupted",
+  "cancelled",
+  "rolled_back",
+]);
+
+const latestRunFailed = (
+  runs: ReadonlyArray<{ readonly ordinal: number; readonly status: string }>,
+) => {
+  const latest = [...runs].sort((left, right) => right.ordinal - left.ordinal)[0];
+  return latest !== undefined && PREPARATION_FAILED_RUN_STATUSES.has(latest.status);
+};
+
 const THREAD_NOT_FOUND_TAGS: ReadonlySet<string> = new Set([
   "ProjectionStoreThreadNotFoundError",
   "ThreadManagementThreadNotFoundError",
@@ -225,6 +239,7 @@ const make = Effect.gen(function* () {
   const awaitWorkspaceReady = Effect.fn("DispatchEffects.awaitWorkspaceReady")(function* (
     threadId: ThreadId,
     mode: "place" | "cleanup",
+    launchedProjection?: Pick<ThreadLaunchService.ThreadLaunchResult["projection"], "runs">,
   ) {
     if (Option.isNone(setupTracker)) return;
     const tracker = setupTracker.value;
@@ -264,6 +279,17 @@ const make = Effect.gen(function* () {
       const failure = yield* tracker.workspaceFailure(threadId);
       const preparationFailure = yield* tracker.preparationFailure(threadId);
       if (failure !== null || preparationFailure !== null) {
+        return yield* new DispatchError({
+          code: "conflict",
+          message: "Workspace preparation did not finish.",
+        });
+      }
+      const records = yield* Effect.result(threads.getThreadRecords(threadId, ["runs"]));
+      if (
+        records._tag === "Failure" ||
+        latestRunFailed(records.success.runs) ||
+        (launchedProjection !== undefined && latestRunFailed(launchedProjection.runs))
+      ) {
         return yield* new DispatchError({
           code: "conflict",
           message: "Workspace preparation did not finish.",
@@ -994,7 +1020,9 @@ const make = Effect.gen(function* () {
               });
               return { tag: "gated" as const };
             }
-            const waitResult = yield* Effect.result(awaitWorkspaceReady(threadId, "place"));
+            const waitResult = yield* Effect.result(
+              awaitWorkspaceReady(threadId, "place", projection),
+            );
             if (waitResult._tag === "Failure") {
               const latestRow = yield* Store.loadAttemptRow(sql, request.dispatchId);
               const abandoned =

@@ -45,6 +45,28 @@ describe("WorktreeSetupTracker", () => {
     }),
   );
 
+  it.effect("records preparation failure evidence even when begin never ran", () =>
+    Effect.gen(function* () {
+      const tracker = yield* WorktreeSetupTracker.make;
+      const failedId = ThreadId.make("thread-pre-begin-failed");
+      expect(yield* tracker.finish(failedId, "failed", "project lookup failed")).toBeNull();
+      expect(yield* tracker.preparationFailure(failedId)).toBe("failed");
+
+      const cancelledId = ThreadId.make("thread-pre-begin-cancelled");
+      expect(yield* tracker.finish(cancelledId, "cancelled")).toBeNull();
+      expect(yield* tracker.preparationFailure(cancelledId)).toBe("cancelled");
+
+      yield* tracker.begin({
+        threadId: failedId,
+        branch: null,
+        baseRef: null,
+        stages: ["agent"],
+        fiber: null,
+      });
+      expect(yield* tracker.preparationFailure(failedId)).toBeNull();
+    }),
+  );
+
   it.effect("stream emits the current snapshot first and then only newer ones", () =>
     Effect.gen(function* () {
       const tracker = yield* WorktreeSetupTracker.make;

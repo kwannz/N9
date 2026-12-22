@@ -41,16 +41,36 @@ export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, gener
 };
 
 const GIT_REF_SAFE_CHAR = /^[A-Za-z0-9_-]$/;
+// Git locks refs through `.git/refs/heads/dispatch/<component>.lock`, so a component near
+// NAME_MAX fails even when `git check-ref-format` accepts it.
+const DISPATCH_BRANCH_COMPONENT_MAX_LENGTH = 200;
+const DISPATCH_BRANCH_HASH_LENGTH = 16;
+// Literal `.` never appears in encoded output (it becomes `%2E`), so the truncated form
+// cannot collide with the untruncated namespace.
+const DISPATCH_BRANCH_TRUNCATED_SEPARATOR = ".";
 
 // Git rejects `:` and `..`/trailing-dot refs; percent-encode every other byte so legal
 // dispatch ids like `att:1` map to deterministic, collision-free branch names.
-export const dispatchBranchName = (dispatchId: string) =>
-  `dispatch/${Array.from(new TextEncoder().encode(dispatchId), (byte) => {
+export const dispatchBranchName = (dispatchId: string) => {
+  const encoded = Array.from(new TextEncoder().encode(dispatchId), (byte) => {
     const char = String.fromCharCode(byte);
     return GIT_REF_SAFE_CHAR.test(char)
       ? char
       : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
-  }).join("")}`;
+  }).join("");
+  if (encoded.length <= DISPATCH_BRANCH_COMPONENT_MAX_LENGTH) return `dispatch/${encoded}`;
+  const hash = NodeCrypto.createHash("sha256")
+    .update(dispatchId)
+    .digest("hex")
+    .slice(0, DISPATCH_BRANCH_HASH_LENGTH);
+  const prefix = encoded.slice(
+    0,
+    DISPATCH_BRANCH_COMPONENT_MAX_LENGTH -
+      DISPATCH_BRANCH_HASH_LENGTH -
+      DISPATCH_BRANCH_TRUNCATED_SEPARATOR.length,
+  );
+  return `dispatch/${prefix}${DISPATCH_BRANCH_TRUNCATED_SEPARATOR}${hash}`;
+};
 
 export const dispatchThreadId = (dispatchId: string) =>
   ThreadId.make(`dispatch-thread:${dispatchId}`);

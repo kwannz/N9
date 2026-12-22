@@ -294,6 +294,10 @@ export const make = Effect.gen(function* () {
   const finish: WorktreeSetupTracker["Service"]["finish"] = Effect.fn(
     "WorktreeSetupTracker.finish",
   )(function* (threadId, phase, error) {
+    yield* Effect.sync(() => {
+      if (phase === "failed" || phase === "cancelled") preparationFailures.set(threadId, phase);
+      else preparationFailures.delete(threadId);
+    });
     const endedAt = yield* nowIso;
     const snapshot = yield* modify(threadId, (tracked) => ({
       fiber: null,
@@ -317,10 +321,6 @@ export const make = Effect.gen(function* () {
       },
     }));
     if (!snapshot) return null;
-    yield* Effect.sync(() => {
-      if (phase === "failed" || phase === "cancelled") preparationFailures.set(threadId, phase);
-      else preparationFailures.delete(threadId);
-    });
     yield* clearRetention(threadId);
     const fiber = yield* remove(threadId).pipe(
       Effect.delay(FINISHED_RETENTION),
