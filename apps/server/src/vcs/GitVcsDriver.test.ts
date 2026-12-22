@@ -1356,6 +1356,45 @@ it.effect("checkpoint capture keeps the shared index a split index still uses", 
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+  "checkpoint capture never runs the repository's fsmonitor program",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-checkpoint-fsmonitor-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "n9-fsmonitor-hook-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const runs = path.join(outside, "runs");
+      const hook = path.join(outside, "hook.sh");
+      yield* fs.writeFileString(hook, `#!/bin/sh\necho run >> '${runs}'\nexit 1\n`);
+      yield* fs.chmod(hook, 0o755);
+      yield* git(["config", "core.fsmonitor", hook]);
+      const hookRuns = fs
+        .readFileString(runs)
+        .pipe(Effect.map((text) => text.split("\n").length - 1));
+
+      yield* fs.writeFileString(path.join(cwd, ".gitignore"), "ignored.txt\n");
+      yield* fs.writeFileString(path.join(cwd, "ignored.txt"), "forced\n");
+      yield* git(["add", "-f", "ignored.txt"]);
+      // The user's own Git runs it, so the hook works and the captures below are what avoid it.
+      const own = yield* hookRuns;
+      assert.isAbove(own, 0);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "again\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(yield* hookRuns, own);
+
+      yield* git(["commit", "-am", "moves HEAD"]);
+      yield* git(["checkout", "-b", "other"]);
+      const ownAfterCommit = yield* hookRuns;
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      assert.strictEqual(yield* hookRuns, ownAfterCommit);
+      assert.strictEqual((yield* git(["show", `${checkpointRef}:ignored.txt`])).stdout, "forced\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect("checkpoint capture still fails when a clean filter rejects a file", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

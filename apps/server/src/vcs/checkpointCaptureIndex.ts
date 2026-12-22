@@ -419,6 +419,7 @@ export const make = (
         operation,
         cwd: input.topLevel,
         args: [
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           "diff-tree",
           "-r",
           "-z",
@@ -686,6 +687,7 @@ export const make = (
       cwd: input.cwd,
       env: input.env,
       args: [
+        ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "diff-tree",
         "-r",
         "-z",

@@ -1708,6 +1708,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const preparing = input.prepareObjectsIn !== undefined;
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
       const stagedDiffArgs = (filter: string) => [
+        ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "-c",
         "core.quotePath=true",
         // Not --no-relative, which Git before 2.28 rejects.
@@ -2127,6 +2128,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ignoredPaths = paths;
             yield* streamLines(
               [
+                ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
                 "-c",
                 "core.quotePath=true",
                 "ls-files",
@@ -2587,6 +2589,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     operation,
                     cwd: input.cwd,
                     args: [
+                      ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
                       "-c",
                       "core.quotePath=true",
                       "diff-tree",
