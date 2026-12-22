@@ -61,6 +61,7 @@ import {
   roomMarkerRecord,
   type RoomWorkLedger,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -4201,6 +4202,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
   });
 
+  // One stream serves every room, so a room or event that fails is logged and passed over.
+  const logUnlessInterrupted =
+    (message: string, annotations: Record<string, unknown>) =>
+    <E, R>(effect: Effect.Effect<void, E, R>) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.logWarning(message, { ...annotations, cause }),
+        ),
+      );
+
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
@@ -4335,7 +4347,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }),
       );
     for (const row of observedMembership) {
-      yield* observeInRoom(RoomId.make(row.room_id), RoomMemberId.make(row.member_id));
+      const roomId = RoomId.make(row.room_id);
+      yield* observeInRoom(roomId, RoomMemberId.make(row.member_id)).pipe(
+        logUnlessInterrupted("Room could not take in a member's message", { roomId }),
+      );
     }
   });
 
@@ -4432,14 +4447,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             threadId,
             runId: message.runId,
             text: message.text,
-          });
+          }).pipe(logUnlessInterrupted("Room event failed", { threadId, type: event.type }));
         }
         if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
           return observeMemberMessage({
             type: "run_terminal",
             threadId,
             runId: event.payload.id,
-          });
+          }).pipe(logUnlessInterrupted("Room event failed", { threadId, type: event.type }));
         }
         return Effect.void;
       }),

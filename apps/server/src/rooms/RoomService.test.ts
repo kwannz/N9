@@ -22,6 +22,7 @@ import {
   type RuntimeMode,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -153,7 +154,11 @@ const instrumentSqlClient = (
 const withHarness = <A, E>(
   file: string,
   use: (harness: Harness) => Effect.Effect<A, E, SqlClient.SqlClient>,
-  options: { readonly instrumentSql?: boolean; readonly emitDispatchEvents?: boolean } = {},
+  options: {
+    readonly instrumentSql?: boolean;
+    readonly emitDispatchEvents?: boolean;
+    readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
+  } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
@@ -295,6 +300,7 @@ const withHarness = <A, E>(
         }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
       streamDomainEventsFrom: () => Stream.empty,
+      ...options.threads,
     };
     const threads = Layer.succeed(
       ThreadManagementService.ThreadManagementService,
@@ -1880,6 +1886,75 @@ it.effect("routes an answer only to the room that owns the run", () =>
           ),
         );
       }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+const runEnded = (threadId: ThreadId) =>
+  ({ type: "run.updated", threadId, payload: { id: "run:ended", status: "completed" } }) as never;
+
+it.effect("keeps relaying after one event fails and one of a thread's rooms fails", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    let events: Stream.Stream<never> = Stream.empty;
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId, red, blue } = yield* seed(harness.rooms, 10);
+          const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
+          for (const [botId, threadId] of [
+            [red.id, redThread],
+            [blue.id, blueThread],
+          ] as const) {
+            yield* harness.rooms.addMember({ roomId: second.room.id, botId, threadId });
+          }
+          yield* Ref.set(harness.busy, new Set([blueThread]));
+          // A thread's rooms are visited in id order, so the first one is the one that fails.
+          const [broken, healthy] = [roomId, second.room.id].toSorted() as [RoomId, RoomId];
+          for (const [room, question] of [
+            [broken, "broken room question"],
+            [healthy, "healthy room question"],
+          ] as const) {
+            const asked = yield* harness.rooms.ask({
+              room,
+              target: "blue",
+              question,
+              threadId: redThread,
+            });
+            assert.strictEqual(asked.status, "queued");
+          }
+          const settled = yield* Deferred.make<void>();
+          events = Stream.fromEffect(
+            // The first event cannot even read which rooms its thread is in.
+            sql`ALTER TABLE rooms RENAME TO rooms_unreadable`.pipe(Effect.as(runEnded(redThread))),
+          ).pipe(
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.gen(function* () {
+                  yield* sql`ALTER TABLE rooms_unreadable RENAME TO rooms`;
+                  yield* sql`
+                    CREATE TRIGGER broken_room BEFORE INSERT ON room_route_state
+                    WHEN NEW.room_id = ${sql.literal(`'${broken}'`)}
+                    BEGIN SELECT RAISE(ABORT, 'broken room'); END
+                  `;
+                  yield* Ref.set(harness.busy, new Set());
+                  return runEnded(blueThread);
+                }),
+              ),
+            ),
+            Stream.orDie,
+            Stream.ensuring(Deferred.succeed(settled, undefined)),
+          );
+          yield* Effect.scoped(harness.rooms.start().pipe(Effect.andThen(Deferred.await(settled))));
+          const texts = (yield* Ref.get(harness.dispatched)).map((message) => message.text);
+          assert.isTrue(texts.some((text) => text.includes("healthy room question")));
+          assert.lengthOf((yield* harness.rooms.getRoom(broken)).state.pending, 1);
+          assert.lengthOf((yield* harness.rooms.getRoom(healthy)).state.pending, 0);
+        }),
+      { threads: { streamDomainEventsFrom: () => events } },
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
   }),
