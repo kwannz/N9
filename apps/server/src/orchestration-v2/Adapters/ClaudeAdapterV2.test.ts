@@ -119,6 +119,8 @@ import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import {
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
+  claudeTranscriptReader,
+  readClaudeTranscriptText,
 } from "./claudePreparedCompaction.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -2943,8 +2945,10 @@ describe("ClaudeAdapterV2 background compaction", () => {
       line("r2", "r1", "user", [result("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    const cutOf = (source: ReadonlyArray<string>) =>
+      claudeCompactionCutPoint(readClaudeTranscriptText(source.join("\n"), { live: true }).entries);
+    assert.equal(cutOf(parallel), "a0");
+    assert.equal(cutOf(finished), "a2");
 
     const copyAt = (cutPoint: string) =>
       [
@@ -2977,14 +2981,34 @@ describe("ClaudeAdapterV2 background compaction", () => {
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
-        copy: copyAt(cutPoint),
+        source: readClaudeTranscriptText(source.join("\n"), { keepAfter: cutPoint }).entries,
+        copy: readClaudeTranscriptText(copyAt(cutPoint)).entries,
         sourceSessionId: sessionId,
         copySessionId,
         cutPoint,
         newUuid: () => `n${next++}`,
       })?.lines;
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    const answer = JSON.parse(finished.at(-1)!);
+    const usage = {
+      input_tokens: 2,
+      cache_creation_input_tokens: 900,
+      cache_read_input_tokens: 714_000,
+      output_tokens: 400,
+      service_tier: "standard",
+    };
+    const nearlyFull = JSON.stringify({ ...answer, message: { ...answer.message, usage } });
+    const copiedAnswer = tail([...finished.slice(0, -1), nearlyFull], "a0")?.at(-1);
+    assert.deepEqual(JSON.parse(copiedAnswer!).message, {
+      ...answer.message,
+      usage: {
+        input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        output_tokens: 0,
+        service_tier: "standard",
+      },
+    });
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
       JSON.stringify({
@@ -3023,13 +3047,13 @@ describe("ClaudeAdapterV2 background compaction", () => {
       (tail(branched, "a0") ?? []).map((copied) => JSON.parse(copied).forkedFrom.messageUuid),
       ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"],
     );
-    const [rd, re, rc] = branched.slice(6, 9);
+    const [rd, re, rc] = branched.slice(6, 9) as [string, string, string];
     // The first call's result is in, but its sibling calls still run.
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc].join("\n")), "a0");
+    assert.equal(cutOf([...branched.slice(0, 6), rc]), "a0");
     // Every result is in, the chain's continuation is not: the newest result's branch is left
     // behind once the next entry hangs off the first call's result.
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc, rd, re].join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(cutOf([...branched.slice(0, 6), rc, rd, re]), "a0");
+    assert.equal(cutOf(branched), "a3");
     const copied = (source: ReadonlyArray<string>) =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     // A result linked only by its tool id is left out once the chain answers that call, as the
@@ -3058,6 +3082,45 @@ describe("ClaudeAdapterV2 background compaction", () => {
       ]),
       ["u1", "x1", "x2", "rx", "rw", "a5"],
     );
+  });
+
+  it("reads a transcript the same wherever its chunks split, without its tool output", () => {
+    const row = (uuid: string) =>
+      JSON.stringify({
+        type: "user",
+        uuid,
+        toolUseResult: { stdout: "é" },
+        message: {
+          content: [
+            { type: "text", text: "日本 🙂" },
+            { type: "tool_result", tool_use_id: "t", content: "é" },
+          ],
+        },
+      });
+    const options = { keepAfter: "u1", digest: true, live: true } as const;
+    const bytes = Buffer.from(`\ufeff${row("u1")}\r\n\n${row("u2")}\n{"type":"us`);
+    const whole = readClaudeTranscriptText(bytes.toString("utf8"), options);
+    assert.deepEqual(whole.entries, [
+      {
+        type: "user",
+        uuid: "u1",
+        message: {
+          content: [
+            { type: "text", text: "日本 🙂" },
+            { type: "tool_result", tool_use_id: "t" },
+          ],
+        },
+      },
+      JSON.parse(row("u2")),
+    ]);
+    for (let split = 0; split <= bytes.length; split++) {
+      const reader = claudeTranscriptReader(options);
+      reader.push(bytes.subarray(0, split));
+      reader.push(bytes.subarray(split));
+      assert.deepEqual(reader.end(), whole);
+    }
+    // Only a running writer can still finish the last line.
+    assert.isUndefined(readClaudeTranscriptText(bytes.toString("utf8")).entries);
   });
 
   it.effect(
@@ -7031,7 +7094,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           options: [
             { decision: "cancel", label: "Cancel" },
             { decision: "decline", label: "Decline" },
-            { decision: "acceptForSession", label: "Always allow this session" },
             { decision: "accept", label: "Approve" },
           ],
         });
@@ -7170,24 +7232,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     it.effect("answers a repeated prompt from a session grant without a card", () =>
       Effect.gen(function* () {
         const { harness, elicit, awaitCard, runtimeRequests } = yield* startElicitationTurn();
-        const first = yield* elicit(approvalOnly);
+        const sessionOffer = {
+          ...approvalOnly,
+          requestedSchema: {
+            type: "object",
+            properties: { approval: { type: "string", enum: ["once", "session"] } },
+            required: ["approval"],
+          },
+        } satisfies ElicitationRequest;
+        const first = yield* elicit(sessionOffer);
         const request = yield* awaitCard(1);
         yield* harness.runtime.respondToRuntimeRequest({
           requestId: request.id,
           decision: "acceptForSession",
         });
-        const granted = { action: "accept", content: {} } satisfies ElicitationResult;
+        const granted = {
+          action: "accept",
+          content: { approval: "once" },
+        } satisfies ElicitationResult;
         assert.deepEqual(yield* Fiber.join(first), granted);
 
-        assert.deepEqual(yield* Fiber.join(yield* elicit(approvalOnly)), granted);
+        assert.deepEqual(yield* Fiber.join(yield* elicit(sessionOffer)), granted);
         assert.equal(runtimeRequests().length, 1);
 
-        const otherMessage = yield* elicit({ ...approvalOnly, message: "Deploy api?" });
+        const otherMessage = yield* elicit({ ...sessionOffer, message: "Deploy api?" });
         yield* awaitCard(2);
-        const otherServer = yield* elicit({ ...approvalOnly, serverName: "builds" });
+        const otherServer = yield* elicit({ ...sessionOffer, serverName: "builds" });
         yield* awaitCard(3);
         assert.isUndefined(otherMessage.pollUnsafe());
         assert.isUndefined(otherServer.pollUnsafe());
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("never keeps a session grant for a form that offers none", () =>
+      Effect.gen(function* () {
+        const { harness, elicit, awaitCard } = yield* startElicitationTurn();
+        const first = yield* elicit(approvalOnly);
+        const request = yield* awaitCard(1);
+        // A client can answer for the session although the card did not offer it.
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "acceptForSession",
+        });
+        assert.deepEqual(yield* Fiber.join(first), { action: "accept", content: {} });
+
+        const second = yield* elicit(approvalOnly);
+        yield* awaitCard(2);
+        assert.isUndefined(second.pollUnsafe());
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 
