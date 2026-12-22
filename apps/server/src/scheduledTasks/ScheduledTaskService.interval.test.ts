@@ -445,6 +445,12 @@ it.effect("a server stop during a room post records the run instead of posting i
 
     yield* TestClock.adjust("1 minute").pipe(Effect.provide(roomLayer));
     expect(yield* Ref.get(posts)).toBe(1);
+
+    // A crash leaves an interval post running; recovery cannot tell if it went out.
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', enabled = 1,
+      schedule_json = '{"type":"interval","everyMs":3600000}', next_run_at = last_run_at`;
+    yield* TestClock.adjust("1 minute").pipe(Effect.provide(roomLayer));
+    expect(yield* Ref.get(posts)).toBe(1);
   }).pipe(
     Effect.provide(
       Layer.effectDiscard(F013_ScheduledTaskRoomTarget).pipe(
