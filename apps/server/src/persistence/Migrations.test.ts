@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -17,7 +20,7 @@ import {
 } from "@n9tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { runForkMigrations } from "./ForkMigrations.ts";
+import { forkMigrationManifest, runForkMigrations } from "./ForkMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
@@ -356,4 +359,56 @@ it.effect("registers every migration file", () =>
       migrationManifest,
     );
   }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+const LOADED_MIGRATIONS_SCRIPT = `
+import { registerHooks } from "node:module";
+const loaded = [];
+registerHooks({
+  load(url, context, nextLoad) {
+    if (/\\/persistence\\/(?:Fork)?Migrations\\/F?\\d{3}_/.test(url)) loaded.push(url);
+    return nextLoad(url, context);
+  },
+});
+const [Effect, NodeSqliteClient, { hasPendingMigrations, runMigrations }] = await Promise.all([
+  import("effect/Effect"),
+  import("@n9tools/shared/nodeSqliteClient"),
+  import("./src/persistence/Migrations.ts"),
+]);
+const loadedBy = async (filename) => {
+  loaded.length = 0;
+  const run = Effect.andThen(hasPendingMigrations(), runMigrations());
+  const layer = NodeSqliteClient.layer({ filename });
+  await Effect.runPromise(run.pipe(Effect.provide(layer)));
+  return loaded.length;
+};
+const current = await loadedBy(process.argv[1]);
+const empty = await loadedBy(":memory:");
+process.stdout.write("\\nRESULT:" + JSON.stringify({ current, empty }) + "\\n");
+`;
+
+it.live("a database at the head loads no migration module", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const filename = path.join(yield* fs.makeTempDirectoryScoped(), "head.sqlite");
+    yield* runMigrations().pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+
+    const stdout = yield* spawner.string(
+      ChildProcess.make(
+        yield* HostProcess.ExecutablePath,
+        ["--input-type=module", "-e", LOADED_MIGRATIONS_SCRIPT, filename],
+        { cwd: path.resolve(import.meta.dirname, "../..") },
+      ),
+    );
+    const result = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
+    assert.isDefined(result, stdout);
+    // F001 only marks the fork ledger's start and has no file.
+    const files = migrationManifest.length + forkMigrationManifest.length - 1;
+    assert.deepStrictEqual(JSON.parse(result.slice("RESULT:".length)), {
+      current: 0,
+      empty: files,
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

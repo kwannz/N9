@@ -12,7 +12,7 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
-import { refuseIncompatibleDatabase } from "./server.ts";
+import { refuseIncompatibleDatabase } from "./serverCommand.ts";
 
 const exitCode = <A, E>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit) ? Runtime.getErrorExitCode(Cause.squash(exit.cause)) : undefined;

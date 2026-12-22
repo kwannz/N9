@@ -30,11 +30,15 @@ const forkHistory = Effect.gen(function* () {
   return rows.map((row) => [row.migration_id, row.name] as const);
 });
 
-const createTable = (name: string): ForkMigration[1] =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* sql`CREATE TABLE ${sql(name)} (value TEXT)`;
-  });
+const createTable =
+  (name: string): ForkMigration[1] =>
+  () =>
+    Promise.resolve({
+      default: Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TABLE ${sql(name)} (value TEXT)`;
+      }),
+    });
 
 const extraMigrations: ReadonlyArray<ForkMigration> = [
   ["F101_CreateFirst", createTable("fork_first")],
@@ -76,7 +80,9 @@ describe("fork migrations", () => {
   it.effect("refuses a fork ledger whose numbering or names diverged", () =>
     Effect.gen(function* () {
       yield* runMigrations();
-      const renamed = yield* runForkMigrations([["F005_Renamed", Effect.void]]).pipe(Effect.exit);
+      const renamed = yield* runForkMigrations([
+        ["F005_Renamed", () => Promise.resolve({ default: Effect.void })],
+      ]).pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(renamed));
 
       const sql = yield* SqlClient.SqlClient;
@@ -308,6 +314,27 @@ describe("fork migrations", () => {
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
       ]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("records nothing when a fork migration file cannot be loaded", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const before = yield* forkHistory;
+      const exit = yield* Effect.exit(
+        runForkMigrations([
+          ["F101_First", createTable("fork_before_missing")],
+          ["F102_Missing", () => Promise.reject(new Error("file was replaced"))],
+        ]),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.include(String(exit), 'Could not import migration "102_F102_Missing"');
+      assert.deepStrictEqual(yield* forkHistory, before);
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'fork_before_missing'`,
+        [],
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

@@ -1,3 +1,6 @@
+// 职责：实现 n9 的根命令、start 与 serve：解析配置、启动服务器，并把不兼容的数据库转成专用退出码。
+// 边界：由 binCli.ts 按需加载；server.ts 与数据库维护模块只在真正启动时才 import。
+// 不变量：本文件不能叫 server.ts，否则会多打出一个 dist/server-*.mjs，而 scripts/lib/server-compile-cache.ts 只接受一个。
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -13,7 +16,6 @@ import * as Migrator from "effect/sql/Migrator";
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
-import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
@@ -59,7 +61,9 @@ const runServerCommand = Effect.fnUntraced(function* (
   },
 ) {
   // Before config resolution, which claims a port and creates directories.
-  const { runServer } = yield* Effect.promise(() => import("../server.ts"));
+  const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
+    Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
+  );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
