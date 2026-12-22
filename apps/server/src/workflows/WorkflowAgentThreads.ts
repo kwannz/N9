@@ -197,7 +197,8 @@ const make = Effect.gen(function* () {
 
   const branchOf = (branch: string | null): AgentReport => (branch === null ? {} : { branch });
 
-  const agents = WorkflowAgents.of({
+  // `Required`, here and below: tests may leave out optional methods, the server may not.
+  const agents: Required<WorkflowAgents["Service"]> = {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
@@ -470,19 +471,23 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
-  });
+  };
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
-  return WorkflowAgents.of({
+  const unsampled: Required<WorkflowAgents["Service"]> = {
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),
     result: Effect.fnUntraced(function* (turn, options) {
       return yield* withoutRoutineSpans(agents.result(turn, options));
     }),
+    report: Effect.fnUntraced(function* (target) {
+      return yield* withoutRoutineSpans(agents.report(target));
+    }),
     interrupt: Effect.fnUntraced(function* (target, options) {
       return yield* withoutRoutineSpans(agents.interrupt(target, options));
     }),
-  });
+  };
+  return unsampled;
 });
 
 export const layer = Layer.effect(WorkflowAgents, make);
