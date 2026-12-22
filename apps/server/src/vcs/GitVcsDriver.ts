@@ -1502,7 +1502,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const result = yield* execute({
       operation: "GitVcsDriver.checkpoints.listSubmodules",
       cwd,
-      args: ["submodule", "foreach", "--quiet", 'printf "%s\\0" "$displaypath"'],
+      args: [
+        ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        "submodule",
+        "foreach",
+        "--quiet",
+        'printf "%s\\0" "$displaypath"',
+      ],
     });
     return result.stdout
       .split("\0")
@@ -1619,7 +1625,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       operation: "GitVcsDriver.checkpoints.resolveCleanHead",
       command: "git",
       cwd,
-      args: ["ls-files", "-v", "-z"],
+      args: [...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "ls-files", "-v", "-z"],
       maxOutputBytes: 1,
       outputMode: "truncate",
       // Only each record's leading tag matters; scan NUL-delimited records.
@@ -2422,6 +2428,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   cwd: input.cwd,
                   args: [
                     ...longPaths,
+                    ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
                     "ls-files",
                     "--others",
                     "--exclude-standard",
@@ -2945,6 +2952,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      // The untracked cache stays as configured: reset writes the user's own index.
+      const restoreConfig = [...longPaths, "-c", "core.fsmonitor=false"];
 
       let commitOid = yield* resolveCheckpointCommit(input.cwd, input.checkpointRef);
 
@@ -2961,7 +2970,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const tracked = yield* execute({
         operation,
         cwd: input.cwd,
-        args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
+        args: [
+          ...restoreConfig,
+          "ls-files",
+          "--cached",
+          `--with-tree=${commitOid}`,
+          "-z",
+          "--",
+          ...scope,
+        ],
       });
       const config =
         tracked.stdout.length > 0
@@ -2998,7 +3015,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "reset", "--quiet", "--", ...scope],
+          args: [...restoreConfig, "reset", "--quiet", "--", ...scope],
         });
       });
       let mutationStarted = false;
@@ -3011,7 +3028,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
-        const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
+        const restore = [
+          ...restoreConfig,
+          "restore",
+          "--source",
+          commitOid,
+          "--worktree",
+          "--staged",
+        ];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
         const restoreAll = execute({
@@ -3036,7 +3060,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           const missing = yield* execute({
             operation,
             cwd: input.cwd,
-            args: [...longPaths, "ls-files", "--deleted", "-z", "--", ...scope],
+            args: [...restoreConfig, "ls-files", "--deleted", "-z", "--", ...scope],
             maxOutputBytes: 1,
             outputMode: "truncate",
           });
@@ -3053,7 +3077,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               operation,
               command: "git",
               cwd: input.cwd,
-              args: ["ls-files", "--full-name", "--sparse", "-v", "-z", "--", ...scope],
+              args: [
+                ...restoreConfig,
+                "ls-files",
+                "--full-name",
+                "--sparse",
+                "-v",
+                "-z",
+                "--",
+                ...scope,
+              ],
               maxOutputBytes: 4_096,
               outputMode: "truncate",
               // The index can be huge; keep only the "S "/"s " records of the NUL-delimited list.
@@ -3116,7 +3149,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const clean = execute({
         operation,
         cwd: input.cwd,
-        args: [...longPaths, "clean", "-fd", "--", ...scope],
+        args: [...restoreConfig, "clean", "-fd", "--", ...scope],
         env: { LC_ALL: "C" },
         allowNonZeroExit: true,
         onSpawn,
@@ -3136,7 +3169,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const remaining = yield* execute({
           operation,
           cwd: input.cwd,
-          args: [...longPaths, "clean", "-dn", "--", ...scope],
+          args: [...restoreConfig, "clean", "-dn", "--", ...scope],
           env: { LC_ALL: "C" },
         });
         if (/^Would remove /m.test(remaining.stdout)) {
@@ -3554,7 +3587,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         const hasGitlinks = yield* execute({
           operation: "GitVcsDriver.checkpoints.hasGitlinks",
           cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
+          args: [
+            ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+            "ls-files",
+            "--format=%(objectmode)",
+            "-z",
+          ],
           outputMode: "truncate",
         }).pipe(
           Effect.match({

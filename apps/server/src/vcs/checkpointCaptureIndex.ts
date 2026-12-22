@@ -578,6 +578,7 @@ export const make = (
         operation,
         cwd: input.location.cwd,
         args: [
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
           "-c",
           "diff.relative=false",
           "diff",

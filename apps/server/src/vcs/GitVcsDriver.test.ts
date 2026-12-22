@@ -1357,7 +1357,7 @@ it.effect("checkpoint capture keeps the shared index a split index still uses", 
 );
 
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
-  "checkpoint capture never runs the repository's fsmonitor program",
+  "checkpoint work never runs the repository's fsmonitor program",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -1392,6 +1392,36 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
       assert.strictEqual(yield* hookRuns, ownAfterCommit);
       assert.strictEqual((yield* git(["show", `${checkpointRef}:ignored.txt`])).stdout, "forced\n");
+
+      const nextRef = CheckpointRef.make("refs/n9/checkpoints/next");
+      const copy = { cwd, fromCheckpointRef: checkpointRef, toCheckpointRef: nextRef };
+      const expectNoHook = Effect.fnUntraced(function* <A, E, R>(
+        name: string,
+        expected: A,
+        call: Effect.Effect<A, E, R>,
+      ) {
+        const before = yield* hookRuns;
+        assert.deepEqual(yield* call, expected, name);
+        assert.strictEqual(yield* hookRuns, before, name);
+      });
+      const { checkpoints } = driver;
+      yield* expectNoHook("unchanged", true, checkpoints.copyCheckpointRefIfUnchanged(copy));
+      yield* expectNoHook(
+        "delete",
+        undefined,
+        checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: [nextRef] }),
+      );
+      yield* expectNoHook("copy", true, checkpoints.copyCheckpointRef(copy));
+      yield* git(["add", "."]);
+      yield* git(["commit", "-m", "leaves the folder clean"]);
+      const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+      yield* expectNoHook("clean head", head, checkpoints.resolveCleanHead(cwd));
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "after\n");
+      yield* fs.writeFileString(path.join(cwd, "extra.txt"), "after\n");
+      yield* expectNoHook("dirty", null, checkpoints.resolveCleanHead(cwd));
+      yield* expectNoHook("restore", true, checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "file.txt")), "again\n");
+      assert.isFalse(yield* fs.exists(path.join(cwd, "extra.txt")));
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
