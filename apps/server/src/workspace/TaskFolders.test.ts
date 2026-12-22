@@ -805,10 +805,33 @@ it.live(
           'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/web" worktree add -q "$N9_WORKTREE_PROJECT_PATH/web" "$N9_WORKTREE_BRANCH" && exit 1',
         );
         assert.equal(yield* worktreeCount(web), 1);
-        assert.deepEqual((yield* run(web, "branch", "--format=%(refname:short)")).split("\n"), [
-          "feature",
-          "main",
-        ]);
+        const webBranches = Effect.map(run(web, "branch", "--format=%(refname:short)"), (listed) =>
+          listed.split("\n"),
+        );
+        assert.deepEqual(yield* webBranches, ["feature", "main"]);
+
+        // So it does when Git refused that rollback and a cancelled launch removes the rest later.
+        yield* attempt(
+          'mkdir -p "$N9_WORKTREE_PROJECT_PATH" && git -C "$N9_PROJECT_ROOT/web" worktree add -q --lock "$N9_WORKTREE_PROJECT_PATH/web" "$N9_WORKTREE_BRANCH" && exit 1',
+        );
+        assert.equal(yield* worktreeCount(web), 2);
+        const listed = yield* run(web, "worktree", "list", "--porcelain");
+        const left = listed
+          .split("\n")
+          .findLast((line) => line.startsWith("worktree "))!
+          .slice(9);
+        yield* run(web, "worktree", "unlock", left);
+        const { root } = (yield* taskFolders.find(left))!;
+        const { kept } = yield* taskFolders.remove({
+          root,
+          force: true,
+          forget: true,
+          deleteBranch: "feature",
+          projectCommands: "permitted",
+        });
+        assert.deepEqual(kept, []);
+        assert.equal(yield* worktreeCount(web), 1);
+        assert.deepEqual(yield* webBranches, ["feature", "main"]);
       }),
     ),
 );
