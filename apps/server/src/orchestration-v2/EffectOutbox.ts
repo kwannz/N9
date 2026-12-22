@@ -113,6 +113,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
+    /** The runs the rewind was asked to discard. Absent on effects stored before this field. */
+    runIds: Schema.optional(Schema.Array(RunId)),
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.capture"),
