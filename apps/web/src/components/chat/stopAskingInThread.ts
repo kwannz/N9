@@ -1,18 +1,9 @@
-// 职责：“批准，本会话不再询问”的网页端规则：谁能看到按钮、成功后清掉旧的权限选择、运行中降权立即生效。
+// 职责：“批准，本会话不再询问”的网页端规则：谁能看到按钮、成功后清掉旧的权限选择。
 // 边界：只读会话、服务器与提供方状态并写输入框草稿；命令由调用方发送，授权由服务端裁决。
 // 不变量：会话的 runtimeMode 是唯一真相；请求发出后用户新选的模式绝不被清除。
 import { canStopAskingInThread } from "@n9tools/client-runtime/state/thread-requests";
 import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
-import {
-  threadFollowsConnection,
-  type EnvironmentThreadShell,
-} from "@n9tools/client-runtime/state/shell";
-import {
-  isRuntimeModeAbove,
-  type ExecutionEnvironmentCapabilities,
-  type RuntimeMode,
-  type ScopedThreadRef,
-} from "@n9tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 import { projectScriptCwd } from "@n9tools/shared/projectScripts";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
@@ -27,7 +18,7 @@ export type StopAskingContext = Omit<Parameters<typeof canStopAskingInThread>[0]
 
 /**
  * What decides whether a thread's approvals offer to stop asking. Null when the thread is unknown
- * or its provider cannot run in Full access, as in the permissions menu.
+ * or its folder rules out Full access, as in the permissions menu.
  */
 export function useStopAskingContext(threadRef: ScopedThreadRef | null): StopAskingContext | null {
   const environmentId = threadRef?.environmentId ?? null;
@@ -44,7 +35,7 @@ export function useStopAskingContext(threadRef: ScopedThreadRef | null): StopAsk
     useProject(environmentId && projectId ? { environmentId, projectId } : null)?.workspaceRoot ??
     null;
   const providers = useEnvironmentProviders();
-  const supportedModes =
+  const supportedRuntimeModes =
     environmentId === null
       ? undefined
       : providers.get(environmentId)?.find((provider) => provider.instanceId === instanceId)
@@ -59,9 +50,8 @@ export function useStopAskingContext(threadRef: ScopedThreadRef | null): StopAsk
       : null,
   );
   if (runtimeMode === undefined) return null;
-  if (supportedModes?.length && !supportedModes.includes("full-access")) return null;
   if (limits.some((limit) => limit.mode === "full-access")) return null;
-  return { capabilities, managedPolicy, runtimeMode };
+  return { capabilities, managedPolicy, runtimeMode, supportedRuntimeModes };
 }
 
 const pickedMode = (threadRef: ScopedThreadRef) =>
@@ -80,24 +70,4 @@ export async function stopAskingInThread<
     useComposerDraftStore.getState().setRuntimeMode(threadRef, null);
   }
   return result;
-}
-
-/**
- * Whether a mode pick must be saved now instead of with the next message: the server answers a
- * working thread's approvals while it is in Full access, so a lower pick has to end that at once.
- */
-export function savesLowerModeNow(input: {
-  readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "stopAskingInThread"> | undefined;
-  readonly thread:
-    | Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks" | "runtimeMode">
-    | undefined;
-  readonly mode: RuntimeMode;
-}): boolean {
-  return (
-    input.capabilities?.stopAskingInThread === true &&
-    input.thread !== undefined &&
-    input.thread.runtimeMode === "full-access" &&
-    isRuntimeModeAbove(input.thread.runtimeMode, input.mode) &&
-    threadFollowsConnection(input.thread)
-  );
 }

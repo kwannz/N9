@@ -1,6 +1,6 @@
-// 职责：固化“本会话不再询问”在网页端的两条规则：成功后清除旧的模式选择；运行中降权立即保存。
+// 职责：固化“本会话不再询问”在网页端的规则：成功后清除旧的模式选择。
 // 边界：只用真实的草稿 store 与纯函数，不渲染组件、不连接服务器。
-// 不变量：失败或用户在途中改选时保留用户的选择；会话空闲或服务器不支持时降权仍随下一条消息保存。
+// 不变量：失败或用户在途中改选时保留用户的选择。
 import {
   EnvironmentId,
   ThreadId,
@@ -12,7 +12,7 @@ import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
-import { savesLowerModeNow, stopAskingInThread } from "./stopAskingInThread";
+import { stopAskingInThread } from "./stopAskingInThread";
 
 const picked = (threadRef: ScopedThreadRef) =>
   useComposerDraftStore.getState().getComposerDraft(threadRef)?.runtimeMode ?? null;
@@ -42,34 +42,5 @@ describe("stopAskingInThread", () => {
         : AsyncResult.failure(Cause.fail(new Error("refused")));
     });
     expect(picked(threadRef)).toBe(left);
-  });
-});
-
-describe("savesLowerModeNow", () => {
-  type Input = Parameters<typeof savesLowerModeNow>[0];
-  const runtime = (status: "running" | "idle") =>
-    ({ status }) as NonNullable<Input["thread"]>["runtime"];
-  const working: Input = {
-    capabilities: { stopAskingInThread: true },
-    thread: { runtimeMode: "full-access", runtime: runtime("running"), pendingBackgroundTasks: [] },
-    mode: "approval-required",
-  };
-
-  it.each<[string, Input, boolean]>([
-    ["a lower pick while the thread works", working, true],
-    ["the same mode", { ...working, mode: "full-access" }, false],
-    [
-      "an idle thread",
-      { ...working, thread: { ...working.thread!, runtime: runtime("idle") } },
-      false,
-    ],
-    [
-      "a thread the server does not answer for",
-      { ...working, thread: { ...working.thread!, runtimeMode: "auto-accept-edits" } },
-      false,
-    ],
-    ["a server without the capability", { ...working, capabilities: {} }, false],
-  ])("%s", (_name, input, expected) => {
-    expect(savesLowerModeNow(input)).toBe(expected);
   });
 });

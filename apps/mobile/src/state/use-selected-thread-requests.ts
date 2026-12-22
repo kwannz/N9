@@ -33,7 +33,6 @@ import {
   type ThreadId,
 } from "@n9tools/contracts";
 import {
-  canStopAskingInThread,
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
@@ -54,7 +53,7 @@ import {
 } from "@n9tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
-import { stopAskingInThread } from "./thread-runtime-mode";
+import { stopAskingInThread, useOffersStopAsking } from "./thread-runtime-mode";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
@@ -382,16 +381,13 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
-  const threadServerConfig = selectedEnvironmentRuntime?.serverConfig;
+  const offersStopAsking = useOffersStopAsking(
+    selectedThreadShell,
+    selectedEnvironmentRuntime?.serverConfig,
+    activePendingApproval,
+  );
   const onStopAsking =
-    selectedThreadShell !== null &&
-    activePendingApproval !== null &&
-    canStopAskingInThread({
-      capabilities: threadServerConfig?.environment.capabilities,
-      managedPolicy: threadServerConfig?.managedPolicy,
-      runtimeMode: selectedThreadShell.runtimeMode,
-      approval: activePendingApproval,
-    })
+    selectedThreadShell !== null && offersStopAsking
       ? async (requestId: RuntimeRequestId) => {
           setRespondingApprovalId(requestId);
           await stopAskingInThread(

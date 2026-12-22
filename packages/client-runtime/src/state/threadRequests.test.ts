@@ -172,6 +172,7 @@ describe("offering to stop asking in a thread", () => {
     capabilities: { stopAskingInThread: true },
     managedPolicy: undefined,
     runtimeMode: "approval-required",
+    supportedRuntimeModes: undefined,
     approval,
   };
   const withApproval = (fields: Partial<ThreadPendingApproval>) => ({
@@ -187,6 +188,11 @@ describe("offering to stop asking in a thread", () => {
     ["a live approval below full access", offered, true],
     ["auto mode", { ...offered, runtimeMode: "auto" as const }, true],
     ["full access", { ...offered, runtimeMode: "full-access" as const }, false],
+    [
+      "a provider without full access",
+      { ...offered, supportedRuntimeModes: ["approval-required" as const] },
+      false,
+    ],
     ["an older server", { ...offered, capabilities: {} }, false],
     ["an environment not loaded yet", { ...offered, capabilities: undefined }, false],
     [

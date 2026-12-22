@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@n9tools/contracts";
-import {
-  canStopAskingInThread,
-  type ChildThreadApproval,
-} from "@n9tools/client-runtime/state/thread-requests";
+import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -12,7 +9,7 @@ import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
 import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import { stopAskingInThread } from "../../state/thread-runtime-mode";
+import { stopAskingInThread, useOffersStopAsking } from "../../state/thread-runtime-mode";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
@@ -24,16 +21,11 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
-  const serverConfig = useEnvironmentServerConfig(entry.thread.environmentId);
-  const child = useThreadShell(entry.thread);
-  const offersStopAsking =
-    child !== null &&
-    canStopAskingInThread({
-      capabilities: serverConfig?.environment.capabilities,
-      managedPolicy: serverConfig?.managedPolicy,
-      runtimeMode: child.runtimeMode,
-      approval: entry.approval,
-    });
+  const offersStopAsking = useOffersStopAsking(
+    useThreadShell(entry.thread),
+    useEnvironmentServerConfig(entry.thread.environmentId),
+    entry.approval,
+  );
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (

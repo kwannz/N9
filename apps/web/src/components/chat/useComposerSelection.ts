@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
+import { savesLowerModeNow } from "@n9tools/client-runtime/state/thread-runtime-mode";
 import type { UnifiedSettings } from "@n9tools/contracts";
 import { msg, useMessages } from "gt-react";
 import type { Dispatch } from "react";
@@ -12,7 +13,6 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { savesLowerModeNow } from "./stopAskingInThread";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,

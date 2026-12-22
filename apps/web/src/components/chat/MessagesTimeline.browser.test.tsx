@@ -2355,6 +2355,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       capabilities: { stopAskingInThread: true },
       managedPolicy: undefined,
       runtimeMode: "approval-required",
+      supportedRuntimeModes: undefined,
     },
   };
   // The command request is one Full access still asks about, so only the app request offers it.

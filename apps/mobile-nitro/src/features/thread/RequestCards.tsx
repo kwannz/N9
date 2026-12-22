@@ -13,6 +13,7 @@ import {
 } from "@n9tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@n9tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@n9tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { isLiquidGlassSupported } from "nitro-ui-glass";
 import { useState } from "react";
@@ -31,7 +32,7 @@ import {
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
 import { serverEnvironment } from "../../state/server.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentThreadShells, projectAtomOrNone } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -160,6 +161,42 @@ export function RequestField(props: {
   );
 }
 
+const NO_MODE_LIMITS = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
+  Atom.withLabel("nitro:runtime-mode-limits:none"),
+);
+
+/** Whether to offer stopAskingInThread: not where the provider rules out Full access. */
+function useOffersStopAsking(threadRef: ScopedThreadRef, approval: ThreadPendingApproval) {
+  const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const project = useAtomValue(projectAtomOrNone(threadRef.environmentId, thread?.projectId));
+  const cwd = thread?.worktreePath ?? project?.workspaceRoot;
+  const instanceId = thread?.modelSelection.instanceId;
+  const allowed =
+    thread !== null &&
+    canStopAskingInThread({
+      capabilities: config?.environment.capabilities,
+      managedPolicy: config?.managedPolicy,
+      runtimeMode: thread.runtimeMode,
+      supportedRuntimeModes: config?.providers.find(
+        (provider) => provider.instanceId === instanceId,
+      )?.supportedRuntimeModes,
+      approval,
+    });
+  const limits = AsyncResult.getOrElse(
+    useAtomValue(
+      allowed && cwd && instanceId
+        ? serverEnvironment.providerRuntimeModeLimits({
+            environmentId: threadRef.environmentId,
+            input: { instanceId, cwd },
+          })
+        : NO_MODE_LIMITS,
+    ),
+    () => null,
+  )?.limits;
+  return allowed && !limits?.some((limit) => limit.mode === "full-access");
+}
+
 /** apps/mobile's PendingApprovalCard: what the agent asks to do and the provider's choices. */
 export function PendingApprovalCard(props: {
   readonly threadRef: ScopedThreadRef;
@@ -170,17 +207,7 @@ export function PendingApprovalCard(props: {
   const m = useMessages();
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
-  const thread = useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef));
-  const offersStopAsking =
-    props.canOperate &&
-    thread !== null &&
-    canStopAskingInThread({
-      capabilities: config?.environment.capabilities,
-      managedPolicy: config?.managedPolicy,
-      runtimeMode: thread.runtimeMode,
-      approval,
-    });
+  const offersStopAsking = useOffersStopAsking(props.threadRef, approval) && props.canOperate;
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },

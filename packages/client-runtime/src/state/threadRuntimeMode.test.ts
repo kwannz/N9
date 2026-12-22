@@ -9,7 +9,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
-import { approveAndStopAsking, pickRuntimeMode } from "./thread-runtime-mode.logic";
+import { approveAndStopAsking, pickRuntimeMode } from "./threadRuntimeMode.ts";
 
 const succeeded = AsyncResult.success(undefined);
 const refused = (fields: { readonly blockedByActiveTurn?: true } = {}) =>
@@ -24,7 +24,7 @@ const refused = (fields: { readonly blockedByActiveTurn?: true } = {}) =>
 
 function setup(initial?: RuntimeMode) {
   let picked = initial;
-  const failures: Array<string> = [];
+  const failures: Array<unknown> = [];
   return {
     picked: () => picked,
     failures,
@@ -38,8 +38,8 @@ function setup(initial?: RuntimeMode) {
           if (picked === mode) picked = undefined;
         },
       },
-      showFailure: (title: string) => {
-        failures.push(title);
+      showFailure: (error: unknown) => {
+        failures.push(error);
       },
     },
   };
@@ -65,15 +65,31 @@ it("keeps the pick and says so when the server refuses to stop asking", async ()
   const { input, picked, failures } = setup("auto");
   await approveAndStopAsking({ ...input, approve: async () => refused() });
   expect(picked()).toBe("auto");
-  expect(failures).toEqual(["Failed to submit approval decision."]);
+  expect(failures).toMatchObject([{ message: "Refused" }]);
 });
 
-const running = { runtimeMode: "full-access", runtime: { activeRunId: "run" } } as const;
+type Thread = NonNullable<Parameters<typeof pickRuntimeMode>[0]["thread"]>;
+const runtime = (status: "running" | "idle") => ({ status }) as Thread["runtime"];
+const running: Thread = {
+  runtimeMode: "full-access",
+  runtime: runtime("running"),
+  pendingBackgroundTasks: [],
+};
+const subagentTask = { kind: "subagent" } as Thread["pendingBackgroundTasks"][number];
+const idle: Thread = { ...running, runtime: runtime("idle") };
 const capable = { stopAskingInThread: true };
 
 it.each([
   ["a lower mode while a turn runs", { thread: running, capabilities: capable }, true],
-  ["an idle thread", { thread: { ...running, runtime: null }, capabilities: capable }, false],
+  ["an idle thread", { thread: idle, capabilities: capable }, false],
+  [
+    "work left running after the turn",
+    {
+      thread: { ...idle, pendingBackgroundTasks: [subagentTask] },
+      capabilities: capable,
+    },
+    true,
+  ],
   [
     "a mode the thread is not above",
     { thread: { ...running, runtimeMode: "approval-required" as const }, capabilities: capable },
@@ -98,7 +114,7 @@ it.each([
 
 it.each([
   ["quietly when only the running turn blocks it", refused({ blockedByActiveTurn: true }), []],
-  ["with a message otherwise", refused(), ["Could not change the permission mode"]],
+  ["with a message otherwise", refused(), [{ message: "Refused" }]],
 ])("keeps a lower mode that was not saved, %s", async (_case, result, shown) => {
   const { input, picked, failures } = setup();
   await pickRuntimeMode({
@@ -109,5 +125,5 @@ it.each([
     save: async () => result,
   });
   expect(picked()).toBe("approval-required");
-  expect(failures).toEqual(shown);
+  expect(failures).toMatchObject(shown);
 });

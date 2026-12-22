@@ -111,9 +111,13 @@ export function canStopAskingInThread(input: {
   readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "stopAskingInThread"> | undefined;
   readonly managedPolicy: ManagedPolicySummary | undefined;
   readonly runtimeMode: RuntimeMode;
+  /** The provider's modes. None listed means every mode, as in the permissions menu. */
+  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly approval: ThreadPendingApproval;
 }): boolean {
+  const { supportedRuntimeModes } = input;
   return (
+    (!supportedRuntimeModes?.length || supportedRuntimeModes.includes("full-access")) &&
     input.capabilities?.stopAskingInThread === true &&
     input.approval.responseCapability === "live" &&
     isApprovalSkippedByFullAccess(input.approval) &&

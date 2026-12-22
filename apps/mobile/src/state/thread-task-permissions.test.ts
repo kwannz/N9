@@ -156,7 +156,10 @@ vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
-vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./entities", () => ({
+  useEnvironmentServerConfig: () => null,
+  useProject: () => null,
+}));
 vi.mock("./server", async () => {
   const { Atom } = await import("effect/reactivity");
   return { environmentServerConfigsAtom: Atom.make(new Map()) };
@@ -634,10 +637,16 @@ describe("mobile task permissions", () => {
     const requestId = RuntimeRequestId.make("approval");
     expect(useSelectedThreadRequests().onStopAsking).toBeNull();
 
-    state.serverConfig = {
-      providers: [],
-      environment: { capabilities: { stopAskingInThread: true } },
-    } as unknown as ServerConfig;
+    const configWith = (providers: ReadonlyArray<unknown>) =>
+      ({
+        providers,
+        environment: { capabilities: { stopAskingInThread: true } },
+      }) as unknown as ServerConfig;
+    const { instanceId } = state.thread.modelSelection;
+    state.serverConfig = configWith([{ instanceId, supportedRuntimeModes: ["approval-required"] }]);
+    expect(useSelectedThreadRequests().onStopAsking).toBeNull();
+
+    state.serverConfig = configWith([]);
     const { onStopAsking } = useSelectedThreadRequests();
     state.approve.mockResolvedValueOnce(AsyncResult.fail(new Error("Refused")));
     await onStopAsking!(requestId);

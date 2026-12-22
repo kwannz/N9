@@ -24,6 +24,10 @@ import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/model
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
+  pickRuntimeMode,
+  type RuntimeModePick,
+} from "@n9tools/client-runtime/state/thread-runtime-mode";
+import {
   type ChatAttachment,
   type EnvironmentId,
   MessageId,
@@ -48,7 +52,6 @@ import { environmentCatalog, environmentPresentations, environmentShell } from "
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { pickRuntimeMode, type RuntimeModePick } from "./threadRuntimeMode.logic.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 const olderSettledThreads = createOlderSettledThreadAtoms(
@@ -350,7 +353,8 @@ export async function setComposerRuntimeMode(ref: ThreadRef, mode: RuntimeMode) 
     capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
       ?.environment.capabilities,
     save: () => saveThreadRuntimeMode(ref, mode),
-    showFailure: showThreadCommandFailure,
+    showFailure: (error) =>
+      showThreadCommandFailure(msg("Could not change the permission mode"), error),
   });
 }
 

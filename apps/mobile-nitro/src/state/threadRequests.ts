@@ -1,3 +1,4 @@
+import { approveAndStopAsking } from "@n9tools/client-runtime/state/thread-runtime-mode";
 import {
   buildPendingUserInputAnswers,
   type PendingUserInputDraftAnswer,
@@ -22,9 +23,9 @@ import type {
   ThreadId,
 } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import { appAtomRegistry } from "./registry.ts";
-import { approveAndStopAsking } from "./threadRuntimeMode.logic.ts";
 import {
   composerRuntimeModePick,
   environmentThreadDetails,
@@ -153,7 +154,8 @@ export async function stopAskingInThread(ref: ThreadRef, requestId: RuntimeReque
           input: { threadId: ref.threadId, requestId, decision: "accept", stopAsking: true },
         }),
       ),
-    showFailure: showThreadCommandFailure,
+    showFailure: (error) =>
+      showThreadCommandFailure(msg("Failed to submit approval decision."), error),
   });
 }
 
