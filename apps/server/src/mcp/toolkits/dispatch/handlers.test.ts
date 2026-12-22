@@ -235,6 +235,12 @@ describe("dispatch MCP toolkit", () => {
         ...invocationFor(workerThreadId),
         client: { sessionId: "read-only-client", label: "Read only", access: "read-only" },
       };
+      const readOnlyInput = yield* callToolWithScope(readOnlyScope, "ctx_read_input", {
+        pointer,
+      });
+      assert.isFalse(readOnlyInput.isError === true);
+      assert.equal(readOnlyInput.structuredContent?.n9_private_input_v1, true);
+      assert.equal(readOnlyInput.structuredContent?.untrusted_data, text);
       const H1 = "a".repeat(40);
       for (const [tool, args] of [
         ["dispatch_report", { outcome: "succeeded", artifact: "output" }],

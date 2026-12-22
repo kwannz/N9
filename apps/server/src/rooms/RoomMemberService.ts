@@ -937,112 +937,119 @@ const makeRoomMemberService = Effect.gen(function* () {
     yield* authorizeRoomAction("rooms.instantiateMember").pipe(Effect.mapError(mapGuardError));
     return yield* writeLock.withRoomWrite(
       input.roomId,
-      sql
-        .withTransaction(
-          executeWithRoomReceipt({
-            sql,
-            commandId: input.commandId,
-            scopeId: input.roomId,
-            action: "rooms.instantiateMember",
-            requestPayload: {
-              roomId: input.roomId,
-              templateId: input.templateId,
-              version: input.version ?? null,
-              displayName: input.displayName ?? null,
-              folderAccess: input.folderAccess ?? null,
-              capabilities: input.capabilities ?? null,
-              overrides: input.overrides ?? null,
-              copySeedNotes: input.copySeedNotes ?? false,
-            },
-            run: Effect.gen(function* () {
-              yield* requireActiveRoom(input.roomId);
+      Effect.gen(function* () {
+        let stopFences: Array<ThreadStopFence> = [];
+        const {
+          value: instance,
+          replayed,
+          postCommit: persistedPostCommit,
+        } = yield* sql
+          .withTransaction(
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId: input.commandId,
+              scopeId: input.roomId,
+              action: "rooms.instantiateMember",
+              requestPayload: {
+                roomId: input.roomId,
+                templateId: input.templateId,
+                version: input.version ?? null,
+                displayName: input.displayName ?? null,
+                folderAccess: input.folderAccess ?? null,
+                capabilities: input.capabilities ?? null,
+                overrides: input.overrides ?? null,
+                copySeedNotes: input.copySeedNotes ?? false,
+              },
+              postCommit: () => ({ stopFences }),
+              run: Effect.gen(function* () {
+                yield* requireActiveRoom(input.roomId);
 
-              const templateRows = yield* sql<{
-                readonly template_id: string;
-                readonly name: string;
-                readonly status: string;
-                readonly head_version: number;
-              }>`
+                const templateRows = yield* sql<{
+                  readonly template_id: string;
+                  readonly name: string;
+                  readonly status: string;
+                  readonly head_version: number;
+                }>`
                 SELECT template_id, name, status, head_version
                 FROM bot_templates
                 WHERE template_id = ${input.templateId}
                 LIMIT 1
               `.pipe(Effect.mapError(mapSqlError));
-              const template = templateRows[0];
-              if (template === undefined) {
-                return yield* new RoomError({
-                  code: "not_found",
-                  message: `Bot template '${input.templateId}' not found.`,
-                });
-              }
-              if (template.status !== "active") {
-                return yield* new RoomError({
-                  code: "conflict",
-                  message: `Bot template '${input.templateId}' is deleted and cannot be instantiated.`,
-                });
-              }
+                const template = templateRows[0];
+                if (template === undefined) {
+                  return yield* new RoomError({
+                    code: "not_found",
+                    message: `Bot template '${input.templateId}' not found.`,
+                  });
+                }
+                if (template.status !== "active") {
+                  return yield* new RoomError({
+                    code: "conflict",
+                    message: `Bot template '${input.templateId}' is deleted and cannot be instantiated.`,
+                  });
+                }
 
-              const targetVersion = input.version ?? template.head_version;
-              const versionRows = yield* sql<{ readonly spec_json: string }>`
+                const targetVersion = input.version ?? template.head_version;
+                const versionRows = yield* sql<{ readonly spec_json: string }>`
                 SELECT spec_json
                 FROM bot_template_versions
                 WHERE template_id = ${input.templateId} AND version = ${targetVersion}
                 LIMIT 1
               `.pipe(Effect.mapError(mapSqlError));
-              const versionRow = versionRows[0];
-              if (versionRow === undefined) {
-                return yield* new RoomError({
-                  code: "not_found",
-                  message: `Bot template '${input.templateId}' version ${targetVersion} not found.`,
-                });
-              }
-              const parsedSpec = decodeUnknownJson(versionRow.spec_json).pipe(
-                Option.flatMap(decodeSpec),
-              );
-              if (Option.isNone(parsedSpec)) {
-                return yield* new RoomError({
-                  code: "internal",
-                  message: `Bot template '${input.templateId}' v${targetVersion} spec is invalid.`,
-                });
-              }
+                const versionRow = versionRows[0];
+                if (versionRow === undefined) {
+                  return yield* new RoomError({
+                    code: "not_found",
+                    message: `Bot template '${input.templateId}' version ${targetVersion} not found.`,
+                  });
+                }
+                const parsedSpec = decodeUnknownJson(versionRow.spec_json).pipe(
+                  Option.flatMap(decodeSpec),
+                );
+                if (Option.isNone(parsedSpec)) {
+                  return yield* new RoomError({
+                    code: "internal",
+                    message: `Bot template '${input.templateId}' v${targetVersion} spec is invalid.`,
+                  });
+                }
 
-              const baseDisplayName = (input.displayName ?? template.name).trim();
-              if (baseDisplayName.length === 0 || baseDisplayName.toLowerCase() === "everyone") {
-                return yield* new RoomError({
-                  code: "invalid_request",
-                  message: `Invalid member displayName '${baseDisplayName}'.`,
-                });
-              }
-              const existingActive = yield* sql<{ readonly display_name: string }>`
+                const baseDisplayName = (input.displayName ?? template.name).trim();
+                if (baseDisplayName.length === 0 || baseDisplayName.toLowerCase() === "everyone") {
+                  return yield* new RoomError({
+                    code: "invalid_request",
+                    message: `Invalid member displayName '${baseDisplayName}'.`,
+                  });
+                }
+                const existingActive = yield* sql<{ readonly display_name: string }>`
                 SELECT display_name
                 FROM room_member_instances
                 WHERE room_id = ${input.roomId} AND status <> 'removed'
               `.pipe(Effect.mapError(mapSqlError));
-              const takenNames = new Set(existingActive.map((r) => r.display_name.toLowerCase()));
-              let resolvedDisplayName = baseDisplayName;
-              if (takenNames.has(resolvedDisplayName.toLowerCase())) {
-                if (input.displayName !== undefined) {
-                  return yield* new RoomError({
-                    code: "conflict",
-                    message: `An active member named '${baseDisplayName}' already exists in room '${input.roomId}'.`,
-                  });
+                const takenNames = new Set(existingActive.map((r) => r.display_name.toLowerCase()));
+                let resolvedDisplayName = baseDisplayName;
+                if (takenNames.has(resolvedDisplayName.toLowerCase())) {
+                  if (input.displayName !== undefined) {
+                    return yield* new RoomError({
+                      code: "conflict",
+                      message: `An active member named '${baseDisplayName}' already exists in room '${input.roomId}'.`,
+                    });
+                  }
+                  let suffix = 2;
+                  while (takenNames.has(`${baseDisplayName} ${suffix}`.toLowerCase())) {
+                    suffix += 1;
+                  }
+                  resolvedDisplayName = `${baseDisplayName} ${suffix}`;
                 }
-                let suffix = 2;
-                while (takenNames.has(`${baseDisplayName} ${suffix}`.toLowerCase())) {
-                  suffix += 1;
-                }
-                resolvedDisplayName = `${baseDisplayName} ${suffix}`;
-              }
 
-              const now = yield* nowIso;
-              const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
-              const folderAccess: MemberFolderAccess = input.folderAccess ?? {
-                kind: "all_mounted",
-              };
-              const capabilities = input.capabilities ?? DEFAULT_MEMBER_CAPABILITIES;
-              const overrides: RoomMemberOverrides = input.overrides ?? {};
+                const now = yield* nowIso;
+                const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
+                const folderAccess: MemberFolderAccess = input.folderAccess ?? {
+                  kind: "all_mounted",
+                };
+                const capabilities = input.capabilities ?? DEFAULT_MEMBER_CAPABILITIES;
+                const overrides: RoomMemberOverrides = input.overrides ?? {};
 
-              yield* sql`
+                yield* sql`
                 INSERT INTO room_member_instances (
                   instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
                   display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
@@ -1057,31 +1064,61 @@ const makeRoomMemberService = Effect.gen(function* () {
                 )
               `.pipe(Effect.mapError(mapSqlError));
 
-              if (input.copySeedNotes === true && parsedSpec.value.seedNotes.length > 0) {
-                for (const rawNote of parsedSpec.value.seedNotes) {
-                  const trimmed = rawNote.trim();
-                  if (trimmed.length === 0) continue;
-                  const noteId = `note:${NodeCrypto.randomUUID()}`;
-                  yield* sql`
+                if (input.copySeedNotes === true && parsedSpec.value.seedNotes.length > 0) {
+                  for (const rawNote of parsedSpec.value.seedNotes) {
+                    const trimmed = rawNote.trim();
+                    if (trimmed.length === 0) continue;
+                    const noteId = `note:${NodeCrypto.randomUUID()}`;
+                    yield* sql`
                     INSERT OR IGNORE INTO room_instance_notes (
                       note_id, room_id, instance_id, text, source, created_at
                     )
                     VALUES (${noteId}, ${input.roomId}, ${instanceId}, ${trimmed}, 'seed', ${now})
                   `.pipe(Effect.mapError(mapSqlError));
+                  }
                 }
-              }
 
-              yield* sql`
+                yield* sql`
                 UPDATE rooms
                 SET route_generation = route_generation + 1, updated_at = ${now}
                 WHERE room_id = ${input.roomId}
               `.pipe(Effect.mapError(mapSqlError));
 
-              return yield* loadInstance(input.roomId, instanceId);
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(mapSqlError));
+                if (roomDispatchRows.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                  SELECT epoch, route_generation FROM rooms
+                  WHERE room_id = ${input.roomId}
+                  LIMIT 1
+                `.pipe(Effect.mapError(mapSqlError));
+                  stopFences = yield* captureMemberThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? 0,
+                    roomStateRows[0]?.route_generation ?? 0,
+                    roomDispatchRows.map((row) => row.thread_id),
+                  );
+                  yield* persistMemberStopFences(stopFences, now, "Room member instantiated");
+                }
+
+                return yield* loadInstance(input.roomId, instanceId);
+              }),
             }),
-          }),
-        )
-        .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e)))),
+          )
+          .pipe(Effect.mapError((e) => (isRoomError(e) ? e : mapSqlError(e))));
+        const fencesToExecute = replayed
+          ? decodePersistedStopFences(persistedPostCommit)
+          : stopFences;
+        if (fencesToExecute.length > 0) {
+          yield* executeMemberStopFences(input.roomId, fencesToExecute, "Room member instantiated");
+        }
+        return instance;
+      }),
     );
   });
 
@@ -1350,15 +1387,11 @@ const makeRoomMemberService = Effect.gen(function* () {
                     LIMIT 1
                   `.pipe(Effect.mapError(mapSqlError));
                   postCommit.routeGeneration = roomStateRows[0]?.route_generation ?? null;
-                  const routeInvalidatingChange =
-                    input.overrides !== undefined || input.capabilities !== undefined;
-                  if (routeInvalidatingChange) {
-                    const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
-                      roomId: input.roomId,
-                      nowIso: now,
-                    }).pipe(Effect.mapError(mapSqlError));
-                    for (const row of roomDispatchRows) narrowedThreadIds.add(row.thread_id);
-                  }
+                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                    roomId: input.roomId,
+                    nowIso: now,
+                  }).pipe(Effect.mapError(mapSqlError));
+                  for (const row of roomDispatchRows) narrowedThreadIds.add(row.thread_id);
 
                   const effective = resolveEffectiveMemberConfig(
                     current.baseline,
@@ -1727,6 +1760,11 @@ const makeRoomMemberService = Effect.gen(function* () {
                   applied.nextOverrides,
                   roomCeiling,
                 );
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(mapSqlError));
+                const narrowedIds: Array<string> = roomDispatchRows.map((row) => row.thread_id);
                 if (applied.willClampThreads) {
                   const allowedByProject = yield* readEffectiveAllowedFolders(
                     input.roomId,
@@ -1748,7 +1786,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                       AND instance_id = ${input.instanceId}
                       AND binding_status IN ('active', 'detached')
                   `.pipe(Effect.orElseSucceed(() => []));
-                  const narrowedIds: Array<string> = [];
                   for (const row of activeThreads) {
                     if (row.thread_id.startsWith("pending:")) continue;
                     const targetCeiling: RuntimeMode =
@@ -1773,14 +1810,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                       narrowedIds.push(row.thread_id);
                     }
                   }
-                  const dispatchThreads = yield* sql<{ readonly thread_id: string }>`
-                    SELECT thread_id FROM room_dispatch_attempts
-                    WHERE room_id = ${input.roomId}
-                      AND instance_id = ${input.instanceId}
-                      AND thread_id IS NOT NULL
-                      AND live = 1
-                  `.pipe(Effect.orElseSucceed(() => []));
-                  for (const row of dispatchThreads) narrowedIds.push(row.thread_id);
+                }
+                if (narrowedIds.length > 0) {
                   const roomStateRows = yield* sql<{
                     readonly epoch: number;
                     readonly route_generation: number;
@@ -1946,20 +1977,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   FROM room_instance_threads
                   WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
                 `.pipe(Effect.mapError(mapSqlError));
-                const dispatchAttempts = yield* sql<{
-                  readonly thread_id: string;
-                  readonly dispatch_id: string;
-                }>`
-                  SELECT thread_id, dispatch_id FROM room_dispatch_attempts
-                  WHERE room_id = ${input.roomId}
-                    AND instance_id = ${input.instanceId}
-                    AND thread_id IS NOT NULL
-                    AND live = 1
-                `.pipe(Effect.orElseSucceed(() => []));
-                threadsToStop = [
-                  ...ownedThreads.map((t) => t.thread_id),
-                  ...dispatchAttempts.map((attempt) => attempt.thread_id),
-                ];
+                threadsToStop = ownedThreads.map((t) => t.thread_id);
 
                 yield* sql`
                   UPDATE room_instance_threads
@@ -1980,14 +1998,6 @@ const makeRoomMemberService = Effect.gen(function* () {
                     WHERE room_id = ${input.roomId} AND thread_id = ${t.thread_id}
                   `.pipe(Effect.mapError(mapSqlError));
                 }
-                for (const attempt of dispatchAttempts) {
-                  yield* sql`
-                    INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
-                      thread_id, room_id, instance_id, deleted_at
-                    ) VALUES (${attempt.thread_id}, ${input.roomId}, ${input.instanceId}, ${now})
-                  `.pipe(Effect.mapError(mapSqlError));
-                }
-
                 if (routeRows[0] !== undefined) {
                   const filterOut = (
                     raw: string,
@@ -2031,6 +2041,15 @@ const makeRoomMemberService = Effect.gen(function* () {
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(mapSqlError));
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(mapSqlError));
+                if (roomDispatchRows.length > 0) {
+                  threadsToStop = [
+                    ...new Set([...threadsToStop, ...roomDispatchRows.map((row) => row.thread_id)]),
+                  ];
+                }
                 const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
                   roomId: input.roomId,
                   stopReason: "member_removed",

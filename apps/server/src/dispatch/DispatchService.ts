@@ -457,6 +457,7 @@ const make = Effect.gen(function* () {
         yield* Store.setAttemptCleanupState(sql, {
           dispatchId: action.lease.dispatchId,
           cleanupState: "pending",
+          errorCode: null,
           nowIso: input.nowIso,
         });
       } else if (action.kind === "stop") {
@@ -532,6 +533,7 @@ const make = Effect.gen(function* () {
           yield* Store.setAttemptCleanupState(sql, {
             dispatchId: action.lease.dispatchId,
             cleanupState: "pending",
+            errorCode: null,
             nowIso: input.nowIso,
           });
         }

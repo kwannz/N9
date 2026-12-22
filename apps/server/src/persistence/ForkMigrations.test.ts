@@ -178,6 +178,7 @@ describe("fork migrations", () => {
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
+        [25, "F025_RoomDispatchLiveNormalize"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -343,6 +344,7 @@ describe("fork migrations", () => {
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
+        [25, "F025_RoomDispatchLiveNormalize"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -437,6 +439,7 @@ describe("fork migrations", () => {
         [22, "F022_DropLegacyTables"],
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
+        [25, "F025_RoomDispatchLiveNormalize"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

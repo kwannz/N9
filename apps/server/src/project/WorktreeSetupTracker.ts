@@ -75,6 +75,10 @@ export class WorktreeSetupTracker extends Context.Service<
     /** Why a launch with no run could not make its worktree; a new hold clears it. */
     readonly failWorkspace: (threadId: ThreadId, detail: string) => Effect.Effect<void>;
     readonly workspaceFailure: (threadId: ThreadId) => Effect.Effect<string | null>;
+    /** Last terminal preparation phase after the snapshot itself is retained or expired. */
+    readonly preparationFailure: (
+      threadId: ThreadId,
+    ) => Effect.Effect<"failed" | "cancelled" | null>;
     readonly trackWorkspaceRetry: (
       threadId: ThreadId,
     ) => Effect.Effect<
@@ -148,6 +152,7 @@ export const make = Effect.gen(function* () {
   >();
   const workspaceRetries = new Map<ThreadId, Set<Deferred.Deferred<void>>>();
   const workspaceFailures = new Map<ThreadId, string>();
+  const preparationFailures = new Map<ThreadId, "failed" | "cancelled">();
   const changes = yield* PubSub.unbounded<{
     readonly threadId: ThreadId;
     readonly snapshot: WorktreeSetupSnapshot | null;
@@ -197,6 +202,7 @@ export const make = Effect.gen(function* () {
 
   const begin: WorktreeSetupTracker["Service"]["begin"] = Effect.fn("WorktreeSetupTracker.begin")(
     function* (input) {
+      preparationFailures.delete(input.threadId);
       yield* clearRetention(input.threadId);
       const startedAt = yield* nowIso;
       const ordered = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id));
@@ -311,6 +317,10 @@ export const make = Effect.gen(function* () {
       },
     }));
     if (!snapshot) return null;
+    yield* Effect.sync(() => {
+      if (phase === "failed" || phase === "cancelled") preparationFailures.set(threadId, phase);
+      else preparationFailures.delete(threadId);
+    });
     yield* clearRetention(threadId);
     const fiber = yield* remove(threadId).pipe(
       Effect.delay(FINISHED_RETENTION),
@@ -352,6 +362,7 @@ export const make = Effect.gen(function* () {
   const holdWorkspace = (threadId: ThreadId) =>
     Effect.sync(() => {
       workspaceFailures.delete(threadId);
+      preparationFailures.delete(threadId);
       const hold = workspaceHolds.get(threadId) ?? {
         count: 0,
         released: Deferred.makeUnsafe<void>(),
@@ -384,6 +395,9 @@ export const make = Effect.gen(function* () {
 
   const workspaceFailure = (threadId: ThreadId) =>
     Effect.sync(() => workspaceFailures.get(threadId) ?? null);
+
+  const preparationFailure = (threadId: ThreadId) =>
+    Effect.sync(() => preparationFailures.get(threadId) ?? null);
 
   const trackWorkspaceRetry = Effect.fn("WorktreeSetupTracker.trackWorkspaceRetry")(function* (
     threadId: ThreadId,
@@ -458,6 +472,7 @@ export const make = Effect.gen(function* () {
     awaitWorkspaceRelease,
     failWorkspace,
     workspaceFailure,
+    preparationFailure,
     trackWorkspaceRetry,
     stopWorkspaceRetries,
     get,

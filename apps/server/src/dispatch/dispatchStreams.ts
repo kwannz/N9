@@ -40,6 +40,18 @@ export const dispatchCleanupEffectId = (dispatchId: string, epoch: number, gener
     : `dispatch:cleanup:${segment}:${epoch}:${generation}`;
 };
 
+const GIT_REF_SAFE_CHAR = /^[A-Za-z0-9_-]$/;
+
+// Git rejects `:` and `..`/trailing-dot refs; percent-encode every other byte so legal
+// dispatch ids like `att:1` map to deterministic, collision-free branch names.
+export const dispatchBranchName = (dispatchId: string) =>
+  `dispatch/${Array.from(new TextEncoder().encode(dispatchId), (byte) => {
+    const char = String.fromCharCode(byte);
+    return GIT_REF_SAFE_CHAR.test(char)
+      ? char
+      : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }).join("")}`;
+
 export const dispatchThreadId = (dispatchId: string) =>
   ThreadId.make(`dispatch-thread:${dispatchId}`);
 

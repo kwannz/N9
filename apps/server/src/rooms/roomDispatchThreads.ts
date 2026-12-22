@@ -19,7 +19,10 @@ export const listActiveRoomDispatchThreads = Effect.fn("RoomDispatchThreads.list
       FROM room_dispatch_attempts
       WHERE room_id = ${roomId}
         AND thread_id IS NOT NULL
-        AND live = 1
+        AND (
+          live = 1
+          OR (thread_owned = 1 AND cleanup_state IN ('pending','failed'))
+        )
       ORDER BY created_at ASC, dispatch_id ASC
     `;
   return rows;

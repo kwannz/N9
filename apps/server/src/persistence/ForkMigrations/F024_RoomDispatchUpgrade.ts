@@ -6,6 +6,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { createDispatchTables } from "./F023_RoomDispatch.ts";
 
+// ALTER TABLE appends columns at the end, so R1-upgraded attempt tables keep
+// thread_owned/worktree_owned/cleanup_generation after updated_at instead of the fresh F023
+// column order; every query addresses columns by name, so this order residual is intentional.
 const ensureAttemptColumns = Effect.fn("F024.ensureAttemptColumns")(function* (
   sql: SqlClient.SqlClient,
 ) {

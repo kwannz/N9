@@ -382,6 +382,10 @@ function insertAttemptRow(
       UPDATE room_dispatch_attempts
       SET live = 0, updated_at = ${input.nowIso}
       WHERE binding_id = ${input.bindingId} AND task_id = ${input.taskId} AND live = 1
+        AND (
+          cleanup_state = 'done'
+          OR (cleanup_state = 'none' AND thread_owned = 0 AND worktree_owned = 0)
+        )
     `;
     yield* sql`
       INSERT INTO room_dispatch_attempts (
@@ -694,7 +698,11 @@ export function setAttemptCleanupState(
       death_evidence_json = CASE WHEN ${input.deathEvidence === undefined ? 0 : 1} = 1
         THEN ${input.deathEvidence === undefined || input.deathEvidence === null ? null : encodeDeath(input.deathEvidence)}
         ELSE death_evidence_json END,
-      error_code = COALESCE(${input.errorCode ?? null}, error_code),
+      error_code = CASE
+        WHEN ${input.errorCode === undefined ? 0 : 1} = 1 THEN ${input.errorCode ?? null}
+        WHEN ${input.cleanupState} = 'done' AND error_code = ${DISPATCH_CLEANUP_EXHAUSTED_CODE} THEN NULL
+        ELSE error_code
+      END,
       lease_owner = CASE WHEN ${input.leaseOwner === undefined ? 0 : 1} = 1 THEN ${input.leaseOwner ?? null} ELSE lease_owner END,
       live = CASE WHEN ${input.live === undefined ? 0 : 1} = 1 THEN ${input.live ?? 0} ELSE live END,
       cleanup_generation = CASE WHEN ${input.cleanupGeneration === undefined ? 0 : 1} = 1

@@ -686,6 +686,15 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
 
     // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
     assert.include(readOnlyToolNames, "mcp__n9-code__n9_background_wait");
+    assert.include(readOnlyToolNames, "mcp__n9-code__ctx_read_input");
+    for (const writeTool of [
+      "dispatch_report",
+      "dispatch_ask",
+      "dispatch_progress",
+      "dispatch_wait",
+    ]) {
+      assert.notInclude(readOnlyToolNames, `mcp__n9-code__${writeTool}`);
+    }
     assert.deepEqual(
       [...ClaudeAdapterV2.CLAUDE_READ_ONLY_N9_MCP_ALLOWED_TOOLS].sort(),
       readOnlyToolNames,

@@ -26,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -37,6 +38,7 @@ import * as Store from "./DispatchStore.ts";
 import {
   attemptLane,
   dispatchAttemptEffectId,
+  dispatchBranchName,
   dispatchCleanupEffectId,
   dispatchDestination,
   dispatchFactSeal,
@@ -144,6 +146,7 @@ function buildDispatchPrompt(input: {
 }
 
 const WORKSPACE_RELEASE_TIMEOUT = Duration.seconds(30);
+const WORKSPACE_SETUP_TIMEOUT = Duration.seconds(30);
 
 const THREAD_NOT_FOUND_TAGS: ReadonlySet<string> = new Set([
   "ProjectionStoreThreadNotFoundError",
@@ -251,7 +254,43 @@ const make = Effect.gen(function* () {
       return;
     }
     const snapshot = yield* tracker.get(threadId);
-    if (snapshot?.phase !== "done") {
+    if (snapshot === null) {
+      if (held) {
+        return yield* new DispatchError({
+          code: "conflict",
+          message: "Workspace preparation did not finish.",
+        });
+      }
+      const failure = yield* tracker.workspaceFailure(threadId);
+      const preparationFailure = yield* tracker.preparationFailure(threadId);
+      if (failure !== null || preparationFailure !== null) {
+        return yield* new DispatchError({
+          code: "conflict",
+          message: "Workspace preparation did not finish.",
+        });
+      }
+      return;
+    }
+    if (snapshot.phase === "done") return;
+    if (snapshot.phase !== "running") {
+      return yield* new DispatchError({
+        code: "conflict",
+        message: "Workspace preparation did not finish.",
+      });
+    }
+    const terminal = yield* tracker.stream(threadId).pipe(
+      Stream.filter((entry) => entry === null || entry.phase !== "running"),
+      Stream.runHead,
+      Effect.map(Option.getOrUndefined),
+      Effect.timeoutOption(WORKSPACE_SETUP_TIMEOUT),
+    );
+    if (Option.isNone(terminal)) {
+      return yield* new DispatchError({
+        code: "conflict",
+        message: "Timed out waiting for workspace preparation.",
+      });
+    }
+    if (terminal.value?.phase !== "done") {
       return yield* new DispatchError({
         code: "conflict",
         message: "Workspace preparation did not finish.",
@@ -370,7 +409,7 @@ const make = Effect.gen(function* () {
           const threadId = threadIdRaw === null ? null : ThreadId.make(threadIdRaw);
           const projectId = row.project_id ?? placement?.projectId ?? null;
           const workspaceRoot = yield* workspaceRootFor(projectId);
-          const branch = `dispatch/${input.dispatchId}`;
+          const branch = dispatchBranchName(input.dispatchId);
           const receiptOwned =
             row.thread_owned === 1 || threadId === null
               ? false
@@ -893,7 +932,7 @@ const make = Effect.gen(function* () {
                 workspaceStrategy: {
                   type: "worktree",
                   baseRef: lease.placement.baseRef,
-                  branch: `dispatch/${request.dispatchId}`,
+                  branch: dispatchBranchName(request.dispatchId),
                 },
                 initialMessage: { text: prompt, attachments: [] },
                 createdBy: "agent",
@@ -942,7 +981,7 @@ const make = Effect.gen(function* () {
               dispatchId: request.dispatchId,
               epoch: request.epoch,
               threadId,
-              worktreePath: projectionWorktree,
+              worktreePath: null,
               nowIso: now.iso,
               activeOnly: true,
             });
@@ -955,53 +994,53 @@ const make = Effect.gen(function* () {
               });
               return { tag: "gated" as const };
             }
+            const waitResult = yield* Effect.result(awaitWorkspaceReady(threadId, "place"));
+            if (waitResult._tag === "Failure") {
+              const latestRow = yield* Store.loadAttemptRow(sql, request.dispatchId);
+              const abandoned =
+                latestRow === undefined ||
+                latestRow.live !== 1 ||
+                latestRow.cleanup_state !== "none" ||
+                latestRow.phase !== "placing";
+              if (abandoned) {
+                yield* compensatePlace({
+                  threadId,
+                  worktreePath: projectionWorktree,
+                  projectId: lease.placement.projectId,
+                  reason: "Dispatch placement abandoned while waiting for workspace",
+                });
+                return { tag: "gated" as const };
+              }
+              const waitError = waitResult.failure;
+              return yield* failWith(
+                isDispatchError(waitError) ? waitError.code : "internal",
+                isDispatchError(waitError)
+                  ? waitError.message
+                  : "Workspace preparation did not finish.",
+              );
+            }
             let worktreePath = projectionWorktree;
             if (worktreePath === null) {
-              const waitResult = yield* Effect.result(awaitWorkspaceReady(threadId, "place"));
-              if (waitResult._tag === "Failure") {
-                const latestRow = yield* Store.loadAttemptRow(sql, request.dispatchId);
-                const abandoned =
-                  latestRow === undefined ||
-                  latestRow.live !== 1 ||
-                  latestRow.cleanup_state !== "none" ||
-                  latestRow.phase !== "placing";
-                if (abandoned) {
-                  yield* compensatePlace({
-                    threadId,
-                    worktreePath: null,
-                    projectId: lease.placement.projectId,
-                    reason: "Dispatch placement abandoned while waiting for workspace",
-                  });
-                  return { tag: "gated" as const };
-                }
-                const waitError = waitResult.failure;
-                return yield* failWith(
-                  isDispatchError(waitError) ? waitError.code : "internal",
-                  isDispatchError(waitError)
-                    ? waitError.message
-                    : "Workspace preparation did not finish.",
-                );
-              }
               const shellResult = yield* Effect.result(threads.getThreadShell(threadId));
               worktreePath =
                 shellResult._tag === "Success" ? (shellResult.success?.worktreePath ?? null) : null;
-              if (worktreePath !== null) {
-                const wt = yield* Store.setAttemptWorktreeOwnership(sql, {
-                  dispatchId: request.dispatchId,
-                  epoch: request.epoch,
+            }
+            if (worktreePath !== null) {
+              const wt = yield* Store.setAttemptWorktreeOwnership(sql, {
+                dispatchId: request.dispatchId,
+                epoch: request.epoch,
+                worktreePath,
+                nowIso: now.iso,
+                activeOnly: true,
+              });
+              if (wt.length !== 1) {
+                yield* compensatePlace({
+                  threadId,
                   worktreePath,
-                  nowIso: now.iso,
-                  activeOnly: true,
+                  projectId: lease.placement.projectId,
+                  reason: "Dispatch placement abandoned while waiting for workspace",
                 });
-                if (wt.length !== 1) {
-                  yield* compensatePlace({
-                    threadId,
-                    worktreePath,
-                    projectId: lease.placement.projectId,
-                    reason: "Dispatch placement abandoned while waiting for workspace",
-                  });
-                  return { tag: "gated" as const };
-                }
+                return { tag: "gated" as const };
               }
             }
             return { tag: "ok" as const, projection, worktreePath };

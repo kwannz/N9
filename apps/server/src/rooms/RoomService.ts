@@ -1370,6 +1370,33 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               updated_at = ${updatedAt}
             WHERE room_id = ${state.roomId}
           `.pipe(Effect.mapError(toRoomError("sync a room's route state")));
+          if (structuralChange) {
+            const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+              roomId: state.roomId,
+              nowIso: updatedAt,
+            }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+            if (roomDispatchRows.length > 0) {
+              const roomStateRows = yield* sql<{
+                readonly epoch: number;
+                readonly route_generation: number;
+              }>`
+                SELECT epoch, route_generation FROM rooms
+                WHERE room_id = ${state.roomId}
+                LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read room route state")));
+              const fences = yield* captureRoomThreadFences(
+                RoomId.make(state.roomId),
+                roomStateRows[0]?.epoch ?? state.epoch,
+                roomStateRows[0]?.route_generation ?? 0,
+                roomDispatchRows.map((row) => row.thread_id),
+              );
+              yield* persistRoomStopFences(
+                fences,
+                updatedAt,
+                state.paused ? "Room stopped" : "Room resumed",
+              );
+            }
+          }
         }),
       )
       .pipe(
@@ -3680,9 +3707,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const now = yield* nowIso;
         const access: RoomFolderAccessMode = input.access ?? "read-write";
         const nextSortOrder = loaded.room.folders.length;
-        yield* sql
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        let committedRouteGeneration: number | null = null;
+        const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
-            executeWithRoomReceipt({
+            executeWithRoomReceiptDetailed({
               sql,
               commandId: input.commandId,
               scopeId: input.roomId,
@@ -3692,6 +3721,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 projectId: input.projectId,
                 access,
               },
+              postCommit: () => ({ stopFences: fences, routeGeneration: committedRouteGeneration }),
               run: Effect.gen(function* () {
                 yield* sql`
                     INSERT OR IGNORE INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
@@ -3702,6 +3732,29 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     SET route_generation = route_generation + 1, updated_at = ${now}
                     WHERE room_id = ${input.roomId}
                   `.pipe(Effect.mapError(toRoomError("bump room route generation")));
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                if (roomDispatchRows.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  committedRouteGeneration =
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                    committedRouteGeneration,
+                    roomDispatchRows.map((row) => row.thread_id),
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room folder mounted");
+                }
                 return { ok: true };
               }),
             }),
@@ -3709,6 +3762,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .pipe(
             Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("mount a room folder")(e))),
           );
+        const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        if (fencesToExecute.length > 0) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder mounted");
+        }
         return yield* getRoom(input.roomId);
       }),
     );
@@ -3909,13 +3966,29 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `.pipe(Effect.mapError(toRoomError("bump room route generation")));
-                if (input.access === "read-only" && previousAccess !== "read-only") {
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                const affectedThreadSet = new Set(roomDispatchRows.map((row) => row.thread_id));
+                const downgrade = input.access === "read-only" && previousAccess !== "read-only";
+                if (downgrade) {
                   const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
                     roomId: input.roomId,
                     stopReason: "room_folder_access_downgraded",
                     nowIso: now,
                   }).pipe(Effect.mapError(toRoomError("cancel room rounds on folder downgrade")));
                   cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                  const activeThreads = yield* sql<{ readonly thread_id: string }>`
+                    SELECT thread_id FROM room_instance_threads
+                    WHERE room_id = ${input.roomId}
+                      AND project_id = ${input.projectId}
+                      AND binding_status IN ('active', 'detached')
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  for (const row of activeThreads) affectedThreadSet.add(row.thread_id);
+                  for (const tid of cancelledRounds.affectedThreadIds) affectedThreadSet.add(tid);
+                }
+                if (affectedThreadSet.size > 0 || cancelledRoundIds.length > 0) {
                   const roomStateRows = yield* sql<{
                     readonly epoch: number;
                     readonly route_generation: number;
@@ -3926,30 +3999,22 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   `.pipe(Effect.orElseSucceed(() => []));
                   committedRouteGeneration =
                     roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
-                  const activeThreads = yield* sql<{ readonly thread_id: string }>`
-                    SELECT thread_id FROM room_instance_threads
-                    WHERE room_id = ${input.roomId}
-                      AND project_id = ${input.projectId}
-                      AND binding_status IN ('active', 'detached')
-                  `.pipe(Effect.orElseSucceed(() => []));
-                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
-                    roomId: input.roomId,
-                    nowIso: now,
-                  }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
-                  const allThreadIds = [
-                    ...new Set([
-                      ...activeThreads.map((row) => row.thread_id),
-                      ...cancelledRounds.affectedThreadIds,
-                      ...roomDispatchRows.map((row) => row.thread_id),
-                    ]),
-                  ].filter((tid) => !isPendingSyntheticThreadId(tid));
-                  fences = yield* captureRoomThreadFences(
-                    input.roomId,
-                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
-                    committedRouteGeneration,
-                    allThreadIds,
+                  const allThreadIds = [...affectedThreadSet].filter(
+                    (tid) => !isPendingSyntheticThreadId(tid),
                   );
-                  yield* persistRoomStopFences(fences, now, "Room folder downgraded");
+                  if (allThreadIds.length > 0) {
+                    fences = yield* captureRoomThreadFences(
+                      input.roomId,
+                      roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                      committedRouteGeneration,
+                      allThreadIds,
+                    );
+                    yield* persistRoomStopFences(
+                      fences,
+                      now,
+                      downgrade ? "Room folder downgraded" : "Room folder access updated",
+                    );
+                  }
                 }
                 return { ok: true };
               }),
@@ -4054,15 +4119,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     if (!isPendingSyntheticThreadId(tid)) affectedThreadSet.add(tid);
                   }
                 }
-                if (orchestrationChanged || loweringCeiling) {
-                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
-                    roomId: input.roomId,
-                    nowIso: now,
-                  }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
-                  for (const row of roomDispatchRows) {
-                    if (isPendingSyntheticThreadId(row.thread_id)) continue;
-                    affectedThreadSet.add(row.thread_id);
-                  }
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                for (const row of roomDispatchRows) {
+                  if (isPendingSyntheticThreadId(row.thread_id)) continue;
+                  affectedThreadSet.add(row.thread_id);
                 }
                 if (loweringCeiling) {
                   const activeThreadRows = yield* sql<{ readonly thread_id: string }>`
@@ -4647,6 +4710,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const folderAccess: MemberFolderAccess = isZeroFolder
           ? { kind: "none" }
           : { kind: "all_mounted" };
+        let fences: ReadonlyArray<ThreadStopFence> = [];
 
         if (input.threadId === undefined) {
           let boundProjectId: ProjectId = loaded.room.projectId;
@@ -4775,11 +4839,42 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     worktreePath: isZeroFolder ? scratchDir : (hostShell?.worktreePath ?? null),
                   }),
                 ).pipe(Effect.mapError(toRoomError("create a member thread")));
-                yield* sql`
-                  UPDATE rooms
-                  SET route_generation = route_generation + 1, updated_at = ${now}
-                  WHERE room_id = ${input.roomId}
-                `.pipe(Effect.mapError(toRoomError("add a room member")));
+                yield* sql
+                  .withTransaction(
+                    Effect.gen(function* () {
+                      yield* sql`
+                        UPDATE rooms
+                        SET route_generation = route_generation + 1, updated_at = ${now}
+                        WHERE room_id = ${input.roomId}
+                      `.pipe(Effect.mapError(toRoomError("add a room member")));
+                      const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                        roomId: input.roomId,
+                        nowIso: now,
+                      }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                      if (roomDispatchRows.length > 0) {
+                        const roomStateRows = yield* sql<{
+                          readonly epoch: number;
+                          readonly route_generation: number;
+                        }>`
+                          SELECT epoch, route_generation FROM rooms
+                          WHERE room_id = ${input.roomId}
+                          LIMIT 1
+                        `.pipe(Effect.orElseSucceed(() => []));
+                        fences = yield* captureRoomThreadFences(
+                          input.roomId,
+                          roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                          roomStateRows[0]?.route_generation ?? 0,
+                          roomDispatchRows.map((row) => row.thread_id),
+                        );
+                        yield* persistRoomStopFences(fences, now, "Room member added");
+                      }
+                    }),
+                  )
+                  .pipe(
+                    Effect.mapError((e) =>
+                      isRoomError(e) ? e : toRoomError("add a room member")(e),
+                    ),
+                  );
               }).pipe(Effect.onError(() => rollbackReservedMember));
             }),
           );
@@ -4868,11 +4963,35 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   SET route_generation = route_generation + 1, updated_at = ${now}
                   WHERE room_id = ${input.roomId}
                 `;
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                if (roomDispatchRows.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                    roomStateRows[0]?.route_generation ?? 0,
+                    roomDispatchRows.map((row) => row.thread_id),
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room member added");
+                }
               }),
             )
             .pipe(
               Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("add a room member")(e))),
             );
+        }
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(input.roomId, fences, "Room member added");
         }
         return yield* getRoom(input.roomId);
       }),
