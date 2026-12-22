@@ -65,13 +65,33 @@ async function readSavedDrafts(): Promise<Record<string, ComposerDraft>> {
   );
 }
 
+const joinTexts = (ahead: string, behind: string) =>
+  ahead === "" || ahead === behind ? behind : behind === "" ? ahead : `${ahead}\n\n${behind}`;
+
+/** `preferred` wins a shared id and the limit, past which the drafts file could not be saved. */
+const joinRecords = (
+  preferred: ReadonlyArray<ComposerContextRecord>,
+  others: ReadonlyArray<ComposerContextRecord>,
+) =>
+  [
+    ...preferred,
+    ...others.filter((record) => !preferred.some((kept) => kept.contextId === record.contextId)),
+  ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+
 /** Rejects when the file could not be read; the next call reads it again. */
 function load(): Promise<void> {
   loading ??= readSavedDrafts().then(
     (saved) => {
-      // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
-      appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
+      // An edit made before the file was read never saw the saved draft, so both are kept.
+      const drafts = { ...saved };
+      for (const [key, current] of Object.entries(appAtomRegistry.get(state).drafts)) {
+        const before = saved[key] ?? EMPTY_DRAFT;
+        drafts[key] = {
+          text: joinTexts(before.text, current.text),
+          records: joinRecords(current.records, before.records),
+        };
+      }
+      appAtomRegistry.set(state, { drafts, ready: true });
     },
     (error: unknown) => {
       loading = undefined;
@@ -197,18 +217,8 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
-    text:
-      text === "" || draft.text === text
-        ? draft.text
-        : draft.text === ""
-          ? text
-          : `${text}\n\n${draft.text}`,
-    records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
-      ),
-    ],
+    text: joinTexts(text, draft.text),
+    records: joinRecords(records, draft.records),
   }));
 }
 

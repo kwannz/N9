@@ -1,4 +1,9 @@
-import { CommandId, EnvironmentId, ThreadId } from "@n9tools/contracts";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  CommandId,
+  EnvironmentId,
+  ThreadId,
+} from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
@@ -200,6 +205,66 @@ it("never drops a saved draft, whichever reads of the file fail", async () => {
     device.readsFail = false;
     vi.useRealTimers();
   }
+});
+
+it("keeps a thread's saved draft and what is typed into it, whichever reads of the file fail", async () => {
+  vi.useFakeTimers();
+  try {
+    const key = "env:saved";
+    const edits = ["typed", "cleared", "typed", "restored"] as const;
+    for (let failures = 0; failures < 2 ** edits.length; failures++) {
+      device.data.set(DRAFTS_FILE, savedDrafts({ [key]: "precious" }));
+      vi.resetModules();
+      const app = await import("./composerDrafts.ts");
+      const expected = new Set(["precious"]);
+      for (const [index, edit] of [...edits, "typed" as const].entries()) {
+        device.readsFail = (failures & (1 << index)) !== 0;
+        // A composer edits the text it shows, so a send clears only what was visible.
+        const shown = app.readComposerDraft(key).text;
+        if (edit === "cleared") {
+          for (const text of expected) if (shown.includes(text)) expected.delete(text);
+          app.clearComposerDraft(key);
+        } else {
+          expected.add(`${edit} ${index}`);
+          if (edit === "typed") app.setComposerDraftText(key, `${shown}${edit} ${index}`);
+          else app.restoreComposerDraft(key, `${edit} ${index}`, []);
+        }
+        await vi.advanceTimersByTimeAsync(1_000);
+        if (expected.has("precious")) {
+          expect(device.data.get(DRAFTS_FILE), `failures ${failures}`).toContain("precious");
+        }
+      }
+      const { text } = app.readComposerDraft(key);
+      for (const kept of ["precious", "typed 0", "typed 2", "restored 3", "typed 4"]) {
+        const count = text.split(kept).length - 1;
+        expect(count, `failures ${failures}: ${kept} in ${text}`).toBe(expected.has(kept) ? 1 : 0);
+      }
+      expect(device.data.get(DRAFTS_FILE)).toBe(savedDrafts({ [key]: text }));
+    }
+  } finally {
+    device.readsFail = false;
+    vi.useRealTimers();
+  }
+});
+
+it("saves a joined draft that names more records than one message can carry", async () => {
+  const records = (from: number) =>
+    Array.from({ length: COMPOSER_CONTEXT_MAX_RECORDS }, (_, index) =>
+      threadContextRecord({ ...ref, threadId: ThreadId.make(`thread-${from + index}`) }, "Title"),
+    );
+  device.data.set(
+    DRAFTS_FILE,
+    JSON.stringify({
+      version: 1,
+      drafts: { "env:full": { text: "precious", context: { version: 1, records: records(0) } } },
+    }),
+  );
+  vi.resetModules();
+  const app = await import("./composerDrafts.ts");
+  const typed = records(COMPOSER_CONTEXT_MAX_RECORDS / 2);
+  app.restoreComposerDraft("env:full", "typed", typed);
+  await vi.waitFor(() => expect(device.data.get(DRAFTS_FILE)).toContain("precious\\n\\ntyped"));
+  expect(app.readComposerDraft("env:full").records).toEqual(typed);
 });
 
 it("copies a drafts file it cannot decode aside before saving over it", async () => {
