@@ -8274,6 +8274,10 @@ describe("AcpAdapterV2", () => {
         >();
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterV2ExtensionContext["reportForegroundWork"] | undefined;
+      let requestPermission:
+        | Parameters<AcpSessionRuntime.AcpSessionRuntime["Service"]["handleRequestPermission"]>[0]
+        | undefined;
+      let acknowledgeResponse: AcpAdapterV2RuntimeInput["onOutgoingResponse"];
       const instanceId = ProviderInstanceId.make("acp-test-wire-retention");
       const adapter = yield* makeAcpAdapterV2({
         instanceId,
@@ -8288,8 +8292,16 @@ describe("AcpAdapterV2", () => {
           makeRuntime: makeMockRuntime({
             childProcessSpawner,
             mockAgentPath,
+            wrapOutgoingResponse: (onOutgoingResponse) => {
+              acknowledgeResponse = onOutgoingResponse;
+              return onOutgoingResponse;
+            },
             wrapRuntime: (runtime) => ({
               ...runtime,
+              handleRequestPermission: (handler) =>
+                Effect.sync(() => {
+                  requestPermission = handler;
+                }).pipe(Effect.andThen(runtime.handleRequestPermission(handler))),
               prompt: () =>
                 Effect.gen(function* () {
                   const response = yield* Deferred.make<
@@ -8309,7 +8321,7 @@ describe("AcpAdapterV2", () => {
       const threadId = ThreadId.make("thread-acp-wire-retention");
       const modelSelection = { instanceId, model: "default" } as const;
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-        runtimeMode: "full-access",
+        runtimeMode: "approval-required",
         interactionMode: "default",
         cwd: process.cwd(),
       });
@@ -8339,6 +8351,33 @@ describe("AcpAdapterV2", () => {
       const firstPrompt = yield* Queue.take(prompts);
       assert.isDefined(reportForegroundWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "running" });
+      // The open turn's own prompt is foreground work; counting it blocks an in-turn worktree handoff.
+      assert.isFalse(yield* pendingWork);
+      // An unanswered approval still holds the session: releasing it would cancel the approval.
+      assert.isDefined(requestPermission);
+      const approval = yield* requestPermission!(
+        {
+          sessionId: "mock-session-1",
+          toolCall: { toolCallId: "root-command", title: "Run tests", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        },
+        { requestId: "root-command-permission", method: "session/request_permission" },
+      ).pipe(Effect.forkScoped);
+      const request = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "runtime_request.updated"),
+          Stream.runHead,
+        ),
+      );
+      assert.isTrue(yield* pendingWork);
+      const response = yield* runtime
+        .respondToRuntimeRequest({ requestId: request.runtimeRequest.id, decision: "accept" })
+        .pipe(Effect.forkScoped);
+      yield* Fiber.join(approval);
+      assert.isDefined(acknowledgeResponse);
+      yield* acknowledgeResponse!("root-command-permission");
+      yield* Fiber.join(response);
+      assert.isFalse(yield* pendingWork);
       yield* reportForegroundWork!({ sessionId: "mock-session-1", state: "idle" });
       assert.equal((yield* terminal).status, "completed");
       assert.isTrue(yield* pendingWork, "foreground idle must retain the outstanding wire call");

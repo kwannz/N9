@@ -628,7 +628,20 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   );
   // 分支账本只在完整主账本全部成功后运行，避免部分迁移或主账本失败时分支表先于上游 schema 落地。
   const executedForkMigrations =
-    runsFullMainLedger && (yield* hasPendingForkMigrations()) ? yield* runForkMigrations() : [];
+    runsFullMainLedger && (yield* hasPendingForkMigrations())
+      ? yield* Effect.gen(function* () {
+          // 分支迁移也可能很久：保持进度非空，launcher 才不会按超时回滚。
+          const total = Math.max(pending.length, 1);
+          if (Option.isSome(progress)) {
+            yield* Ref.set(progress.value.current, { current: total, total });
+          }
+          return yield* runForkMigrations();
+        }).pipe(
+          Effect.ensuring(
+            Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void,
+          ),
+        )
+      : [];
   const migrations = [
     ...executedMigrations.map(([id, name]) => `${id}_${name}`),
     ...executedForkMigrations.map(([, name]) => name),

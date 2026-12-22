@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 
-import { bootServiceBaseDirOf } from "./cloud/bootService.ts";
+import { bootServiceBaseDirOf, bootServiceUnitPath } from "./cloud/bootService.ts";
 import { ServiceLauncherHostProcess } from "./cloud/serviceLauncherClient.ts";
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -122,14 +122,19 @@ const bootServiceForStateDir = Effect.fn("bootServiceForStateDir")(
     const uid = yield* HostProcess.UserId;
     if (platform !== "linux" && (platform !== "darwin" || uid === undefined)) return undefined;
 
-    const homeDir = yield* HostProcess.HomeDirectory;
     const fs = yield* FileSystem.FileSystem;
     const runner = yield* ProcessRunner.ProcessRunner;
     const names = SERVICE_NAMES;
-    const unitPath =
-      platform === "darwin"
-        ? NodePath.join(homeDir, "Library", "LaunchAgents", names.plistFile)
-        : NodePath.join(homeDir, ".config", "systemd", "user", names.unitFile);
+    // An SSH session without a login shell may not have the user bus in its environment.
+    const userManagerEnv =
+      platform === "linux" &&
+      !env.XDG_RUNTIME_DIR &&
+      uid !== undefined &&
+      !(uid === 0 && env.SUDO_USER)
+        ? { XDG_RUNTIME_DIR: `/run/user/${uid}` }
+        : undefined;
+    const unitPath = yield* bootServiceUnitPath(userManagerEnv);
+    if (unitPath === undefined) return undefined;
     const baseDir = bootServiceBaseDirOf(yield* fs.readFileString(unitPath));
     if (baseDir === undefined) return undefined;
     const serviceDir = NodePath.join(baseDir, "userdata");
@@ -142,14 +147,6 @@ const bootServiceForStateDir = Effect.fn("bootServiceForStateDir")(
     if (!(yield* fs.exists(NodePath.join(baseDir, "runtime", SERVICE_STATE_FILE)))) {
       return undefined;
     }
-    // An SSH session without a login shell may not have the user bus in its environment.
-    const userManagerEnv =
-      platform === "linux" &&
-      !env.XDG_RUNTIME_DIR &&
-      uid !== undefined &&
-      !(uid === 0 && env.SUDO_USER)
-        ? { XDG_RUNTIME_DIR: `/run/user/${uid}` }
-        : undefined;
     const run = (command: string, args: ReadonlyArray<string>) =>
       runner.run({
         command,
@@ -196,9 +193,9 @@ const checkBootService = Effect.fn("checkBootService")(
     const state = yield* fs.readFileString(NodePath.join(runtimeDir, SERVICE_STATE_FILE));
     const version = serviceStateActiveVersion(state);
     if (version === undefined) return;
-    // A remote update replaces only the child. Older protocol-3 launchers can restore a backup
-    // over a competing server between children, even when the active version takes the lock.
-    if (loaded && serviceStateHasPendingUpdate(state, 3)) {
+    // Even a protocol-4 launcher can crash before discarding its backup after exit 78.
+    // A failed retry would restore that backup over writes made between children.
+    if (loaded && serviceStateHasPendingUpdate(state)) {
       return yield* new BootServiceUpdatingError({ baseDir });
     }
     // A deferred update names the staged runtime, so the loaded service may still predate

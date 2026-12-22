@@ -43,7 +43,7 @@ import {
 } from "@n9tools/contracts";
 import { isMissingExecutable } from "@n9tools/source-control-core/server/discovery";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { quoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@n9tools/shared/gitPatchPath";
 import {
   makeGitVcsDriverCore,
   PATCH_RENDER_PREFIX_ARGS,
@@ -1707,14 +1707,51 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         yield* resolveCaptureRepository(input.cwd);
       const preparing = input.prepareObjectsIn !== undefined;
       if (preparing && input.prepareObjectsIn !== gitCommonDir) return null;
+      const stagedDiffArgs = (filter: string) => [
+        "-c",
+        "core.quotePath=true",
+        // Not --no-relative, which Git before 2.28 rejects.
+        "-c",
+        "diff.relative=false",
+        "diff",
+        "--cached",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ita-visible-in-index",
+        `--diff-filter=${filter}`,
+        // A configured diff.orderFile that is missing would fail the diff.
+        "-O/dev/null",
+        "--",
+        ".",
+        ...excludedPathspecs(input.excludePaths),
+      ];
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
       // being staged then belongs to the next checkpoint instead of being applied to this one.
-      const { headMoves, config, workspaceIgnored } = yield* Effect.all(
+      const { headMoves, config, workspaceIgnored, hasStagedAdditions } = yield* Effect.all(
         {
           headMoves:
             preparing || head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
           config: readCaptureConfig(input.cwd),
           workspaceIgnored: isWorkspaceIgnored(input.cwd, prefix),
+          // A rebuilt or claimed index can lack staged-only additions, such as an ignored file
+          // added with git add -f, which git add -A skips and git restore --staged then deletes.
+          // Usually there are none, and listing a large repository's ignored paths is far slower.
+          hasStagedAdditions: execute({
+            operation,
+            cwd: input.cwd,
+            args: stagedDiffArgs("A"),
+            env: { GIT_OPTIONAL_LOCKS: "0" },
+            maxOutputBytes: 1,
+            outputMode: "truncate",
+          }).pipe(
+            Effect.map((staged) => staged.stdout.length > 0),
+            Effect.orElseSucceed(() => true),
+          ),
         },
         { concurrency: "unbounded" },
       );
@@ -2045,46 +2082,177 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }
         }
 
-        if (workspaceIgnored) {
-          // HEAD omits staged-only paths. Seed just this workspace's additions, keeping
-          // unrelated staged changes and the scratch index's sparse flags untouched.
-          const additions = yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: [
-              "-c",
-              "core.quotePath=true",
-              "diff",
-              "--cached",
-              "--raw",
-              "--no-abbrev",
-              "--no-renames",
-              "--no-relative",
-              "--ignore-submodules=none",
-              "--no-color",
-              "--no-ext-diff",
-              "--no-textconv",
-              "--ita-visible-in-index",
-              "--diff-filter=A",
-              "--",
-              ".",
-            ],
-            maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
-            outputMode: "error",
-          });
-          if (additions.stdout.length > 0) {
-            // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
-              stdin: additions.stdout.replace(
-                /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t/gm,
-                "$1 $2\t",
-              ),
-              env: commitEnv,
-            });
+        const ignoreCaseValue = CheckpointCaptureIndex.lastConfigValue(
+          config.stdout,
+          "core.ignorecase",
+        );
+        const ignoreCase =
+          ignoreCaseValue !== undefined && CheckpointCaptureIndex.gitBool(ignoreCaseValue);
+        if (workspaceIgnored || hasStagedAdditions) {
+          // HEAD omits staged-only paths. Seed just this workspace's additions—only ignored ones
+          // outside ignored workspaces so case-only renames do not collide and sparse indexes
+          // stay collapsed.
+          // core.quotePath keeps both listings ASCII, so a chunk boundary cannot split a character.
+          const streamLines = (args: ReadonlyArray<string>, onLine: (line: string) => void) => {
+            let pending = "";
+            return vcsProcess
+              .run({
+                operation,
+                command: "git",
+                cwd: input.cwd,
+                args,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: 1,
+                outputMode: "truncate",
+                onStdoutChunk: (chunk) => {
+                  const lines = (pending + Buffer.from(chunk).toString("latin1")).split("\n");
+                  pending = lines.pop() ?? "";
+                  lines.forEach(onLine);
+                },
+              })
+              .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
+          };
+          // Without the listing the checkpoint only lacks force-added files; still save it.
+          const orSkipSeeding = (discard: () => void) =>
+            Effect.catch((cause: VcsError) =>
+              Effect.logWarning("Could not list staged ignored files for the checkpoint", {
+                cwd: input.cwd,
+                cause,
+              }).pipe(Effect.andThen(Effect.sync(discard))),
+            );
+          let ignoredPaths: Set<string> | undefined;
+          if (!workspaceIgnored) {
+            // Lists committed ignored paths too, so it streams rather than buffering.
+            const paths = new Set<string>();
+            ignoredPaths = paths;
+            yield* streamLines(
+              [
+                "-c",
+                "core.quotePath=true",
+                "ls-files",
+                "--cached",
+                "--ignored",
+                "--exclude-standard",
+                "--full-name",
+                "--",
+                ".",
+                ...excludedPathspecs(input.excludePaths),
+              ],
+              (line) => {
+                if (line.length > 0) paths.add(line);
+              },
+            ).pipe(orSkipSeeding(() => paths.clear()));
           }
+          if (ignoredPaths === undefined || ignoredPaths.size > 0) {
+            // Git's core.ignorecase folds ASCII letters only.
+            const fold = (value: string) => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
+            const decodePath = (quoted: string) => {
+              if (!quoted.startsWith('"')) return quoted;
+              const decoded = unquoteGitPatchPath(quoted);
+              return decoded.includes("\uFFFD") ? null : decoded;
+            };
+            const ignoredFolded =
+              ignoreCase && ignoredPaths !== undefined
+                ? new Set(
+                    [...ignoredPaths].flatMap((quoted) => {
+                      const decoded = decodePath(quoted);
+                      return decoded === null ? [] : [fold(decoded)];
+                    }),
+                  )
+                : undefined;
+            const additions: Array<{
+              readonly mode: string;
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const deletions: Array<{
+              readonly oid: string;
+              readonly quoted: string;
+              readonly decoded: string | null;
+            }> = [];
+            const collect = (line: string) => {
+              const added = /^:000000 ([0-7]{6}) 0+ ([0-9a-f]+) A\t(.*)$/.exec(line);
+              if (added !== null) {
+                const [, mode = "", oid = "", quoted = ""] = added;
+                if (ignoredPaths !== undefined && !ignoredPaths.has(quoted)) return;
+                additions.push({ mode, oid, quoted, decoded: decodePath(quoted) });
+                return;
+              }
+              if (!ignoreCase) return;
+              const deleted = /^:[0-7]{6} 000000 ([0-9a-f]+) 0+ D\t(.*)$/.exec(line);
+              if (deleted === null) return;
+              const [, oid = "", quoted = ""] = deleted;
+              const decoded = decodePath(quoted);
+              if (
+                ignoredFolded !== undefined &&
+                (decoded === null || !ignoredFolded.has(fold(decoded)))
+              )
+                return;
+              deletions.push({ oid, quoted, decoded });
+            };
+            const diffArgs = stagedDiffArgs(ignoreCase ? "AD" : "A");
+            if (ignoredPaths === undefined) {
+              const diff = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: diffArgs,
+                env: { GIT_OPTIONAL_LOCKS: "0" },
+                maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+                outputMode: "error",
+              });
+              diff.stdout.split("\n").forEach(collect);
+            } else {
+              // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
+              yield* streamLines(diffArgs, collect).pipe(
+                orSkipSeeding(() => {
+                  additions.length = 0;
+                  deletions.length = 0;
+                }),
+              );
+            }
+            if (additions.length > 0) {
+              const updates: Array<string> = [];
+              if (deletions.length > 0) {
+                const seededFolded = new Set(
+                  additions.flatMap((entry) =>
+                    entry.decoded === null ? [] : [fold(entry.decoded)],
+                  ),
+                );
+                for (const entry of deletions) {
+                  if (entry.decoded !== null && seededFolded.has(fold(entry.decoded))) {
+                    updates.push(`0 ${entry.oid}\t${entry.quoted}`);
+                  }
+                }
+              }
+              for (const entry of additions) {
+                updates.push(`${entry.mode} ${entry.oid}\t${entry.quoted}`);
+              }
+              // Restore the scratch index's mtime after update-index so Git's racy check stays intact.
+              const indexTime = yield* fileSystem.stat(tempIndexPath).pipe(
+                Effect.map((info) =>
+                  Option.match(info.mtime, {
+                    onNone: () => 0,
+                    onSome: (mtime) => Math.floor(mtime.getTime() / 1000),
+                  }),
+                ),
+                Effect.orElseSucceed(() => 0),
+              );
+              // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
+              yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [...indexConfig, "-c", "index.sparse=false", "update-index", "--index-info"],
+                stdin: `${updates.join("\n")}\n`,
+                env: commitEnv,
+              });
+              if (indexTime > 0) {
+                yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime).pipe(Effect.ignore);
+              }
+            }
+          }
+        }
+        if (workspaceIgnored) {
           const tracked = yield* execute({
             operation,
             cwd: input.cwd,

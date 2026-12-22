@@ -1,12 +1,11 @@
 import {
   EMPTY_REVIEW_DRAFT,
   pullRequestReviewKey,
-  ReviewDraftDocument,
+  restoreReviewDrafts,
   type ReviewDraft,
 } from "@n9tools/client-runtime/pull-request-review-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
@@ -16,9 +15,8 @@ import { appAtomRegistry } from "./registry.ts";
 
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
 const DRAFTS_FILE = "pull-request-drafts.json";
+const UNREADABLE_DRAFTS_FILE = "pull-request-drafts.unreadable.json";
 const SAVE_DELAY_MS = 200;
-
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ReviewDraft>>;
@@ -35,13 +33,17 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 
 function load() {
-  loading ??= n9Platform()
-    .readCacheFile(DRAFTS_FILE)
-    .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const drafts = document?._tag === "Some" ? document.value.drafts : {};
+  loading ??= restoreReviewDrafts({
+    readDrafts: () => n9Platform().readCacheFile(DRAFTS_FILE),
+    readUnreadable: () => n9Platform().readCacheFile(UNREADABLE_DRAFTS_FILE),
+    writeUnreadable: (contents) => n9Platform().writeCacheFile(UNREADABLE_DRAFTS_FILE, contents),
+  })
+    .then(({ drafts, unreadable }) => {
       saved = drafts;
-      appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      const error = unreadable
+        ? mNow(msg("Saved review drafts could not be read. A copy was kept on this device."))
+        : null;
+      appAtomRegistry.set(state, { drafts, ready: true, error });
     })
     .catch(() => {
       loading = undefined;

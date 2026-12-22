@@ -1,17 +1,37 @@
-import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { CommandId, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@n9tools/shared/composerContextReferences";
-import { Persistence } from "@n9tools/client-runtime/platform";
+import { Persistence, ThreadTriageOutboxStore } from "@n9tools/client-runtime/platform";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 
-vi.mock("../platform/native.ts", () => ({
-  n9Platform: () => ({ readCacheFile: async () => undefined, writeCacheFile: async () => {} }),
+/** The phone's files. `stepsLeft` file operations succeed, then the app counts as killed. */
+const device = vi.hoisted(() => ({
+  cache: new Map<string, string>(),
+  data: new Map<string, string>(),
+  stepsLeft: Number.POSITIVE_INFINITY,
 }));
+vi.mock("../platform/native.ts", () => {
+  const step = async <A>(run: () => A) => {
+    if (device.stepsLeft-- <= 0) throw new Error("the app was killed");
+    return run();
+  };
+  return {
+    n9Platform: () => ({
+      readCacheFile: (path: string) => step(() => device.cache.get(path)),
+      removeCacheFiles: (path: string) => step(() => void device.cache.delete(path)),
+      readDataFile: (path: string) => step(() => device.data.get(path)),
+      writeDataFile: (path: string, contents: string) =>
+        step(() => void device.data.set(path, contents)),
+      getSecureItem: () => undefined,
+    }),
+  };
+});
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const EnvironmentOwnedData = await import("../connection/environmentOwnedData.ts");
@@ -23,6 +43,9 @@ const {
   restoreComposerDraft,
   setComposerDraftText,
 } = await import("./composerDrafts.ts");
+
+// Transformed here, so a test that restarts the app does not spend its timeout on it.
+await import("../connection/storage.ts");
 
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
@@ -65,5 +88,75 @@ it.effect("drops the drafts of a removed environment only", () =>
 
     expect(readComposerDraft("env:thread").text).toBe("");
     expect(readComposerDraft("env-2:thread").text).toBe("kept");
+    // On disk already, as a restart does not repeat the cleanup.
+    const saved = device.data.get("composer-drafts.json");
+    expect(saved).toContain("kept");
+    expect(saved).not.toContain("removed");
   }).pipe(Effect.provide(EnvironmentOwnedData.layer)),
+);
+
+it("saves drafts outside the cache directory", async () => {
+  setComposerDraftText("env-2:durable", "keep me");
+
+  await vi.waitFor(() =>
+    expect(device.data.get("composer-drafts.json") ?? "").toContain("keep me"),
+  );
+});
+
+it("carries a file older builds cached over whole, whichever step the app is killed at", async () => {
+  const { readDurableFile, writeDurableFile } = await import("../platform/durableFiles.ts");
+  for (let steps = 0; steps <= 4; steps++) {
+    device.data.delete("carried.json");
+    device.cache.set("carried.json", "saved by an older build");
+    device.stepsLeft = steps;
+    await readDurableFile("carried.json").catch(() => undefined);
+
+    device.stepsLeft = Number.POSITIVE_INFINITY;
+    expect(await readDurableFile("carried.json"), `killed after ${steps} steps`).toBe(
+      "saved by an older build",
+    );
+    expect(device.cache.has("carried.json")).toBe(false);
+
+    // A cached copy left behind never replaces what was saved since.
+    await writeDurableFile("carried.json", "newer");
+    device.cache.set("carried.json", "stale");
+    expect(await readDurableFile("carried.json")).toBe("newer");
+  }
+});
+
+/** What a freshly started app reads through its connection storage. */
+const startApp = Effect.gen(function* () {
+  vi.resetModules();
+  const storage = yield* Effect.promise(() => import("../connection/storage.ts"));
+  const owned = yield* Effect.promise(() => import("../connection/environmentOwnedData.ts"));
+  const outbox = yield* ThreadTriageOutboxStore.pipe(Effect.provide(storage.layer));
+  return {
+    outbox,
+    cleanup: yield* Persistence.EnvironmentOwnedDataCleanup.pipe(Effect.provide(owned.layer)),
+    environments: outbox
+      .update((stored) => stored)
+      .pipe(Effect.map((stored) => stored.map((entry) => entry.environmentId))),
+  };
+});
+
+it.effect("keeps settles taken offline across a restart until their environment is removed", () =>
+  Effect.gen(function* () {
+    const settle = (environmentId: string) => ({
+      environmentId: EnvironmentId.make(environmentId),
+      threadId: ref.threadId,
+      commandId: CommandId.make(`command-${environmentId}`),
+      action: { type: "settle" as const },
+      queuedAt: DateTime.makeUnsafe("2026-12-01T12:00:00.000Z"),
+      seen: "[]",
+    });
+    const first = yield* startApp;
+    yield* first.outbox.update((stored) => [...stored, settle("removed"), settle("kept")]);
+    expect(device.data.get("thread-triage-outbox.json") ?? "").toContain("command-kept");
+
+    const second = yield* startApp;
+    expect(yield* second.environments).toEqual(["removed", "kept"]);
+
+    yield* second.cleanup.clear(EnvironmentId.make("removed"));
+    expect(yield* (yield* startApp).environments).toEqual(["kept"]);
+  }),
 );

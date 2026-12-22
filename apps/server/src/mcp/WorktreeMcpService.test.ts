@@ -93,6 +93,7 @@ const project: Project = {
 
 interface HarnessOptions {
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
+  readonly taskFolders?: Partial<TaskFolders.TaskFolders["Service"]>;
   readonly thread?: ThreadFixture | null;
   readonly threadReadError?: "projection" | "dispatch";
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
@@ -103,6 +104,7 @@ interface HarnessOptions {
   readonly setupScript?: "started" | "no-script" | "fails" | "dies";
   readonly dispatchFails?: boolean;
   readonly dispatchDies?: boolean;
+  readonly dispatchCause?: unknown;
   readonly dispatchInterrupts?: boolean;
   readonly dispatchGate?: Effect.Effect<void>;
   readonly threadAttachedOnRecheck?: boolean;
@@ -130,9 +132,17 @@ const makeHarness = (options: HarnessOptions = {}) => {
           ? (Effect.failCause(Cause.interrupt()) as never)
           : options.dispatchDies
             ? Effect.die(new Error("dispatch defect"))
-            : options.dispatchFails
-              ? (Effect.fail("simulated dispatch failure") as never)
-              : Effect.succeed({ sequence: 1, storedEvents: [] }),
+            : options.dispatchCause !== undefined
+              ? (Effect.fail(
+                  new OrchestratorDispatchError({
+                    commandId: CommandId.make("command:test:dispatch"),
+                    commandType: "thread.metadata.update",
+                    cause: options.dispatchCause,
+                  }),
+                ) as never)
+              : options.dispatchFails
+                ? (Effect.fail("simulated dispatch failure") as never)
+                : Effect.succeed({ sequence: 1, storedEvents: [] }),
       ),
     ),
   );
@@ -316,6 +326,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(TaskFolders.TaskFolders)({
           plan: () => Effect.succeed(null),
           find: () => Effect.succeed(null),
+          ...options.taskFolders,
         }),
         Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
           refreshStatus,
@@ -471,12 +482,94 @@ describe("n9_worktree_handoff", () => {
     const harness = makeHarness({ dispatchDies: true });
     return Effect.gen(function* () {
       const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-defect" }));
-      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message:
+          "Unable to re-point the thread at the worktree: The operation could not be completed.",
+      });
       expect(harness.removeWorktree).toHaveBeenCalledWith({
         cwd: workspaceRoot,
         path: "/worktrees/project/feature/dispatch-defect",
         force: true,
       });
+    });
+  });
+
+  it.effect.each([
+    {
+      cause: "The current session is still running background agents or commands.",
+      reason: "The current session is still running background agents or commands.",
+    },
+    {
+      cause: new Error("internal diagnostics /secret/path"),
+      reason: "The operation could not be completed.",
+    },
+  ])("reports only the orchestrator's own rejection text (%#)", ({ cause, reason }) => {
+    const harness = makeHarness({ dispatchCause: cause });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/dispatch-rejected" }));
+      expectTypedFailure(exit, {
+        _tag: "WorktreeMcpFailure",
+        code: "operation_failed",
+        message: `Unable to re-point the thread at the worktree: ${reason}`,
+      });
+    });
+  });
+
+  it.effect("keeps a branch the layout command reused when rolling back a task folder", () => {
+    const root = "/worktrees/project/task";
+    const repositories = ["owned", "reused"].map((name) => ({
+      name,
+      repositoryPath: `${workspaceRoot}/${name}`,
+      worktreePath: `${root}/${name}`,
+    }));
+    const remove = vi.fn<TaskFolders.TaskFolders["Service"]["remove"]>(() =>
+      Effect.succeed({ removed: [], kept: [] }),
+    );
+    const harness = makeHarness({
+      dispatchFails: true,
+      taskFolders: {
+        plan: () =>
+          Effect.succeed({
+            projectId,
+            projectRoot: workspaceRoot,
+            anchor: workspaceRoot,
+            projectIsRepository: true,
+            laysOutFolder: true,
+            repositories: [],
+            trackedRepositories: repositories.map((entry) => entry.repositoryPath),
+          }),
+        create: ({ branch }) =>
+          Effect.succeed({
+            taskFolder: {
+              root,
+              projectId,
+              projectRoot: workspaceRoot,
+              anchor: workspaceRoot,
+              projectPath: root,
+              projectIsWorktree: true,
+              repositories,
+            },
+            branch,
+            laidOutByProject: true,
+            existingBranchIn: new Set([`${workspaceRoot}/reused`]),
+            repositoriesStartedFromOrigin: false,
+            skippedRepositories: [],
+          }),
+        remove,
+      },
+    });
+    return Effect.gen(function* () {
+      const exit = yield* Effect.exit(runHandoff(harness, { branch: "feature/reused" }));
+      expectTypedFailure(exit, { _tag: "WorktreeMcpFailure", code: "operation_failed" });
+      expect(remove).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          root,
+          deleteBranch: "feature/reused",
+          deleteBranchIn: new Set([workspaceRoot, `${workspaceRoot}/owned`]),
+        }),
+      );
     });
   });
 

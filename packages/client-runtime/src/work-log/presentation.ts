@@ -1068,7 +1068,12 @@ export function liveThoughtLine(markdown: string): string {
   const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
   const text = stripBoldMarkers(
     (heading ?? markdown)
-      .replace(/!?\[([^\]]*)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      // Every `[` before the same `]` fails alike, so brackets that are no link are matched and
+      // kept whole: retrying from each one is quadratic.
+      .replace(
+        /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+        (match, label: string, destination?: string) => (destination === undefined ? match : label),
+      )
       .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, ""),
   )
     .replace(/`+|~~/g, "")

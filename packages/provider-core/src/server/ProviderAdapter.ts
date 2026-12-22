@@ -446,6 +446,8 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     cause: Schema.optional(Schema.Defect()),
+    /** The agent received no part of the steer. Unset when it may have it, so it is not sent again. */
+    undelivered: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {

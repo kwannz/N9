@@ -4305,6 +4305,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                     providerThreadId: steerInput.providerThread.id,
                     providerTurnId: steerInput.providerTurnId,
                     cause,
+                    undelivered: cause._tag === "ProviderAdapterProtocolError",
                   }),
               ),
             ),

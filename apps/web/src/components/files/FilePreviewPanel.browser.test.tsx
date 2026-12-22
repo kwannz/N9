@@ -20,6 +20,7 @@ const state = vi.hoisted(() => ({
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   optimisticListeners: new Set<() => void>(),
+  changedOnDisk: false,
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   assetUrlForRevision: null as
@@ -180,11 +181,19 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
       readError: state.readError,
       isNotFile: false,
       isFile: true,
+      changedOnDisk: state.changedOnDisk,
+      isOverwriting: false,
       refresh: state.fileRefresh,
     };
   },
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getUnsavedProjectFile: () =>
+    state.optimistic && {
+      saved: false,
+      data: state.optimistic,
+      replaces: [],
+      changedOnDisk: false,
+    },
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
@@ -195,6 +204,11 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     for (const listener of state.optimisticListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
+  clearProjectFileQueryData: () => {
+    state.optimistic = null;
+    state.changedOnDisk = false;
+    for (const listener of state.optimisticListeners) listener();
+  },
 }));
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
@@ -212,6 +226,7 @@ function setup() {
   state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
+  state.changedOnDisk = false;
   state.assetUrl = { _tag: "Loading" };
   state.assetUrlForRevision = null;
   state.assetResources = [];
@@ -369,6 +384,47 @@ describe("source file focus", () => {
     );
     expect(state.optimistic?.contents ?? "const server = 2;\n").toBe("const server = 2;\n");
     expect(editor()?.textContent).toContain("server = 2");
+  });
+
+  it("shows the file again when the disk goes back to the text the editor first loaded", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const loaded = "const server = 1;\n";
+    state.file = {
+      relativePath: "server.ts",
+      contents: loaded,
+      byteLength: loaded.length,
+      truncated: false,
+    };
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+    const typeAtStart = async (text: string) => {
+      await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+      await userEvent.click(editor()!);
+      await userEvent.keyboard(`{Control>}{Home}{/Control}${text}`);
+      // The whole draft, so an earlier one that stayed in the editor fails here.
+      await vi.waitFor(() => expect(state.optimistic?.contents).toBe(`${text}${loaded}`));
+    };
+
+    await using screen = await render(filePreview("server.ts"));
+    await typeAtStart("a");
+
+    // The draft was saved, and an agent then restored the first text.
+    await act(() => {
+      state.optimistic = null;
+      for (const listener of state.optimisticListeners) listener();
+    });
+    await vi.waitFor(() => expect(editor()?.textContent).not.toContain("aconst"));
+    await typeAtStart("b");
+
+    // The same when a save was refused and the person takes the file on disk.
+    state.changedOnDisk = true;
+    await screen.rerender(filePreview("server.ts"));
+    await screen.getByRole("button", { name: "Load the file and drop my changes" }).click();
+    await vi.waitFor(() => expect(editor()?.textContent).not.toContain("bconst"));
+    await typeAtStart("c");
   });
 
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
@@ -723,6 +779,7 @@ describe("rendered Markdown task saves", () => {
         cwd: "/workspace",
         relativePath: "tasks.md",
         contents: "- [x] Keep the rest of this file\n",
+        ifRevisions: [],
       },
     });
   });

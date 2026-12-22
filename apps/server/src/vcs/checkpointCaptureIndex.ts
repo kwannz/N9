@@ -192,11 +192,11 @@ export const make = (
   };
 
   /**
-   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index, where
-   * they are untracked: it skips them once ignored, and stages a directory that became a
-   * repository as one gitlink. Undefined when Git cannot say.
+   * The ignored ones of `paths`, tracked or not. Undefined when Git cannot say. Without --no-index
+   * check-ignore compares every path with every index entry, which takes minutes in a large
+   * repository, so callers match tracked paths themselves.
    */
-  const noLongerStaged = Effect.fnUntraced(function* (
+  const ignoredAmong = Effect.fnUntraced(function* (
     topLevel: string,
     paths: ReadonlyArray<string>,
   ) {
@@ -212,9 +212,26 @@ export const make = (
       outputMode: "error",
     });
     if (ignored.exitCode > 1) return undefined;
-    const ignoredPaths = new Set(
-      ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
+    return new Set(
+      ignored.stdout
+        .split("\0")
+        .filter((entryPath) => entryPath !== "")
+        .map((entryPath) => entryPath.replace(/^\.\//, "")),
     );
+  });
+
+  /**
+   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index: ignored
+   * paths, and paths inside a directory that became a repository. Undefined when Git cannot say.
+   */
+  const noLongerStaged = Effect.fnUntraced(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+    /** Additions in the user's index, which a capture holds even when ignored. */
+    seeded: ReadonlySet<string>,
+  ) {
+    const ignoredPaths = yield* ignoredAmong(topLevel, paths);
+    if (ignoredPaths === undefined) return undefined;
     const directories = new Set<string>();
     for (const entryPath of paths) {
       for (
@@ -247,7 +264,10 @@ export const make = (
       return false;
     };
     return new Set(
-      paths.filter((entryPath) => ignoredPaths.has(entryPath) || insideRepository(entryPath)),
+      paths.filter(
+        (entryPath) =>
+          (ignoredPaths.has(entryPath) && !seeded.has(entryPath)) || insideRepository(entryPath),
+      ),
     );
   });
 
@@ -443,7 +463,8 @@ export const make = (
 
       if (candidates.length > 0) {
         const candidatePaths = candidates.map((entry) => entry.path);
-        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
+        // Ignored paths still staged by the user are seeded again after the claim.
+        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths, new Set());
         if (dropped === undefined) return undefined;
         const renamed = yield* respelled(
           input.topLevel,
@@ -526,7 +547,7 @@ export const make = (
       const staged = stagedPaths(input);
       if (staged === undefined) return false;
       // The first column compares the index with HEAD, the second the files with the index.
-      const status = yield* execute({
+      const readStatus = execute({
         operation,
         cwd: input.location.cwd,
         args: [
@@ -549,6 +570,38 @@ export const make = (
         },
         maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
         outputMode: "truncate",
+      });
+      // Status on the kept index omits ignored paths staged with git add -f since; only the
+      // user's own index shows them.
+      const readAdditions = execute({
+        operation,
+        cwd: input.location.cwd,
+        args: [
+          "-c",
+          "diff.relative=false",
+          "diff",
+          "--cached",
+          "--name-only",
+          "-z",
+          "--no-renames",
+          "--ignore-submodules=none",
+          "--no-color",
+          "--no-ext-diff",
+          "--no-textconv",
+          "--ita-visible-in-index",
+          "--diff-filter=A",
+          // A configured diff.orderFile that is missing would fail the diff.
+          "-O/dev/null",
+          "--",
+          ".",
+          ...input.excludePaths.map((relativePath) => `:(exclude,literal)${relativePath}`),
+        ],
+        env: { GIT_OPTIONAL_LOCKS: "0" },
+        maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+        outputMode: "error",
+      });
+      const [status, additions] = yield* Effect.all([readStatus, readAdditions], {
+        concurrency: 2,
       });
       if (status.stdoutTruncated) return false;
       let head: string | undefined;
@@ -603,10 +656,19 @@ export const make = (
         { concurrency: 64 },
       );
       if (restored.includes(true)) return false;
+      const capturedAdded = new Set(added);
+      const userAdded = new Set(additions.stdout.split("\0").filter((entry) => entry !== ""));
+      const missing = [...userAdded].filter((entryPath) => !capturedAdded.has(entryPath));
+      if (missing.length > 0) {
+        if (missing.some((entryPath) => entryPath.includes("\uFFFD"))) return false;
+        // A capture seeds only ignored additions. Status covers the others: a case-only rename
+        // keeps HEAD's spelling, and a staged file deleted from disk is not captured.
+        if ((yield* ignoredAmong(input.topLevel, missing))?.size !== 0) return false;
+      }
       if (added.length === 0) return true;
       if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
         return false;
-      return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
+      return (yield* noLongerStaged(input.topLevel, added, userAdded))?.size === 0;
     },
     Effect.orElseSucceed(() => false),
   );

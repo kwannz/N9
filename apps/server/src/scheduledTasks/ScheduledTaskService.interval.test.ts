@@ -401,3 +401,61 @@ it.effect("posts a room task through the room and skips while the room cannot ta
     ),
   ),
 );
+
+it.effect("a server stop during a room post records the run instead of posting it again", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const sql = yield* SqlClient.SqlClient;
+    const posts = yield* Ref.make(0);
+    const posting = yield* Deferred.make<void>();
+    const roomLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.mock(RoomService.RoomService)({
+            getRoom: (id) =>
+              Effect.succeed({
+                room: { id, projectId: "project-room-home", paused: false, archivedAt: null },
+              } as never),
+            postHumanMessage: () =>
+              Ref.update(posts, (count) => count + 1).pipe(
+                Effect.andThen(Deferred.succeed(posting, undefined)),
+                Effect.andThen(Effect.never),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          roomId: "room-standup",
+          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+        }),
+      );
+      yield* TestClock.adjust("66 seconds");
+      yield* Deferred.await(posting);
+    }).pipe(Effect.provide(roomLayer));
+    const [row] = yield* sql<{
+      last_run_status: string;
+    }>`SELECT last_run_status FROM scheduled_tasks`;
+    expect(row?.last_run_status).toBe("failed");
+
+    yield* TestClock.adjust("1 minute").pipe(Effect.provide(roomLayer));
+    expect(yield* Ref.get(posts)).toBe(1);
+
+    // A crash leaves an interval post running; recovery cannot tell if it went out.
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running', enabled = 1,
+      schedule_json = '{"type":"interval","everyMs":3600000}', next_run_at = last_run_at`;
+    yield* TestClock.adjust("1 minute").pipe(Effect.provide(roomLayer));
+    expect(yield* Ref.get(posts)).toBe(1);
+  }).pipe(
+    Effect.provide(
+      Layer.effectDiscard(F013_ScheduledTaskRoomTarget).pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
+);

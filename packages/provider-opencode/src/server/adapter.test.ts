@@ -27,6 +27,7 @@ import {
 } from "@n9tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -4257,6 +4258,11 @@ describe("OpenCodeAdapterV2", () => {
             messages: async () => ({ data: [] }),
             promptAsync: async (input: { agent?: string; variant?: string; system?: string }) => {
               promptInputs.push(input);
+              if (promptInputs.length === 3) {
+                throw new TypeError("fetch failed", {
+                  cause: Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }),
+                });
+              }
               return { data: true };
             },
             abort: async () => ({ data: true }),
@@ -4268,7 +4274,7 @@ describe("OpenCodeAdapterV2", () => {
       );
       yield* harness.startTurn();
       const turn = yield* harness.awaitLatestTurn();
-      yield* harness.runtime.steerTurn({
+      const steerInput = {
         threadId: harness.threadId,
         runId: harness.runId,
         providerThread: harness.providerThread,
@@ -4277,10 +4283,11 @@ describe("OpenCodeAdapterV2", () => {
           messageId: MessageId.make("message-opencode-steer-agent"),
           text: "also cover the README",
           attachments: [],
-          createdBy: "user",
-          creationSource: "web",
+          createdBy: "user" as const,
+          creationSource: "web" as const,
         },
-      });
+      };
+      yield* harness.runtime.steerTurn(steerInput);
 
       const [start, steer] = promptInputs;
       assert.equal(start?.agent, "plan");
@@ -4290,6 +4297,9 @@ describe("OpenCodeAdapterV2", () => {
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
       );
+      // OpenCode may have taken a steer whose connection was reset after it was sent.
+      const reset = yield* Effect.flip(harness.runtime.steerTurn(steerInput));
+      assert.propertyVal(reset, "undelivered", false);
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -4715,6 +4725,9 @@ describe("OpenCodeAdapterV2", () => {
         }),
       );
       assert.isTrue(Exit.isFailure(steer));
+      if (Exit.isFailure(steer)) {
+        assert.propertyVal(Cause.squash(steer.cause), "undelivered", true);
+      }
       yield* Effect.promise(() => statusRead.promise);
       if (idleTiming === "busy-during-status") {
         const outcome = yield* Effect.raceFirst(

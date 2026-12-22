@@ -192,14 +192,16 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
 export const describeOp = (op: ProviderOp): string =>
   `${op.tag === undefined ? "" : `"${op.tag}" `}${op.instanceId ?? "Provider"}.${op.op}`;
 
+/** Leaves open whether the agent got the steer, unless `undelivered` says that it did not. */
 export const steerError =
-  (cause: string) =>
+  (cause: string, options: { readonly undelivered?: true } = {}) =>
   (call: SteerTurnCallView): ProviderAdapter.ProviderAdapterSteerRunError =>
     new ProviderAdapter.ProviderAdapterSteerRunError({
       driver: call.driver,
       providerThreadId: call.providerThreadId,
       providerTurnId: call.providerTurnId,
       cause,
+      ...options,
     });
 
 export const steerDeclined =

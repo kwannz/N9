@@ -1931,6 +1931,7 @@ it.effect.each(["committed", "unborn"] as const)(
         "rev-parse",
         ...(head === "committed" ? ["log"] : []),
         "config",
+        "diff",
         ...(head === "committed" ? ["read-tree", "ls-files"] : []),
         "add",
         "write-tree",
@@ -1950,6 +1951,147 @@ it.effect.each(["committed", "unborn"] as const)(
       assert.deepStrictEqual(
         parents,
         head === "committed" ? [(yield* git(["rev-parse", "HEAD"])).stdout.trim()] : [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
+  "restores a staged %s addition present before the turn",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
+      yield* git(["worktree", "add", "-b", "task", cwd]);
+      const file = path.join(cwd, "fixture.json");
+      if (kind === "ignored beside a large import") {
+        // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
+        // committed and later ignored, the other a staged import. Only the index holds them.
+        const deep = Array.from({ length: 3 }, () => "記事資料集目録".repeat(12)).join("/");
+        const oid = (yield* git(["rev-parse", "HEAD:file.txt"])).stdout.trim();
+        for (const folder of ["committed", "imported"]) {
+          yield* driver.execute({
+            operation: "checkpoint-test",
+            cwd,
+            args: ["update-index", "--index-info"],
+            stdin: Array.from(
+              { length: 6000 },
+              (_, index) => `100644 ${oid}\t${folder}/${deep}/${index}.txt\n`,
+            ).join(""),
+          });
+          if (folder === "committed") yield* git(["-C", cwd, "commit", "-qm", "committed"]);
+        }
+      }
+      if (kind !== "ordinary") {
+        yield* fs.writeFileString(
+          path.join(root, ".git", "info", "exclude"),
+          "fixture.json\ncommitted/\n",
+        );
+      }
+      yield* fs.writeFileString(file, "[]\n");
+      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
+      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.isTrue(yield* fs.exists(file));
+      assert.equal(yield* fs.readFileString(file), "[]\n");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("captures files force-added or unstaged after the capture whose index it reuses", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "*.local\n");
+    const ref = (turn: number) => CheckpointRef.make(`refs/n9/checkpoints/force-add/turn/${turn}`);
+    const capture = (turn: number) =>
+      driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(turn) });
+    const reuse = (from: number, to: number) =>
+      driver.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: ref(from),
+        toCheckpointRef: ref(to),
+      });
+    const captured = (turn: number) =>
+      git(["ls-tree", "--name-only", ref(turn), "--", "a.local", "é.local", "skip.local"]).pipe(
+        Effect.map((result) => result.stdout),
+      );
+    for (const name of ["a.local", "é.local", "skip.local"]) {
+      yield* fs.writeFileString(path.join(cwd, name), `${name}\n`);
+    }
+
+    yield* capture(1);
+    assert.isTrue(yield* reuse(1, 2));
+    yield* git(["add", "-f", "a.local", "é.local"]);
+    assert.isFalse(yield* reuse(2, 3));
+    yield* capture(3);
+    assert.equal(yield* captured(3), 'a.local\n"\\303\\251.local"\n');
+    assert.isTrue(yield* reuse(3, 4));
+
+    yield* git(["rm", "--cached", "-q", "a.local"]);
+    assert.isFalse(yield* reuse(4, 5));
+    yield* capture(5);
+    assert.equal(yield* captured(5), '"\\303\\251.local"\n');
+
+    // The user's own index is only read.
+    assert.equal(
+      (yield* git(["diff", "--cached", "--name-status", "--diff-filter=A"])).stdout,
+      'A\t"\\303\\251.local"\n',
+    );
+    assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef: ref(5) }));
+    for (const name of ["a.local", "é.local", "skip.local"]) {
+      assert.equal(yield* fs.readFileString(path.join(cwd, name)), `${name}\n`);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("captures force-added files when the configured diff order file is missing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "*.local\n");
+    yield* git(["config", "diff.orderFile", "only-on-another-branch"]);
+    yield* fs.writeFileString(path.join(cwd, "a.local"), "a\n");
+    yield* git(["add", "-f", "a.local"]);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.equal((yield* git(["show", `${checkpointRef}:a.local`])).stdout, "a\n");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["renamed by case only", "deleted from disk"])(
+  "reuses the checkpoint of an ordinary staged file %s",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      if (kind === "deleted from disk") {
+        yield* fs.writeFileString(path.join(cwd, "new.txt"), "new\n");
+        yield* git(["add", "new.txt"]);
+        yield* fs.remove(path.join(cwd, "new.txt"));
+      } else {
+        yield* git(["mv", "file.txt", "File.txt"]);
+      }
+      const ref = (turn: number) => CheckpointRef.make(`refs/n9/checkpoints/staged/turn/${turn}`);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref(1),
+          toCheckpointRef: ref(2),
+        }),
       );
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

@@ -3,14 +3,13 @@ import { msg } from "gt-react-native";
 import { useEffect } from "react";
 import { AppState } from "react-native";
 import * as Atom from "effect/reactivity/Atom";
-import * as Schema from "effect/Schema";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { writeFileAtomically } from "../../lib/atomic-file";
 import { SerializedAsyncQueue } from "../../lib/serialized-async-queue";
 import {
   EMPTY_REVIEW_DRAFT,
-  ReviewDraftDocument,
   pullRequestReviewKey,
+  restoreReviewDrafts,
   type ReviewDraft,
 } from "@n9tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestParams } from "./usePullRequestDiff";
@@ -21,25 +20,36 @@ const state = Atom.make<{
   ready: boolean;
   error: string | null;
 }>({ drafts: {}, ready: false, error: null }).pipe(Atom.keepAlive);
-const decodeDocument = Schema.decodeUnknownSync(ReviewDraftDocument);
 const queue = new SerializedAsyncQueue();
 let loading: Promise<void> | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let savedDrafts: Record<string, ReviewDraft> | null = null;
-async function draftFile() {
+const UNREADABLE_DRAFTS_FILE = "drafts.unreadable.json";
+async function draftFile(name = "drafts.json") {
   const { Directory, File, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, "pull-request-drafts");
   directory.create({ idempotent: true, intermediates: true });
-  return new File(directory, "drafts.json");
+  return new File(directory, name);
+}
+async function readDraftFile(name?: string) {
+  const file = await draftFile(name);
+  return file.exists ? await file.text() : undefined;
 }
 function load() {
   if (loading) return loading;
   loading = (async () => {
     try {
-      const file = await draftFile();
-      const drafts = file.exists ? decodeDocument(JSON.parse(await file.text())).drafts : {};
+      const { drafts, unreadable } = await restoreReviewDrafts({
+        readDrafts: () => readDraftFile(),
+        readUnreadable: () => readDraftFile(UNREADABLE_DRAFTS_FILE),
+        writeUnreadable: async (contents) =>
+          writeFileAtomically(await draftFile(UNREADABLE_DRAFTS_FILE), contents),
+      });
       savedDrafts = drafts;
-      appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      const error = unreadable
+        ? m(msg("Saved review drafts could not be read. A copy was kept on this device."))
+        : null;
+      appAtomRegistry.set(state, { drafts, ready: true, error });
     } catch {
       appAtomRegistry.set(state, {
         ...appAtomRegistry.get(state),

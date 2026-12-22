@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  AGENT_TURN_ID_PREFIX,
   type AgentReport,
   agentUsageOf,
   isProjectPath,
@@ -140,7 +141,7 @@ const make = Effect.gen(function* () {
     const hash = yield* digest
       .digest(Digest.sha256, new TextEncoder().encode(key))
       .pipe(Effect.mapError(failed("Could not derive the turn's id")));
-    return `workflow:${Hex.encode(hash)}`;
+    return `${AGENT_TURN_ID_PREFIX}${Hex.encode(hash)}`;
   });
 
   const projectDefaults = Effect.fn("WorkflowAgentThreads.projectDefaults")(function* (
@@ -197,7 +198,8 @@ const make = Effect.gen(function* () {
 
   const branchOf = (branch: string | null): AgentReport => (branch === null ? {} : { branch });
 
-  const agents = WorkflowAgents.of({
+  // `Required`, here and below: tests may leave out optional methods, the server may not.
+  const agents: Required<WorkflowAgents["Service"]> = {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
@@ -470,19 +472,23 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
     }),
-  });
+  };
   // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
-  return WorkflowAgents.of({
+  const unsampled: Required<WorkflowAgents["Service"]> = {
     start: Effect.fnUntraced(function* (input) {
       return yield* withoutRoutineSpans(agents.start(input));
     }),
     result: Effect.fnUntraced(function* (turn, options) {
       return yield* withoutRoutineSpans(agents.result(turn, options));
     }),
+    report: Effect.fnUntraced(function* (target) {
+      return yield* withoutRoutineSpans(agents.report(target));
+    }),
     interrupt: Effect.fnUntraced(function* (target, options) {
       return yield* withoutRoutineSpans(agents.interrupt(target, options));
     }),
-  });
+  };
+  return unsampled;
 });
 
 export const layer = Layer.effect(WorkflowAgents, make);

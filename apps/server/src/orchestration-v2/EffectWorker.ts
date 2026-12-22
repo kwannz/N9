@@ -83,6 +83,20 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
     ),
   );
 
+// A defect says nothing about how far a steer got, so it counts as unknown too.
+const steerMayHaveArrived = (
+  request: EffectOutbox.OrchestrationEffectV2["request"],
+  cause: Cause.Cause<unknown>,
+) =>
+  request.type === "provider-turn.steer" &&
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => true,
+    onSome: (error) =>
+      isOrchestrationEffectExecutionError(error) &&
+      isProviderTurnControlError(error.cause) &&
+      error.cause.deliveryUnknown === true,
+  });
+
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
@@ -437,6 +451,10 @@ export const layerExecutor: Layer.Layer<
                                 effect.request.steerFollowUpAfterRunOrdinal,
                             }
                           : {}),
+                        ...(error.turnCompleted &&
+                        (error.deliveryUnknown || effect.request.outcomeUnknown)
+                          ? { steerOutcomeUnknown: true as const }
+                          : {}),
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
@@ -589,6 +607,7 @@ export const layerExecutor: Layer.Layer<
                 checkpointId: effect.request.checkpointId,
                 scopeId: effect.request.scopeId,
                 requestId: effect.commandId,
+                ...(effect.request.runIds === undefined ? {} : { runIds: effect.request.runIds }),
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
@@ -927,6 +946,7 @@ export const layerWithOptions = (
         workerId: string,
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
+        outcomeUnknown = false,
       ) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
@@ -936,6 +956,7 @@ export const layerWithOptions = (
                 workerId,
                 error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
                 delayMs: 0,
+                outcomeUnknown,
               })
               .pipe(
                 retryWhileLocked,
@@ -969,6 +990,7 @@ export const layerWithOptions = (
             effectId: effect.id,
             workerId,
             error: `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
+            outcomeUnknown: true,
           })
           .pipe(
             retryWhileLocked,
@@ -1091,6 +1113,7 @@ export const layerWithOptions = (
             nonRetryable,
             error,
           });
+          const outcomeUnknown = steerMayHaveArrived(effect.request, exit.cause);
           let updated: boolean;
           if (nonRetryable) {
             updated = yield* outbox
@@ -1122,7 +1145,7 @@ export const layerWithOptions = (
               }
             }
             updated = yield* outbox
-              .fail({ effectId: effect.id, workerId, error })
+              .fail({ effectId: effect.id, workerId, error, outcomeUnknown })
               .pipe(Effect.onError((cause) => terminalizeClaim(workerId, effect, cause)));
           } else {
             updated = yield* outbox
@@ -1131,8 +1154,11 @@ export const layerWithOptions = (
                 workerId,
                 error,
                 delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                outcomeUnknown,
               })
-              .pipe(Effect.onError((cause) => requeueClaim(workerId, effect, cause)));
+              .pipe(
+                Effect.onError((cause) => requeueClaim(workerId, effect, cause, outcomeUnknown)),
+              );
           }
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
