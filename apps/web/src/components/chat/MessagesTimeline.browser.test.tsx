@@ -2346,6 +2346,24 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await expect
     .element(screen.getByLabelText("Command", { exact: true }))
     .toHaveTextContent("Command approval");
+  const stopAsking = { name: "Approve and stop asking in this thread" };
+  await expect.element(screen.getByRole("button", stopAsking)).not.toBeInTheDocument();
+  const onStopAskingInThread = vi.fn(async () => {});
+  const stopAskingProps: Partial<TimelineProps> = {
+    onStopAskingInThread,
+    stopAskingContext: {
+      capabilities: { stopAskingInThread: true },
+      managedPolicy: undefined,
+      runtimeMode: "approval-required",
+    },
+  };
+  // The command request is one Full access still asks about, so only the app request offers it.
+  await screen.rerender(ui(stopAskingProps));
+  await vi.waitFor(() => expect(screen.buttons(stopAsking.name)).toHaveLength(1));
+  await click(screen.button(stopAsking.name));
+  expect(onStopAskingInThread).toHaveBeenLastCalledWith(appRequest);
+  await screen.rerender(ui({ ...stopAskingProps, canOperateThread: false }));
+  await expect.element(screen.getByRole("button", stopAsking)).not.toBeInTheDocument();
   await screen.rerender(ui({ canOperateThread: false }));
   await expect.element(screen.getByRole("button", { name: "Approve", exact: true })).toBeDisabled();
   await vi.waitFor(() =>

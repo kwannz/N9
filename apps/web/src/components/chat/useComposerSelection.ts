@@ -1,12 +1,22 @@
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
+import { thrownErrorMessage, wasBlockedByActiveTurn } from "@n9tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@n9tools/client-runtime/state/runtime";
 import type { UnifiedSettings } from "@n9tools/contracts";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import type { Dispatch } from "react";
 import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { m } from "../../i18n/messages";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { savesLowerModeNow } from "./stopAskingInThread";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   type ModelSelection,
   ProviderInstanceId,
   type ServerProvider,
@@ -59,6 +69,8 @@ interface ComposerSelectionInput {
     SetStateAction<Record<string, boolean>>
   >;
   readonly scheduleComposerFocus: () => void;
+  readonly capabilities: ExecutionEnvironmentCapabilities | undefined;
+  readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
 }
 
 /**
@@ -84,6 +96,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus,
+    capabilities,
+    setThreadError,
   } = input;
   const messages = useMessages();
   const navigate = useNavigate();
@@ -95,12 +109,37 @@ export function useComposerSelection(input: ComposerSelectionInput) {
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const applyThreadModelPick = useApplyThreadModelPick();
 
+  const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
+    reportFailure: false,
+  });
+
+  const saveLowerMode = async (threadId: ThreadId, mode: RuntimeMode) => {
+    const result = await setThreadRuntimeMode({
+      environmentId,
+      input: { threadId, runtimeMode: mode, createdAt: new Date().toISOString() },
+    });
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    // The live session really runs in Full access: the pick stays for the next message.
+    if (wasBlockedByActiveTurn(error)) return;
+    setThreadError(
+      threadId,
+      thrownErrorMessage(error, m) ?? m(msg("Failed to update permission mode.")),
+    );
+  };
+
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     setComposerDraftRuntimeMode(composerDraftTarget, mode);
     if (isLocalDraftThread) {
       setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
+    } else if (
+      activeThread &&
+      typeof composerDraftTarget !== "string" &&
+      savesLowerModeNow({ capabilities, thread: activeThread, mode })
+    ) {
+      void saveLowerMode(activeThread.id, mode);
     }
     scheduleComposerFocus();
   };
