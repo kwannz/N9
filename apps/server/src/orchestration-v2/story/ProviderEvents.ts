@@ -15,6 +15,7 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   type ProviderInstanceId,
+  type ProviderRequestKind,
   type ThreadId,
   TurnItemId,
 } from "@n9tools/contracts";
@@ -319,13 +320,21 @@ export const ProviderEvents = {
       }),
     ),
 
-  /** `child` nests the approval under that native child, as an adapter does for its descendants. */
+  /**
+   * `child` nests the approval under that native child, as an adapter does for its descendants.
+   * `card` also reports the timeline card, ahead of the request, with what the adapter knows of it.
+   */
   approvalRequest: (
     threadId: ThreadId,
     input: {
       readonly id: string;
       readonly supportsFeedback?: boolean;
       readonly child?: ThreadId;
+      readonly kind?: ProviderRequestKind;
+      readonly card?: Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "approval_request" }>,
+        "fullAccessOverride" | "options" | "pushHooks"
+      >;
     },
   ) =>
     builder(
@@ -341,39 +350,68 @@ export const ProviderEvents = {
             : { supportsFeedback: input.supportsFeedback }),
         };
         const now = yield* DateTime.now;
-        const request = runtimeRequest(turn, requestId, "command", capability, now);
+        const kind = input.kind ?? "command";
+        const request = runtimeRequest(turn, requestId, kind, capability, now);
         const ingested = runtimeRequestIs(turn, requestId);
-        if (input.child === undefined || request.type !== "runtime_request.updated") {
+        if (
+          (input.child === undefined && input.card === undefined) ||
+          request.type !== "runtime_request.updated"
+        ) {
           return { events: [request], ingested };
         }
         const nodeId = NodeId.make(`node:${input.id}`);
-        return {
-          events: [
-            {
-              type: "node.updated",
-              driver: turn.driver,
-              node: {
-                id: nodeId,
-                threadId: turn.threadId,
-                runId: turn.runId,
-                parentNodeId: childSubagentId(input.child),
-                rootNodeId: turn.rootNodeId,
-                kind: "approval_request",
-                status: "waiting",
-                countsForRun: false,
-                providerThreadId: turn.providerThreadId,
-                providerTurnId: turn.providerTurnId,
-                nativeItemRef: null,
-                runtimeRequestId: requestId,
-                checkpointScopeId: null,
-                startedAt: now,
-                completedAt: null,
-              },
+        const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [
+          {
+            type: "node.updated",
+            driver: turn.driver,
+            node: {
+              id: nodeId,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              parentNodeId:
+                input.child === undefined ? turn.rootNodeId : childSubagentId(input.child),
+              rootNodeId: turn.rootNodeId,
+              kind: "approval_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
             },
-            { ...request, runtimeRequest: { ...request.runtimeRequest, nodeId } },
-          ],
-          ingested,
-        };
+          },
+        ];
+        if (input.card !== undefined) {
+          events.push({
+            type: "turn_item.updated",
+            driver: turn.driver,
+            turnItem: {
+              id: TurnItemId.make(`item:${input.id}`),
+              threadId: turn.threadId,
+              runId: turn.runId,
+              nodeId,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: turn.runOrdinal * 100 + 50,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "approval_request",
+              requestId,
+              requestKind: kind,
+              ...input.card,
+            },
+          });
+        }
+        events.push({ ...request, runtimeRequest: { ...request.runtimeRequest, nodeId } });
+        return { events, ingested };
       }),
     ),
 

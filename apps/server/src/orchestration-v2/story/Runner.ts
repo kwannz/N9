@@ -15,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -49,7 +50,11 @@ const QUIET_TURNS = 16;
 
 export interface StoryOptions extends Pick<
   ProviderReplayHarness.ProviderReplayLayerOptions,
-  "threadGroupsEnabled" | "continueThreadsAfterServerUpdate" | "responseStreamingMode"
+  | "threadGroupsEnabled"
+  | "continueThreadsAfterServerUpdate"
+  | "responseStreamingMode"
+  | "managedPolicy"
+  | "wrapProjectionStore"
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
@@ -303,6 +308,34 @@ const run = Effect.fn("Story.run")(function* (
         yield* Queue.offerAll(turn.session, built.events);
         if (built.end === "eof") yield* Queue.end(turn.session);
         else if (built.end !== undefined) yield* Queue.fail(turn.session, built.end);
+        if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
+        return yield* settle;
+      }
+      case "Race": {
+        const threadId = resolve(step.command.threadId);
+        touched.add(threadId);
+        const turn = turns.get(resolve(step.event.threadId));
+        if (turn === undefined || step.command.peerId !== undefined) {
+          return yield* new StepFailed({ message: `no turn has started on ${threadId}` });
+        }
+        const command = yield* step.command.build(commandContext, threadId);
+        const built = yield* step.event.build(turn, {
+          orchestrator,
+          nextMessageId: commandContext.nextMessageId,
+        });
+        const afterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
+        const offer = Queue.offerAll(turn.session, built.events);
+        const apart = Effect.yieldNow.pipe(Effect.repeat({ times: step.yields }));
+        if (step.first === "event") yield* offer.pipe(Effect.andThen(apart));
+        const dispatched = yield* orchestrator
+          .dispatch(command)
+          .pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+        if (step.first === "command") yield* apart.pipe(Effect.andThen(offer));
+        const result = yield* Fiber.join(dispatched);
+        if (result._tag === "Failure") {
+          return yield* new StepFailed({ message: rejectionText(result.failure) });
+        }
+        lastOutcome = { _tag: "Accepted" };
         if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
         return yield* settle;
       }

@@ -36,6 +36,8 @@ import {
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import * as AutomaticApproval from "./AutomaticApproval.ts";
+import type * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
@@ -246,18 +248,28 @@ const isEndedProviderTurn = (status: OrchestrationV2ProviderTurn["status"]) =>
   status === "failed" ||
   status === "cancelled";
 
-/**
- * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
- * under the session's request permit and never block a steer, so they stay unlocked.
- */
-const opensLiveTurnQuestion = (
+type RuntimeRequestUpdate = Extract<
+  ProviderAdapter.ProviderAdapterV2Event,
+  { type: "runtime_request.updated" }
+>;
+
+const opensLiveRequest = (
   event: ProviderAdapter.ProviderAdapterV2Event,
-): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
+): event is RuntimeRequestUpdate =>
   event.type === "runtime_request.updated" &&
   event.runtimeRequest.status === "pending" &&
-  event.runtimeRequest.kind === "user_input" &&
-  event.runtimeRequest.responseCapability.type === "live" &&
-  event.runtimeRequest.providerTurnId !== null;
+  event.runtimeRequest.responseCapability.type === "live";
+
+/**
+ * Requests whose arrival a command decides on, so both take the thread's lock: an agent's steer
+ * checks for a question its turn waits on, and "stop asking" answers every approval that waits.
+ * A session-scoped question (no turn) never blocks a steer, so it stays unlocked.
+ */
+const arrivesUnderThreadLock = (
+  event: ProviderAdapter.ProviderAdapterV2Event,
+): event is RuntimeRequestUpdate =>
+  opensLiveRequest(event) &&
+  (event.runtimeRequest.kind !== "user_input" || event.runtimeRequest.providerTurnId !== null);
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -361,6 +373,83 @@ export const layer: Layer.Layer<
         return [...requests, ...nodes, ...items];
       },
     );
+
+    /**
+     * What to commit instead of a new approval when the thread is in full access but the turn that
+     * asks still runs in a lower mode: the request already accepted, and its delivery. It never
+     * exists as pending, so nothing notifies about it. Undefined leaves it for the person.
+     */
+    const acceptOnArrival = Effect.fn("ProviderEventIngestor.acceptOnArrival")(function* (
+      input: ProviderEventIngestInput,
+      event: RuntimeRequestUpdate,
+    ) {
+      const request = event.runtimeRequest;
+      if (request.kind === "user_input" || request.responseCapability.type !== "live") return;
+      const threadId = event.threadId ?? input.threadId;
+      const thread = yield* projections.findThread(threadId);
+      if (thread?.runtimeMode !== "full-access") return;
+      const { nodes, turnItems } = yield* projections.getThreadRecords(
+        threadId,
+        ["nodes", "turnItems"],
+        {
+          nodeIds: [request.nodeId],
+          turnItemRequestIds: [request.id],
+          turnItemTypes: ["approval_request"],
+        },
+      );
+      const item = turnItems[0];
+      const node = nodes.find((candidate) => candidate.id === request.nodeId);
+      if (item === undefined || !AutomaticApproval.fullAccessWouldSkip(request, item)) return;
+      const stored = yield* projections.getRuntimeRequest(threadId, request.id);
+      // Raised again after an answer: accepting it forever would hide that the answer did not take.
+      if (stored !== undefined && stored.status !== "pending") return;
+      const runId = item.runId ?? node?.runId ?? null;
+      if (!(yield* AutomaticApproval.askedBelowFullAccess(projections, threadId, runId))) return;
+      const now = yield* DateTime.now;
+      const events = [
+        yield* makeDomainEvent(input, {
+          type: "runtime-request.updated",
+          threadId,
+          runId,
+          nodeId: request.nodeId,
+          occurredAt: now,
+          payload: { ...request, status: "resolved", decision: "accept", resolvedAt: now },
+        }),
+        ...(node?.kind === "approval_request"
+          ? [
+              yield* makeDomainEvent(input, {
+                type: "node.updated",
+                threadId,
+                runId,
+                nodeId: node.id,
+                occurredAt: now,
+                payload: { ...node, status: "completed", completedAt: now },
+              }),
+            ]
+          : []),
+        yield* makeDomainEvent(input, {
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: item.nodeId,
+          occurredAt: now,
+          payload: { ...item, status: "completed", completedAt: now, updatedAt: now },
+        }),
+      ];
+      const commandId = CommandId.make(`command:accept-on-arrival:${request.id}`);
+      const respond: EffectOutbox.PendingOrchestrationEffectV2 = {
+        id: `effect:${commandId}`,
+        commandId,
+        threadId,
+        request: {
+          type: "runtime-request.respond",
+          providerSessionId: request.responseCapability.providerSessionId,
+          requestId: request.id,
+          decision: "accept",
+        },
+      };
+      return { events, effects: [respond] };
+    });
 
     const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
       projections
@@ -910,6 +999,32 @@ export const layer: Layer.Layer<
         /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
         Effect.fnUntraced(
           function* (input) {
+            const accepted = opensLiveRequest(input.event)
+              ? yield* acceptOnArrival(input, input.event).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderEventNormalizeError({
+                        providerSessionId: input.providerSessionId,
+                        threadId: input.threadId,
+                        eventType: input.event.type,
+                        cause,
+                      }),
+                  ),
+                )
+              : undefined;
+            if (accepted !== undefined) {
+              return yield* eventSink.writeWithEffects(accepted).pipe(
+                retryLockTimeout,
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderEventPublishError({
+                      providerSessionId: input.providerSessionId,
+                      eventCount: accepted.events.length,
+                      cause,
+                    }),
+                ),
+              );
+            }
             const compareAtCommit =
               input.event.type === "node.updated" &&
               input.event.node.kind === "tool_call" &&
@@ -1082,9 +1197,8 @@ export const layer: Layer.Layer<
                   ? threadCommands.withLock(input.event.appThread.id, effect)
                   : input.event.type === "thread_model_selection.updated"
                     ? threadCommands.withLock(input.event.threadId, effect)
-                    : opensLiveTurnQuestion(input.event)
-                      ? // An agent's steer checks for this question under the same lock.
-                        threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
+                    : arrivesUnderThreadLock(input.event)
+                      ? threadCommands.withLock(input.event.threadId ?? input.threadId, effect)
                       : effect,
             ),
         ),

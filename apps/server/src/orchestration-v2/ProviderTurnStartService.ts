@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isCompactionCommandMessage,
+  isRuntimeModeAbove,
   isDeliveredProviderTurn,
   parseGoalCommand,
   roomContextBlockOf,
@@ -1594,7 +1595,38 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      // Mode changes detach a session the provider cannot switch, except where one must not end:
+      // "stop asking" leaves it running in the mode it opened with. Replace it now, between turns.
+      const openedRuntimeMode = yield* providerSessions.openedRuntimeMode({
+        providerSessionId,
+        threadId: projection.thread.id,
+      });
+      const outdatedSession =
+        openedRuntimeMode === undefined || openedRuntimeMode === resolvedPolicy.success.runtimeMode
+          ? undefined
+          : Option.getOrUndefined(
+              Option.filter(
+                yield* providerSessions.get(providerSessionId),
+                (live) =>
+                  !live.providerSession.capabilities.sessions.supportsRuntimeModeSwitchInSession,
+              ),
+            );
+      // Background work would die with the session. A stricter one can keep it another turn, since
+      // the thread's own mode still answers what it asks.
+      const keptRuntimeMode =
+        outdatedSession !== undefined &&
+        openedRuntimeMode !== undefined &&
+        !isRuntimeModeAbove(openedRuntimeMode, resolvedPolicy.success.runtimeMode) &&
+        (yield* ProviderSessionManager.runtimeHasBackgroundWork(
+          outdatedSession,
+          projection.providerThreads,
+        ))
+          ? openedRuntimeMode
+          : undefined;
+      const resolvedRuntimePolicy =
+        keptRuntimeMode === undefined
+          ? resolvedPolicy.success
+          : { ...resolvedPolicy.success, runtimeMode: keptRuntimeMode };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1676,6 +1708,14 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
+      const replaceOutdatedSession =
+        outdatedSession === undefined || keptRuntimeMode !== undefined
+          ? Effect.void
+          : providerSessions.detach({
+              providerSessionId,
+              threadId: projection.thread.id,
+              detail: "Runtime mode changed.",
+            });
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
@@ -1683,25 +1723,28 @@ export const layer: Layer.Layer<
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
       const sessionResult = yield* Effect.result(
-        providerSessions.open({
-          threadId: projection.thread.id,
-          providerSessionId,
-          modelSelection: run.modelSelection,
-          runtimePolicy: resolvedRuntimePolicy,
-          expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
-          ...(existingSessionProjection === undefined
-            ? {}
-            : { resumeFromSession: existingSessionProjection }),
-          ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
-            ? {}
-            : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
-          ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-            ? {}
-            : {
-                initialProviderItemIdentityVersion:
-                  providerThread.nativeMetadata.itemIdentityVersion,
-              }),
-        }),
+        Effect.andThen(
+          replaceOutdatedSession,
+          providerSessions.open({
+            threadId: projection.thread.id,
+            providerSessionId,
+            modelSelection: run.modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+            ...(existingSessionProjection === undefined
+              ? {}
+              : { resumeFromSession: existingSessionProjection }),
+            ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
+              ? {}
+              : { initialNativeThreadId: providerThread.nativeThreadRef.nativeId }),
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
+          }),
+        ),
       );
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
@@ -3007,7 +3050,7 @@ export const layer: Layer.Layer<
         status: "running",
         startedAt: now,
         startedModes: {
-          runtimeMode: projection.thread.runtimeMode,
+          runtimeMode: keptRuntimeMode ?? projection.thread.runtimeMode,
           interactionMode: projection.thread.interactionMode,
         },
       };

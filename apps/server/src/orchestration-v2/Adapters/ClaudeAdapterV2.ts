@@ -5087,6 +5087,30 @@ const CLAUDE_NO_STANDING_GRANT_OPTIONS = [
   { decision: "accept", label: "Approve" },
 ] satisfies ReadonlyArray<ProviderApprovalOption>;
 
+/** The SDK omits the CLI's dangerousRemoval discriminator, so match its removal warnings. */
+const isClaudeRemovalCheck = (reason: string) =>
+  /^Dangerous rm(?:dir)?\b/i.test(reason) ||
+  /\bdangerous removal\b/i.test(reason) ||
+  reason === "This shell -c script runs rm and could not be checked" ||
+  reason === "A permission rule denies a command in this shell -c script";
+
+/**
+ * Which asks bypass would raise as well. The SDK drops the CLI's decision_reason_type, and an ask
+ * whose only reason is the rule carries no matchedAskRule, so the CLI's wording has to tell.
+ */
+function claudeEveryModeCause(
+  reason: string,
+  matchedAskRule: Parameters<CanUseTool>[2]["matchedAskRule"],
+): ProviderApprovalFullAccessOverride | undefined {
+  if (matchedAskRule !== undefined || /^Permission rule '/.test(reason)) return "ask_rule";
+  return isClaudeRemovalCheck(reason) ||
+    /^Hook '/.test(reason) ||
+    /^Your organization requires approval\b/.test(reason) ||
+    /\bcannot be auto-allowed by permission rules\b/.test(reason)
+    ? "provider_check"
+    : undefined;
+}
+
 export function claudeApprovalPresentation(input: {
   readonly permissionMode: PermissionMode;
   readonly prompt: string;
@@ -5103,15 +5127,13 @@ export function claudeApprovalPresentation(input: {
   const reason = NodeUtil.stripVTControlCharacters(
     input.callbackOptions.decisionReason ?? "",
   ).trim();
-  // Bypass auto-allows everything it can, so any ask that still reaches the
-  // callback is one bypass refused. The SDK drops the CLI's decision_reason_type,
-  // leaving the matched ask rule as the only way to tell the two causes apart.
-  const fullAccessOverride: ProviderApprovalFullAccessOverride | undefined =
-    input.permissionMode !== "bypassPermissions"
-      ? undefined
-      : input.callbackOptions.matchedAskRule === undefined
-        ? "provider_check"
-        : "ask_rule";
+  // Bypass auto-allows everything it can, so any ask that still reaches the callback is one bypass
+  // refused. Plan mode asks the same whatever the thread's permission mode is.
+  const fullAccessOverride =
+    claudeEveryModeCause(reason, input.callbackOptions.matchedAskRule) ??
+    (input.permissionMode === "bypassPermissions" || input.permissionMode === "plan"
+      ? "provider_check"
+      : undefined);
   return {
     ...(reason === "" || reason === input.prompt ? {} : { reason }),
     ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
@@ -14218,14 +14240,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   node: artifacts.node,
                 }),
                 emitProviderEvent({
-                  type: "runtime_request.updated",
-                  driver: CLAUDE_PROVIDER,
-                  runtimeRequest: artifacts.request,
-                }),
-                emitProviderEvent({
                   type: "turn_item.updated",
                   driver: CLAUDE_PROVIDER,
                   turnItem: artifacts.turnItem,
+                }),
+                emitProviderEvent({
+                  type: "runtime_request.updated",
+                  driver: CLAUDE_PROVIDER,
+                  runtimeRequest: artifacts.request,
                 }),
               ],
               { concurrency: 1 },
@@ -14303,15 +14325,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const safetyReason = NodeUtil.stripVTControlCharacters(
             callbackOptions.decisionReason ?? "",
           ).trim();
-          // The SDK omits the CLI's dangerousRemoval discriminator, so match its removal warnings.
           if (
             toolName === "Bash" &&
             activePermissionMode === "bypassPermissions" &&
             callbackOptions.matchedAskRule === undefined &&
-            (/^Dangerous rm(?:dir)?\b/i.test(safetyReason) ||
-              /\bdangerous removal\b/i.test(safetyReason) ||
-              safetyReason === "This shell -c script runs rm and could not be checked" ||
-              safetyReason === "A permission rule denies a command in this shell -c script")
+            isClaudeRemovalCheck(safetyReason)
           ) {
             return {
               behavior: "deny",
@@ -14359,14 +14377,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 node: artifacts.node,
               }),
               emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
+              }),
+              emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CLAUDE_PROVIDER,
+                runtimeRequest: artifacts.request,
               }),
             ],
             { concurrency: 1 },
@@ -14460,6 +14478,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(ownRequest === undefined
               ? { appName: request.displayName ?? request.title ?? request.serverName }
               : { pushHooks: ownRequest.pushHooks }),
+            // Bypass covers tool calls only: an MCP server's question comes up in every mode.
+            ...(ownRequest?.pushHooks === undefined
+              ? { presentation: { fullAccessOverride: "provider_check" as const } }
+              : {}),
             options: sessionGrantOffered
               ? CLAUDE_MCP_ELICITATION_OPTIONS
               : CLAUDE_MCP_ELICITATION_OPTIONS.filter(
@@ -14484,14 +14506,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 node: artifacts.node,
               }),
               emitProviderEvent({
-                type: "runtime_request.updated",
-                driver: CLAUDE_PROVIDER,
-                runtimeRequest: artifacts.request,
-              }),
-              emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
                 turnItem: artifacts.turnItem,
+              }),
+              emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CLAUDE_PROVIDER,
+                runtimeRequest: artifacts.request,
               }),
             ],
             { concurrency: 1 },

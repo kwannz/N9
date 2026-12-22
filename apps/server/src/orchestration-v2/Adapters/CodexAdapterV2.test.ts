@@ -13309,6 +13309,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ["pnpm run build\ncwd /w/app", reason],
           ],
         );
+        // Full access still asks about managed-network use, so only that ask is marked.
+        assert.deepEqual(
+          requests.map((pending) => approvalItem(harness.events, pending)?.fullAccessOverride),
+          [undefined, "provider_check", undefined, undefined],
+        );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 

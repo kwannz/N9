@@ -20,6 +20,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
+  type ProviderApprovalFullAccessOverride,
   type ProviderApprovalOption,
   type ProviderInstanceId,
   type ProviderInteractionMode,
@@ -8396,6 +8397,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          fullAccessOverride: ProviderApprovalFullAccessOverride | undefined,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -8480,6 +8482,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             requestId,
             requestKind,
             ...(prompt === undefined ? {} : { prompt }),
+            ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8503,15 +8506,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             node,
           });
           yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem,
+          });
+          yield* emitProviderEvent({
             type: "runtime_request.updated",
             driver,
             threadId: context.input.threadId,
             runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
-            turnItem,
           });
           return {
             context,
@@ -9495,14 +9498,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
+                  const policy = context?.input.runtimePolicy ?? latestRuntimePolicy;
+                  const judgedRequest = policyRequest(
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? context?.tools.get(params.toolCall.toolCallId)
+                      : undefined,
                   );
+                  const disposition = dispositionFor(policy, judgedRequest);
                   if (disposition === "allow") {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
@@ -9534,6 +9536,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      // Without a one-time choice, "accept" would cancel or save a lasting grant.
+                      dispositionFor({ ...policy, runtimeMode: "full-access" }, judgedRequest) ===
+                        "allow" &&
+                        selectPermissionOptionId(answerableParams, "accept") !== undefined
+                        ? undefined
+                        : "provider_check",
                     ),
                   };
                 }),

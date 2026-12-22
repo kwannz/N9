@@ -91,6 +91,7 @@ import {
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
 import {
+  N9_FULL_ACCESS_SKIPS_MARK,
   PI_FILE_CHANGE_TOOLS,
   PI_N9_COMPACTION_POINT_COMMAND,
   PI_N9_COMPACTION_POINT_STATUS,
@@ -2072,7 +2073,13 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           yield* connection.send({ type: "extension_ui_response", id: nativeRequestId, value });
           return;
         }
-        const approvalTitle = recordString(event, "title") ?? "";
+        const sentTitle = recordString(event, "title");
+        const fullAccessSkips =
+          method === "confirm" && sentTitle?.endsWith(N9_FULL_ACCESS_SKIPS_MARK) === true;
+        const promptTitle = fullAccessSkips
+          ? sentTitle?.slice(0, -N9_FULL_ACCESS_SKIPS_MARK.length)
+          : sentTitle;
+        const approvalTitle = promptTitle ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
         if (method === "confirm" && sessionApprovals.has(approvalKey)) {
           yield* connection.send({
@@ -2097,7 +2104,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           nativeRequestId,
         });
         const nodeId = idAllocator.derive.approvalNode({ requestId });
-        const title = recordString(event, "title") ?? method;
+        const title = promptTitle ?? method;
         const threadId =
           turn?.turnInput.threadId ?? state?.providerThread.appThreadId ?? input.threadId;
         const providerThreadId = state?.providerThread.id ?? null;
@@ -2157,6 +2164,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                 type: "approval_request",
                 requestId,
                 requestKind: piApprovalRequestKind(title),
+                ...(fullAccessSkips ? {} : { fullAccessOverride: "provider_check" as const }),
                 prompt: recordString(event, "message") ?? title,
               }
             : {
@@ -2178,14 +2186,15 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           customAnswerRoute: askUser?.customAnswerRoute,
         };
         pendingPrompts.set(String(requestId), pending);
+        // The request comes last: an automatic answer reads its node and item.
+        yield* emit({ type: "node.updated", driver, node });
+        yield* emit({ type: "turn_item.updated", driver, turnItem });
         yield* emit({
           type: "runtime_request.updated",
           driver,
           threadId,
           runtimeRequest,
         });
-        yield* emit({ type: "node.updated", driver, node });
-        yield* emit({ type: "turn_item.updated", driver, turnItem });
         if (expiresAt !== null) {
           const now = yield* DateTime.now;
           pending.expirationFiber = yield* Effect.sleep(

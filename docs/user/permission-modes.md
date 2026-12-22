@@ -15,6 +15,15 @@ Codex, Antigravity, and OpenCode 2 can change mode during a turn. For other agen
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+## Stop approval prompts in one thread
+
+**Approve and stop asking in this thread** approves the request and sets the thread to **Full access** without interrupting the task. Other approvals already waiting in the thread are approved too, and so are later ones, including those of its subagents. They stay visible in the conversation as approved.
+
+- Clarifying questions, sign-in requests, forms, and prompts that also appear in **Full access** still wait for you. If a later prompt offers no one-time approval, it waits too.
+- To be asked again, set the thread back to the mode it had. This also works during the turn.
+- Agents that can't change mode during a turn use **Full access** from their next turn. If the agent still has background work running, N9 keeps approving for it and switches after that work ends.
+- The button is missing when you can't choose **Full access**, for example under a [managed policy](./managed-policy.md#permission-modes) or on a linked machine that limits modes.
+
 ## Git push hooks below Full access
 
 When an agent below **Full access** opens a PR using N9's built-in pull request tool and the push would execute local Git hooks (`pre-push`, `reference-transaction`, or `hook.<name>.command`), N9 prompts you every time—naming the branch and hook files/commands—before pushing.

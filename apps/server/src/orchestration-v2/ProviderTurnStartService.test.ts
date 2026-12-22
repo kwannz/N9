@@ -751,6 +751,7 @@ const testLayer = (control: HarnessControl) => {
             Effect.as(control.fixture.onSessionOpen ?? Effect.void, fakeSession(control.fixture)),
           get: () => Effect.succeedNone,
           isLive: () => Effect.succeed(false),
+          openedRuntimeMode: () => Effect.undefined,
           holdForTurnStart: (_input, effect) => effect,
         }),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),

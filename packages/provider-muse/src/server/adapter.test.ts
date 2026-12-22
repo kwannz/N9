@@ -982,6 +982,43 @@ describe("MuseAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("asks a further requirement of an answered approval as a new request", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeMuse();
+      const harness = yield* makeHarness(fake);
+      const { nativeId } = yield* startConversation(harness, fake);
+      yield* fake.emit("approval/requested", approval(nativeId));
+      const first = yield* harness.takeEvent(
+        "runtime_request.updated",
+        (event) => event.runtimeRequest.status === "pending",
+      );
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: first.runtimeRequest.id,
+        decision: "accept",
+      });
+      yield* fake.takeCall("approval/decide");
+      yield* fake.emit("approval/updated", {
+        ...approval(nativeId),
+        currentRequirementId: { approvalId: "approval-1", sourceIndex: 1 },
+      });
+      const settled = yield* harness.takeEvent("runtime_request.updated");
+      assert.strictEqual(settled.runtimeRequest.id, first.runtimeRequest.id);
+      assert.strictEqual(settled.runtimeRequest.status, "resolved");
+      assert.strictEqual(settled.runtimeRequest.decision, "accept");
+      const further = yield* harness.takeEvent("runtime_request.updated");
+      assert.notStrictEqual(further.runtimeRequest.id, first.runtimeRequest.id);
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: further.runtimeRequest.id,
+        decision: "accept",
+      });
+      const decision = yield* fake.takeCall("approval/decide");
+      assert.deepStrictEqual(decision.params.requirementId, {
+        approvalId: "approval-1",
+        sourceIndex: 1,
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("lets a user turn take a held Muse report turn, approvals included", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakeMuse();

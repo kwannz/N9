@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
+  type RuntimeMode,
   type ServerSettings as ServerSettingsValue,
   ThreadId,
   type OrchestrationV2TurnItem,
@@ -288,6 +289,14 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /**
+   * The permission mode the live session opened with for the thread, undefined when it has none
+   * open. The thread's own mode can differ: "stop asking" raises it and leaves the session alone.
+   */
+  readonly openedRuntimeMode: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<RuntimeMode | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -362,8 +371,38 @@ export class ProviderSessionManagerV2 extends Context.Service<
   ProviderSessionManagerV2Shape
 >()("n9/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
+/**
+ * Detaching kills background work running inside the provider process. Probe even with an empty
+ * roster: Claude's native subagents never reach pendingBackgroundTasks. Sessions shared across
+ * threads probe per thread.
+ */
+export const runtimeHasBackgroundWork = Effect.fn(
+  "ProviderSessionManager.runtimeHasBackgroundWork",
+)(function* (
+  runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  providerThreads: ReadonlyArray<OrchestrationV2ProviderThread>,
+) {
+  const { hasPendingBackgroundWork, hasPendingBackgroundWorkForThread } = runtime;
+  const probes =
+    !runtime.providerSession.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
+    hasPendingBackgroundWork !== undefined
+      ? [hasPendingBackgroundWork]
+      : providerThreads.flatMap((providerThread) =>
+          providerThread.providerSessionId === runtime.providerSessionId &&
+          hasPendingBackgroundWorkForThread !== undefined
+            ? [hasPendingBackgroundWorkForThread(providerThread)]
+            : [],
+        );
+  for (const probe of probes) {
+    // A failed probe cannot confirm that the work ended.
+    if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
+  }
+  return false;
+});
+
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
+  readonly runtimeModeByThread: ReadonlyMap<ThreadId, RuntimeMode>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -3557,6 +3596,20 @@ export const layerWithOptions = (
                   threadId: input.threadId,
                   providerInstanceId: existing.runtime.instanceId,
                 });
+                yield* Ref.update(sessions, (current) => {
+                  const entry = current.get(key);
+                  if (
+                    entry === undefined ||
+                    (attached && entry.runtimeModeByThread.has(input.threadId))
+                  ) {
+                    return current;
+                  }
+                  const runtimeModeByThread = new Map(entry.runtimeModeByThread).set(
+                    input.threadId,
+                    input.runtimePolicy.runtimeMode,
+                  );
+                  return new Map(current).set(key, { ...entry, runtimeModeByThread });
+                });
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
               }
@@ -3646,6 +3699,7 @@ export const layerWithOptions = (
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
+                runtimeModeByThread: new Map([[input.threadId, input.runtimePolicy.runtimeMode]]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
@@ -3723,6 +3777,14 @@ export const layerWithOptions = (
               yield* scheduleIdleRelease(input.providerSessionId);
               return exposedRuntime;
             }),
+          ),
+        openedRuntimeMode: (input) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) =>
+              current
+                .get(sessionKey(input.providerSessionId))
+                ?.runtimeModeByThread.get(input.threadId),
+            ),
           ),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
@@ -3952,6 +4014,8 @@ export const layerWithOptions = (
               }
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
+              const runtimeModeByThread = new Map(entry.runtimeModeByThread);
+              runtimeModeByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );
@@ -3974,6 +4038,7 @@ export const layerWithOptions = (
               const updatedEntry = {
                 ...entry,
                 attachedThreadIds,
+                runtimeModeByThread,
                 loadedProviderThreadKeyByThread,
                 mcpCredentialIdByThread,
                 idleThreadUnloads,

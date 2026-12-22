@@ -10,6 +10,7 @@ import type {
   ProviderTurnId,
   ProviderUserInputAnswers,
   RunId,
+  RuntimeMode,
   RuntimeRequestId,
   ThreadId,
 } from "@n9tools/contracts";
@@ -25,6 +26,9 @@ interface OpenSessionCallView extends CallViewBase {
   readonly providerSessionId: ProviderSessionId;
   readonly model: string;
   readonly cwd: string | null;
+  readonly runtimeMode: RuntimeMode;
+  /** The native conversation the session is asked to resume. */
+  readonly nativeThreadId: string | undefined;
 }
 
 interface ResumeThreadCallView extends CallViewBase {
@@ -42,6 +46,7 @@ export interface StartTurnCallView extends CallViewBase {
   readonly text: string;
   readonly model: string;
   readonly cwd: string | null;
+  readonly runtimeMode: RuntimeMode;
   readonly providerThreadId: ProviderThreadId;
   readonly raw: ProviderAdapter.ProviderAdapterV2TurnInput;
 }

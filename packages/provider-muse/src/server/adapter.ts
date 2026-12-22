@@ -1100,14 +1100,15 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       });
       const showRequest = Effect.fnUntraced(function* (entry: PendingRequest) {
         entry.shown = true;
+        // The request comes last: an automatic answer reads its node and item.
+        yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node: entry.node });
+        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem: entry.item });
         yield* emit({
           type: "runtime_request.updated",
           driver: MUSE_PROVIDER,
           threadId: entry.node.threadId,
           runtimeRequest: entry.request,
         });
-        yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node: entry.node });
-        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem: entry.item });
         yield* updateSession("waiting");
       });
       /**
@@ -1128,11 +1129,21 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const nativeId =
           native.type === "approval" ? native.value.approvalId : native.value.userInputId;
         if (turn?.settledRequests.has(`${native.type}:${nativeId}`)) return;
-        const previous = [...pending.values()].find(
+        const known = [...pending.values()].find(
           (entry) =>
             entry.native.type === native.type &&
             entry.request.nativeRequestRef?.nativeId === nativeId,
         );
+        // Muse asks a further requirement under the same approval ID. Once the last one is
+        // answered that is a new request; reopening the settled one would look unanswered.
+        const asksFurther =
+          known?.response !== undefined &&
+          known.native.type === "approval" &&
+          native.type === "approval" &&
+          known.native.value.currentRequirementId.sourceIndex !==
+            native.value.currentRequirementId.sourceIndex;
+        if (asksFurther) yield* resolvePending(known, "resolved");
+        const previous = asksFurther ? undefined : known;
         const providerTurnId = turn?.providerTurn.id ?? null;
         const threadId = turn?.input.threadId ?? thread.appThreadId ?? input.threadId;
         const requestId =

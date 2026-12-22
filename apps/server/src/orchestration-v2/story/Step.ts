@@ -41,6 +41,13 @@ export type Step =
     }
   | { readonly _tag: "Emit"; readonly event: ProviderEventBuilder }
   | {
+      readonly _tag: "Race";
+      readonly command: CommandBuilder;
+      readonly event: ProviderEventBuilder;
+      readonly first: "command" | "event";
+      readonly yields: number;
+    }
+  | {
       readonly _tag: "Projection";
       readonly threadId: ThreadId;
       readonly check: (projection: OrchestrationV2ThreadProjection) => void;
@@ -127,6 +134,16 @@ export const fail = <Name extends ProviderOpName>(
   answer(op, "fail", (view) => Exit.fail(typeof error === "function" ? error(view) : error));
 
 export const emit = (event: ProviderEventBuilder): Step => ({ _tag: "Emit", event });
+
+/**
+ * Sends a command and provider events with neither waiting for the other. The later one starts
+ * `yields` scheduler turns after the first, so a property can sweep how far the first has got.
+ */
+export const race = (
+  command: CommandBuilder,
+  event: ProviderEventBuilder,
+  order: { readonly first: "command" | "event"; readonly yields: number },
+): Step => ({ _tag: "Race", command, event, ...order });
 
 export const projection = (
   threadId: ThreadId,

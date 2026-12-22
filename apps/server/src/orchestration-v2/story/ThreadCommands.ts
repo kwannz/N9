@@ -529,18 +529,23 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      /** "Approve and stop asking in this thread", which only a person's client sends. */
+      readonly stopAsking?: true;
+      readonly createdBy?: "user" | "agent";
+      readonly commandId?: CommandId;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `runtime-request.respond (${requestId})`,
+    label: `runtime-request.respond (${requestId}${input.stopAsking ? ", stop asking" : ""})`,
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
         type: "runtime-request.respond",
-        commandId: ctx.nextCommandId("respond"),
         threadId: tid,
         requestId: RuntimeRequestId.make(requestId),
+        ...(input.stopAsking === undefined ? {} : { createdBy: "user" as const }),
         ...input,
+        commandId: input.commandId ?? ctx.nextCommandId("respond"),
       }),
   }),
 

@@ -89,7 +89,7 @@ describe("permission binding replay", () => {
       input: { command: "git status" },
     });
     expect(harness.confirmCalls).toHaveLength(1);
-    expect(harness.confirmCalls[0]!.title).toBe("Allow bash?");
+    expect(harness.confirmCalls[0]!.title).toBe("Allow bash? [n9:full-access-skips]");
     expect(declined).toEqual({ block: true, reason: "bash was declined in N9." });
 
     // 拒绝返回的是工具结果而不是异常：只读调用与后续编辑继续走同一个回合。
@@ -101,7 +101,7 @@ describe("permission binding replay", () => {
       await harness.invoke("tool_call", { toolName: "edit", input: { path: "src/a.ts" } }),
     ).toBeUndefined();
     expect(harness.confirmCalls).toHaveLength(2);
-    expect(harness.confirmCalls[1]!.title).toBe("Allow edit?");
+    expect(harness.confirmCalls[1]!.title).toBe("Allow edit? [n9:full-access-skips]");
   });
 
   it("protects the N9 home when it lives at N9CODE_HOME under the workspace", async () => {
@@ -185,6 +185,29 @@ describe("permission binding replay", () => {
     expect(harness.confirmCalls[0]!.detail).toContain("Irreversible operation #1");
     expect(harness.confirmCalls[1]!.detail).toContain("Irreversible operation #2");
     expect(harness.confirmCalls[0]!.detail).not.toBe(harness.confirmCalls[1]!.detail);
+  });
+
+  it("marks only the approvals full access would not ask for", async () => {
+    const harness = makeHarness();
+    registerN9HarnessPermissions(harness.pi, {
+      env: baseEnv("approval-required"),
+      platform: "linux",
+      realpath: identityRealpath,
+    });
+    const calls = [
+      { toolName: "edit", input: { path: ".git/config" }, skipped: true },
+      {
+        toolName: "bash",
+        input: { command: "git push --force origin main" },
+        skipped: false,
+      },
+    ];
+    for (const { toolName, input } of calls) {
+      await harness.invoke("tool_call", { toolName, input });
+    }
+    expect(
+      harness.confirmCalls.map((call) => call.title.endsWith(" [n9:full-access-skips]")),
+    ).toEqual(calls.map((call) => call.skipped));
   });
 
   it("project rules can only tighten; project allow never lowers an approval", async () => {

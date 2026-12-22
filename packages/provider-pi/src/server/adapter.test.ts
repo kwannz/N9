@@ -5241,7 +5241,13 @@ describe("PiAdapterV2", () => {
         ["ui-bash", "Allow bash?", "command"],
         ["ui-ext", "Deploy to staging?", "command"],
       ] as const) {
-        yield* fake.emit({ type: "extension_ui_request", id, method: "confirm", title });
+        const skippedInFullAccess = id === "ui-edit";
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id,
+          method: "confirm",
+          title: skippedInFullAccess ? `${title} [n9:full-access-skips]` : title,
+        });
         const item = yield* takeEvent(
           (event) =>
             event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
@@ -5251,6 +5257,18 @@ describe("PiAdapterV2", () => {
             item.turnItem.type === "approval_request" &&
             item.turnItem.requestKind === requestKind,
           `${title} should be ${requestKind}`,
+        );
+        if (item.type !== "turn_item.updated" || item.turnItem.type !== "approval_request") return;
+        assert.equal(item.turnItem.title, title);
+        assert.equal(
+          item.turnItem.fullAccessOverride,
+          skippedInFullAccess ? undefined : "provider_check",
+        );
+        // An automatic answer needs the item by the time the request arrives.
+        const request = yield* takeEvent((event) => event.type === "runtime_request.updated");
+        assert.isTrue(
+          request.type === "runtime_request.updated" &&
+            request.runtimeRequest.id === item.turnItem.requestId,
         );
       }
     }).pipe(Effect.scoped, Effect.provide(layerTest)),

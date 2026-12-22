@@ -180,6 +180,7 @@ import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import * as AutomaticApproval from "./AutomaticApproval.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -226,7 +227,7 @@ import * as ProviderContinuationRequests from "@n9tools/provider-core/server/Pro
 import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
-import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+import { ProviderSessionManagerV2, runtimeHasBackgroundWork } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -375,6 +376,16 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+/** `stopAsking` cannot apply here. Nothing is recorded, so the request still waits for an answer. */
+export class OrchestratorStopAskingRefusedError extends Schema.TaggedError<OrchestratorStopAskingRefusedError>()(
+  "OrchestratorStopAskingRefusedError",
+  { commandId: CommandId, threadId: ThreadId, detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 /** The running turn's session fixed its permission mode when it opened. */
 export class OrchestratorRuntimeModeBusyError extends Schema.TaggedError<OrchestratorRuntimeModeBusyError>()(
   "OrchestratorRuntimeModeBusyError",
@@ -464,6 +475,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
   OrchestratorRuntimeModeBusyError,
+  OrchestratorStopAskingRefusedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -2017,9 +2029,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return withId;
       });
 
-  // Detaching kills background work running inside the provider process.
-  // Probe even with an empty roster: Claude's native subagents never reach
-  // pendingBackgroundTasks. Sessions shared across threads probe per thread.
   const sessionHasBackgroundWork = Effect.fn("Orchestrator.sessionHasBackgroundWork")(function* (
     detaching: OrchestrationV2ThreadProjection["providerSessions"][number],
     providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
@@ -2027,23 +2036,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const session = yield* providerSessions
       .get(detaching.id)
       .pipe(Effect.orElseSucceed(() => Option.none()));
-    if (Option.isNone(session)) return false;
-    const runtime = session.value;
-    const probes =
-      !detaching.capabilities.sessions.supportsMultipleProviderThreadsPerSession &&
-      runtime.hasPendingBackgroundWork !== undefined
-        ? [runtime.hasPendingBackgroundWork]
-        : providerThreads.flatMap((providerThread) =>
-            providerThread.providerSessionId === detaching.id &&
-            runtime.hasPendingBackgroundWorkForThread !== undefined
-              ? [runtime.hasPendingBackgroundWorkForThread(providerThread)]
-              : [],
-          );
-    for (const probe of probes) {
-      // A failed probe cannot confirm that the work ended.
-      if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
-    }
-    return false;
+    return Option.isSome(session)
+      ? yield* runtimeHasBackgroundWork(session.value, providerThreads)
+      : false;
   });
 
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
@@ -5583,6 +5578,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerSwitchPlan = plan;
     }
 
+    // After "stop asking" a session still runs in the mode it opened with. A mode that lowers the
+    // thread without going below that one needs no replacement now: the session already asks at
+    // least as much, and the next turn replaces it if the modes differ.
+    const keepsSession = Effect.fnUntraced(function* (
+      runtimeMode: RuntimeMode,
+      sessionId: ProviderSessionId,
+    ) {
+      if (!isRuntimeModeAbove(thread.runtimeMode, runtimeMode)) return false;
+      const opened = yield* providerSessions.openedRuntimeMode({
+        providerSessionId: sessionId,
+        threadId: command.threadId,
+      });
+      return opened !== undefined && !isRuntimeModeAbove(opened, runtimeMode);
+    });
+    const runtimeModeDetaches: Array<ProviderSessionId> = [];
+    // A stale client can send the mode the thread already has; that changes no session.
+    if (command.type === "thread.runtime-mode.set" && command.runtimeMode !== thread.runtimeMode) {
+      for (const session of providerContext?.providerSessions ?? []) {
+        if (session.capabilities.sessions.supportsRuntimeModeSwitchInSession) continue;
+        if (yield* keepsSession(command.runtimeMode, session.id)) continue;
+        runtimeModeDetaches.push(session.id);
+      }
+    }
+
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
     // Settlement rejects active or blocked runs.
     const detachSessionIds = new Set(
@@ -5591,14 +5610,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : workspaceSessionsDetach
           ? (providerContext?.providerSessions ?? []).map((session) => session.id)
           : command.type === "thread.runtime-mode.set"
-            ? (providerContext?.providerSessions ?? [])
-                .filter(
-                  // A stale client can send the mode the thread already has; that changes no session.
-                  (session) =>
-                    command.runtimeMode !== thread.runtimeMode &&
-                    !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
-                )
-                .map((session) => session.id)
+            ? runtimeModeDetaches
             : toolOverridesChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
@@ -13190,17 +13202,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
-      // Server callers skip the wire schema. Only a client's own session is stamped "user".
-      if (
-        command.stopAsking === true &&
-        (command.createdBy !== "user" || command.decision !== "accept")
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Only a person can approve a request and stop asking in its thread.",
-        });
-      }
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
         .pipe(
@@ -13644,6 +13645,117 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     },
+  );
+
+  /**
+   * Accepts the request, sets the thread to full access and accepts what else waits in it, as one
+   * commit. The live session keeps the mode it opened with: the ingestor accepts what it still
+   * asks, and the next turn replaces it. Every refusal leaves the request waiting and the command
+   * id unused.
+   */
+  const dispatchStopAsking = Effect.fn("Orchestrator.dispatchStopAsking")(
+    function* (
+      command: Extract<OrchestrationV2Command, { readonly type: "runtime-request.respond" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    ) {
+      const { commandId, threadId } = command;
+      const refuse = (detail: string) =>
+        new OrchestratorStopAskingRefusedError({ commandId, threadId, detail });
+      // Server callers skip the wire schema. Only a client's own session is stamped "user".
+      if (command.createdBy !== "user" || command.decision !== "accept") {
+        return yield* refuse("Only a person can approve a request and stop asking in its thread.");
+      }
+      const thread = yield* projectionStore.getThread(threadId).pipe(mapDispatchError(command));
+      if (thread.deletedAt !== null) return yield* refuse(`Thread ${threadId} is deleted.`);
+      yield* refuseMovedThread(command, thread.handoff);
+      // The same limits as setting the mode; the ceiling is judged from the event below.
+      yield* refuseAboveDispatchModeLimit(command, threadId, {
+        runtimeMode: "full-access",
+        interactionMode: thread.interactionMode,
+      });
+      const responseContext = (requestId: RuntimeRequestId) =>
+        projectionStore
+          .getRuntimeResponseContext(threadId, requestId)
+          .pipe(mapDispatchError(command));
+      const clicked = yield* responseContext(command.requestId);
+      if (clicked.request?.status !== "pending") {
+        return yield* refuse("This request no longer waits for an answer.");
+      }
+      if (!AutomaticApproval.fullAccessWouldSkip(clicked.request, clicked.item)) {
+        return yield* refuse(
+          "This request is asked in every permission mode. Answer it on its own.",
+        );
+      }
+      const accept = (requestId: RuntimeRequestId) =>
+        dispatchRuntimeRequestRespond(
+          {
+            type: "runtime-request.respond",
+            commandId,
+            threadId,
+            requestId,
+            decision: "accept",
+            createdBy: "user",
+          },
+          events,
+          effects,
+        );
+      yield* accept(command.requestId);
+      if (thread.runtimeMode !== "full-access") {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.runtime-mode-updated",
+          threadId,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...thread, runtimeMode: "full-access", updatedAt: now },
+        });
+      }
+      const { runtimeRequests } = yield* projectionStore
+        .getThreadRecords(threadId, ["runtimeRequests"], { runtimeRequestStatuses: ["pending"] })
+        .pipe(mapDispatchError(command));
+      for (const waiting of runtimeRequests) {
+        if (waiting.id === command.requestId) continue;
+        const { item, node } = yield* responseContext(waiting.id);
+        if (
+          AutomaticApproval.fullAccessWouldSkip(waiting, item) &&
+          (yield* AutomaticApproval.askedBelowFullAccess(
+            projectionStore,
+            threadId,
+            item?.runId ?? node?.runId ?? null,
+          ).pipe(mapDispatchError(command)))
+        ) {
+          yield* accept(waiting.id);
+        }
+      }
+    },
+    (effect, command) =>
+      effect.pipe(
+        Effect.catchTags({
+          // A lock or disk failure is not a refusal: dispatch reports it as one to retry.
+          OrchestratorDispatchError: (error) =>
+            findSqlError(error) !== undefined
+              ? Effect.fail(error)
+              : Effect.fail(
+                  new OrchestratorStopAskingRefusedError({
+                    commandId: command.commandId,
+                    threadId: command.threadId,
+                    detail: userFacingDispatchErrorMessage(error) ?? error.message,
+                  }),
+                ),
+          OrchestratorThreadMovedError: (error) =>
+            Effect.fail(
+              new OrchestratorStopAskingRefusedError({
+                commandId: command.commandId,
+                threadId: command.threadId,
+                detail: error.message,
+              }),
+            ),
+        }),
+      ),
   );
 
   /**
@@ -18688,7 +18800,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchPreparedRunRetry(command, events);
         break;
       case "runtime-request.respond":
-        yield* dispatchRuntimeRequestRespond(command, events, effects);
+        yield* command.stopAsking === true
+          ? dispatchStopAsking(command, events, effects)
+          : dispatchRuntimeRequestRespond(command, events, effects);
         break;
       case "thread.user-input.dismiss":
         yield* dispatchThreadUserInputDismiss(command, events, effects);
@@ -19124,7 +19238,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
-            cause._tag === "OrchestratorRuntimeModeBusyError"
+            cause._tag === "OrchestratorRuntimeModeBusyError" ||
+            cause._tag === "OrchestratorStopAskingRefusedError"
           ) {
             return yield* cause;
           }

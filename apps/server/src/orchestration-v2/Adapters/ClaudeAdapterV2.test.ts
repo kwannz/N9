@@ -923,6 +923,23 @@ describe("ClaudeAdapterV2 approval presentation", () => {
       ],
     });
   });
+
+  it.each([
+    { cause: "an ordinary ask", reason: "This command requires approval", marked: undefined },
+    { cause: "a removal", reason: "Dangerous rm on a glob", marked: "provider_check" },
+    { cause: "a user hook", reason: "Hook 'PreToolUse:Bash' asked", marked: "provider_check" },
+    { cause: "an ask rule", reason: "Permission rule 'Bash(git push:*)'", marked: "ask_rule" },
+  ])("marks $cause below full access only when full access asks too", ({ reason, marked }) => {
+    const present = (permissionMode: "default" | "plan") =>
+      ClaudeAdapterV2.claudeApprovalPresentation({
+        permissionMode,
+        prompt: "Claude wants to run a command",
+        callbackOptions: { decisionReason: reason },
+      }).fullAccessOverride;
+    assert.equal(present("default"), marked);
+    // Plan mode asks whatever the thread's permission mode is.
+    assert.equal(present("plan"), marked ?? "provider_check");
+  });
 });
 
 describe("ClaudeAdapterV2 session permissions", () => {
@@ -1119,10 +1136,7 @@ describe("ClaudeAdapterV2 Auto-accept edits", () => {
       assert.isFunction(canUseTool);
 
       const requestEvent = yield* runtime.events.pipe(
-        Stream.takeUntil(
-          (event) =>
-            event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
-        ),
+        Stream.takeUntil((event) => event.type === "runtime_request.updated"),
         Stream.runCollect,
         Effect.forkScoped,
       );

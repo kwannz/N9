@@ -6813,7 +6813,16 @@ describe("AcpAdapterV2", () => {
       ],
       optionId: "allow-once",
     },
-  ] as const)("$label", ({ options, optionId }) =>
+    {
+      label: "keeps a request that offers only a lasting grant for the person",
+      options: [
+        { optionId: "allow-always", name: "Always allow", kind: "allow_always" },
+        { optionId: "reject-once", name: "Reject", kind: "reject_once" },
+      ],
+      optionId: "allow-always",
+      fullAccessOverride: "provider_check",
+    },
+  ] as const)("$label", ({ options, optionId, ...expected }) =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const selfInvocation = yield* resolveSelfInvocation();
@@ -6889,6 +6898,21 @@ describe("AcpAdapterV2", () => {
         },
         { requestId: "always-allow-request", method: "session/request_permission" },
       ).pipe(Effect.forkScoped);
+      const card = Option.getOrThrow(
+        yield* runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+          ),
+          Stream.runHead,
+        ),
+      );
+      assert.equal(
+        card.type === "turn_item.updated" && card.turnItem.type === "approval_request"
+          ? card.turnItem.fullAccessOverride
+          : "no approval card",
+        "fullAccessOverride" in expected ? expected.fullAccessOverride : undefined,
+      );
       const pending = Option.getOrThrow(
         yield* runtime.events.pipe(
           Stream.filter(

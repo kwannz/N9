@@ -102,6 +102,8 @@ export const make = (input: {
           providerSessionId: session.providerSessionId,
           model: session.modelSelection.model,
           cwd: session.runtimePolicy.cwd,
+          runtimeMode: session.runtimePolicy.runtimeMode,
+          nativeThreadId: session.initialNativeThreadId,
         });
       }
       const now = yield* DateTime.now;
@@ -219,6 +221,7 @@ export const make = (input: {
             text: turn.message.text,
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
+            runtimeMode: turn.runtimePolicy.runtimeMode,
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });
