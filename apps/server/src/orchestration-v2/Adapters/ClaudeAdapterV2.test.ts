@@ -4018,7 +4018,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
       "mcpServerStatus" | "readMcpResource" | "callMcpTool"
     > &
-      Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+      Partial<
+        Pick<
+          ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
+          "listPermissionRules" | "unavailableMcpServers"
+        >
+      >;
     readonly environment?: NodeJS.ProcessEnv;
     readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
     readonly subagentLaunchToolUseId?: string;
@@ -4208,6 +4213,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
                 reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
                 listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
+                ...(options?.mcp?.unavailableMcpServers === undefined
+                  ? {}
+                  : { unavailableMcpServers: options.mcp.unavailableMcpServers }),
                 stopTask: options?.stopTask ?? (() => Effect.void),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
@@ -6577,6 +6585,43 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : [],
       );
       assert.deepEqual(signIns, ["linear"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("names the MCP servers Claude started without, once per process", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        mcp: {
+          mcpServerStatus: Effect.succeed([]),
+          readMcpResource: () => Effect.die("unexpected MCP resource read"),
+          callMcpTool: () => Effect.die("unexpected MCP tool call"),
+          unavailableMcpServers: ["offline", "tracker"],
+        },
+      });
+      for (const ordinal of [1, 2]) {
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`mcp-unavailable-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Plan the sprint",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: `mcp-unavailable-result-${ordinal}`, result: "Planned" }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+      }
+      const notices = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+          ? [event.turnItem.message]
+          : [],
+      );
+      assert.lengthOf(notices, 1);
+      assert.include(notices[0], "offline, tracker");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
