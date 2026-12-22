@@ -1,53 +1,45 @@
 // 职责：维护只属于本分支的迁移账本 fork_sql_migrations，让分支新增的表与上游账本互不干扰。
 // 边界：只被 persistence/Migrations.ts 在主账本完成后调用；分支迁移文件放 ForkMigrations/ 目录。
-// 不变量：编号取自文件名 Fxxx 前缀且与 migration_id 一一对应；主账本失败时本账本不执行；重复编号被拒绝。
+// 不变量：迁移文件只在真正需要执行时才 import，清单与待执行检查不得加载它们；编号取自文件名 Fxxx 前缀且与 migration_id 一一对应；主账本失败时本账本不执行；重复编号被拒绝。
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
-import F002_LocalIssues from "./ForkMigrations/F002_LocalIssues.ts";
-import F003_Rooms from "./ForkMigrations/F003_Rooms.ts";
-import F004_RoomContext from "./ForkMigrations/F004_RoomContext.ts";
-import F006_RoomSummaryPins from "./ForkMigrations/F006_RoomSummaryPins.ts";
-import F007_SummaryOpenAsks from "./ForkMigrations/F007_SummaryOpenAsks.ts";
-import F008_RoomTimelineIndex from "./ForkMigrations/F008_RoomTimelineIndex.ts";
-import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
-import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
-import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
-import F012_RoomArchive from "./ForkMigrations/F012_RoomArchive.ts";
-import F013_ScheduledTaskRoomTarget from "./ForkMigrations/F013_ScheduledTaskRoomTarget.ts";
-import F014_RoomMemberHeartbeat from "./ForkMigrations/F014_RoomMemberHeartbeat.ts";
-import F015_RoomPosts from "./ForkMigrations/F015_RoomPosts.ts";
-
-import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
-
 export const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
 
 export type ForkMigration = readonly [
   name: string,
-  migration: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>,
+  load: () => Promise<{
+    readonly default: Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient>;
+  }>,
 ];
 
 // F001 是账本基线，保证空账本也能被创建并留下可审计的第一行。
 const forkMigrations: ReadonlyArray<ForkMigration> = [
-  ["F001_ForkLedgerBaseline", Effect.void],
-  ["F002_LocalIssues", F002_LocalIssues],
-  ["F003_Rooms", F003_Rooms],
-  ["F004_RoomContext", F004_RoomContext],
+  ["F001_ForkLedgerBaseline", () => Promise.resolve({ default: Effect.void })],
+  ["F002_LocalIssues", () => import("./ForkMigrations/F002_LocalIssues.ts")],
+  ["F003_Rooms", () => import("./ForkMigrations/F003_Rooms.ts")],
+  ["F004_RoomContext", () => import("./ForkMigrations/F004_RoomContext.ts")],
 
-  ["F005_DynamicWorkflows", F005_DynamicWorkflows],
+  ["F005_DynamicWorkflows", () => import("./ForkMigrations/F005_DynamicWorkflows.ts")],
 
-  ["F006_RoomSummaryPins", F006_RoomSummaryPins],
-  ["F007_SummaryOpenAsks", F007_SummaryOpenAsks],
-  ["F008_RoomTimelineIndex", F008_RoomTimelineIndex],
-  ["F009_OrchHotPathIndexes", F009_OrchHotPathIndexes],
-  ["F010_RoomTimelineSourceMessageId", F010_RoomTimelineSourceMessageId],
-  ["F011_RoomFoldersAdminBots", F011_RoomFoldersAdminBots],
-  ["F012_RoomArchive", F012_RoomArchive],
-  ["F013_ScheduledTaskRoomTarget", F013_ScheduledTaskRoomTarget],
-  ["F014_RoomMemberHeartbeat", F014_RoomMemberHeartbeat],
-  ["F015_RoomPosts", F015_RoomPosts],
+  ["F006_RoomSummaryPins", () => import("./ForkMigrations/F006_RoomSummaryPins.ts")],
+  ["F007_SummaryOpenAsks", () => import("./ForkMigrations/F007_SummaryOpenAsks.ts")],
+  ["F008_RoomTimelineIndex", () => import("./ForkMigrations/F008_RoomTimelineIndex.ts")],
+  ["F009_OrchHotPathIndexes", () => import("./ForkMigrations/F009_OrchHotPathIndexes.ts")],
+  [
+    "F010_RoomTimelineSourceMessageId",
+    () => import("./ForkMigrations/F010_RoomTimelineSourceMessageId.ts"),
+  ],
+  ["F011_RoomFoldersAdminBots", () => import("./ForkMigrations/F011_RoomFoldersAdminBots.ts")],
+  ["F012_RoomArchive", () => import("./ForkMigrations/F012_RoomArchive.ts")],
+  [
+    "F013_ScheduledTaskRoomTarget",
+    () => import("./ForkMigrations/F013_ScheduledTaskRoomTarget.ts"),
+  ],
+  ["F014_RoomMemberHeartbeat", () => import("./ForkMigrations/F014_RoomMemberHeartbeat.ts")],
+  ["F015_RoomPosts", () => import("./ForkMigrations/F015_RoomPosts.ts")],
 ];
 
 const forkMigrationId = (name: string): number => {
@@ -65,9 +57,25 @@ export const forkMigrationManifest = forkMigrations.map(
 const makeForkMigrationLoader = (entries: ReadonlyArray<ForkMigration>) =>
   Effect.succeed(
     entries
-      .map(([name, migration]) => [forkMigrationId(name), name, Effect.succeed(migration)] as const)
+      .map(([name, load]) => [forkMigrationId(name), name, Effect.promise(load)] as const)
       .sort(([left], [right]) => left - right),
   );
+
+export const preloadMigration = (name: string, load: () => Promise<unknown>) =>
+  Effect.tryPromise({
+    try: load,
+    catch: (cause) =>
+      new Migrator.MigrationError({
+        kind: "ImportError",
+        message: `Could not import migration "${name}"\n\n${cause}`,
+      }),
+  });
+
+export const preloadForkMigrations = Effect.forEach(
+  forkMigrations,
+  ([name, load]) => preloadMigration(name, load),
+  { concurrency: "unbounded", discard: true },
+);
 
 const assertForkLedgerCompatible = Effect.fnUntraced(function* (
   entries: ReadonlyArray<ForkMigration>,
