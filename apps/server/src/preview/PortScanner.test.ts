@@ -113,6 +113,38 @@ const layerLsofScanner = (input: {
     ),
   );
 
+effectIt.effect("does no polling work before the first or after the last retention", () => {
+  let policyReads = 0;
+  const layer = layerLsofScanner({
+    pid: () => 1234,
+    fetch: () => Promise.resolve(new Response("not found", { status: 404 })),
+    backgroundPolicy: Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunOpportunisticWork: Effect.sync(() => {
+        policyReads += 1;
+        return true;
+      }),
+    }),
+  });
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    yield* TestClock.adjust(Duration.minutes(1));
+    expect(policyReads).toBe(0);
+    // A second retention checks that polling resumes after a pause.
+    for (let round = 0; round < 2; round += 1) {
+      policyReads = 0;
+      yield* scanner.retain.pipe(
+        Effect.andThen(TestClock.adjust(Duration.seconds(9))),
+        Effect.scoped,
+      );
+      expect(policyReads).toBeGreaterThanOrEqual(2);
+      policyReads = 0;
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(policyReads).toBe(0);
+    }
+  }).pipe(Effect.provide(layer));
+});
+
 effectIt.effect("projects configured paths independently for simultaneous subscribers", () => {
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
   const adminUrl = `http://localhost:${LSOF_TEST_PORT}/admin`;
