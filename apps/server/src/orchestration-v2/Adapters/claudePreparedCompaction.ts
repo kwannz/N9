@@ -359,6 +359,23 @@ export function claudeCompactionCutPoint(entries: Entries): string | undefined {
   return cutUuid === undefined || compactedAfter(entries, cutUuid) ? undefined : cutUuid;
 }
 
+// Claude sizes a resumed session by its last recorded usage. The source's usage still counts what
+// the summary replaced, so Claude would compact the copy again. Its next response records the real size.
+function withoutTokenUsage(message: unknown) {
+  const usage = field(message, "usage");
+  if (typeof usage !== "object" || usage === null) return message;
+  return {
+    ...(message as object),
+    usage: {
+      ...usage,
+      input_tokens: 0,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+      output_tokens: 0,
+    },
+  };
+}
+
 /**
  * The lines that append the source's work after `cutPoint` to the compacted copy, or undefined
  * when the source no longer continues from the cut (compacted, rewound) or an entry is not one
@@ -438,6 +455,7 @@ export function claudePreparedCompactionTail(input: {
     const {
       logicalParentUuid: _logicalParent,
       sourceToolAssistantUUID,
+      message,
       ...rest
     } = entry as Record<string, unknown>;
     const toolAssistant =
@@ -447,6 +465,7 @@ export function claudePreparedCompactionTail(input: {
     lines.push(
       JSON.stringify({
         ...rest,
+        message: withoutTokenUsage(message),
         uuid,
         parentUuid,
         sessionId: input.copySessionId,
