@@ -619,13 +619,19 @@ it.live("a turn waits for a worktree or task folder that is being removed", () =
       yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
       const { taskFolder } = yield* create("feature");
       const taskFolders = yield* TaskFolders.TaskFolders;
-      for (const worktreePath of [plain, taskFolder.projectPath]) {
+      const nested = taskFolder.repositories[0]!.worktreePath;
+      for (const { worktreePath, folderPaths } of [
+        { worktreePath: plain, folderPaths: [] },
+        // Its removal leases the task folder's project folder, not the checkout itself.
+        { worktreePath: nested, folderPaths: [taskFolder.projectPath, nested] },
+        { worktreePath: taskFolder.projectPath, folderPaths: [taskFolder.projectPath] },
+      ]) {
         const exists = fileSystem.exists(worktreePath).pipe(Effect.orDie);
         const starts: Array<Fiber.Fiber<boolean>> = [];
         // The turn arrives once the removal has seen that no thread uses the folder.
         state.onWorktreePathsRead = Effect.gen(function* () {
           starts.push(
-            yield* withTurnStartLease(worktreePath, exists).pipe(
+            yield* withTurnStartLease(worktreePath, exists, folderPaths).pipe(
               Effect.forkDetach({ startImmediately: true }),
             ),
           );

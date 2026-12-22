@@ -32,6 +32,15 @@ const operation = fc.oneof(
     }),
   },
   {
+    weight: 3,
+    arbitrary: fc.record({
+      kind: fc.constant("task-folder-start" as const),
+      root: folder,
+      roots: fc.shuffledSubarray([...folders]),
+      hold,
+    }),
+  },
+  {
     weight: 4,
     arbitrary: fc.record({
       kind: fc.constantFrom(
@@ -47,6 +56,7 @@ const operation = fc.oneof(
     }),
   },
 );
+const realName = (root: (typeof folders)[number]) => (root === "alias" ? "a" : root);
 type Activity = "start" | "worktree-start" | "move" | "commit" | "push" | "terminal" | "remove";
 
 /** Pairs that must never overlap on one folder; "remove" excludes everything besides. */
@@ -68,14 +78,17 @@ it.live("∀ concurrent operations: leases exclude conflicting work and always f
     for (const name of ["a", "b", "c"]) yield* fs.makeDirectory(path.join(base, name));
     yield* fs.symlink(path.join(base, "a"), path.join(base, "alias"));
     let startsSideBySide = 0;
+    let taskFolderStarts = 0;
 
     for (const operations of fc.sample(fc.array(operation, { minLength: 2, maxLength: 12 }), 300)) {
       const active: Array<{ readonly name: string; readonly activity: Activity }> = [];
-      const during = (activity: Activity, roots: ReadonlyArray<string>, turns: number) =>
+      const during = (
+        activity: Activity,
+        roots: ReadonlyArray<(typeof folders)[number]>,
+        turns: number,
+      ) =>
         Effect.gen(function* () {
-          const entries = [...new Set(roots.map((root) => (root === "alias" ? "a" : root)))].map(
-            (name) => ({ name, activity }),
-          );
+          const entries = [...new Set(roots.map(realName))].map((name) => ({ name, activity }));
           for (const entry of entries) {
             for (const other of active.filter((candidate) => candidate.name === entry.name)) {
               const pair = [entry.activity, other.activity];
@@ -104,6 +117,23 @@ it.live("∀ concurrent operations: leases exclude conflicting work and always f
             );
           }
           const cwd = path.join(base, current.root);
+          if (current.kind === "task-folder-start") {
+            const others = current.roots.filter(
+              (root) => realName(root) !== realName(current.root),
+            );
+            if (others.length > 0) taskFolderStarts++;
+            return withTurnStartLease(
+              cwd,
+              Effect.all(
+                [
+                  during("worktree-start", [current.root], current.hold),
+                  during("start", others, current.hold),
+                ],
+                { concurrency: "unbounded", discard: true },
+              ),
+              current.roots.map((root) => path.join(base, root)),
+            );
+          }
           const run = (activity: Activity) => during(activity, [current.root], current.hold);
           switch (current.kind) {
             case "worktree-start":
@@ -134,5 +164,6 @@ it.live("∀ concurrent operations: leases exclude conflicting work and always f
       assert.deepEqual(active, []);
     }
     assert.isAbove(startsSideBySide, 0);
+    assert.isAbove(taskFolderStarts, 0);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

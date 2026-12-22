@@ -84,7 +84,7 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import type * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   backgroundCompactionApplyReason,
@@ -615,6 +615,7 @@ export const layer: Layer.Layer<
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
+    const taskFolders = yield* TaskFolders.TaskFolders;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -3634,6 +3635,21 @@ export const layer: Layer.Layer<
       },
     );
 
+    // Removing a task folder leases its project folder and switching a repository leases that
+    // checkout, so a start anywhere in the folder holds them all.
+    const taskFolderPaths = (worktreePath: string) =>
+      taskFolders.find(worktreePath).pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((taskFolder) =>
+          taskFolder === null
+            ? []
+            : [
+                taskFolder.projectPath,
+                ...taskFolder.repositories.map((repository) => repository.worktreePath),
+              ],
+        ),
+      );
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -3680,19 +3696,30 @@ export const layer: Layer.Layer<
             const cwd = thread.worktreePath ?? project?.workspaceRoot;
             if (cwd === undefined) return yield* startSettled;
             const resolvedCwd = path.resolve(cwd);
+            const folderPaths = shared === undefined ? yield* taskFolderPaths(resolvedCwd) : [];
+            // A repository added while this start waited is not leased yet.
+            const startInWorktree = Effect.gen(function* () {
+              if (folderPaths.length > 0) {
+                const current = yield* taskFolderPaths(resolvedCwd);
+                if (current.some((folder) => !folderPaths.includes(folder)))
+                  return { retryCheckout: { thread, policyPaths } };
+              }
+              return yield* startSettled;
+            });
             return yield* withTurnStartReservation(
               fileSystem,
               path,
               resolvedCwd,
               shared === undefined
-                ? withTurnStartLease(resolvedCwd, startSettled)
+                ? withTurnStartLease(resolvedCwd, startInWorktree, folderPaths)
                 : withSharedCheckoutStartLeases(shared.roots, startSettled),
             );
           });
           let providerTurn = yield* startLeased;
           while (providerTurn !== undefined && "retryCheckout" in providerTurn) {
-            // A policy override can name a cwd outside the project. Lease it on retry, but
-            // resolve grants again under the new leases in case a folder was removed.
+            // A policy override can name a cwd outside the project, and a task folder can gain a
+            // repository. Lease it on retry, but resolve grants again under the new leases in case
+            // a folder was removed.
             ({ thread, policyPaths } = providerTurn.retryCheckout);
             providerTurn = yield* startLeased;
           }

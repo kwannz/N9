@@ -1,6 +1,6 @@
 // 职责：按工作目录串行化移动 HEAD、删除或重建目录的操作与 provider 回合启动；仅进程内有效，键为真实路径。
 // 核心不变量：租约不可重入。同一目录依次取 terminal、workspace、turnStart/checkout、branch；
-// 只有主检出的回合启动同时持有多个目录，且按键排序获取，其余操作只持有一个目录，因此不成环。
+// 只有回合启动会同时持有多个目录，且按键排序获取，其余操作只持有一个目录，因此不成环。
 // 信号量允许插队：共享持有者不等待排队中的独占者，故 turnStart 与 checkout 先后不一也不会死锁。
 
 // oxlint-disable effecttsgo/node-builtin-import -- lease wrappers do not require FileSystem/Path services
@@ -123,30 +123,40 @@ const withSharedWorkspaceLease = <A, E, R>(
 // Turns in a shared checkout never recreate it, so they start side by side and only wait out
 // work that moves its branch. Aliases can name one non-reentrant lease, and projects can list
 // the same checkouts in opposite orders, so the keys are deduplicated and sorted.
-export const withSharedCheckoutStartLeases = <A, E, R>(
+const withStartLeases = <A, E, R>(
+  own: string | undefined,
   roots: ReadonlyArray<string>,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
   Effect.forEach(roots, (root) => withCanonicalKey(root, Effect.succeed), { concurrency: 8 }).pipe(
     Effect.flatMap((keys) =>
-      [...new Set(keys)]
+      [...new Set(own === undefined ? keys : [own, ...keys])]
         .sort()
         .reduceRight(
-          (next, key) => withSharedWorkspaceLease(key, branchLease(key, 1, next)),
+          (next, key) =>
+            withSharedWorkspaceLease(
+              key,
+              key === own ? turnStartLease(key, EXCLUSIVE, next) : branchLease(key, 1, next),
+            ),
           effect,
         ),
     ),
   );
 
+export const withSharedCheckoutStartLeases = <A, E, R>(
+  roots: ReadonlyArray<string>,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => withStartLeases(undefined, roots, effect);
+
 // Turn startup can recreate the checkout. Keep it apart from terminal startup
 // and local Git changes, but let it overlap publishing an already prepared branch.
+// `taskFolderPaths` are the task folder's other folders, held like a shared checkout.
 export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
+  taskFolderPaths: ReadonlyArray<string> = [],
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, effect)),
-  );
+  withCanonicalKey(cwd, (key) => withStartLeases(key, taskFolderPaths, effect));
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
