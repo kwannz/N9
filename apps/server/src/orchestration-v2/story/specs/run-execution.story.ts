@@ -184,6 +184,31 @@ describe("Spec: Run Execution", () => {
     );
   });
 
+  it.effect("refuses a runtime mode change that would detach a session mid-turn", () => {
+    const fixedMode = Story.make({
+      name: "run-execution-fixed-runtime-mode",
+      providers: {
+        codex: { capabilities: { sessions: { supportsRuntimeModeSwitchInSession: false } } },
+      },
+    });
+    const t1 = Thread.ref("runtime-mode-mid-turn");
+    return fixedMode(
+      Story.runningTurn(t1, "long answer"),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.rejected(
+        "OrchestratorDispatchError",
+        /Stop the current turn to change the runtime mode/,
+      ),
+      Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "full-access")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["completed"]),
+      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.call(fixedMode.providers.codex.unloadThread, { threadId: t1 }),
+      Story.succeed(fixedMode.providers.codex.unloadThread),
+      Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "approval-required")),
+    );
+  });
+
   describe("paragraph streaming", () => {
     const paragraphs = Story.make({
       name: "run-execution-paragraphs",
