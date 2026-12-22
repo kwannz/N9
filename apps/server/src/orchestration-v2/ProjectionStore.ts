@@ -6458,18 +6458,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.origin') END) = 'app_owned'
                       AND (CASE WHEN json_valid(task.payload_json) THEN json_extract(task.payload_json, '$.result') END) IS NULL
                   ) OR (
-                    -- The original task still waits for the latest unheld work.
-                    (SELECT status FROM orchestration_v2_projection_runs
-                     WHERE thread_id = child.thread_id
-                       AND NOT (status = 'queued' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1)
-                     ORDER BY ordinal DESC LIMIT 1
+                    -- Check the transfer first so delivered tasks need no latest-run lookup.
+                    NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_context_transfers
+                      WHERE source_thread_id = child.thread_id
+                        AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
+                        AND type = 'subagent_result'
+                    )
+                    AND (SELECT status FROM orchestration_v2_projection_runs
+                         WHERE thread_id = child.thread_id
+                           AND NOT (status = 'queued' AND (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.queueHeld') END) IS 1)
+                         ORDER BY ordinal DESC LIMIT 1
                     ) IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
-                    AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_context_transfers
-                    WHERE source_thread_id = child.thread_id
-                      AND target_thread_id = json_extract(child.payload_json, '$.lineage.parentThreadId')
-                      AND type = 'subagent_result'
-                  )))
+                  ))
               `;
             case "restart-continuations":
               return sql`
