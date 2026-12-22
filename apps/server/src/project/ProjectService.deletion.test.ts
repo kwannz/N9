@@ -17,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
+import * as fc from "fast-check";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -598,6 +599,127 @@ it.effect("force-deletes a project without reading its threads' finished-run his
         runtimeRequests.map((request) => request.id),
         [requestId],
       );
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("force-delete refuses threads that changed after the confirm's snapshot", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:expected-threads");
+    const shown = ThreadId.make("thread:expected-shown");
+    const older = ThreadId.make("thread:expected-older-settled");
+    const added = ThreadId.make("thread:expected-added-backdated");
+    yield* seedProject(projectId);
+    yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      // An imported session arrives settled at its old time, like a thread a shell leaves out.
+      const settled = (threadId: ThreadId, settledAt: string) => {
+        const event = nativeThreadCreated(projectId, threadId);
+        return {
+          ...event,
+          payload: {
+            ...event.payload,
+            settledOverride: "settled" as const,
+            settledAt: DateTime.makeUnsafe(settledAt),
+          },
+        };
+      };
+      yield* eventSink.write({
+        events: [nativeThreadCreated(projectId, shown), settled(older, "2026-01-02T00:00:00.000Z")],
+      });
+      const confirmedAt = yield* eventSink.latestSequence();
+      yield* eventSink.write({ events: [settled(added, "2026-01-03T00:00:00.000Z")] });
+
+      const refused = yield* service
+        .delete({
+          commandId: CommandId.make("command:expected-threads:stale"),
+          projectId,
+          force: true,
+          expectedThreadIds: [shown],
+          snapshotSequence: confirmedAt,
+        })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "ProjectInvalidError");
+      assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+      for (const threadId of [shown, older, added]) {
+        assert.isNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+
+      yield* service.delete({
+        commandId: CommandId.make("command:expected-threads:current"),
+        projectId,
+        force: true,
+        expectedThreadIds: [shown],
+        snapshotSequence: yield* eventSink.latestSequence(),
+      });
+      assert.isTrue(Option.isNone(yield* service.getById(projectId)));
+      for (const threadId of [shown, older, added]) {
+        assert.isNotNull((yield* projections.getThread(threadId)).deletedAt);
+      }
+    }).pipe(Effect.provide(layerServices));
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("property: a force-delete takes only what the confirm counted, or nothing", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-09-04T12:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const service = yield* ProjectService.make;
+      // `shown` is in the client's shell, `unloaded` only in its count, `child` in neither;
+      // `added` arrives after the confirm, as a room's lazily created member thread also does.
+      const kind = fc.constantFrom("shown", "unloaded", "child", "added");
+      const samples = fc.sample(fc.array(kind, { minLength: 1, maxLength: 5 }), {
+        numRuns: 40,
+        seed: 56181,
+      });
+      const outcomes = { refused: 0, deleted: 0 };
+      for (const [index, kinds] of samples.entries()) {
+        const projectId = ProjectId.make(`project:confirm-property-${index}`);
+        yield* seedProject(projectId);
+        const threads = kinds.map((entry, position) => ({
+          entry,
+          id: ThreadId.make(`thread:confirm-property-${index}-${position}`),
+        }));
+        const created = (added: boolean) =>
+          threads
+            .filter(({ entry }) => (entry === "added") === added)
+            .map(({ entry, id }) => {
+              const event = nativeThreadCreated(projectId, id);
+              if (entry !== "child") return event;
+              const lineage = { ...event.payload.lineage, sideChat: true };
+              return { ...event, payload: { ...event.payload, lineage } };
+            });
+        yield* eventSink.write({ events: created(false) });
+        const snapshotSequence = yield* eventSink.latestSequence();
+        yield* eventSink.write({ events: created(true) });
+
+        const refused = yield* service
+          .delete({
+            commandId: CommandId.make(`command:confirm-property-${index}`),
+            projectId,
+            force: true,
+            expectedThreadIds: threads.flatMap(({ entry, id }) => (entry === "shown" ? [id] : [])),
+            snapshotSequence,
+          })
+          .pipe(
+            Effect.as(false),
+            Effect.catchTags({ ProjectInvalidError: () => Effect.succeed(true) }),
+          );
+        assert.equal(refused, kinds.includes("added"), kinds.join());
+        assert.equal(Option.isSome(yield* service.getById(projectId)), refused);
+        for (const { id } of threads) {
+          assert.equal((yield* projections.getThread(id)).deletedAt === null, refused);
+        }
+        outcomes[refused ? "refused" : "deleted"] += 1;
+      }
+      assert.isAbove(outcomes.refused, 5);
+      assert.isAbove(outcomes.deleted, 5);
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );

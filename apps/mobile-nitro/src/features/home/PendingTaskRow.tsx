@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import type { EnvironmentMachineKind } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
@@ -37,8 +38,16 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
       destructive: true,
     });
     if (!confirmed) return false;
-    if (await removeQueuedChat(task.messageId)) return true;
-    alert(mNow(msg("Could not delete pending task")), mNow(msg("The task is being sent.")));
+    const removed = await removeQueuedChat(task.messageId).catch((error: unknown) =>
+      error instanceof Error
+        ? (errorDisplayMessage(error, mNow) ?? error.message)
+        : mNow(msg("An error occurred.")),
+    );
+    if (removed === true) return true;
+    alert(
+      mNow(msg("Could not delete pending task")),
+      removed === false ? mNow(msg("The task is being sent.")) : removed,
+    );
     return false;
   } finally {
     release();

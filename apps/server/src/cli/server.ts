@@ -1,10 +1,14 @@
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as Migrator from "effect/sql/Migrator";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
@@ -20,6 +24,30 @@ import {
 } from "./config.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
+
+class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseError>()(
+  "IncompatibleDatabaseError",
+  { cause: Schema.Defect() },
+) {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
+  override get message() {
+    return "This build cannot use the database's migration history.";
+  }
+}
+
+/** Turns a refused migration history into the exit code that stops the desktop's restart loop. */
+export const refuseIncompatibleDatabase = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+  Effect.catchCause(run, (cause): Effect.Effect<never, E | IncompatibleDatabaseError> => {
+    const error = Cause.squash(cause);
+    const refused =
+      error instanceof Migrator.MigrationError
+        ? error.kind === "BadState"
+        : // ForkMigrations.ts reports a mismatched fork ledger as a defect, known only by its message.
+          error instanceof Error && error.message.startsWith("分支迁移账本");
+    return refused
+      ? Effect.fail(new IncompatibleDatabaseError({ cause: error }))
+      : Effect.failCause(cause);
+  });
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
@@ -47,7 +75,7 @@ const runServerCommand = Effect.fnUntraced(function* (
     ),
   );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
-  return yield* stopOnLauncherLoss(run);
+  return yield* refuseIncompatibleDatabase(stopOnLauncherLoss(run));
 });
 
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
