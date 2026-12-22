@@ -119,6 +119,8 @@ import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import {
   claudeCompactionCutPoint,
   claudePreparedCompactionTail,
+  claudeTranscriptReader,
+  readClaudeTranscriptText,
 } from "./claudePreparedCompaction.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
@@ -2943,8 +2945,10 @@ describe("ClaudeAdapterV2 background compaction", () => {
       line("r2", "r1", "user", [result("tool-b")]),
       line("a2", "r2", "assistant", [{ type: "text", text: "Both ran" }], "end_turn"),
     ];
-    assert.equal(claudeCompactionCutPoint(parallel.join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(finished.join("\n")), "a2");
+    const cutOf = (source: ReadonlyArray<string>) =>
+      claudeCompactionCutPoint(readClaudeTranscriptText(source.join("\n"), { live: true }).entries);
+    assert.equal(cutOf(parallel), "a0");
+    assert.equal(cutOf(finished), "a2");
 
     const copyAt = (cutPoint: string) =>
       [
@@ -2977,8 +2981,8 @@ describe("ClaudeAdapterV2 background compaction", () => {
     const tail = (source: ReadonlyArray<string>, cutPoint: string, settledCursor?: string) =>
       claudePreparedCompactionTail({
         settledCursor,
-        source: source.join("\n"),
-        copy: copyAt(cutPoint),
+        source: readClaudeTranscriptText(source.join("\n"), { keepAfter: cutPoint }).entries,
+        copy: readClaudeTranscriptText(copyAt(cutPoint)).entries,
         sourceSessionId: sessionId,
         copySessionId,
         cutPoint,
@@ -3023,13 +3027,13 @@ describe("ClaudeAdapterV2 background compaction", () => {
       (tail(branched, "a0") ?? []).map((copied) => JSON.parse(copied).forkedFrom.messageUuid),
       ["u1", "b1", "b2", "b3", "rd", "re", "rc", "a3"],
     );
-    const [rd, re, rc] = branched.slice(6, 9);
+    const [rd, re, rc] = branched.slice(6, 9) as [string, string, string];
     // The first call's result is in, but its sibling calls still run.
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc].join("\n")), "a0");
+    assert.equal(cutOf([...branched.slice(0, 6), rc]), "a0");
     // Every result is in, the chain's continuation is not: the newest result's branch is left
     // behind once the next entry hangs off the first call's result.
-    assert.equal(claudeCompactionCutPoint([...branched.slice(0, 6), rc, rd, re].join("\n")), "a0");
-    assert.equal(claudeCompactionCutPoint(branched.join("\n")), "a3");
+    assert.equal(cutOf([...branched.slice(0, 6), rc, rd, re]), "a0");
+    assert.equal(cutOf(branched), "a3");
     const copied = (source: ReadonlyArray<string>) =>
       (tail(source, "a0") ?? []).map((entry) => JSON.parse(entry).forkedFrom.messageUuid);
     // A result linked only by its tool id is left out once the chain answers that call, as the
@@ -3058,6 +3062,45 @@ describe("ClaudeAdapterV2 background compaction", () => {
       ]),
       ["u1", "x1", "x2", "rx", "rw", "a5"],
     );
+  });
+
+  it("reads a transcript the same wherever its chunks split, without its tool output", () => {
+    const row = (uuid: string) =>
+      JSON.stringify({
+        type: "user",
+        uuid,
+        toolUseResult: { stdout: "é" },
+        message: {
+          content: [
+            { type: "text", text: "日本 🙂" },
+            { type: "tool_result", tool_use_id: "t", content: "é" },
+          ],
+        },
+      });
+    const options = { keepAfter: "u1", digest: true, live: true } as const;
+    const bytes = Buffer.from(`\ufeff${row("u1")}\r\n\n${row("u2")}\n{"type":"us`);
+    const whole = readClaudeTranscriptText(bytes.toString("utf8"), options);
+    assert.deepEqual(whole.entries, [
+      {
+        type: "user",
+        uuid: "u1",
+        message: {
+          content: [
+            { type: "text", text: "日本 🙂" },
+            { type: "tool_result", tool_use_id: "t" },
+          ],
+        },
+      },
+      JSON.parse(row("u2")),
+    ]);
+    for (let split = 0; split <= bytes.length; split++) {
+      const reader = claudeTranscriptReader(options);
+      reader.push(bytes.subarray(0, split));
+      reader.push(bytes.subarray(split));
+      assert.deepEqual(reader.end(), whole);
+    }
+    // Only a running writer can still finish the last line.
+    assert.isUndefined(readClaudeTranscriptText(bytes.toString("utf8")).entries);
   });
 
   it.effect(
