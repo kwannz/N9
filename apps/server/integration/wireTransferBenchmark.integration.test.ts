@@ -1460,6 +1460,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(initialProviders),
+          preloadAdapter: () => Effect.void,
           streamChanges: Stream.fromQueue(providerChanges),
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
