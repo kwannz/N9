@@ -2367,7 +2367,7 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
-        const providerEventFiber = yield* eventSink
+        const consumeEvents = eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
@@ -2630,7 +2630,6 @@ export const layer: Layer.Layer<
             ),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
-            Effect.forkDetach,
           );
 
         // A provider turn is a sign that the session is still alive. Keep
@@ -2642,11 +2641,31 @@ export const layer: Layer.Layer<
             message: "Failed to refresh MCP credential liveness.",
           }),
         );
-        yield* touchMcpCredential;
-        const mcpAppContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
+        // Install the consumer's finalizers before Stop can interrupt startup. Once we
+        // submit the turn, the consumer must outlive the startup worker.
+        const prepared = yield* Effect.acquireUseRelease(
+          Effect.forkDetach(consumeEvents, { startImmediately: true }),
+          (providerEventFiber) =>
+            Effect.gen(function* () {
+              yield* touchMcpCredential;
+              const mcpAppContext = yield* McpAppModelContext.forProvider(
+                mcpAppModelContext,
+                input.run.threadId,
+              );
+              // Ingestion can settle the run during the context read. A failed
+              // ownership read fails the start below.
+              const shouldStart =
+                input.shouldStartProviderTurn === undefined
+                  ? Exit.succeed(true)
+                  : yield* Effect.exit(input.shouldStartProviderTurn());
+              if (Exit.isSuccess(shouldStart) && !shouldStart.value) return null;
+              return { providerEventFiber, mcpAppContext, shouldStart };
+            }),
+          (fiber, exit) =>
+            Exit.isFailure(exit) || exit.value === null ? Fiber.interrupt(fiber) : Effect.void,
         );
+        if (prepared === null) return;
+        const { providerEventFiber, mcpAppContext, shouldStart } = prepared;
         // The room block and the dynamic workflow permission note are further appContext sources;
         // deterministic text and keys mean a driver only resends one when it changed.
         const delivery = planAppContextDelivery({
@@ -2688,17 +2707,6 @@ export const layer: Layer.Layer<
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        // Check after the context read: ingestion can settle the run while
-        // it awaits. A failed ownership read fails the start below.
-        const shouldStart =
-          input.shouldStartProviderTurn === undefined
-            ? Exit.succeed(true)
-            : yield* Effect.exit(input.shouldStartProviderTurn());
-        if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
-          yield* Fiber.interrupt(providerEventFiber);
-          return;
-        }
-
         const startTurn = runRootTurn({
           session: input.session,
           turnInput,
