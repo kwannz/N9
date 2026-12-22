@@ -191,11 +191,11 @@ export const make = (
   };
 
   /**
-   * Of captured paths HEAD lacks, the ones a rebuilt index would leave out: unstaged paths that
-   * are now ignored, and paths inside a directory that became a repository. Undefined when Git
-   * cannot say.
+   * The ignored ones of `paths`, tracked or not. Undefined when Git cannot say. Without --no-index
+   * check-ignore compares every path with every index entry, which takes minutes in a large
+   * repository, so callers match tracked paths themselves.
    */
-  const noLongerStaged = Effect.fnUntraced(function* (
+  const ignoredAmong = Effect.fnUntraced(function* (
     topLevel: string,
     paths: ReadonlyArray<string>,
   ) {
@@ -204,16 +204,33 @@ export const make = (
     const ignored = yield* execute({
       operation,
       cwd: topLevel,
-      args: ["check-ignore", "-z", "--stdin"],
+      args: ["check-ignore", "--no-index", "-z", "--stdin"],
       stdin,
       allowNonZeroExit: true,
       maxOutputBytes: Buffer.byteLength(stdin),
       outputMode: "error",
     });
     if (ignored.exitCode > 1) return undefined;
-    const ignoredPaths = new Set(
-      ignored.stdout.split("\0").map((entryPath) => entryPath.replace(/^\.\//, "")),
+    return new Set(
+      ignored.stdout
+        .split("\0")
+        .filter((entryPath) => entryPath !== "")
+        .map((entryPath) => entryPath.replace(/^\.\//, "")),
     );
+  });
+
+  /**
+   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index: ignored
+   * paths, and paths inside a directory that became a repository. Undefined when Git cannot say.
+   */
+  const noLongerStaged = Effect.fnUntraced(function* (
+    topLevel: string,
+    paths: ReadonlyArray<string>,
+    /** Additions in the user's index, which a capture holds even when ignored. */
+    seeded: ReadonlySet<string>,
+  ) {
+    const ignoredPaths = yield* ignoredAmong(topLevel, paths);
+    if (ignoredPaths === undefined) return undefined;
     const directories = new Set<string>();
     for (const entryPath of paths) {
       for (
@@ -246,7 +263,10 @@ export const make = (
       return false;
     };
     return new Set(
-      paths.filter((entryPath) => ignoredPaths.has(entryPath) || insideRepository(entryPath)),
+      paths.filter(
+        (entryPath) =>
+          (ignoredPaths.has(entryPath) && !seeded.has(entryPath)) || insideRepository(entryPath),
+      ),
     );
   });
 
@@ -423,7 +443,8 @@ export const make = (
 
       if (candidates.length > 0) {
         const candidatePaths = candidates.map((entry) => entry.path);
-        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths);
+        // Ignored paths still staged by the user are seeded again after the claim.
+        const dropped = yield* noLongerStaged(input.topLevel, candidatePaths, new Set());
         if (dropped === undefined) return undefined;
         const renamed = yield* respelled(
           input.topLevel,
@@ -614,17 +635,12 @@ export const make = (
       );
       if (restored.includes(true)) return false;
       const capturedAdded = new Set(added);
-      if (
-        additions.stdout
-          .split("\0")
-          .some((entryPath) => entryPath !== "" && !capturedAdded.has(entryPath))
-      ) {
-        return false;
-      }
+      const userAdded = new Set(additions.stdout.split("\0").filter((entry) => entry !== ""));
+      if ([...userAdded].some((entryPath) => !capturedAdded.has(entryPath))) return false;
       if (added.length === 0) return true;
       if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
         return false;
-      return (yield* noLongerStaged(input.topLevel, added))?.size === 0;
+      return (yield* noLongerStaged(input.topLevel, added, userAdded))?.size === 0;
     },
     Effect.orElseSucceed(() => false),
   );
