@@ -233,6 +233,7 @@ it.effect("listUndeliveredSteers finds this build's lost steers and tells which 
       steer("steer:superseded", "message:twice"),
       steer("steer:cut-off"),
       steer("steer:older-build", "steer:older-build", false),
+      steer("steer:maybe-arrived"),
       steer("steer:undecodable"),
       steer("steer:never-claimed"),
     ]);
@@ -245,6 +246,18 @@ it.effect("listUndeliveredSteers finds this build's lost steers and tells which 
     yield* outbox.succeed({ effectId: "steer:sent", workerId });
     yield* outbox.claimNext({ workerId });
     yield* outbox.fail({ effectId: "steer:superseded", workerId, error: "refused" });
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'running', lease_owner = ${workerId}
+      WHERE effect_id = 'steer:maybe-arrived'
+    `;
+    const refused = { effectId: "steer:maybe-arrived", workerId, error: "refused", delayMs: 0 };
+    yield* outbox.retry({ ...refused, error: "transport closed", outcomeUnknown: true });
+    // A later attempt's refusal does not undo what an earlier one may have done.
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'running', lease_owner = ${workerId}
+      WHERE effect_id = 'steer:maybe-arrived'
+    `;
+    yield* outbox.fail(refused);
     yield* sql`
       UPDATE orchestration_v2_effect_outbox SET status = 'failed'
       WHERE effect_id = 'steer:undecodable'
@@ -261,10 +274,15 @@ it.effect("listUndeliveredSteers finds this build's lost steers and tells which 
       }),
     );
     assert.deepEqual(
-      undelivered.map(({ id, leaseOwner }) => [id, leaseOwner]),
+      undelivered.map(({ id, leaseOwner, request }) => [
+        id,
+        leaseOwner,
+        request.type === "provider-turn.steer" && request.outcomeUnknown === true,
+      ]),
       [
-        ["steer:cut-off", workerId],
-        ["steer:never-claimed", null],
+        ["steer:cut-off", workerId, false],
+        ["steer:maybe-arrived", null, true],
+        ["steer:never-claimed", null, false],
       ],
     );
     const [query, params] = statements[0]!;

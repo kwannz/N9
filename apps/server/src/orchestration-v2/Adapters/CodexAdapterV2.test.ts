@@ -2383,6 +2383,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         })
         .pipe(Effect.exit);
       assert.equal(Exit.isFailure(steered), scenario.rejected);
+      if (Exit.isFailure(steered)) {
+        assert.propertyVal(Cause.squash(steered.cause), "undelivered", true);
+      }
       yield* harness.firstTerminal;
       assert.equal(harness.terminalEvents()[0]?.status, scenario.end);
       assert.deepEqual(

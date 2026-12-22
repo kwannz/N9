@@ -5658,6 +5658,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                     providerThreadId: steerInput.providerThread.id,
                     providerTurnId: steerInput.providerTurnId,
                     cause,
+                    undelivered: CLEAR_PROMPT_REJECTIONS.has(cause._tag),
                   }),
             ),
           ),

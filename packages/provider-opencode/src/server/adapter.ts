@@ -5039,6 +5039,9 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
                       providerThreadId: steerInput.providerThread.id,
                       providerTurnId: steerInput.providerTurnId,
                       cause,
+                      undelivered:
+                        cause._tag === "ProviderAdapterProtocolError" ||
+                        isOpenCodePromptRejected(cause),
                     }),
                 ),
               ),

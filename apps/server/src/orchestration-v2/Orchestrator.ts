@@ -3973,7 +3973,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer");
     const unread = turnItems.filter(isSteer);
     // A steer's item reads as sent from the start, so one that never got through, because its
-    // turn failed or the server stopped first, only shows in the outbox.
+    // turn failed or the server stopped first, only shows in the outbox. A pending item needs no
+    // such look: the provider still held that steer unread, however its delivery was cut off.
     const cutOffItemIds = new Set<TurnItemId>();
     for (const effect of yield* effectOutbox.listUndeliveredSteers(threadId)) {
       if (effect.request.type !== "provider-turn.steer") continue;
@@ -3992,7 +3993,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       unread.push(item);
-      if (effect.leaseOwner !== null) cutOffItemIds.add(item.id);
+      if (effect.leaseOwner !== null || effect.request.outcomeUnknown === true) {
+        cutOffItemIds.add(item.id);
+      }
     }
     if (unread.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {

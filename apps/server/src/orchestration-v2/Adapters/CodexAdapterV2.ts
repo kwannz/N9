@@ -9871,6 +9871,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                       cause,
+                      undelivered:
+                        cause._tag === "ProviderAdapterProtocolError" ||
+                        (cause._tag === "CodexAppServerRequestError" &&
+                          cause.operation !== "decode-payload"),
                     }),
                 ),
               ),
