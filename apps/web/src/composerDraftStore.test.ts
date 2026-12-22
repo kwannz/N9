@@ -68,6 +68,7 @@ import {
   deriveEffectiveComposerModelState,
   checkoutPullRequestUrlToLink,
   clearComposerDraftsEnvironment,
+  composerDraftHasUserContent,
   composerTargetKey,
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -744,6 +745,261 @@ describe("composerDraftStore context persistence", () => {
       editor.clearComposerContent(threadRef);
       await vi.advanceTimersByTimeAsync(300);
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
+    });
+
+    // regression: #56406 #56802 #56835 saves from one tab dropped text or images another tab, a
+    // reload or an unfinished upload still needed
+    it("never drops saved text or images that neither tab removed, in any order of edits", async () => {
+      type Saved = { prompt: string; attachments: Array<{ id: string; dataUrl: string }> };
+      const refs = ["left", "right"].map((id) =>
+        scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(id)),
+      );
+      const keys = refs.map(scopedThreadKey);
+      const action = fc.record({
+        tab: fc.nat(1),
+        draft: fc.constantFrom(0, 0, 0, 1),
+        image: fc.nat(3),
+        save: fc.boolean(),
+        kind: fc.constantFrom(
+          "text",
+          "text",
+          "add",
+          "paste",
+          "paste",
+          "encode",
+          "edit",
+          "remove",
+          "clear",
+          "send",
+          "settle",
+          "failRead",
+          "reload",
+        ),
+      });
+      type Step = typeof action extends fc.Arbitrary<infer A> ? A : never;
+      const witnesses = {
+        keptOtherTabText: 0,
+        keptOtherTabImage: 0,
+        keptWhileEncoding: 0,
+        keptWhileUploading: 0,
+        deferredWrite: 0,
+        reloadedMidUpload: 0,
+      };
+      let instance = 0;
+
+      const run = async (actions: ReadonlyArray<Step>) => {
+        vi.clearAllTimers();
+        const violations: unknown[] = [];
+        let text: string | null = null;
+        const saved = (): Record<string, Saved | undefined> =>
+          text === null ? {} : JSON.parse(text).state.draftsByThreadKey;
+
+        /** What a tab did to one draft since its last successful write. */
+        const untouched = () => ({
+          touched: false,
+          typed: false,
+          startedNew: false,
+          removed: new Set<string>(),
+          bytes: new Set<string>(),
+        });
+        const openTab = async () => {
+          const pageWindow = new EventTarget();
+          const page = { failNextRead: false, open: true };
+          const edits = keys.map(untouched);
+          const uploads = new Set<PromiseWithResolvers<void>>();
+          const encoded = new Map<File, string>();
+          const live = (draft: number) => store.getState().draftsByThreadKey[keys[draft]!];
+          const checkWrite = (before: Record<string, Saved | undefined>) => {
+            const after = saved();
+            keys.forEach((key, draft) => {
+              const edit = edits[draft]!;
+              const was = before[key];
+              const now = after[key];
+              if (!edit.touched) {
+                expect(now).toEqual(was);
+                return;
+              }
+              const own = live(draft);
+              const uploading = store.getState().sendingDraftsByThreadKey[key];
+              const kept = composerDraftHasUserContent(own) ? own : uploading;
+              if (edit.typed && kept?.prompt) expect(now?.prompt).toBe(kept.prompt);
+              if (kept && kept === uploading && now) witnesses.keptWhileUploading += 1;
+              if (!edit.startedNew && was) {
+                expect(now).toBeDefined();
+                if (!edit.typed) {
+                  expect(now?.prompt).toBe(was.prompt);
+                  if (was.prompt !== own?.prompt) witnesses.keptOtherTabText += 1;
+                }
+                for (const image of was.attachments) {
+                  if (edit.removed.has(image.id)) continue;
+                  const survivor = now?.attachments.find(({ id }) => id === image.id);
+                  expect(survivor).toBeDefined();
+                  if (!edit.bytes.has(image.id)) expect(survivor).toEqual(image);
+                  const mine = own?.images.find(({ id }) => id === image.id);
+                  if (!mine) witnesses.keptOtherTabImage += 1;
+                  else if (!own?.persistedAttachments.some(({ id }) => id === image.id))
+                    witnesses.keptWhileEncoding += 1;
+                }
+              }
+              const encoding = new Set(
+                own?.images
+                  .filter(({ id }) => !own.persistedAttachments.some((item) => item.id === id))
+                  .map(({ id }) => id),
+              );
+              edits[draft] = {
+                ...untouched(),
+                startedNew: edit.startedNew && !own?.prompt && !own?.persistedAttachments.length,
+                bytes: new Set([...edit.bytes].filter((id) => encoding.has(id))),
+              };
+            });
+          };
+          vi.stubGlobal("window", pageWindow);
+          vi.stubGlobal("localStorage", {
+            getItem: () => {
+              if (page.failNextRead) {
+                page.failNextRead = false;
+                witnesses.deferredWrite += 1;
+                throw new Error("Storage temporarily unavailable");
+              }
+              return text;
+            },
+            setItem: (_name: string, value: string) => {
+              if (!page.open) return;
+              const before = saved();
+              text = value;
+              // The store swallows storage errors, so failures are rethrown after the run.
+              try {
+                checkWrite(before);
+              } catch (error) {
+                violations.push(error);
+              }
+            },
+            removeItem: () => {},
+          });
+          instance += 1;
+          const module = (await import(
+            /* @vite-ignore */ `./composerDraftStore?tab=${instance}`
+          )) as typeof import("./composerDraftStore");
+          const store = module.useComposerDraftStore;
+          return { page, pageWindow, store, edits, uploads, encoded, live };
+        };
+
+        const tabs = [await openTab(), await openTab()];
+        let serial = 0;
+        for (const step of actions) {
+          const tab = tabs[step.tab]!;
+          const store = tab.store.getState();
+          const ref = refs[step.draft]!;
+          const edit = () => tab.edits[step.draft]!;
+          const images = () => tab.live(step.draft)?.images ?? [];
+          const image = images()[step.image % Math.max(images().length, 1)];
+          serial += 1;
+          const bytes = () =>
+            new File([`bytes ${serial}`], `image-${serial}.png`, { type: "image/png" });
+          const register = (file: File) => {
+            tab.encoded.set(file, `data:image/png;base64,${btoa(`bytes ${serial}`)}`);
+            return file;
+          };
+          const encode = async () => {
+            const records = new Map(
+              tab.live(step.draft)?.persistedAttachments.map((item) => [item.id, item]),
+            );
+            for (const { id, name, mimeType, sizeBytes, file } of images()) {
+              const dataUrl = tab.encoded.get(file);
+              if (dataUrl) records.set(id, { id, name, mimeType, sizeBytes, dataUrl });
+            }
+            edit().touched = true;
+            await store.syncPersistedAttachments(ref, [...records.values()]);
+          };
+          switch (step.kind) {
+            case "text":
+              Object.assign(edit(), { touched: true, typed: true });
+              store.setPrompt(ref, `text ${serial}`);
+              break;
+            case "add":
+            case "paste": {
+              const file = register(bytes());
+              edit().touched = true;
+              edit().bytes.add(`image-${serial}`);
+              store.addImage(ref, {
+                type: "image",
+                id: `image-${serial}`,
+                name: file.name,
+                mimeType: file.type,
+                sizeBytes: file.size,
+                previewUrl: `blob:${serial}`,
+                file,
+              });
+              if (step.kind === "paste") await encode();
+              break;
+            }
+            case "edit":
+              if (!image) break;
+              edit().touched = true;
+              edit().bytes.add(image.id);
+              store.replaceImageFile(ref, image.id, register(bytes()));
+              break;
+            case "encode":
+              if (images().length > 0) await encode();
+              break;
+            case "remove":
+              // A draft emptied by hand is deleted as a whole, like a cleared one.
+              if (!image || !tab.live(step.draft)?.prompt) break;
+              edit().touched = true;
+              edit().removed.add(image.id);
+              store.removeImage(ref, image.id);
+              break;
+            case "clear":
+            case "send": {
+              if (!tab.live(step.draft)) break;
+              Object.assign(edit(), {
+                touched: true,
+                startedNew: true,
+                typed: edit().typed && step.kind === "send",
+              });
+              const upload = Promise.withResolvers<void>();
+              if (step.kind === "send") tab.uploads.add(upload);
+              store.clearComposerContent(
+                ref,
+                step.kind === "send" ? { keepSavedUntil: upload.promise } : undefined,
+              );
+              break;
+            }
+            case "settle":
+              keys.forEach((key, draft) => {
+                if (store.sendingDraftsByThreadKey[key]) tab.edits[draft]!.touched = true;
+              });
+              for (const upload of tab.uploads) upload.resolve();
+              await Promise.allSettled([...tab.uploads].map(({ promise }) => promise));
+              tab.uploads.clear();
+              break;
+            case "failRead":
+              tab.page.failNextRead = true;
+              break;
+            case "reload":
+              if (tab.uploads.size > 0) witnesses.reloadedMidUpload += 1;
+              tab.pageWindow.dispatchEvent(new Event("beforeunload"));
+              tab.page.open = false;
+              tabs[step.tab] = await openTab();
+              break;
+          }
+          if (step.save) await vi.advanceTimersByTimeAsync(300);
+        }
+        for (const { page, pageWindow } of tabs) {
+          page.failNextRead = false;
+          pageWindow.dispatchEvent(new Event("beforeunload"));
+          page.open = false;
+        }
+        if (violations.length > 0) throw violations[0];
+      };
+
+      await fc.assert(fc.asyncProperty(fc.array(action, { minLength: 8, maxLength: 40 }), run), {
+        numRuns: 40,
+        seed: 56835,
+      });
+      for (const [name, count] of Object.entries(witnesses)) {
+        expect(count, name).toBeGreaterThan(0);
+      }
     });
   });
 

@@ -147,12 +147,13 @@ interface ComposerDraftWrite {
   /** This tab's own state as of the write; entries it still matches were not edited here. */
   readonly local: PersistedComposerDraftStoreState;
   readonly merged: PersistedComposerDraftStoreState;
+  /** Cleared drafts whose replacement this write saves. */
   readonly cleared: ReadonlySet<string>;
 }
 let composerDraftLoadedState: PersistedComposerDraftStoreState | null = null;
 let composerDraftLastWrite: ComposerDraftWrite | null = null;
 let composerDraftPendingWrite: ComposerDraftWrite | null = null;
-// Drafts sent or cleared here since the last save. What is typed next is a new message,
+// Drafts sent or cleared here whose replacement is not saved yet. What is typed next is a new message,
 // so it must not take over images another tab saved for the old one. A draft restored
 // unchanged (undo, failed send) equals the last save and is skipped like any unedited draft.
 const composerDraftClearedKeys = new Set<string>();
@@ -173,18 +174,83 @@ function mergeDraftRecord<V>(
   stored: Readonly<Record<string, V>> | undefined,
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
-  mergeChanged?: (value: V, previous: V, stored: V | undefined, key: string) => V,
+  mergeChanged?: (value: V, previous: V | undefined, stored: V | undefined, key: string) => V,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
     if (value === undefined) delete merged[key];
-    else if (mergeChanged && baseline[key] !== undefined)
-      merged[key] = mergeChanged(value, baseline[key], stored?.[key], key);
-    else merged[key] = value;
+    else merged[key] = mergeChanged?.(value, baseline[key], stored?.[key], key) ?? value;
   }
   return merged;
+}
+
+/** Applies this tab's additions, replacements and removals to the items another tab saved. */
+function mergeDraftItems<V extends { readonly id: string }>(
+  stored: ReadonlyArray<V> = [],
+  local: ReadonlyArray<V> = [],
+  baseline: ReadonlyArray<V> = [],
+): ReadonlyArray<V> {
+  const previousById = new Map(baseline.map((item) => [item.id, item]));
+  const localById = new Map(local.map((item) => [item.id, item]));
+  const changedHere = (item: V) => !Equal.equals(item, previousById.get(item.id));
+  const storedIds = new Set(stored.map(({ id }) => id));
+  return [
+    ...stored.flatMap((item) => {
+      const mine = localById.get(item.id);
+      if (!mine) return previousById.has(item.id) ? [] : [item];
+      return [changedHere(mine) ? mine : item];
+    }),
+    ...local.filter((item) => !storedIds.has(item.id) && changedHere(item)),
+  ];
+}
+
+/** Keeps what another tab saved in this draft wherever this tab did not change it. */
+function mergeComposerDraft(
+  draft: PersistedComposerThreadDraftState,
+  previous: PersistedComposerThreadDraftState | undefined,
+  saved: PersistedComposerThreadDraftState | undefined,
+  cleared: boolean,
+): PersistedComposerThreadDraftState {
+  if (cleared) {
+    // A message typed after a send must not gain images another tab saved for the old one.
+    return draft.attachments.length > 0 && Equal.equals(draft.attachments, previous?.attachments)
+      ? { ...draft, attachments: saved?.attachments ?? [] }
+      : draft;
+  }
+  const files = mergeDraftItems(saved?.files, draft.files, previous?.files);
+  const merged = {
+    ...draft,
+    attachments: mergeDraftItems(saved?.attachments, draft.attachments, previous?.attachments),
+    ...(draft.files || files.length > 0 ? { files } : {}),
+  };
+  if (!saved || draft.prompt !== (previous?.prompt ?? "")) return merged;
+  // The prompt refers to its contexts by id, so they follow the prompt that is kept.
+  const context = <
+    K extends
+      | "terminalContexts"
+      | "previewAnnotations"
+      | "reviewComments"
+      | "threadContexts"
+      | "environmentContexts"
+      | "replyTo",
+  >(
+    key: K,
+  ) =>
+    saved[key] !== undefined && Equal.equals(draft[key], previous?.[key])
+      ? { [key]: saved[key] }
+      : {};
+  return {
+    ...merged,
+    prompt: saved.prompt,
+    ...context("terminalContexts"),
+    ...context("previewAnnotations"),
+    ...context("reviewComments"),
+    ...context("threadContexts"),
+    ...context("environmentContexts"),
+    ...context("replyTo"),
+  };
 }
 
 /** Writes only what this tab changed since its last write over what other tabs saved since. */
@@ -203,15 +269,7 @@ function mergeComposerDraftStates(
       stored.draftsByThreadKey,
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
-      // An edit that leaves this tab's images alone keeps the ones another tab added, replaced or
-      // removed. A message typed after a send has no images of its own and must not gain any.
-      (draft, previous, saved, key) =>
-        (draft.attachments.length > 0 || !cleared.has(key)) &&
-        persistedComposerDraftHasUserContent(previous) &&
-        persistedComposerDraftHasUserContent(draft) &&
-        Equal.equals(draft.attachments, previous.attachments)
-          ? { ...draft, attachments: saved?.attachments ?? [] }
-          : draft,
+      (draft, previous, saved, key) => mergeComposerDraft(draft, previous, saved, cleared.has(key)),
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -242,17 +300,22 @@ function serializeComposerDraftState(value: StorageValue<ComposerPersistState>):
     return null;
   }
   const local = partializeComposerDraftStoreState(value.state.capturedState, baseline, stored);
-  const { draftsByThreadKey, sendingDraftsByThreadKey } = value.state.capturedState;
-  // While only the uploading message is saved, its clear stays pending for what replaces it.
+  const { draftsByThreadKey } = value.state.capturedState;
+  // A clear stays pending until the message that replaces it is saved.
   const cleared = new Set(
-    [...composerDraftClearedKeys].filter(
-      (key) =>
-        sendingDraftsByThreadKey[key] === undefined ||
-        composerDraftHasUserContent(draftsByThreadKey[key]),
-    ),
+    [...composerDraftClearedKeys].filter((key) => {
+      const saved = local.draftsByThreadKey[key];
+      return (
+        composerDraftHasUserContent(draftsByThreadKey[key]) &&
+        saved !== undefined &&
+        persistedComposerDraftHasUserContent(saved)
+      );
+    }),
   );
   const merged =
-    stored && baseline ? mergeComposerDraftStates(stored, local, baseline, cleared) : local;
+    stored && baseline
+      ? mergeComposerDraftStates(stored, local, baseline, composerDraftClearedKeys)
+      : local;
   const text = JSON.stringify({ state: merged, version: value.version });
   composerDraftPendingWrite = { text, local, merged, cleared };
   return text;
