@@ -19,9 +19,19 @@ const SQLITE_RECOVERY_MESSAGES: Readonly<Record<number, string>> = {
   26: "The N9 server could not read its database file (SQLITE_NOTADB). Preserve the server data directory and check the configured database path and server logs before restoring a database backup.",
 };
 
-function databaseErrorMessage(value: unknown): string | undefined {
-  if (!SqlError.isSqlError(value)) return undefined;
+/** The first SQL failure in an error's cause chain. */
+export function findSqlError(error: unknown): SqlError.SqlError | undefined {
+  const seen = new Set<unknown>();
+  let value = error;
+  while (Predicate.isObject(value) && !seen.has(value)) {
+    if (SqlError.isSqlError(value)) return value;
+    seen.add(value);
+    value = value.cause;
+  }
+  return undefined;
+}
 
+function databaseErrorMessage(value: SqlError.SqlError): string {
   let cause: unknown = value.cause;
   const seen = new Set<unknown>();
   while (Predicate.isObject(cause) && !seen.has(cause)) {
@@ -38,15 +48,8 @@ function databaseErrorMessage(value: unknown): string | undefined {
 }
 
 export function userFacingDatabaseErrorMessage(cause: unknown): string | undefined {
-  const seen = new Set<unknown>();
-  let value = cause;
-  while (Predicate.isObject(value) && !seen.has(value)) {
-    seen.add(value);
-    const message = databaseErrorMessage(value);
-    if (message !== undefined) return message;
-    value = value.cause;
-  }
-  return undefined;
+  const error = findSqlError(cause);
+  return error === undefined ? undefined : databaseErrorMessage(error);
 }
 
 const CAPABILITY_REJECTION_MESSAGES: Record<string, (provider: string) => string> = {
@@ -120,8 +123,7 @@ function collectErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray
     return value.flatMap((item) => collectErrorMessages(item, seen));
   }
 
-  const databaseMessage = databaseErrorMessage(value);
-  if (databaseMessage !== undefined) return [databaseMessage];
+  if (SqlError.isSqlError(value)) return [databaseErrorMessage(value)];
 
   const message = messageFrom(value);
   if (!Predicate.isObject(value)) {
