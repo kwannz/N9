@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -185,6 +186,7 @@ interface Harness {
   readonly personalRoot: string;
   /** 直接写一条运行行：模拟上一个进程留下的状态，本进程的 liveProjectors 从未见过它。 */
   readonly insertRun: (row: DynamicWorkflowRunRow) => Effect.Effect<void>;
+  readonly childThreadsOf: (runId: string) => Effect.Effect<ReadonlyArray<string>>;
   /** 直接写一条重放日志：模拟上一个进程留下的归档前缀。 */
   readonly insertJournal: (
     runId: string,
@@ -489,6 +491,7 @@ const withHarness = <A, E>(
       enabled,
       workspaceRoot,
       insertRun: undefined as never,
+      childThreadsOf: undefined as never,
       insertJournal: undefined as never,
       stateDir,
       personalRoot,
@@ -522,6 +525,11 @@ const withHarness = <A, E>(
         ...harness,
         service,
         insertRun: (row) => store.insertRun(row).pipe(Effect.orDie),
+        childThreadsOf: (runId) =>
+          store.readRun(runId).pipe(
+            Effect.map((row) => (Option.isSome(row) ? row.value.childThreads : [])),
+            Effect.orDie,
+          ),
         insertJournal: (runId, entry) => store.upsertJournalEntry(runId, entry).pipe(Effect.orDie),
       };
       return yield* body(withService);
@@ -1243,7 +1251,11 @@ it.live("refuses to resume until a previous process's agent is confirmed stopped
       assert.strictEqual(refused.reason, "already-running");
       assert.strictEqual(h.state.starts.length, 0);
 
+      const interrupts = h.state.interrupts.length;
       yield* Deferred.succeed(h.state.afterInterrupt, undefined);
+      yield* h.service.stop({ runId: "run-old" });
+      assert.strictEqual(h.state.interrupts.length, interrupts + 1, "stop tries the agent again");
+      assert.deepStrictEqual(yield* h.childThreadsOf("run-old"), []);
       const resumed = yield* h.service.resume({ runId: "run-old", script: script(["one"]) });
       yield* awaitTerminal(h, resumed.runId);
       assert.strictEqual(h.state.starts.length, 1);
@@ -2570,6 +2582,11 @@ it.live("keeps a timed-out drain occupied so resume refuses the old generation",
 
       const stopped = yield* h.service.stop({ runId: started.runId });
       assert.strictEqual(stopped.status, "stopped");
+      assert.includeMembers(
+        [...(yield* h.childThreadsOf(started.runId))],
+        ["child-2", "child-3"],
+        "the archived run still names the agents that did not confirm",
+      );
 
       const refused = yield* Effect.result(
         h.service.resume({ runId: started.runId, script: script(["one"]) }),

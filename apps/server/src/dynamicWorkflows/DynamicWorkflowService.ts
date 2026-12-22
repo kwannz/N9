@@ -1039,6 +1039,21 @@ const make = Effect.gen(function* () {
     return childThreads.length === 0;
   });
 
+  /** 终态行上还记着没确认停下的子线程时再收一次；端口还在收尾的运行由端口自己处理。 */
+  const retryUnconfirmedStop = (row: DynamicWorkflowRunRow) =>
+    row.childThreads.length === 0 ||
+    activeRunOf(row.runId) !== undefined ||
+    drainingRuns.has(row.runId)
+      ? Effect.void
+      : retireOrphanedRun(row).pipe(Effect.asVoid);
+
+  const agentsStillStopping = (runId: string) =>
+    failure(
+      "already-running",
+      `The agents of run ${runId} are still stopping; try again in a moment.`,
+      runId,
+    );
+
   /** 一次运行与它的所有续跑（同一条 resumeOfRunId 链）；同一时刻至多一代在跑。 */
   const lineageOf = Effect.fn("DynamicWorkflowService.lineageOf")(function* (runId: string) {
     const row = yield* db(store.readRun(runId));
@@ -1061,24 +1076,28 @@ const make = Effect.gen(function* () {
       Effect.flatMap(({ rootId }) => withRunTransition(`lineage:${rootId}`, effect)),
     );
 
+  const requireNotLive = Effect.fn("DynamicWorkflowService.requireNotLive")(function* (
+    runId: string,
+  ) {
+    if (activeRunOf(runId) !== undefined) {
+      return yield* failure(
+        "already-running",
+        `Run ${runId} still has agents running; stop it before resuming.`,
+        runId,
+      );
+    }
+    if (drainingRuns.has(runId)) return yield* agentsStillStopping(runId);
+  });
+
   /** 启动新一代之前调用，且须持有 lineage 锁：其他代还活着就拒绝，孤儿先收掉。 */
   const requireNoOtherGeneration = Effect.fn("DynamicWorkflowService.requireNoOtherGeneration")(
     function* (runId: string, startingRunId?: string) {
       const { rows } = yield* lineageOf(runId);
-      const stillRunning = (id: string) =>
-        failure(
-          "already-running",
-          `Run ${id} still has agents running; stop it before resuming.`,
-          id,
-        );
       const others = rows.filter((row) => row.runId !== startingRunId);
-      const live = others.find(
-        (row) => activeRunOf(row.runId) !== undefined || drainingRuns.has(row.runId),
-      );
-      if (live !== undefined) return yield* stillRunning(live.runId);
+      for (const row of others) yield* requireNotLive(row.runId);
       for (const row of others) {
         if (row.status !== "running" && row.childThreads.length === 0) continue;
-        if (!(yield* retireOrphanedRun(row))) return yield* stillRunning(row.runId);
+        if (!(yield* retireOrphanedRun(row))) return yield* agentsStillStopping(row.runId);
       }
     },
   );
@@ -1457,7 +1476,6 @@ const make = Effect.gen(function* () {
         } satisfies UsageLimitFailure;
       });
       let childThreadsWrite: Promise<void> = Promise.resolve();
-      let childThreadsClosed = false;
       const persistChildThreadsSnapshot = (snapshot: ReadonlyArray<string>) =>
         new Promise<void>((resolve) => {
           runFork(
@@ -1467,14 +1485,10 @@ const make = Effect.gen(function* () {
           );
         });
       const persistChildThreads = () => {
-        if (childThreadsClosed) return;
         const snapshot = [...childThreads];
         childThreadsWrite = childThreadsWrite.then(() => persistChildThreadsSnapshot(snapshot));
       };
-      const drainChildThreadsWrites = () => {
-        childThreadsClosed = true;
-        return Effect.promise(() => childThreadsWrite);
-      };
+      const drainChildThreadsWrites = () => Effect.promise(() => childThreadsWrite);
       const childStarted = (threadId: string) => {
         childThreads.add(threadId);
         persistChildThreads();
@@ -1925,13 +1939,13 @@ const make = Effect.gen(function* () {
         ) {
           projector.note(budgetNotAppliedNote(budgetTotal));
         }
+        // childThreads 只由 persistChildThreads 写：没确认停下的子线程要留在终态行上，供 stop/resume 再收。
         yield* drainChildThreadsWrites();
         yield* db(
           store.updateRun({
             runId: row.runId,
             status,
             endedAt: isoNow(),
-            childThreads: [],
             ...(result.status === "completed" && result.value !== undefined
               ? { result: result.value }
               : {}),
@@ -2192,6 +2206,7 @@ const make = Effect.gen(function* () {
         const row = yield* db(store.readRun(input.runId));
         if (Option.isNone(row)) return yield* failure("not-found", undefined, input.runId);
         if (isTerminalRunStatus(row.value.status)) {
+          yield* retryUnconfirmedStop(row.value);
           return { runId: input.runId, status: row.value.status, scriptPath: row.value.scriptPath };
         }
         if (row.value.status === "awaiting_approval") {
@@ -2335,13 +2350,7 @@ const make = Effect.gen(function* () {
     if (Option.isNone(old)) {
       return yield* failure("nothing-to-resume", `No run ${input.runId} is archived.`, input.runId);
     }
-    if (activeRunOf(input.runId) !== undefined || drainingRuns.has(input.runId)) {
-      return yield* failure(
-        "already-running",
-        `Run ${input.runId} still has agents running; stop it before resuming.`,
-        input.runId,
-      );
-    }
+    yield* requireNotLive(input.runId);
     const journal = yield* db(store.readJournal(input.runId));
     if (journal.length === 0) {
       return yield* failure(
@@ -2536,6 +2545,7 @@ const make = Effect.gen(function* () {
       const projector = yield* ensureProjectorForRow(row.value);
       projector.setStatus(row.value.status);
       liveProjectors.delete(runId);
+      yield* retryUnconfirmedStop(row.value);
       return true;
     }
     yield* retireOrphanedRun(row.value);
