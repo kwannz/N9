@@ -238,9 +238,8 @@ function mergeComposerDraft(
   >(
     key: K,
   ) =>
-    saved[key] !== undefined && Equal.equals(draft[key], previous?.[key])
-      ? { [key]: saved[key] }
-      : {};
+    // Empty contexts are not saved, so an absent one was removed.
+    Equal.equals(draft[key], previous?.[key]) ? { [key]: saved[key] } : {};
   return {
     ...merged,
     prompt: saved.prompt,

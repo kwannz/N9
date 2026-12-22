@@ -22,12 +22,14 @@ import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   RunId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -90,6 +92,7 @@ import { insertInlineContextReference } from "./lib/composerContextReferences";
 import {
   buildMessageContext,
   environmentContextRecord,
+  responseContextRecord,
   terminalContextReference,
 } from "./lib/composerContextRecords";
 import { threadContextRecord } from "@n9tools/shared/composerContextReferences";
@@ -748,9 +751,15 @@ describe("composerDraftStore context persistence", () => {
     });
 
     // regression: #56406 #56802 #56835 saves from one tab dropped text or images another tab, a
-    // reload or an unfinished upload still needed
-    it("never drops saved text or images that neither tab removed, in any order of edits", async () => {
-      type Saved = { prompt: string; attachments: Array<{ id: string; dataUrl: string }> };
+    // reload or an unfinished upload still needed, or brought back a context another tab removed
+    it("never drops or revives saved content that only the other tab changed, in any order of edits", async () => {
+      type Saved = {
+        prompt: string;
+        attachments: Array<{ id: string; dataUrl: string }>;
+        reviewComments?: unknown;
+        replyTo?: unknown;
+      };
+      const contextKeys = ["reviewComments", "replyTo"] as const;
       const refs = ["left", "right"].map((id) =>
         scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make(id)),
       );
@@ -769,6 +778,8 @@ describe("composerDraftStore context persistence", () => {
           "encode",
           "edit",
           "remove",
+          "comment",
+          "reply",
           "clear",
           "send",
           "settle",
@@ -780,6 +791,8 @@ describe("composerDraftStore context persistence", () => {
       const witnesses = {
         keptOtherTabText: 0,
         keptOtherTabImage: 0,
+        keptOtherTabContext: 0,
+        keptOtherTabContextRemoval: 0,
         keptWhileEncoding: 0,
         keptWhileUploading: 0,
         deferredWrite: 0,
@@ -795,17 +808,19 @@ describe("composerDraftStore context persistence", () => {
           text === null ? {} : JSON.parse(text).state.draftsByThreadKey;
 
         /** What a tab did to one draft since its last successful write. */
-        const untouched = () => ({
+        const untouched = (savedPrompt = "") => ({
+          savedPrompt,
           touched: false,
           typed: false,
           startedNew: false,
+          contexts: new Set<string>(),
           removed: new Set<string>(),
           bytes: new Set<string>(),
         });
         const openTab = async () => {
           const pageWindow = new EventTarget();
           const page = { failNextRead: false, open: true };
-          const edits = keys.map(untouched);
+          const edits = keys.map(() => untouched());
           const uploads = new Set<PromiseWithResolvers<void>>();
           const encoded = new Map<File, string>();
           const live = (draft: number) => store.getState().draftsByThreadKey[keys[draft]!];
@@ -829,6 +844,14 @@ describe("composerDraftStore context persistence", () => {
                 if (!edit.typed) {
                   expect(now?.prompt).toBe(was.prompt);
                   if (was.prompt !== own?.prompt) witnesses.keptOtherTabText += 1;
+                  for (const key of contextKeys) {
+                    if (edit.contexts.has(key)) continue;
+                    expect(now?.[key]).toEqual(was[key]);
+                    const mine = own?.[key];
+                    const hasMine = Array.isArray(mine) ? mine.length > 0 : Boolean(mine);
+                    if (was[key] && !hasMine) witnesses.keptOtherTabContext += 1;
+                    if (!was[key] && hasMine) witnesses.keptOtherTabContextRemoval += 1;
+                  }
                 }
                 for (const image of was.attachments) {
                   if (edit.removed.has(image.id)) continue;
@@ -847,7 +870,7 @@ describe("composerDraftStore context persistence", () => {
                   .map(({ id }) => id),
               );
               edits[draft] = {
-                ...untouched(),
+                ...untouched(own?.prompt),
                 startedNew: edit.startedNew && !own?.prompt && !own?.persistedAttachments.length,
                 bytes: new Set([...edit.bytes].filter((id) => encoding.has(id))),
               };
@@ -881,6 +904,9 @@ describe("composerDraftStore context persistence", () => {
             /* @vite-ignore */ `./composerDraftStore?tab=${instance}`
           )) as typeof import("./composerDraftStore");
           const store = module.useComposerDraftStore;
+          edits.forEach((edit, draft) => {
+            edit.savedPrompt = live(draft)?.prompt ?? "";
+          });
           return { page, pageWindow, store, edits, uploads, encoded, live };
         };
 
@@ -949,6 +975,52 @@ describe("composerDraftStore context persistence", () => {
               edit().removed.add(image.id);
               store.removeImage(ref, image.id);
               break;
+            case "comment": {
+              if (!tab.live(step.draft)?.prompt) break;
+              edit().touched = true;
+              edit().contexts.add("reviewComments");
+              const comment = tab.live(step.draft)?.reviewComments[0];
+              if (comment) store.removeReviewComment(ref, comment.id);
+              else
+                store.addReviewComment(ref, {
+                  id: `comment-${serial}`,
+                  sectionId: "file:a.ts",
+                  sectionTitle: "File comment",
+                  filePath: "a.ts",
+                  startIndex: 0,
+                  endIndex: 0,
+                  rangeLabel: "L1",
+                  text: "Why?",
+                  diff: "const x = 1;",
+                });
+              // Its chip is part of the text; adding and removing one leaves the text as it was.
+              edit().typed = tab.live(step.draft)?.prompt !== edit().savedPrompt;
+              break;
+            }
+            case "reply":
+              if (!tab.live(step.draft)?.prompt) break;
+              edit().touched = true;
+              edit().contexts.add("replyTo");
+              store.setReplyTo(
+                ref,
+                tab.live(step.draft)?.replyTo
+                  ? null
+                  : responseContextRecord({
+                      citation: {
+                        version: 1,
+                        ...ref,
+                        messageId: MessageId.make(`answer-${serial}`),
+                        text: "Done.",
+                        start: 0,
+                        end: 5,
+                        prefix: "",
+                        suffix: "",
+                      },
+                      itemId: TurnItemId.make(`item-${serial}`),
+                      subagents: [],
+                    }),
+              );
+              break;
             case "clear":
             case "send": {
               if (!tab.live(step.draft)) break;
@@ -993,10 +1065,22 @@ describe("composerDraftStore context persistence", () => {
         if (violations.length > 0) throw violations[0];
       };
 
-      await fc.assert(fc.asyncProperty(fc.array(action, { minLength: 8, maxLength: 40 }), run), {
-        numRuns: 40,
-        seed: 56835,
-      });
+      // Both tabs load a draft that already has a comment and a reply.
+      const setup = { draft: 0, image: 0, save: true } as const;
+      const shared: ReadonlyArray<Step> = [
+        { ...setup, tab: 0, kind: "text" },
+        { ...setup, tab: 0, kind: "comment" },
+        { ...setup, tab: 0, kind: "reply" },
+        { ...setup, tab: 1, kind: "reload" },
+      ];
+      await fc.assert(
+        fc.asyncProperty(
+          fc.boolean(),
+          fc.array(action, { minLength: 8, maxLength: 40 }),
+          (startShared, actions) => run(startShared ? [...shared, ...actions] : actions),
+        ),
+        { numRuns: 40, seed: 56835, endOnFailure: true },
+      );
       for (const [name, count] of Object.entries(witnesses)) {
         expect(count, name).toBeGreaterThan(0);
       }
