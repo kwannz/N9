@@ -241,6 +241,10 @@ export function compactHandoffItem(item: OrchestrationV2TurnItem): Orchestration
         input: keepToolValue(item.input),
         ...(item.output === undefined ? {} : { output: keepToolValue(item.output) }),
       };
+    case "web_search":
+      return item.results === undefined
+        ? item
+        : { ...item, results: item.results.map(({ url }) => (url === undefined ? {} : { url })) };
     case "reasoning":
       return { ...item, text: "" };
     case "subagent":
@@ -254,6 +258,18 @@ export function compactHandoffItem(item: OrchestrationV2TurnItem): Orchestration
       return item;
   }
 }
+
+/**
+ * Compact form for turn-start and provider-switch reads: a tool call keeps its name and item ID, so
+ * many file reads cannot crowd out conversation. The next provider can read the item by ID.
+ */
+export function compactHandoffReference(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "dynamic_tool") return compactHandoffItem(item);
+  const { output: _output, ...tool } = item;
+  return { ...tool, input: null, outputOmitted: true };
+}
+
+const TOOL_REFERENCE_PREFIX = "Tool call: ";
 
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
@@ -287,6 +303,10 @@ export function historicalMessage(
       break;
     case "dynamic_tool": {
       const toolName = item.toolName ?? item.title ?? "tool";
+      if (item.input === null && item.outputOmitted === true) {
+        text = `${TOOL_REFERENCE_PREFIX}${toolName} (arguments and result not included)`;
+        break;
+      }
       const input = limitHeadText(compactToolValue(item.input));
       const output = limitHeadText(compactToolValue(item.output));
       text = [
@@ -294,6 +314,15 @@ export function historicalMessage(
         ...(input === "" ? [] : [`Input: ${input}`]),
         ...(output === "" ? [] : [`Output: ${output}`]),
       ].join("\n");
+      break;
+    }
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs].slice(0, 5).map((ref) => limitHeadText(ref, 300));
+      text = `Web search: ${listed.join(", ") || item.title || "unknown"} (results not included)`;
       break;
     }
     case "subagent": {
@@ -369,6 +398,11 @@ export function historyCost(
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
+// References carry only a name and an item ID, so they never stand in for the newest outcome.
+const isReference = (message: OrchestrationV2HistoricalMessage) =>
+  message.kind === "web_search" ||
+  (message.kind === "dynamic_tool" && message.text.startsWith(TOOL_REFERENCE_PREFIX));
+
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
@@ -425,7 +459,7 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message) && !isReference(message)));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }

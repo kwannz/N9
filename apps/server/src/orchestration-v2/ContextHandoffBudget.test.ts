@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 import {
   compactHandoffItem,
+  compactHandoffReference,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   estimateTextTokens,
@@ -264,6 +265,11 @@ describe("handoff budget", () => {
         childThreadId: null,
         ...values,
       })),
+      fc.record({ snippet: text, title: text }).map((result) => ({
+        ...base,
+        type: "web_search" as const,
+        results: [{ ...result, url: "https://example.com/docs" }],
+      })),
       text.map((diffStr) => ({
         ...base,
         type: "file_change" as const,
@@ -292,6 +298,65 @@ describe("handoff budget", () => {
       output: "o".repeat(1_000_000),
     });
     assert.isBelow(JSON.stringify(large).length, 6_000);
+  });
+
+  it("keeps the newest real outcome ahead of later tool references", () => {
+    const base = {
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const read = {
+      ...base,
+      id: TurnItemId.make("item:read"),
+      type: "dynamic_tool" as const,
+      toolName: "Read",
+      input: { file_path: "src/a.ts" },
+      output: "z".repeat(1_500),
+    };
+    const search = historicalMessage({
+      ...base,
+      id: TurnItemId.make("item:search"),
+      type: "web_search",
+    })!;
+    assert.equal(search.text, "Web search: unknown (results not included)");
+    const command = historicalMessage({
+      ...base,
+      id: TurnItemId.make("item:command"),
+      type: "command_execution",
+      input: "vp test",
+      output: "ok\n".repeat(330),
+      exitCode: 0,
+    })!;
+    const select = (tool: OrchestrationV2HistoricalMessage) =>
+      selectHistory({
+        messages: [
+          message("item:u1", "user", "Run the tests."),
+          message("item:a0", "assistant", "a".repeat(3_200)),
+          command,
+          tool,
+          search,
+          message("item:a1", "assistant", "Tests pass."),
+        ],
+        coverage: "thread:handoff runs 1-2",
+        budget: 5_000,
+      }).messages.map((entry) => entry.itemId);
+
+    assert.include(select(historicalMessage(compactHandoffReference(read))!), command.itemId);
+    // A tool row that carries its result is itself the newest outcome.
+    const withResult = historicalMessage(compactHandoffItem(read))!;
+    assert.include(withResult.text, read.output);
+    assert.include(select(withResult), read.id);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

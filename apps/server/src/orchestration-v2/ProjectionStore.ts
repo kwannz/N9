@@ -11,7 +11,10 @@ import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
-import { compactHandoffItem } from "@n9tools/provider-core/server/handoffBudget";
+import {
+  compactHandoffItem,
+  compactHandoffReference,
+} from "@n9tools/provider-core/server/handoffBudget";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { unsentManualContinuationSource } from "@n9tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@n9tools/shared/toolActivity";
@@ -390,6 +393,8 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
   "user_message",
   "assistant_message",
   "command_execution",
+  "dynamic_tool",
+  "web_search",
   "error",
   "run_interrupt_result",
   "file_change",
@@ -915,7 +920,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Handoff candidates with command tails only. Full outputs stay in the timeline. */
+  /** Handoff candidates with command tails and tool names only. Full outputs stay in the timeline. */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -925,7 +930,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId | null>,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
-  /** Native occupancy counts full outputs, even when the next handoff only sends their tails. */
+  /**
+   * Native occupancy counts full command outputs, even when the next handoff only sends their tails.
+   * Tool calls count as references, like the rows a handoff delivers.
+   */
   readonly sumTurnStartHistory: (
     threadId: ThreadId,
     cost: (item: OrchestrationV2TurnItem) => number,
@@ -6965,7 +6973,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(function* (threadId, runIds) {
       const items: OrchestrationV2TurnItem[] = [];
       yield* visitHistory(threadId, runIds, { mode: "turn-start" }, (item) =>
-        items.push(compactHandoffItem(item)),
+        items.push(compactHandoffReference(item)),
       );
       return items;
     });
@@ -6985,7 +6993,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(function* (threadId, cost) {
       let sum = 0;
       yield* visitHistory(threadId, undefined, { mode: "turn-start" }, (item) => {
-        sum += cost(item);
+        sum += cost(item.type === "dynamic_tool" ? compactHandoffReference(item) : item);
       });
       return sum;
     });
@@ -6998,7 +7006,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadId,
         runIds,
         { mode: "switch", skip: (id) => items.push({ id, skipped: true }) },
-        (item) => items.push(compactHandoffItem(item)),
+        (item) => items.push(compactHandoffReference(item)),
       );
       return items;
     });
