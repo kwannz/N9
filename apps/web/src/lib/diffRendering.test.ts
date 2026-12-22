@@ -122,6 +122,7 @@ describe("getRenderablePatch", () => {
   });
 
   it("hides whitespace with the rows a diff of the whole stripped text gives", () => {
+    // Guards the rows only: diffing the whole text also passes, but freezes on a rewritten file.
     let seed = 7;
     const random = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit;
     let mixed = 0;
