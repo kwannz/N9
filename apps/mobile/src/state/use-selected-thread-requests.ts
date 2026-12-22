@@ -33,6 +33,7 @@ import {
   type ThreadId,
 } from "@n9tools/contracts";
 import {
+  canStopAskingInThread,
   type PendingThreadRequests,
   type ThreadUserInputQuestion,
   onThreadRequestsResolved,
@@ -53,6 +54,7 @@ import {
 } from "@n9tools/client-runtime/state/pending-user-input";
 import { appAtomRegistry } from "./atom-registry";
 import { useSelectedThreadPendingRequests } from "./use-thread-detail";
+import { stopAskingInThread } from "./thread-runtime-mode";
 import { useThreadSelection } from "./use-thread-selection";
 import { useAtomCommand } from "./use-atom-command";
 import { readEnvironmentScope } from "./session";
@@ -211,7 +213,7 @@ export function useSelectedThreadRequests() {
     threadEnvironment.dismissUserInput,
     "thread user input dismissal",
   );
-  const { selectedThread: selectedThreadShell } = useThreadSelection();
+  const { selectedThread: selectedThreadShell, selectedEnvironmentRuntime } = useThreadSelection();
   const pendingRequests = useSelectedThreadPendingRequests();
   const userInputDraftsByRequestKey = useAtomValue(userInputDraftsByRequestKeyAtom);
   const userInputResponsesInFlight = useRef(new Set<string>());
@@ -380,6 +382,27 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
+  const threadServerConfig = selectedEnvironmentRuntime?.serverConfig;
+  const onStopAsking =
+    selectedThreadShell !== null &&
+    activePendingApproval !== null &&
+    canStopAskingInThread({
+      capabilities: threadServerConfig?.environment.capabilities,
+      managedPolicy: threadServerConfig?.managedPolicy,
+      runtimeMode: selectedThreadShell.runtimeMode,
+      approval: activePendingApproval,
+    })
+      ? async (requestId: RuntimeRequestId) => {
+          setRespondingApprovalId(requestId);
+          await stopAskingInThread(
+            { environmentId: selectedThreadShell.environmentId, threadId: selectedThreadShell.id },
+            requestId,
+            respondToApproval,
+          );
+          setRespondingApprovalId((current) => (current === requestId ? null : current));
+        }
+      : null;
+
   const onSubmitUserInput = async () => {
     if (
       !selectedThreadShell ||
@@ -502,6 +525,7 @@ export function useSelectedThreadRequests() {
     respondingApprovalId,
     respondingUserInputId,
     onRespondToApproval,
+    onStopAsking,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,
     onSubmitUserInput,

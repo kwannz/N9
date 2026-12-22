@@ -2,10 +2,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { isPendingUserInputOptionSelected } from "@n9tools/client-runtime/state/pending-user-input";
 import {
   approvalTextParts,
+  canStopAskingInThread,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
+  STOP_ASKING_IN_THREAD_LABEL,
   type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@n9tools/client-runtime/state/thread-requests";
@@ -23,10 +25,13 @@ import {
   respondToApproval,
   selectUserInputOption,
   setUserInputCustomAnswer,
+  stopAskingInThread,
   submitUserInput,
   userInputDrafts,
   userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -165,6 +170,17 @@ export function PendingApprovalCard(props: {
   const m = useMessages();
   const { approval } = props;
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.threadRef.environmentId));
+  const thread = useAtomValue(environmentThreadShells.threadShellAtom(props.threadRef));
+  const offersStopAsking =
+    props.canOperate &&
+    thread !== null &&
+    canStopAskingInThread({
+      capabilities: config?.environment.capabilities,
+      managedPolicy: config?.managedPolicy,
+      runtimeMode: thread.runtimeMode,
+      approval,
+    });
   const [explanationOpen, setExplanationOpen] = useState(false);
   const options: ReadonlyArray<ProviderApprovalOption> = approval.options ?? [
     { decision: "accept", label: m(msg("Allow once")) },
@@ -260,6 +276,14 @@ export function PendingApprovalCard(props: {
             fullWidth
           />
         ))}
+        {offersStopAsking ? (
+          <Button
+            label={m(STOP_ASKING_IN_THREAD_LABEL)}
+            disabled={responding}
+            onPress={() => void stopAskingInThread(props.threadRef, approval.requestId)}
+            fullWidth
+          />
+        ) : null}
       </View>
       {props.canOperate ? null : (
         <Text fontSize={12} color={theme.muted}>

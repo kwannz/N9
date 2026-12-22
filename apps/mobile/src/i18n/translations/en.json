@@ -9020,6 +9020,7 @@
   "9f1dabe030d1d7d5": ["From ", ["branchName"]],
   "9f2be60c5c4088af": "command",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
+  "a26b2be7e1c0c021": "Could not change the permission mode",
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
   "9f22c856007a6fb0": "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
   "51fa6dfd05c5c807": "Approve and stop asking in this thread",

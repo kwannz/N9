@@ -1626,6 +1626,7 @@ function ThreadRouteContent(
         onReconnectEnvironment={handleReconnectEnvironment}
         canSwitchThreadProvider={composer.canSwitchThreadProvider}
         onRespondToApproval={requests.onRespondToApproval}
+        onStopAsking={requests.onStopAsking}
         onSelectUserInputOption={requests.onSelectUserInputOption}
         onChangeUserInputCustomAnswer={requests.onChangeUserInputCustomAnswer}
         onSubmitUserInput={requests.onSubmitUserInput}

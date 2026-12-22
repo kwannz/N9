@@ -11,6 +11,7 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
   pushHooksApprovalRows,
+  STOP_ASKING_IN_THREAD_LABEL,
 } from "@n9tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
@@ -27,6 +28,8 @@ export interface PendingApprovalCardProps {
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
   ) => Promise<unknown>;
+  /** Approves and raises the thread to full access; null where that is not offered. */
+  readonly onStopAsking: ((requestId: RuntimeRequestId) => Promise<unknown>) | null;
 }
 
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
@@ -139,6 +142,14 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             fullWidth
           />
         ))}
+        {props.onStopAsking && props.canOperateThread ? (
+          <Button
+            label={m(STOP_ASKING_IN_THREAD_LABEL)}
+            disabled={disabled}
+            onPress={() => void props.onStopAsking?.(props.approval.requestId)}
+            fullWidth
+          />
+        ) : null}
       </View>
       {!props.canOperateThread ? (
         <Text className="font-sans text-xs text-foreground-muted">

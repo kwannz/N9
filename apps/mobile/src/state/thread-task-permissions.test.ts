@@ -26,7 +26,7 @@ import type { PendingThreadRequests } from "@n9tools/client-runtime/state/thread
 import { sendApprovalFeedback } from "@n9tools/client-runtime/state/thread-requests";
 import { DateTime } from "effect";
 import { AsyncResult, type Atom } from "effect/reactivity";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
@@ -49,6 +49,7 @@ const state = vi.hoisted(() => ({
   compactDueAt: "",
   setFreshPending: vi.fn(),
   clearDraft: vi.fn(),
+  releaseMode: vi.fn(),
   appendAttachments: vi.fn(),
   mergeDraft: vi.fn(),
   fileHolds: [] as string[],
@@ -156,6 +157,10 @@ vi.mock("@effect/atom-react", async () => {
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
 });
 vi.mock("./entities", () => ({ useEnvironmentServerConfig: () => null }));
+vi.mock("./server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentServerConfigsAtom: Atom.make(new Map()) };
+});
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => ({ data: undefined }) }));
 vi.mock("./session", () => ({
@@ -182,6 +187,7 @@ vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => comman
 vi.mock("./threads", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
+    environmentThreadShells: { threadShellAtom: () => Atom.make(null) },
     environmentThreadDetails: {
       queueWorkflowAtom: () => Atom.make(null),
       checkpointSummariesAtom: () => Atom.make([]),
@@ -224,6 +230,7 @@ vi.mock("./use-composer-drafts", async () => {
       state.draft.text = text;
     },
     updateComposerDraftSettings: state.updateSettings,
+    releaseComposerDraftRuntimeMode: state.releaseMode,
     ensureComposerDraftsLoaded: () => {},
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: state.appendAttachments,
@@ -615,6 +622,39 @@ describe("mobile task permissions", () => {
       environmentId: "secondary",
       input: { threadId: "thread", requestId: "approval", decision: "accept" },
     });
+  });
+
+  it("offers to stop asking only where the server can, and drops the older mode pick", async () => {
+    state.grantedEnvironments.add("secondary");
+    state.thread.runtimeMode = "approval-required";
+    onTestFinished(() => {
+      state.thread.runtimeMode = "full-access";
+    });
+    state.draft.runtimeMode = "auto";
+    const requestId = RuntimeRequestId.make("approval");
+    expect(useSelectedThreadRequests().onStopAsking).toBeNull();
+
+    state.serverConfig = {
+      providers: [],
+      environment: { capabilities: { stopAskingInThread: true } },
+    } as unknown as ServerConfig;
+    const { onStopAsking } = useSelectedThreadRequests();
+    state.approve.mockResolvedValueOnce(AsyncResult.fail(new Error("Refused")));
+    await onStopAsking!(requestId);
+    expect(state.approve).toHaveBeenCalledWith({
+      environmentId: "secondary",
+      input: { threadId: "thread", requestId, decision: "accept", stopAsking: true },
+    });
+    expect(Alert.alert).toHaveBeenCalledWith("Failed to submit approval decision.", "Refused");
+    expect(state.releaseMode).not.toHaveBeenCalled();
+
+    await onStopAsking!(requestId);
+    expect(state.releaseMode).toHaveBeenCalledWith("secondary:thread", "auto");
+
+    state.approve.mockClear();
+    state.grantedEnvironments.delete("secondary");
+    await onStopAsking!(requestId);
+    expect(state.approve).not.toHaveBeenCalled();
   });
 
   it.each([
