@@ -6440,6 +6440,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND CASE WHEN json_valid(item.payload_json)
                     THEN json_extract(item.payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')
                     ELSE 0 END
+                UNION
+                SELECT thread_id FROM orchestration_v2_effect_outbox
+                WHERE effect_type = 'provider-turn.steer' AND status IN ('cancelled', 'failed')
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.resendIfUndelivered') = 1
+                    ELSE 0 END
               `;
             case "delegated-completions":
               return sql`

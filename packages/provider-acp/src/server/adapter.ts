@@ -13344,6 +13344,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
                         cause,
+                        undelivered:
+                          cause._tag === "ProviderAdapterProtocolError" ||
+                          cause._tag === "AcpRequestError",
                       }),
                 ),
               ),

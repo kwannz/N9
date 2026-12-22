@@ -16792,6 +16792,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       providerThreadId: turnInput.providerThread.id,
                       providerTurnId: turnInput.providerTurnId,
                       cause,
+                      // Every failure above comes before Claude is offered the steer.
+                      undelivered: true,
                     }),
               ),
             ),
