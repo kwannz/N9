@@ -267,6 +267,7 @@ const make = Effect.gen(function* () {
     let startedFromOrigin = false;
     // Set when a repository the project only contains could not get its worktree.
     let leftOutDetail: string | undefined;
+    let createdBranchIn: ReadonlySet<string> | undefined;
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
@@ -324,6 +325,11 @@ const make = Effect.gen(function* () {
                         leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                           created.skippedRepositories,
                         );
+                        // A layout command may have checked out a branch the user already had.
+                        createdBranchIn = new Set([
+                          created.taskFolder.projectRoot,
+                          ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
+                        ]).difference(created.existingBranchIn ?? new Set<string>());
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
@@ -368,6 +374,7 @@ const make = Effect.gen(function* () {
                   forget: true,
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
+                  deleteBranchIn: createdBranchIn,
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
