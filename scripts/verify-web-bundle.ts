@@ -3,7 +3,7 @@
 // 职责：校验 web 产物首屏关键资源预算（原始与 brotli 字节）及第三方公共 CDN 引用。
 // 边界：只读 distDir 内 HTML 与静态产物，不改写文件；首屏关键资源零容忍，惰性 chunk 默认仅告警。
 // 不变量：index.html 或任一关键本地资源缺失/越界时 fail-closed；--strict-all-chunks 才将惰性 chunk 告警升为错误。
-import * as NodeFs from "node:fs";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
@@ -239,12 +239,15 @@ export function findDisallowedCdnRefs(
 }
 
 const collectScannableFiles = (rootDir: string, currentDir: string, out: Array<string>): void => {
-  const entries = NodeFs.readdirSync(currentDir, { withFileTypes: true });
+  const entries = NodeFS.readdirSync(currentDir, { withFileTypes: true });
   for (const entry of entries) {
     const fullPath = NodePath.join(currentDir, entry.name);
     if (entry.isDirectory()) {
       collectScannableFiles(rootDir, fullPath, out);
-    } else if (entry.isFile() && SCANNABLE_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())) {
+    } else if (
+      entry.isFile() &&
+      SCANNABLE_EXTENSIONS.has(NodePath.extname(entry.name).toLowerCase())
+    ) {
       out.push(NodePath.relative(rootDir, fullPath).split(NodePath.sep).join("/"));
     }
   }
@@ -273,7 +276,7 @@ export function measureCriticalBundle(options: MeasureCriticalBundleOptions): Cr
     errors.push(`Invalid maxCriticalBrotliBytes: ${String(maxCriticalBrotliBytes)}`);
   }
 
-  if (!NodeFs.existsSync(indexPath) || !NodeFs.statSync(indexPath).isFile()) {
+  if (!NodeFS.existsSync(indexPath) || !NodeFS.statSync(indexPath).isFile()) {
     errors.push(`Missing index.html at ${indexPath}`);
     return {
       distDir,
@@ -290,7 +293,7 @@ export function measureCriticalBundle(options: MeasureCriticalBundleOptions): Cr
     };
   }
 
-  const indexHtml = NodeFs.readFileSync(indexPath, "utf8");
+  const indexHtml = NodeFS.readFileSync(indexPath, "utf8");
   const indexCdnRefs = findDisallowedCdnRefs(indexHtml, allowlist);
   if (indexCdnRefs.length > 0) {
     criticalCdnFindings.push({ path: "index.html", cdnRefs: indexCdnRefs });
@@ -305,21 +308,23 @@ export function measureCriticalBundle(options: MeasureCriticalBundleOptions): Cr
   for (const assetPath of criticalPaths) {
     const relativePath = assetPath.replace(/^\/+/u, "");
     const resolvedPath = NodePath.resolve(distDir, relativePath);
-    const normalizedRelative = NodePath.relative(distDir, resolvedPath).split(NodePath.sep).join("/");
+    const normalizedRelative = NodePath.relative(distDir, resolvedPath)
+      .split(NodePath.sep)
+      .join("/");
 
     if (!isContainedPath(distDir, resolvedPath)) {
       missingAssets.push(assetPath);
       errors.push(`Critical asset escapes distDir: ${assetPath}`);
       continue;
     }
-    if (!NodeFs.existsSync(resolvedPath) || !NodeFs.statSync(resolvedPath).isFile()) {
+    if (!NodeFS.existsSync(resolvedPath) || !NodeFS.statSync(resolvedPath).isFile()) {
       missingAssets.push(assetPath);
       errors.push(`Missing critical asset: ${assetPath}`);
       continue;
     }
 
     criticalRelativeSet.add(normalizedRelative);
-    const bytes = NodeFs.readFileSync(resolvedPath);
+    const bytes = NodeFS.readFileSync(resolvedPath);
     const rawBytes = bytes.byteLength;
     const brotliBytes = NodeZlib.brotliCompressSync(bytes, {
       params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY },
@@ -336,7 +341,11 @@ export function measureCriticalBundle(options: MeasureCriticalBundleOptions): Cr
     }
   }
 
-  if (Number.isFinite(maxCriticalBrotliBytes) && maxCriticalBrotliBytes >= 0 && totalBrotliBytes > maxCriticalBrotliBytes) {
+  if (
+    Number.isFinite(maxCriticalBrotliBytes) &&
+    maxCriticalBrotliBytes >= 0 &&
+    totalBrotliBytes > maxCriticalBrotliBytes
+  ) {
     errors.push(
       `Critical bundle brotli size ${formatKiB(totalBrotliBytes)} (${totalBrotliBytes} B) exceeds budget ${formatKiB(maxCriticalBrotliBytes)} (${maxCriticalBrotliBytes} B)`,
     );
@@ -348,7 +357,7 @@ export function measureCriticalBundle(options: MeasureCriticalBundleOptions): Cr
 
   for (const relativeFile of scannableFiles) {
     if (criticalRelativeSet.has(relativeFile)) continue;
-    const content = NodeFs.readFileSync(NodePath.join(distDir, relativeFile), "utf8");
+    const content = NodeFS.readFileSync(NodePath.join(distDir, relativeFile), "utf8");
     const cdnRefs = findDisallowedCdnRefs(content, allowlist);
     if (cdnRefs.length > 0) {
       lazyCdnWarnings.push({ path: relativeFile, cdnRefs });

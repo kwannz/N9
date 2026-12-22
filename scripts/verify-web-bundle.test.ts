@@ -2,8 +2,8 @@
 // 职责：验证 verify-web-bundle 的关键资源提取、CDN 扫描、首屏预算判定与 fast-check 属性不变量。
 // 边界：只写系统临时目录并在用例后清理，不依赖预构建的 apps/web/dist。
 // 不变量：所有属性测试均包含非空 Witness，避免前提空真导致的假绿。
-import * as NodeFs from "node:fs";
-import * as NodeOs from "node:os";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 import * as fc from "fast-check";
@@ -20,12 +20,12 @@ import {
 const tempDirs: Array<string> = [];
 
 const createTempDist = (files: Record<string, string | Buffer>): string => {
-  const dir = NodeFs.mkdtempSync(NodePath.join(NodeOs.tmpdir(), "n9-verify-web-bundle-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-verify-web-bundle-"));
   tempDirs.push(dir);
   for (const [relativePath, content] of Object.entries(files)) {
     const fullPath = NodePath.join(dir, relativePath);
-    NodeFs.mkdirSync(NodePath.dirname(fullPath), { recursive: true });
-    NodeFs.writeFileSync(fullPath, content);
+    NodeFS.mkdirSync(NodePath.dirname(fullPath), { recursive: true });
+    NodeFS.writeFileSync(fullPath, content);
   }
   return dir;
 };
@@ -33,7 +33,7 @@ const createTempDist = (files: Record<string, string | Buffer>): string => {
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
-    if (dir !== undefined) NodeFs.rmSync(dir, { recursive: true, force: true });
+    if (dir !== undefined) NodeFS.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -105,10 +105,7 @@ describe("findDisallowedCdnRefs", () => {
       const d = "https://UNPKG.COM/react";
     `;
     expect(
-      findDisallowedCdnRefs(sample, [
-        "https://cdn.jsdelivr.net/npm/betteroffice",
-        "unpkg.com",
-      ]),
+      findDisallowedCdnRefs(sample, ["https://cdn.jsdelivr.net/npm/betteroffice", "unpkg.com"]),
     ).toEqual(["cdn.jsdelivr.net"]);
   });
 
@@ -231,10 +228,13 @@ describe("property invariants", () => {
 
     fc.assert(
       fc.property(
-        fc.array(fc.tuple(localPathArb, suffixArb, quoteArb, fc.constantFrom("script", "css", "preload")), {
-          minLength: 1,
-          maxLength: 20,
-        }),
+        fc.array(
+          fc.tuple(localPathArb, suffixArb, quoteArb, fc.constantFrom("script", "css", "preload")),
+          {
+            minLength: 1,
+            maxLength: 20,
+          },
+        ),
         (entries) => {
           const html = entries
             .map(([path, suffix, quote, kind]) => {
@@ -247,9 +247,9 @@ describe("property invariants", () => {
           const actual = extractCriticalAssetPaths(html);
           const expected = [...new Set(entries.map(([path]) => path))];
           expect(actual).toEqual(expected);
-          expect(actual.every((p) => p.startsWith("/") && !p.includes("?") && !p.includes("#"))).toBe(
-            true,
-          );
+          expect(
+            actual.every((p) => p.startsWith("/") && !p.includes("?") && !p.includes("#")),
+          ).toBe(true);
         },
       ),
       { numRuns: 100 },
