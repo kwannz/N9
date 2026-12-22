@@ -1406,7 +1406,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }),
   );
 
-  it.effect("refuses a message that would change providers while a rewind is pending", () =>
+  it.effect("refuses to change providers while a rewind is pending, but not in its forks", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1427,13 +1427,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         ],
       });
-      const send = (messageId: string, selection: ModelSelection) =>
+      const send = (messageId: string, selection: ModelSelection, to = threadId) =>
         orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
           commandId: CommandId.make(messageId),
-          threadId,
+          threadId: to,
           messageId: MessageId.make(messageId),
           text: messageId,
           attachments: [],
@@ -1451,6 +1451,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         (yield* orchestrator.getThreadProjection(threadId)).runs.map(({ status }) => status),
         ["interrupted", "starting"],
       );
+
+      for (const sideChat of [false, true]) {
+        const forkId = ThreadId.make(`${name}-fork-${sideChat}`);
+        yield* orchestrator.dispatch({
+          type: "thread.fork",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(forkId),
+          sourceThreadId: threadId,
+          targetThreadId: forkId,
+          sourcePoint: { type: "run", runId: run.id },
+          ...(sideChat ? { sideChat } : {}),
+        });
+        yield* send(`${forkId}-first`, modelSelection, forkId);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(forkId)).runs.map(({ status }) => status),
+          ["starting"],
+        );
+      }
     }),
   );
 
