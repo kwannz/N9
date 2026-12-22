@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   clearSubmittedReview,
   decodeReviewDrafts,
+  restoreReviewDrafts,
   reviewDraftReplacement,
   type ReviewDraft,
 } from "./pullRequestReviewDrafts.ts";
@@ -60,4 +61,42 @@ describe("decodeReviewDrafts", () => {
   ])("throws on %s so saved drafts are not overwritten", (_, raw) => {
     expect(() => decodeReviewDrafts(raw)).toThrow();
   });
+});
+
+describe("restoreReviewDrafts", () => {
+  const disk = (drafts: string, failing?: "read" | "write") => {
+    const files = { drafts, unreadable: undefined as string | undefined };
+    const restore = () =>
+      restoreReviewDrafts({
+        readDrafts: async () => {
+          if (failing === "read") throw new Error("read failed");
+          return files.drafts;
+        },
+        readUnreadable: async () => files.unreadable,
+        writeUnreadable: async (contents) => {
+          if (failing === "write") throw new Error("disk full");
+          files.unreadable = contents;
+        },
+      });
+    return { files, restore };
+  };
+
+  it("keeps every unreadable file once and starts empty", async () => {
+    const { files, restore } = disk('{"version":1,"drafts":');
+    await restore();
+    expect(await restore()).toEqual({ drafts: {}, unreadable: true });
+    files.drafts = '{"version":2,"drafts":{}}';
+    await restore();
+    expect(files.unreadable).toBe('{"version":1,"drafts":\n{"version":2,"drafts":{}}\n');
+
+    files.drafts = JSON.stringify({ version: 1, drafts: { key: draft } });
+    expect(await restore()).toEqual({ drafts: { key: draft }, unreadable: false });
+  });
+
+  it.each(["read", "write"] as const)(
+    "throws on a failed %s, so nothing is saved",
+    async (step) => {
+      await expect(disk('{"version":2,"drafts":{}}', step).restore()).rejects.toThrow();
+    },
+  );
 });
