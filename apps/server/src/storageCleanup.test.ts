@@ -44,6 +44,7 @@ import { CodexProviderCapabilitiesV2 } from "./orchestration-v2/Adapters/CodexAd
 import { ServerActivation } from "./serverActivation.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import {
   CheckpointScopeId,
   EventId,
@@ -376,12 +377,8 @@ const cleanupFixture = (
           Effect.gen(function* () {
             gitInspections++;
             if (input.args[0] === "status") statusCommands++;
-            // Before Git's own clean check: inside `git worktree remove`, or on
-            // Windows the same status check the removal makes before deleting.
-            if (
-              editBeforeRemoval &&
-              (input.args.includes("remove") || input.args.includes("--porcelain"))
-            )
+            // Inject the edit after cleanup's inspections, just before removal checks status.
+            if (editBeforeRemoval && input.args.includes("--porcelain"))
               yield* fs.writeFileString(`${worktree}/tracked.txt`, "late edit\n");
             return yield* git.execute(input);
           }),
@@ -917,7 +914,8 @@ const submoduleCleanupFixture = () =>
 it.live("removes a task folder's clean worktrees and keeps the one with uncommitted work", () =>
   runCleanupTest(
     Effect.gen(function* () {
-      const { service, fs, repo, command, setTaskFolders, setThreads } = yield* cleanupFixture();
+      const { service, fs, repo, command, setTaskFolders, setThreads, setPolicy } =
+        yield* cleanupFixture();
       const trackedRepository = Effect.fnUntraced(function* (name: string) {
         const folder = `${repo}/dist/${name}`;
         yield* fs.makeDirectory(folder, { recursive: true });
@@ -1000,9 +998,21 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       // The thread is alive, so the record keeps the whole layout for when it resumes.
       expect((yield* taskFolders.find(root))?.repositories).toHaveLength(2);
 
-      yield* command(`${root}/dist/api`, ["checkout", "--", "tracked.txt"]);
+      const checkout = `${root}/dist/api`;
+      yield* command(checkout, ["checkout", "--", "tracked.txt"]);
+      setPolicy("tracked-changes");
+      yield* fs.writeFileString(`${checkout}/notes.txt`, "untracked\n");
+      yield* command(api.path, ["worktree", "lock", checkout]);
+      const locked = yield* service.runNow;
+      expect(locked.entries.find((entry) => entry.path === checkout)).toMatchObject({
+        outcome: "kept",
+        reason: expect.stringContaining("locked working tree"),
+      });
+      expect(yield* fs.readFileString(`${checkout}/notes.txt`)).toBe("untracked\n");
+      yield* command(api.path, ["worktree", "unlock", checkout]);
+
       // Git deletes the checkout, then fails on metadata it cannot delete.
-      const adminDir = (yield* command(`${root}/dist/api`, [
+      const adminDir = (yield* command(checkout, [
         "rev-parse",
         "--absolute-git-dir",
       ])).stdout.trim();
@@ -1335,6 +1345,36 @@ it.live.each(["gitlink", "ignored checkout"] as const)(
 
 it.live("finishes deleting a task folder after edits in the outer checkout are reverted", () =>
   mergedTaskFolderWithNestedCheckout(false, undefined, true),
+);
+
+it.live.each(["with", "without"])(
+  "keeps files inside an uninitialized gitlink %s .gitmodules",
+  (declaration) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, worktree, command } = yield* cleanupFixture();
+        const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        if (declaration === "with") {
+          yield* fs.writeFileString(
+            `${worktree}/.gitmodules`,
+            '[submodule "lib"]\n\tpath = lib\n\turl = ../lib\n',
+          );
+          yield* command(worktree, ["add", ".gitmodules"]);
+        }
+        yield* command(worktree, ["update-index", "--add", "--cacheinfo", `160000,${commit},lib`]);
+        yield* command(worktree, ["commit", "-m", "record gitlink"]);
+        yield* fs.makeDirectory(`${worktree}/lib`);
+        const notes = `${worktree}/lib/notes.txt`;
+        yield* fs.writeFileString(notes, "local work\n");
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        expect(yield* fs.readFileString(notes)).toBe("local work\n");
+        yield* fs.remove(notes);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect(yield* fs.exists(worktree)).toBe(false);
+      }),
+    ),
 );
 
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
@@ -2879,6 +2919,20 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
+  it.live("keeps a branch's merge autostash when git status is clean", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
+        yield* command(repo, ["commit", "--allow-empty", "-m", "topic"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "local edit\n");
+        yield* command(worktree, ["merge", "--autostash", "--no-ff", "--no-commit", "main"]);
+        expect((yield* command(worktree, ["status", "--porcelain"])).stdout).toBe("");
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        yield* command(worktree, ["merge", "--abort"]);
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("local edit\n");
+      }),
+    ),
+  );
   it.live("removes a clean detached worktree only when every commit is on a branch", () =>
     runCleanupTest(
       Effect.gen(function* () {
@@ -2904,6 +2958,21 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["bisect", "reset"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+      }),
+    ),
+  );
+  it.live("keeps a worktree whose branch ref was deleted instead of failing", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, repo, worktree, command } = yield* cleanupFixture();
+        yield* command(repo, ["update-ref", "-d", "refs/heads/feature"]);
+        expect((yield* command(worktree, ["symbolic-ref", "HEAD"])).stdout.trim()).toBe(
+          "refs/heads/feature",
+        );
+        expect((yield* service.runNow).entries[0]).toMatchObject({
+          kind: "worktree",
+          outcome: "kept",
+        });
       }),
     ),
   );
@@ -3076,21 +3145,21 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("preserves tracked edits written after the final status check", () =>
+  it.live("keeps all files when a late tracked edit blocks removal", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const fixture = yield* cleanupFixture();
-        fixture.setPolicy("tracked-changes");
-        fixture.editBeforeRemoval();
-        yield* fixture.fs.writeFileString(`${fixture.worktree}/notes.txt`, "untracked\n");
-        const report = yield* fixture.service.runNow;
+        const { service, fs, worktree, setPolicy, editBeforeRemoval } = yield* cleanupFixture();
+        setPolicy("tracked-changes");
+        editBeforeRemoval();
+        yield* fs.writeFileString(`${worktree}/notes.txt`, "untracked\n");
+        yield* fs.writeFileString(`${worktree}/.env`, "ignored\n");
+        const report = yield* service.runNow;
         expect(report.entries[0]).toMatchObject({ outcome: "failed", bytes: null, files: null });
         expect(report.bytesFreed).toBe(0);
         expect(report.entries[0]?.reason).toContain("contains modified or untracked files");
-        expect(yield* fixture.fs.readFileString(`${fixture.worktree}/tracked.txt`)).toBe(
-          "late edit\n",
-        );
-        expect(yield* fixture.fs.exists(`${fixture.worktree}/notes.txt`)).toBe(false);
+        expect(yield* fs.readFileString(`${worktree}/tracked.txt`)).toBe("late edit\n");
+        expect(yield* fs.readFileString(`${worktree}/notes.txt`)).toBe("untracked\n");
+        expect(yield* fs.readFileString(`${worktree}/.env`)).toBe("ignored\n");
       }),
     ),
   );
@@ -3219,13 +3288,13 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.live(
-    "removes a tracked-changes worktree when git clean removes over 1 MB of path output",
+    "removes a tracked-changes worktree even when listing untracked paths would exceed 1 MB",
     () =>
       runCleanupTest(
         Effect.gen(function* () {
           const { service, fs, worktree, command, setPolicy } = yield* cleanupFixture();
           setPolicy("tracked-changes");
-          // Commit one file in a deep directory so git clean prints every untracked file individually.
+          // A tracked sibling makes normal status list each untracked path individually.
           const deepDir = [
             "deep",
             "a".repeat(180),
@@ -3429,3 +3498,119 @@ describe("settled worktree rechecks", () => {
       ),
   );
 });
+
+const WORKTREE_HAZARDS = [
+  "trackedEdit",
+  "untracked",
+  "ignored",
+  "pausedMerge",
+  "missingRef",
+  "submoduleFiles",
+  "locked",
+  "lateEdit",
+] as const;
+type WorktreeHazard = (typeof WORKTREE_HAZARDS)[number];
+interface WorktreeState {
+  readonly hazards: ReadonlyArray<WorktreeHazard>;
+  readonly policy: WorktreeKeepWhen;
+}
+
+const worktreeState: fc.Arbitrary<WorktreeState> = fc.record({
+  hazards: fc.subarray([...WORKTREE_HAZARDS]),
+  policy: fc.constantFrom("any-local-files", "uncommitted-changes", "tracked-changes"),
+});
+
+// Every state alone, so its own check decides, then the states a refusal at the last step meets.
+const WORKTREE_STATE_EXAMPLES: ReadonlyArray<WorktreeState> = [
+  ...WORKTREE_HAZARDS.map((hazard) => ({
+    hazards: [hazard],
+    policy: "any-local-files" as const,
+  })),
+  { hazards: ["untracked", "ignored", "submoduleFiles"], policy: "tracked-changes" },
+  { hazards: ["untracked", "ignored", "locked"], policy: "tracked-changes" },
+  { hazards: ["untracked", "ignored", "lateEdit"], policy: "tracked-changes" },
+];
+
+const mustKeep = ({ hazards, policy }: WorktreeState) =>
+  hazards.some((hazard) => {
+    if (hazard === "ignored") return policy === "any-local-files";
+    if (hazard === "untracked" || hazard === "submoduleFiles") return policy !== "tracked-changes";
+    return true;
+  });
+
+/** Cleans up one generated worktree; returns whether it was removed. */
+const cleanGeneratedWorktree = (state: WorktreeState) =>
+  Effect.gen(function* () {
+    const { service, fs, repo, worktree, command, setPolicy, editBeforeRemoval } =
+      yield* cleanupFixture();
+    setPolicy(state.policy);
+    const has = (hazard: WorktreeHazard) => state.hazards.includes(hazard);
+    if (has("submoduleFiles")) {
+      const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* command(worktree, ["update-index", "--add", "--cacheinfo", `160000,${commit},lib`]);
+      yield* command(worktree, ["commit", "-m", "record gitlink"]);
+      yield* fs.makeDirectory(`${worktree}/lib`);
+      yield* fs.writeFileString(`${worktree}/lib/notes.txt`, "submodule work\n");
+    }
+    if (has("pausedMerge")) {
+      yield* command(repo, ["commit", "--allow-empty", "-m", "topic"]);
+      yield* fs.writeFileString(`${worktree}/tracked.txt`, "stashed edit\n");
+      yield* command(worktree, ["merge", "--autostash", "--no-ff", "--no-commit", "main"]);
+    }
+    if (has("trackedEdit")) yield* fs.writeFileString(`${worktree}/tracked.txt`, "edit\n");
+    if (has("untracked")) yield* fs.writeFileString(`${worktree}/notes.txt`, "untracked\n");
+    if (has("ignored")) yield* fs.writeFileString(`${worktree}/.env`, "ignored\n");
+    if (has("missingRef")) yield* command(repo, ["update-ref", "-d", "refs/heads/feature"]);
+    if (has("locked")) yield* command(repo, ["worktree", "lock", worktree]);
+    if (has("lateEdit")) editBeforeRemoval();
+
+    const contents = Effect.gen(function* () {
+      const files = new Map<string, string>();
+      for (const name of yield* fs.readDirectory(worktree, { recursive: true }))
+        if ((yield* fs.stat(`${worktree}/${name}`)).type === "File")
+          files.set(name, yield* fs.readFileString(`${worktree}/${name}`));
+      return files;
+    });
+    const before = yield* contents;
+    const outcome = (yield* service.runNow).entries[0]?.outcome;
+    expect(outcome === "removed", JSON.stringify(state)).toBe(!mustKeep(state));
+    if (outcome === "removed") {
+      expect(yield* fs.exists(worktree)).toBe(false);
+      return true;
+    }
+    const after = yield* contents;
+    // The edit injected just before the last check is the only difference a refusal may show.
+    if (has("lateEdit") && after.get("tracked.txt") === "late edit\n")
+      before.set("tracked.txt", "late edit\n");
+    expect(after, JSON.stringify(state)).toEqual(before);
+    if (has("pausedMerge")) {
+      const [autostash] = (yield* command(worktree, [
+        "rev-parse",
+        "--git-path",
+        "MERGE_AUTOSTASH",
+      ])).stdout.split("\n");
+      const stashed = (yield* fs.readFileString(autostash!)).trim();
+      expect((yield* command(repo, ["show", `${stashed}:tracked.txt`])).stdout).toBe(
+        "stashed edit\n",
+      );
+    }
+    return false;
+  }).pipe(runCleanupTest, Effect.scoped);
+
+it.live("a refused worktree removal leaves every file in place, whatever state it is in", () =>
+  Effect.gen(function* () {
+    const states = [...WORKTREE_STATE_EXAMPLES, ...fc.sample(worktreeState, 16)];
+    const results = yield* Effect.forEach(
+      states,
+      (state) => Effect.map(cleanGeneratedWorktree(state), (removed) => ({ removed, ...state })),
+      { concurrency: 4 },
+    );
+    const refused = results.filter((result) => !result.removed);
+    for (const hazard of WORKTREE_HAZARDS)
+      expect(
+        refused.filter((result) => result.hazards.includes(hazard)).length,
+        `refused with ${hazard}`,
+      ).toBeGreaterThan(0);
+    expect(results.length - refused.length).toBeGreaterThan(0);
+  }),
+);
