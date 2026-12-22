@@ -20,7 +20,10 @@ import {
   clampBotNotesToBudget,
   deleteBotNote,
   normalizeBotNoteText,
+  readBotMemoryNotes,
   readBotNotes,
+  readInstanceNotePartitions,
+  readInstanceNotes,
 } from "./botNotes.ts";
 
 const red = BotId.make("bot:red");
@@ -219,6 +222,67 @@ describe("bot notes", () => {
         { numRuns: 250, seed: 0xb071_0e5 },
       );
     }),
+  );
+
+  it.effect("merges Bot memory for bot members in a separate partition", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, status, template_id, pinned_version, baseline_json,
+            overrides_json, standalone_thread_id, created_at, updated_at, deleted_at
+          ) VALUES (
+            'bot:scout', 'scout', 'scout', 'active', 'tpl:legacy:bot:red', 1, '{}', '{}',
+            NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
+          )
+        `;
+        yield* sql`
+          UPDATE room_member_instances SET source_bot_id = 'bot:scout'
+          WHERE instance_id = 'rmi:red'
+        `;
+        yield* sql`
+          INSERT INTO room_instance_notes (note_id, room_id, instance_id, text, source, created_at)
+          VALUES ('note:room-1', 'room:notes', 'rmi:red', 'room-local', 'person', '2026-12-13T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO bot_memory_notes (note_id, bot_id, text, source, created_at)
+          VALUES ('note:memory-1', 'bot:scout', 'shared memory', 'seed', '2026-12-13T00:00:00.000Z')
+        `;
+        const partitions = yield* readInstanceNotePartitions({
+          roomId: "room:notes",
+          instanceId: "rmi:red",
+          botId: BotId.make("bot:scout"),
+        });
+        assert.deepStrictEqual(
+          partitions.roomNotes.map((entry) => entry.text),
+          ["room-local"],
+        );
+        assert.deepStrictEqual(
+          partitions.botNotes.map((entry) => entry.text),
+          ["shared memory"],
+        );
+        const merged = yield* readInstanceNotes({
+          roomId: "room:notes",
+          instanceId: "rmi:red",
+          botId: BotId.make("bot:scout"),
+        });
+        assert.deepStrictEqual(
+          merged.map((entry) => entry.text),
+          ["room-local", "shared memory"],
+        );
+        const memory = yield* readBotMemoryNotes(BotId.make("bot:scout"));
+        assert.deepStrictEqual(
+          memory.map((entry) => entry.text),
+          ["shared memory"],
+        );
+        const templateMember = yield* readInstanceNotePartitions({
+          roomId: "room:notes",
+          instanceId: "rmi:blue",
+        });
+        assert.lengthOf(templateMember.botNotes, 0);
+      }),
+    ),
   );
 
   it.effect("readBotNotes drops the oldest notes when the total exceeds the byte cap", () =>

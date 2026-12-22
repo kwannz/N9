@@ -45,6 +45,7 @@ const state = vi.hoisted(() => ({
   members: [] as ReadonlyArray<RoomMember>,
   routeState: null as unknown,
   items: [] as ReadonlyArray<RoomTimelineItem>,
+  templates: [] as ReadonlyArray<unknown>,
 }));
 
 vi.mock(
@@ -64,7 +65,7 @@ vi.mock(
             : kind === "get"
               ? { room: state.room, members: state.members, state: state.routeState }
               : kind === "templates"
-                ? { templates: [] }
+                ? { templates: state.templates }
                 : null;
         return {
           data,
@@ -428,5 +429,42 @@ describe("RoomView permissions", () => {
     expect(screen).toBeDefined();
     await expect.element(page.getByText(/Only @-mentioned bots reply/)).toBeVisible();
     expect(page.getByText(/Every bot member replies/).elements()).toHaveLength(0);
+  });
+
+  it("hides update available for Bot members sourced from a Bot entity", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.templates = [
+      { templateId: BotTemplateId.make("tpl:reviewer"), headVersion: 2, status: "active" },
+    ];
+    configure(makeSummary(), [
+      makeMember("thread:scout", {
+        memberId: RoomMemberId.make("rmi:scout"),
+        botId: BotId.make("bot:scout"),
+        sourceBotId: BotId.make("bot:scout"),
+        name: "scout",
+      }),
+      makeMember("thread:plain", {
+        memberId: RoomMemberId.make("rmi:plain"),
+        botId: BotId.make("tpl:reviewer"),
+        sourceBotId: null,
+        name: "plain",
+      }),
+    ]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    const items = [...screen.container.querySelectorAll("li")];
+    const scoutItem = items.find((item) => item.textContent?.includes("scout"));
+    const plainItem = items.find((item) => item.textContent?.includes("plain"));
+    expect(scoutItem?.textContent).not.toContain("Update available");
+    expect(plainItem?.textContent).toContain("Update available");
+    state.templates = [];
   });
 });

@@ -213,6 +213,21 @@ describe("room context block", () => {
     }),
   );
 
+  it.effect("renders Bot memory as a separate section from room-local notes", () =>
+    Effect.sync(() => {
+      const rendered = renderRoomContextBlock(
+        input({
+          notes: [note(1)],
+          botMemoryNotes: [{ ...note(2), noteId: "memory:1", text: "shared memory" }],
+        }),
+      );
+      assert.include(rendered.incrementalText, "<bot_notes>");
+      assert.include(rendered.incrementalText, "<bot_memory>");
+      assert.include(rendered.incrementalText, "shared memory");
+      assertEnvelopesBalanced(rendered.text);
+    }),
+  );
+
   it.effect("lists only the reader's unfinished work and names the text's author", () =>
     Effect.sync(() => {
       const rendered = renderRoomContextBlock(

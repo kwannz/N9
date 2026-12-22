@@ -19,6 +19,7 @@ import {
   canonicalJsonDigest,
   isRuntimeModeAbove,
   type Bot,
+  type BotId,
   type BotNote,
   type BotAddNoteInput,
   type BotCreateInput,
@@ -39,6 +40,7 @@ import {
   type BotUpgradeInput,
   type OrchestrationMessageContext,
   type RoomActionName,
+  type RoomId,
   type RoomMemberOverrides,
   type RoomMemberUpgradeResolution,
 } from "@n9tools/contracts";
@@ -61,6 +63,17 @@ import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import { applyUpgradeResolutions, resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
 import { authorizeRoomAction } from "../rooms/access/RoomManagementGuard.ts";
 import { revokeThreadMcpAccess } from "../rooms/RoomStop.ts";
+import { readBotMemoryNotes } from "../rooms/botNotes.ts";
+import {
+  captureThreadStopFence,
+  executeThreadStop,
+  persistThreadStopIntent,
+  roomStopEffectId,
+  ROOM_STOP_WAIT_TIMEOUT_MS,
+  type ThreadStopFence,
+  type ThreadStopRecords,
+} from "../rooms/RoomStop.ts";
+import { collectAndTombstoneRoomDispatchThreads } from "../rooms/roomDispatchThreads.ts";
 
 const UnknownJson = Schema.fromJsonString(Schema.Unknown);
 const decodeUnknownJson = Schema.decodeUnknownSync(UnknownJson);
@@ -119,6 +132,7 @@ interface ClampPlan {
   readonly botId: string;
   readonly memberships: ReadonlyArray<MembershipClamp>;
   readonly standalone: { readonly targetCeiling: RuntimeMode; readonly revokeMcp: boolean } | null;
+  readonly stopFences?: ReadonlyArray<ThreadStopFence>;
 }
 
 interface ReceiptOutcome<A> {
@@ -318,6 +332,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     readonly nextBaselineJson: string;
     readonly nextOverridesJson: string;
     readonly now: string;
+    readonly threads: ThreadManagementService.ThreadManagementService["Service"] | undefined;
   },
 ) {
   const nameChanged = params.previousName !== params.nextName;
@@ -334,7 +349,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       pinnedVersion: params.nextPinnedVersion,
       templateId: params.nextTemplateId,
     });
-  if (!nameChanged && !configChanged) return [];
+  if (!nameChanged && !configChanged) return { clamps: [], stopFences: [] };
   const rows = yield* sql<MembershipSyncRow>`
     SELECT rmi.instance_id, rmi.room_id, rmi.display_name, r.runtime_mode_ceiling
     FROM room_member_instances rmi
@@ -342,6 +357,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     WHERE rmi.source_bot_id = ${params.botId} AND rmi.status <> 'removed'
   `.pipe(Effect.mapError(mapSqlError));
   const clamps: Array<MembershipClamp> = [];
+  const stopFences: Array<ThreadStopFence> = [];
   for (const row of rows) {
     if (nameChanged) {
       const conflicts = yield* sql<{ readonly instance_id: string }>`
@@ -394,8 +410,52 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
           updated_at = ${params.now}
       WHERE room_id = ${row.room_id}
     `.pipe(Effect.mapError(mapSqlError));
+    const roomStateRows = yield* sql<{
+      readonly epoch: number;
+      readonly route_generation: number;
+    }>`
+      SELECT epoch, route_generation FROM rooms
+      WHERE room_id = ${row.room_id}
+      LIMIT 1
+    `.pipe(Effect.mapError(mapSqlError));
+    const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+      roomId: row.room_id,
+      nowIso: params.now,
+    }).pipe(Effect.mapError(mapSqlError));
+    for (const dispatchRow of roomDispatchRows) {
+      if (dispatchRow.thread_id.startsWith("pending:")) continue;
+      const read =
+        params.threads === undefined
+          ? { records: null, captureUnknown: true as const }
+          : yield* params.threads
+              .getThreadRecords(ThreadId.make(dispatchRow.thread_id), [
+                "runs",
+                "providerThreads",
+                "providerTurns",
+              ])
+              .pipe(
+                Effect.map((records) => ({ records, captureUnknown: false as const })),
+                Effect.catchCause(() =>
+                  Effect.succeed({ records: null, captureUnknown: true as const }),
+                ),
+              );
+      const fence = captureThreadStopFence({
+        threadId: ThreadId.make(dispatchRow.thread_id),
+        records: read.records as unknown as ThreadStopRecords,
+        captureUnknown: read.captureUnknown,
+        roomId: row.room_id as RoomId,
+        epoch: roomStateRows[0]?.epoch ?? 0,
+        routeGeneration: roomStateRows[0]?.route_generation ?? 0,
+      });
+      stopFences.push(fence);
+      yield* persistThreadStopIntent(sql, fence, {
+        stopDelegatedTasks: true,
+        reason: "Bot configuration changed",
+        nowIso: params.now,
+      }).pipe(Effect.mapError(mapSqlError));
+    }
   }
-  return clamps;
+  return { clamps, stopFences };
 });
 
 const seedNotes = Effect.fn("BotService.seedNotes")(function* (
@@ -570,6 +630,7 @@ const makeBotService = Effect.gen(function* () {
       )
     `.pipe(Effect.asVoid, Effect.mapError(mapSqlError));
 
+  const RECEIPT_WRAPPER_KEY = "__n9BotReceiptVersion";
   const withReceiptOutcome = <A>(params: {
     readonly commandId: string | undefined;
     readonly scopeId: string;
@@ -604,11 +665,26 @@ const makeBotService = Effect.gen(function* () {
                   `commandId '${commandId}' was already used for a different action or payload.`,
                 );
               }
-              const value = (yield* Effect.try({
-                try: () => decodeUnknownJson(row.result_json) as A,
+              const decoded = yield* Effect.try({
+                try: () => decodeUnknownJson(row.result_json) as unknown,
                 catch: mapSqlError,
-              })) as A;
-              return { value, replayed: true, postCommit: undefined };
+              });
+              if (
+                typeof decoded === "object" &&
+                decoded !== null &&
+                (decoded as Record<string, unknown>)[RECEIPT_WRAPPER_KEY] === 1
+              ) {
+                const envelope = decoded as {
+                  readonly result: unknown;
+                  readonly postCommit?: ClampPlan;
+                };
+                return {
+                  value: envelope.result as A,
+                  replayed: true,
+                  postCommit: envelope.postCommit,
+                };
+              }
+              return { value: decoded as A, replayed: true, postCommit: undefined };
             }
           }
           const now = yield* nowIso;
@@ -619,7 +695,10 @@ const makeBotService = Effect.gen(function* () {
               scopeId: params.scopeId,
               action: params.action,
               requestHash,
-              result: out.value,
+              result:
+                out.postCommit === undefined
+                  ? out.value
+                  : { [RECEIPT_WRAPPER_KEY]: 1, result: out.value, postCommit: out.postCommit },
               createdAt: now,
             });
           }
@@ -663,6 +742,19 @@ const makeBotService = Effect.gen(function* () {
       ...(Option.isSome(maybeMcpRegistry) ? { mcpRegistry: maybeMcpRegistry.value } : {}),
       ...(Option.isSome(maybeMcpGateway) ? { gateway: maybeMcpGateway.value } : {}),
     };
+    for (const fence of plan.stopFences ?? []) {
+      yield* executeThreadStop({
+        fence,
+        effectId: roomStopEffectId(fence),
+        threads,
+        ...mcpServices,
+        stopDelegatedTasks: true,
+        reason: "Bot configuration changed",
+        waitTimeoutMs: ROOM_STOP_WAIT_TIMEOUT_MS,
+      }).pipe(
+        Effect.catchCause(() => Effect.succeed({ status: "unconfirmed" as const, forced: false })),
+      );
+    }
     for (const entry of plan.memberships) {
       const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM room_instance_threads
@@ -777,7 +869,9 @@ const makeBotService = Effect.gen(function* () {
         type: "thread.create",
         createdBy: "user",
         creationSource: "server",
-        commandId: CommandId.make(`bot-standalone:${bot.botId}:${target.threadId}`),
+        commandId: CommandId.make(
+          `bot-standalone:${bot.botId}:${target.threadId}:${NodeCrypto.randomUUID()}`,
+        ),
         threadId: target.threadId,
         projectId: target.projectId,
         title: bot.name,
@@ -802,7 +896,7 @@ const makeBotService = Effect.gen(function* () {
     return value ?? null;
   });
 
-  const renderBotContext = (bot: Bot, notes: ReadonlyArray<BotNote>) => {
+  const renderBotContext = (bot: Bot, notes: ReadonlyArray<Pick<BotNote, "text">>) => {
     const effective = effectiveConfig(bot.baseline, bot.overrides);
     const lines = [
       "Bot identity:",
@@ -961,7 +1055,7 @@ const makeBotService = Effect.gen(function* () {
                     overrides_json = ${nextOverridesJson}, updated_at = ${now}
                 WHERE bot_id = ${input.botId}
               `.pipe(Effect.mapError(mapSqlError));
-            const memberships = yield* syncMemberships(sql, {
+            const sync = yield* syncMemberships(sql, {
               botId: input.botId,
               previousBaseline: previous.baseline,
               previousOverrides: previous.overrides,
@@ -976,6 +1070,7 @@ const makeBotService = Effect.gen(function* () {
               nextBaselineJson: row.baseline_json,
               nextOverridesJson,
               now,
+              threads: resolveThreads(),
             });
             const bot = yield* botFromRow({
               ...row,
@@ -991,7 +1086,15 @@ const makeBotService = Effect.gen(function* () {
               previous.baseline,
               nextOverrides,
             );
-            return { value: bot, postCommit: { botId: input.botId, memberships, standalone } };
+            return {
+              value: bot,
+              postCommit: {
+                botId: input.botId,
+                memberships: sync.clamps,
+                standalone,
+                stopFences: sync.stopFences,
+              },
+            };
           }),
         });
         if (outcome.postCommit !== undefined) yield* applyClampPlan(outcome.postCommit);
@@ -1092,7 +1195,7 @@ const makeBotService = Effect.gen(function* () {
               updated_at: now,
             });
             if (name !== undefined) {
-              const memberships = yield* syncMemberships(sql, {
+              const sync = yield* syncMemberships(sql, {
                 botId: input.botId,
                 previousBaseline: previous.baseline,
                 previousOverrides: previous.overrides,
@@ -1107,10 +1210,16 @@ const makeBotService = Effect.gen(function* () {
                 nextBaselineJson: row.baseline_json,
                 nextOverridesJson: row.overrides_json,
                 now,
+                threads: resolveThreads(),
               });
               return {
                 value: bot,
-                postCommit: { botId: input.botId, memberships, standalone: null },
+                postCommit: {
+                  botId: input.botId,
+                  memberships: sync.clamps,
+                  standalone: null,
+                  stopFences: sync.stopFences,
+                },
               };
             }
             return { value: bot };
@@ -1167,7 +1276,7 @@ const makeBotService = Effect.gen(function* () {
                     overrides_json = ${nextOverridesJson}, updated_at = ${now}
                 WHERE bot_id = ${input.botId}
               `.pipe(Effect.mapError(mapSqlError));
-            const memberships = yield* syncMemberships(sql, {
+            const sync = yield* syncMemberships(sql, {
               botId: input.botId,
               previousBaseline: previous.baseline,
               previousOverrides: previous.overrides,
@@ -1182,6 +1291,7 @@ const makeBotService = Effect.gen(function* () {
               nextBaselineJson: template.specJson,
               nextOverridesJson,
               now,
+              threads: resolveThreads(),
             });
             const bot = yield* botFromRow({
               ...row,
@@ -1197,7 +1307,15 @@ const makeBotService = Effect.gen(function* () {
               template.spec,
               applied.nextOverrides,
             );
-            return { value: bot, postCommit: { botId: input.botId, memberships, standalone } };
+            return {
+              value: bot,
+              postCommit: {
+                botId: input.botId,
+                memberships: sync.clamps,
+                standalone,
+                stopFences: sync.stopFences,
+              },
+            };
           }),
         });
         if (outcome.postCommit !== undefined) yield* applyClampPlan(outcome.postCommit);
@@ -1317,32 +1435,33 @@ const makeBotService = Effect.gen(function* () {
           } else {
             const shell = yield* getThreadShellInfo(threads, threadId);
             if (shell !== undefined && (shell === null || shell.deletedAt != null)) {
-              const rows = yield* sql<{
-                readonly project_id: string | null;
-                readonly binding_kind: string;
-              }>`
-              SELECT project_id, binding_kind FROM bot_threads
-              WHERE bot_id = ${input.botId} AND thread_id = ${threadId}
-              LIMIT 1
-            `.pipe(Effect.mapError(mapSqlError));
-              const row = rows[0];
-              if (row !== undefined && row.project_id !== null) {
-                target = {
-                  threadId,
-                  projectId: ProjectId.make(row.project_id),
-                  scratchDir: null,
-                  bindingKind: row.binding_kind === "scratch" ? "scratch" : "mounted",
-                } satisfies StandaloneTarget;
-              } else {
-                target = yield* allocateStandaloneThread(bot, input.projectId);
-                threadId = target.threadId;
+              const rows = yield* sql<{ readonly project_id: string | null }>`
+                SELECT project_id FROM bot_threads
+                WHERE bot_id = ${input.botId} AND thread_id = ${threadId}
+                LIMIT 1
+              `.pipe(Effect.mapError(mapSqlError));
+              const rememberedProjectId = rows[0]?.project_id ?? null;
+              let rebuildProjectId = input.projectId;
+              if (rebuildProjectId === undefined && rememberedProjectId !== null) {
+                const projectRows = yield* sql<{ readonly project_id: string }>`
+                  SELECT project_id FROM projection_projects
+                  WHERE project_id = ${rememberedProjectId} AND deleted_at IS NULL
+                  LIMIT 1
+                `.pipe(Effect.mapError(mapSqlError));
+                if (projectRows.length > 0)
+                  rebuildProjectId = ProjectId.make(projectRows[0]!.project_id);
               }
+              target = yield* allocateStandaloneThread(bot, rebuildProjectId);
+              threadId = target.threadId;
             }
           }
           if (threadId === null)
             return yield* fail("internal", "Could not resolve a thread for the Bot session.");
           if (target !== null) yield* createStandaloneThread(threads, bot, target);
-          const notes = yield* readBotNotes(bot.botId);
+          const notes = yield* readBotMemoryNotes(bot.botId as BotId).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+            Effect.mapError(toRoomError("read Bot memory")),
+          );
           const contextRecord = renderBotContext(bot, notes);
           const messageId = MessageId.make(
             `bot-message:${NodeCrypto.createHash("sha256")

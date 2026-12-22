@@ -16,6 +16,7 @@ export const Route = createFileRoute("/_chat/rooms")({
   validateSearch: (raw: Record<string, unknown>): RoomsSearch => ({
     env: readParam(raw.env),
     room: readParam(raw.room),
+    bot: readParam(raw.bot),
     new: readParam(raw.new),
     project: readParam(raw.project),
   }),

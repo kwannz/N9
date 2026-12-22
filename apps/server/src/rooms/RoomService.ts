@@ -161,7 +161,12 @@ import {
   nextHeartbeatAt,
   ROOM_ASK_DEFAULT_DEADLINE_MS,
 } from "./roomHeartbeat.ts";
-import { appendBotNote, deleteBotNote, readBotNotes, readInstanceNotes } from "./botNotes.ts";
+import {
+  appendBotNote,
+  deleteBotNote,
+  readBotNotes,
+  readInstanceNotePartitions,
+} from "./botNotes.ts";
 import { minRuntimeMode, resolveEffectiveMemberConfig } from "./memberUpgrade.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
@@ -2366,11 +2371,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       member.kind === "bot"
         ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling)
         : null;
-    const notes =
+    const notePartitions =
       member.kind !== "bot"
-        ? []
+        ? { roomNotes: [], botNotes: [] }
         : yield* provideSql(
-            readInstanceNotes({
+            readInstanceNotePartitions({
               roomId: loaded.room.id,
               instanceId: member.memberId,
               ...(member.botId === null ? {} : { botId: member.botId }),
@@ -2428,8 +2433,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         admin: false,
       },
       ledger,
-      notes,
-      conclusions: [],
+      notes: notePartitions.roomNotes,
+      botMemoryNotes: notePartitions.botNotes,
       pointers,
       pins,
       summary: summary === null ? null : { text: summary.text, watermark: summary.watermark },
@@ -4243,46 +4248,51 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* lockRoom(
       roomId,
       Effect.gen(function* () {
-        const botRows = yield* sql<{
-          readonly bot_id: string;
-          readonly name: string;
-          readonly status: string;
-          readonly template_id: string;
-          readonly pinned_version: number;
-          readonly baseline_json: string;
-          readonly overrides_json: string;
-        }>`
+        let fences: Array<ThreadStopFence> = [];
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const botRows = yield* sql<{
+                readonly bot_id: string;
+                readonly name: string;
+                readonly status: string;
+                readonly template_id: string;
+                readonly pinned_version: number;
+                readonly baseline_json: string;
+                readonly overrides_json: string;
+              }>`
           SELECT bot_id, name, status, template_id, pinned_version, baseline_json, overrides_json
           FROM bots
           WHERE bot_id = ${botId}
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("read a Bot")));
-        const bot = botRows[0];
-        if (bot === undefined) return yield* fail("not_found", `Bot '${botId}' was not found.`);
-        if (bot.status !== "active") {
-          return yield* fail("conflict", `Bot '${botId}' is deleted and cannot join a room.`);
-        }
-        const existing = yield* sql<{ readonly instance_id: string }>`
+              const bot = botRows[0];
+              if (bot === undefined)
+                return yield* fail("not_found", `Bot '${botId}' was not found.`);
+              if (bot.status !== "active") {
+                return yield* fail("conflict", `Bot '${botId}' is deleted and cannot join a room.`);
+              }
+              const existing = yield* sql<{ readonly instance_id: string }>`
           SELECT instance_id FROM room_member_instances
           WHERE room_id = ${roomId} AND source_bot_id = ${botId} AND status <> 'removed'
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("check Bot membership")));
-        if (existing.length > 0) return;
-        const activeNames = yield* sql<{ readonly display_name: string }>`
+              if (existing.length > 0) return;
+              const activeNames = yield* sql<{ readonly display_name: string }>`
           SELECT display_name FROM room_member_instances
           WHERE room_id = ${roomId} AND status <> 'removed'
         `.pipe(Effect.mapError(toRoomError("read room member names")));
-        const taken = new Set(activeNames.map((row) => row.display_name.toLowerCase()));
-        let displayName = bot.name;
-        if (taken.has(displayName.toLowerCase())) {
-          let suffix = 2;
-          while (taken.has(`${bot.name} ${suffix}`.toLowerCase())) suffix += 1;
-          displayName = `${bot.name} ${suffix}`;
-        }
-        const now = yield* nowIso;
-        const instanceId = RoomMemberInstanceId.make(`rmi:${yield* random.uuidV4()}`);
-        const folderAccess: MemberFolderAccess = { kind: "all_mounted" };
-        yield* sql`
+              const taken = new Set(activeNames.map((row) => row.display_name.toLowerCase()));
+              let displayName = bot.name;
+              if (taken.has(displayName.toLowerCase())) {
+                let suffix = 2;
+                while (taken.has(`${bot.name} ${suffix}`.toLowerCase())) suffix += 1;
+                displayName = `${bot.name} ${suffix}`;
+              }
+              const now = yield* nowIso;
+              const instanceId = RoomMemberInstanceId.make(`rmi:${yield* random.uuidV4()}`);
+              const folderAccess: MemberFolderAccess = { kind: "all_mounted" };
+              yield* sql`
           INSERT INTO room_member_instances (
             instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
             display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
@@ -4295,10 +4305,39 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             ${now}, ${now}, ${botId}
           )
         `.pipe(Effect.mapError(toRoomError("add a Bot member")));
-        yield* sql`
+              yield* sql`
           UPDATE rooms SET route_generation = route_generation + 1, updated_at = ${now}
           WHERE room_id = ${roomId}
         `.pipe(Effect.mapError(toRoomError("add a Bot member")));
+              const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                roomId,
+                nowIso: now,
+              }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+              if (roomDispatchRows.length > 0) {
+                const roomStateRows = yield* sql<{
+                  readonly epoch: number;
+                  readonly route_generation: number;
+                }>`
+                SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read room route state")));
+                fences = yield* captureRoomThreadFences(
+                  roomId,
+                  roomStateRows[0]?.epoch ?? 0,
+                  roomStateRows[0]?.route_generation ?? 0,
+                  roomDispatchRows.map((row) => row.thread_id),
+                );
+                yield* persistRoomStopFences(fences, now, "Bot member added");
+              }
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isRoomError(cause) ? cause : toRoomError("add a Bot member")(cause),
+            ),
+          );
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(roomId, fences, "Bot member added");
+        }
       }),
     );
   });

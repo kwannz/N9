@@ -101,6 +101,7 @@ export function MemberInstanceEditor(props: {
   );
   const pinnedVersion = props.member.pinnedVersion;
   const upgradeAvailable =
+    (props.member.sourceBotId ?? null) === null &&
     pinnedVersion !== undefined &&
     props.template !== null &&
     props.template.status === "active" &&

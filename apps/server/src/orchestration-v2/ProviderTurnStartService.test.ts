@@ -1713,6 +1713,95 @@ describe("ProviderTurnStartService inline context handoff seam", () => {
     }),
   );
 
+  it.effect("delivers bot persona and memory through appContext for native drivers", () =>
+    runStart(
+      {
+        trigger: {
+          text: "hello",
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: "bot-context-block",
+                label: "Scout",
+                kind: "n9-bot-context",
+                payload: {
+                  botId: "bot:scout",
+                  name: "Scout",
+                  persona: "Disciplined engineer",
+                  text: "Bot identity:\nName: Scout\nPersona: Disciplined engineer\nBot memory:\n- seed one",
+                  blockHash: "aaaaaaaaaaaaaaaa",
+                },
+              } as never,
+            ],
+          },
+        },
+        turnCalls: [],
+      },
+      ({ captured }) =>
+        Effect.gen(function* () {
+          const input = (yield* Ref.get(captured)).at(-1);
+          assert.isDefined(input);
+          const entry = input!.roomAppContext?.find((candidate) =>
+            candidate.key.includes("bot_context"),
+          );
+          assert.isDefined(entry);
+          assert.include(entry!.text, "Disciplined engineer");
+          assert.include(entry!.text, "seed one");
+        }),
+    ),
+  );
+
+  it.effect("merges bot identity and memory inline for non-appContext drivers", () =>
+    Effect.gen(function* () {
+      const botBlockPayload = {
+        botId: "bot:scout",
+        name: "Scout",
+        persona: "Disciplined engineer",
+        text: "Bot identity:\nName: Scout\nPersona: Disciplined engineer\nBot memory:\n- seed one",
+        blockHash: "aaaaaaaaaaaaaaaa",
+      };
+      const fixture: StartFixture = {
+        driver: "opencode",
+        trigger: {
+          text: "user body",
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                contextId: "bot-context-block",
+                label: "Scout",
+                kind: "n9-bot-context",
+                payload: botBlockPayload,
+              } as never,
+            ],
+          },
+        },
+        turnCalls: [],
+      };
+      const captured = yield* Ref.make<
+        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
+      >([]);
+      const started = yield* Ref.make(false);
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
+        yield* service.start({ threadId, runId });
+        const input = (yield* Ref.get(captured)).at(-1);
+        expect(input).toBeDefined();
+        const inlineText = `${prefix}${marker}user body`;
+        const inlineLength = inlineText.length - "user body".length;
+        yield* input!.session.startTurn(turnInputOf(inlineText, inlineLength));
+      }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+      expect(fixture.turnCalls).toHaveLength(1);
+      const sent = fixture.turnCalls![0]!;
+      expect(sent.message.text).toContain(prefix);
+      expect(sent.message.text).toContain("Disciplined engineer");
+      expect(sent.message.text).toContain("seed one");
+    }),
+  );
+
   it.effect("merges a restart note with an existing inline prefix", () =>
     Effect.gen(function* () {
       const fixture: StartFixture = {

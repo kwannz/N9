@@ -4,6 +4,7 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  BotId,
   CommandId,
   ProviderInstanceId,
   RoomId,
@@ -105,6 +106,34 @@ const makeFakeThreads = () => {
   };
   return { commands, shells, service };
 };
+
+const insertRoomDispatch = (
+  sql: SqlClient.SqlClient,
+  roomId: RoomId,
+  input: { readonly dispatchId: string; readonly threadId: string },
+) =>
+  Effect.gen(function* () {
+    const now = "2026-01-01T00:00:00.000Z";
+    yield* sql`
+      INSERT INTO room_dispatch_bindings (
+        binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+        version, closed, state_json, created_at, updated_at
+      ) VALUES (
+        ${`binding:${input.dispatchId}`}, ${roomId}, 'owner', NULL, 1, ${input.dispatchId}, 1,
+        1, 0, '{}', ${now}, ${now}
+      )
+    `;
+    yield* sql`
+      INSERT INTO room_dispatch_attempts (
+        dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+        lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+        placement_status, cleanup_state, created_at, updated_at
+      ) VALUES (
+        ${input.dispatchId}, ${`binding:${input.dispatchId}`}, ${roomId}, NULL, 'T1', 1, 'running', 1,
+        NULL, 0, 1, 'null', 'proj:test', ${input.threadId}, 'placed', 'none', ${now}, ${now}
+      )
+    `;
+  });
 
 const makeHarness = () => {
   const fakeThreads = makeFakeThreads();
@@ -331,6 +360,173 @@ describe("BotService", () => {
       expect(note.text).toBe("memory");
       const removed = yield* bots.remove({ botId: created.botId });
       expect(removed.mode).toBe("soft");
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("delivers Bot identity and shared memory to the standalone provider context", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql);
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* bots.addNote({ botId: bot.botId, text: "remember across rooms" });
+      yield* bots.sendMessage({ botId: bot.botId, text: "hello" });
+      const dispatch = harness.commands.find((command) => command["type"] === "message.dispatch");
+      expect(dispatch).toBeDefined();
+      const context = dispatch!["context"] as {
+        readonly records: ReadonlyArray<{
+          readonly kind?: string;
+          readonly payload?: { readonly text?: string };
+        }>;
+      };
+      const record = context.records.find((candidate) => candidate.kind === "n9-bot-context");
+      expect(record).toBeDefined();
+      expect(record!.payload!.text).toContain("Disciplined engineer");
+      expect(record!.payload!.text).toContain("remember across rooms");
+      expect(record!.payload!.text).toContain("seed one");
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("rebuilds a deleted standalone thread with a fresh thread and command id", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql);
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const first = yield* bots.sendMessage({ botId: bot.botId, text: "first" });
+      harness.shells.delete(first.threadId);
+      const second = yield* bots.sendMessage({ botId: bot.botId, text: "second" });
+      expect(second.threadId).not.toBe(first.threadId);
+      expect((yield* bots.get({ botId: bot.botId })).standaloneThreadId).toBe(second.threadId);
+      const creates = harness.commands.filter((command) => command["type"] === "thread.create");
+      expect(creates).toHaveLength(2);
+      expect(new Set(creates.map((command) => command["commandId"])).size).toBe(2);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("tombstones and fences active room dispatch threads on Bot membership changes", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* insertRoomDispatch(sql, roomId, {
+        dispatchId: "dispatch:add",
+        threadId: "thread:dispatch-add",
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      const addTombstones = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_deleted_tombstoned_threads
+        WHERE thread_id = 'thread:dispatch-add'
+      `;
+      expect(addTombstones).toHaveLength(1);
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.stop" && command["threadId"] === "thread:dispatch-add",
+        ),
+      ).toBe(true);
+      yield* insertRoomDispatch(sql, roomId, {
+        dispatchId: "dispatch:update",
+        threadId: "thread:dispatch-update",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: { runtimeModeLimit: { mode: "override", value: "approval-required" } },
+      });
+      const updateTombstones = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_deleted_tombstoned_threads
+        WHERE thread_id = 'thread:dispatch-update'
+      `;
+      expect(updateTombstones).toHaveLength(1);
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.stop" && command["threadId"] === "thread:dispatch-update",
+        ),
+      ).toBe(true);
+      expect(member.sourceBotId).toBe(bot.botId);
+      const outbox = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_effect_outbox
+        WHERE effect_type = 'thread.stop'
+      `;
+      expect(outbox.length).toBeGreaterThanOrEqual(2);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("propagates Bot upgrades to room members and rejects room member upgrades", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* templates.update({
+        templateId: template.templateId,
+        expectedHeadVersion: 1,
+        spec: { ...baseSpec, persona: "Updated engineer" },
+      });
+      const upgraded = yield* bots.upgrade({
+        botId: bot.botId,
+        targetVersion: 2,
+        expectedPinnedVersion: 1,
+      });
+      expect(upgraded.pinnedVersion).toBe(2);
+      expect(upgraded.baseline.persona).toBe("Updated engineer");
+      const row = yield* sql<{ readonly pinned_version: number; readonly baseline_json: string }>`
+        SELECT pinned_version, baseline_json FROM room_member_instances
+        WHERE source_bot_id = ${bot.botId}
+      `;
+      expect(row).toHaveLength(1);
+      expect(row[0]!.pinned_version).toBe(2);
+      expect(JSON.parse(row[0]!.baseline_json).persona).toBe("Updated engineer");
+      const rejected = yield* members
+        .applyUpgrade({
+          roomId,
+          instanceId: member.instanceId,
+          targetVersion: 2,
+          expectedPinnedVersion: 2,
+        })
+        .pipe(Effect.flip);
+      expect(rejected.code).toBe("conflict");
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 });

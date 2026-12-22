@@ -10,6 +10,7 @@ import { T, useGT } from "gt-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
+import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
 import {
   useConnectedEnvironmentIds,
@@ -21,10 +22,11 @@ import { SidebarInset } from "../ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { AddMemberDialog } from "./AddMemberDialog";
+import { BotConversationView } from "./BotConversationView";
 import { BotCreateDialog } from "./BotCreateDialog";
 import { CreateRoomDialog } from "./CreateRoomDialog";
 import { RoomView } from "./RoomView";
-import { roomEnvironment } from "./roomAtoms";
+import { botEnvironment, roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
 import { partitionArchivedRooms } from "@n9tools/client-runtime/state/rooms";
 import { Button } from "../ui/button";
@@ -32,6 +34,7 @@ import { Button } from "../ui/button";
 export interface RoomsSearch {
   readonly env?: string | undefined;
   readonly room?: string | undefined;
+  readonly bot?: string | undefined;
   /** Set to open the new-room dialog, e.g. from the command palette. */
   readonly new?: string | undefined;
   /** The home folder the new-room dialog offers first. */
@@ -72,13 +75,29 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const listQuery = useEnvironmentQuery(
     environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
   );
+  const botsQuery = useEnvironmentQuery(
+    environmentId === null ? null : botEnvironment.list({ environmentId, input: {} }),
+  );
   const rooms = listQuery.data?.rooms ?? [];
   const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
+  const selectedBotId = search.bot ?? null;
   const selectedRoom =
     routeRoomId === undefined
       ? null
       : (rooms.find((summary) => summary.room.id === routeRoomId) ?? null);
   const showArchived = archivedOpen || selectedRoom?.room.archivedAt != null;
+  const activeBots = (botsQuery.data?.bots ?? []).filter((bot) => bot.status === "active");
+  const botRow = (bot: (typeof activeBots)[number]) => (
+    <Link
+      key={bot.botId}
+      to="/rooms"
+      search={{ env: environmentId ?? undefined, bot: bot.botId }}
+      className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
+      data-selected={bot.botId === selectedBotId ? "true" : undefined}
+    >
+      <span className="truncate font-medium text-sm">{bot.name}</span>
+    </Link>
+  );
   const roomRow = (summary: (typeof rooms)[number]) => (
     <Link
       key={summary.room.id}
@@ -106,7 +125,8 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
     addingMemberTo === null
       ? null
       : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
-  const goList = () => void navigate({ to: "/rooms", search: { env: environmentId ?? undefined } });
+  const goList = () =>
+    void navigate({ to: "/rooms", search: { env: environmentId ?? undefined }, replace: true });
   const environmentLabel =
     environmentId === null
       ? null
@@ -115,7 +135,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
 
   if (!labsEnabled) {
     return (
-      <SidebarInset className="h-dvh">
+      <SidebarInset {...workspaceAreaProps("rooms", 1)} className="h-dvh">
         <WorkspacePageHeader electron={isElectron} className="border-b" />
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
           <h1 className="font-semibold text-xl">
@@ -133,7 +153,10 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   }
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
+    <SidebarInset
+      {...workspaceAreaProps("rooms", 1)}
+      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+    >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <h1 className="min-w-0 flex-1 truncate font-semibold">
@@ -145,15 +168,11 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
               onValueChange={(value) => {
                 if (typeof value === "string") {
                   const next = EnvironmentId.make(value);
-                  if (routeRoomId !== undefined) {
-                    void navigate({
-                      to: "/rooms/$roomId",
-                      params: { roomId: routeRoomId },
-                      search: { env: next },
-                    });
-                  } else {
-                    void navigate({ to: "/rooms", search: { env: next } });
-                  }
+                  void navigate({
+                    to: "/rooms",
+                    search: { env: next },
+                    replace: true,
+                  });
                 }
               }}
             >
@@ -202,6 +221,14 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
               </div>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+              {activeBots.length === 0 ? null : (
+                <div className="mb-2 flex flex-col gap-1 border-b border-border/60 pb-2">
+                  <span className="px-2 font-medium text-muted-foreground text-xs">
+                    <T>Bots</T>
+                  </span>
+                  {activeBots.map(botRow)}
+                </div>
+              )}
               {environmentId === null ? (
                 <p className="p-2 text-muted-foreground text-sm">
                   {asked === null ? (
@@ -246,7 +273,13 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
               )}
             </div>
           </aside>
-          {routeRoomId !== undefined && selectedRoom !== null && environmentId !== null ? (
+          {environmentId !== null && selectedBotId !== null ? (
+            <BotConversationView
+              key={`${environmentId}:${selectedBotId}`}
+              environmentId={environmentId}
+              botId={selectedBotId}
+            />
+          ) : routeRoomId !== undefined && selectedRoom !== null && environmentId !== null ? (
             <RoomView
               key={selectedRoom.room.id}
               environmentId={environmentId}
@@ -269,6 +302,19 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
                     <T>Connect an environment in Settings to start using N9 Bots.</T>
                   </p>
                 </>
+              ) : listQuery.error !== null ? (
+                <>
+                  <p role="alert" className="text-destructive text-sm">
+                    {listQuery.error}
+                  </p>
+                  <Button size="compact" variant="outline" onClick={() => listQuery.refresh()}>
+                    <T>Retry</T>
+                  </Button>
+                </>
+              ) : listQuery.isPending ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  <T>Loading N9 Bots rooms…</T>
+                </p>
               ) : routeRoomId !== undefined ? (
                 <>
                   <p className="font-medium">
@@ -276,6 +322,15 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
                   </p>
                   <p className="max-w-sm text-muted-foreground text-sm">
                     <T>Pick another room from the list or create a new one.</T>
+                  </p>
+                </>
+              ) : rooms.length === 0 ? (
+                <>
+                  <p className="font-medium">
+                    <T>No N9 Bots rooms yet.</T>
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Or create one and invite N9 Bots to work together.</T>
                   </p>
                 </>
               ) : (
@@ -301,12 +356,24 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             onOpenChange={(open) => {
               setCreatingRoom(open);
               if (!open && search.new !== undefined) {
-                void navigate({ to: "/rooms", search: { env: environmentId } });
+                if (routeRoomId !== undefined) {
+                  void navigate({
+                    to: "/rooms/$roomId",
+                    params: { roomId: routeRoomId },
+                    search: { env: environmentId },
+                  });
+                } else {
+                  void navigate({ to: "/rooms", search: { env: environmentId } });
+                }
               }
             }}
             onCreated={(roomId) => {
               setCreatingRoom(false);
-              void navigate({ to: "/rooms/$roomId", params: { roomId } });
+              void navigate({
+                to: "/rooms/$roomId",
+                params: { roomId },
+                search: { env: environmentId },
+              });
             }}
           />
           {addingMemberRoom === null ? null : (

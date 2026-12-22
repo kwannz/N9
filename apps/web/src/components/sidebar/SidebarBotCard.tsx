@@ -2,7 +2,7 @@
 // 边界：数据只来自已有的 bots / list 查询与外壳快照，不轮询、不读文件；推导在 sidebarBotCards.logic.ts。
 // 不变量：Labs 关闭或无连接环境时不渲染；Bot 列表未返回前不渲染（不闪空态）；状态点静态无动画；
 // 图标折叠（data-collapsible=icon）时只剩头像，名称与简介靠 tooltip。
-import type { BotId, EnvironmentId, RoomSummary } from "@n9tools/contracts";
+import type { EnvironmentId, RoomSummary } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
@@ -13,7 +13,6 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { environmentSnapshotAtom } from "../../state/shell";
 import {
   buildGithubDiagnosticsIssueUrl,
@@ -268,10 +267,6 @@ function ConnectedSidebarBotCard({
           ? String(queryError)
           : null;
   const bots = botsQuery.data?.bots;
-  const [openingBotId, setOpeningBotId] = useState<string | null>(null);
-  const rotateSession = useAtomCommand(botEnvironment.rotateSession, {
-    reportFailure: false,
-  });
   const cards =
     bots === undefined
       ? queryError
@@ -286,28 +281,9 @@ function ConnectedSidebarBotCard({
   };
   const openCard = (card: SidebarBotCardModel) => {
     if (isMobile) setOpenMobile(false);
-    if (card.threadId !== null) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId, threadId: card.threadId },
-      });
-      return;
-    }
-    if (openingBotId !== null) return;
-    setOpeningBotId(card.botId);
-    void rotateSession({
-      environmentId,
-      input: { botId: card.botId as BotId },
-    }).then((result) => {
-      setOpeningBotId(null);
-      if (result._tag === "Success") {
-        void navigate({
-          to: "/$environmentId/$threadId",
-          params: { environmentId, threadId: result.value.threadId },
-        });
-      } else {
-        openRoomList();
-      }
+    void navigate({
+      to: "/rooms",
+      search: { env: environmentId, bot: card.botId },
     });
   };
   return (
