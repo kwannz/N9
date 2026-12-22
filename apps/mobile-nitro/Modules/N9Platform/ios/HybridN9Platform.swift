@@ -166,9 +166,31 @@ final class HybridN9Platform: HybridN9PlatformSpec {
     }
   }
 
+  func keepCacheFile(path: String) throws -> any Promise<Void> {
+    return .async {
+      let cached = try Self.cacheURL(path)
+      let kept = try Self.dataURL(path)
+      let files = FileManager.default
+      guard !files.fileExists(atPath: kept.path), files.fileExists(atPath: cached.path) else { return }
+      try files.createDirectory(
+        at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+      // A link, not a move: an upload that is starting may not have opened the cached file yet.
+      try files.linkItem(at: cached, to: kept)
+    }
+  }
+
+  func removeDataFile(path: String) throws -> any Promise<Void> {
+    return .async {
+      let url = try Self.dataURL(path)
+      guard FileManager.default.fileExists(atPath: url.path) else { return }
+      try FileManager.default.removeItem(at: url)
+    }
+  }
+
   func readCacheFileBytes(path: String) throws -> any Promise<ArrayBuffer> {
     return .async {
-      try ArrayBuffer.copy(data: Data(contentsOf: try Self.cacheURL(path), options: .mappedIfSafe))
+      try ArrayBuffer.copy(
+        data: Data(contentsOf: try Self.keptOrCachedURL(path), options: .mappedIfSafe))
     }
   }
 
@@ -176,7 +198,7 @@ final class HybridN9Platform: HybridN9PlatformSpec {
     id: String, url: String, path: String, contentType: String,
     onProgress: any Callback<(Double), Void>
   ) throws -> any Promise<Double> {
-    let file = try Self.cacheURL(path)
+    let file = try Self.keptOrCachedURL(path)
     guard let target = URL(string: url) else { throw RuntimeError("Invalid upload URL") }
     var request = URLRequest(url: target)
     request.httpMethod = "POST"
@@ -454,6 +476,11 @@ final class HybridN9Platform: HybridN9PlatformSpec {
     values.isExcludedFromBackup = true
     try base.setResourceValues(values)
     return try fileURL("data/\(path)", in: .applicationSupportDirectory)
+  }
+
+  private static func keptOrCachedURL(_ path: String) throws -> URL {
+    let kept = try dataURL(path)
+    return FileManager.default.fileExists(atPath: kept.path) ? kept : try cacheURL(path)
   }
 
   private static func fileURL(

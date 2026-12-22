@@ -33,7 +33,11 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { n9Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -486,6 +490,8 @@ export function startThreadOutbox(): Promise<boolean> {
         const restored = chats.filter((chat) => !ids.has(chat.messageId));
         if (restored.length > 0) publishOutbox([...outbox, ...restored]);
       }
+      // Chats saved by an older build, or just before a kill, still have theirs in the cache.
+      void keepAttachmentFiles(chats.flatMap((chat) => chat.attachments));
       appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
       return true;
     },
@@ -509,6 +515,8 @@ export async function enqueueNewChat(
   if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
+  // After the save: the saved chat names its files, so a kill in between leaves none behind.
+  await keepAttachmentFiles(chat.attachments);
   return { queued };
 }
 

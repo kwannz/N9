@@ -39,6 +39,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
@@ -169,6 +170,33 @@ class HybridN9Platform : HybridN9PlatformSpec() {
   override fun writeDataFile(path: String, contents: String): Promise<Unit> =
     Promise.async { writeTextFile(dataFile(path), contents) }
 
+  override fun keepCacheFile(path: String): Promise<Unit> =
+    Promise.async {
+      val cached = cacheFile(path)
+      val kept = dataFile(path)
+      if (!kept.isFile && cached.isFile) {
+        kept.parentFile?.mkdirs()
+        // The cache can have its own disk quota, which a rename cannot cross.
+        if (!cached.renameTo(kept)) {
+          val temp = File(kept.parentFile, "${kept.name}.tmp")
+          try {
+            cached.copyTo(temp, overwrite = true)
+            if (!temp.renameTo(kept)) throw IOException("Could not keep $path")
+          } catch (error: Throwable) {
+            temp.delete()
+            throw error
+          }
+          cached.delete()
+        }
+      }
+    }
+
+  override fun removeDataFile(path: String): Promise<Unit> =
+    Promise.async {
+      dataFile(path).delete()
+      Unit
+    }
+
   override fun removeCacheFiles(path: String): Promise<Unit> =
     Promise.async {
       val file = cacheFile(path)
@@ -180,7 +208,7 @@ class HybridN9Platform : HybridN9PlatformSpec() {
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
     Promise.async {
-      val bytes = cacheFile(path).readBytes()
+      val bytes = keptOrCachedFile(path).readBytes()
       ArrayBuffer.copy(ByteBuffer.wrap(bytes))
     }
 
@@ -198,14 +226,15 @@ class HybridN9Platform : HybridN9PlatformSpec() {
     onProgress: Callback<(fraction: Double) -> Unit>,
   ): Promise<Double> =
     Promise.async {
-      val file = cacheFile(path)
-      val total = file.length().coerceAtLeast(1L)
+      val length = keptOrCachedFile(path).length()
+      val total = length.coerceAtLeast(1L)
       val body = object : RequestBody() {
         override fun contentType() = contentType.toMediaTypeOrNull()
-        override fun contentLength() = file.length()
+        override fun contentLength() = length
         override fun writeTo(sink: BufferedSink) {
           var sent = 0L
-          file.source().use { source ->
+          // Looked up again: keepCacheFile may have moved it since.
+          keptOrCachedFile(path).source().use { source ->
             val buffer = okio.Buffer()
             while (true) {
               val read = source.read(buffer, 16_384L)
@@ -606,6 +635,9 @@ class HybridN9Platform : HybridN9PlatformSpec() {
 
     private fun dataFile(path: String): File =
       resolveFile(File(AndroidHost.context.noBackupFilesDir, "n9code"), path)
+
+    private fun keptOrCachedFile(path: String): File =
+      dataFile(path).takeIf(File::isFile) ?: cacheFile(path)
 
     private fun resolveFile(base: File, path: String): File {
       val parts = path.split('/').filter { it.isNotEmpty() }
