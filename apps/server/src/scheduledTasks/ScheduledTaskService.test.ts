@@ -428,6 +428,84 @@ it.effect.each(["once", "fixed_time"] as const)(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("a server stop after a continue task's first launch was accepted keeps its thread", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      { id: "continue-stopped", next: runAt, enabled: 1, status: "never" },
+      runAt,
+    );
+    yield* sql`UPDATE scheduled_tasks SET thread_mode = 'continue' WHERE task_id = 'continue-stopped'`;
+    yield* TestClock.setTime(Date.parse(runAt));
+    const first = ThreadId.make("thread:continue-first");
+    const accepted = yield* Deferred.make<void>();
+    const launches = yield* Ref.make(0);
+    const sends = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    const layer = stoppableLayer(
+      // The stop lands after thread.create committed and before the launch returned.
+      (input) =>
+        Ref.update(launches, (n) => n + 1).pipe(
+          Effect.andThen(
+            sql`
+              INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+                thread_id: first,
+                project_id: input.projectId,
+                title: "task",
+                default_provider: "codex",
+                runtime_mode: "full-access",
+                interaction_mode: "default",
+                created_at: runAt,
+                updated_at: runAt,
+                payload_json: "{}",
+              })}
+            `,
+          ),
+          Effect.andThen(
+            sql`
+              INSERT INTO orchestration_command_receipts
+                (command_id, aggregate_kind, aggregate_id, command_type, accepted_at,
+                  result_sequence, status, error)
+              VALUES (${input.commandId}, 'thread', ${first}, 'thread.create', ${runAt},
+                1, 'accepted', NULL)
+            `,
+          ),
+          Effect.orDie,
+          Effect.andThen(Deferred.succeed(accepted, undefined)),
+          Effect.andThen(Effect.never),
+        ),
+      {
+        getThreadRecords: () => Effect.succeed({ runs: [], providerThreads: [] } as never),
+        getThreadShell: () => Effect.succeed(threadShell(ProjectId.make("project:test"))),
+        sendToThread: (input) =>
+          Ref.update(sends, (all) => [...all, input.threadId]).pipe(Effect.as({} as never)),
+      },
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(layer);
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(accepted);
+      }),
+    );
+
+    // After the restart, the next slot continues in the accepted thread.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(layer);
+        yield* TestClock.adjust("1 minute");
+      }),
+    );
+    const [row] = yield* sql<{
+      thread_id: string | null;
+    }>`SELECT thread_id FROM scheduled_tasks WHERE task_id = 'continue-stopped'`;
+    assert.equal(row?.thread_id, first);
+    assert.equal(yield* Ref.get(launches), 1);
+    assert.deepEqual(yield* Ref.get(sends), [first]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 const restartAfterInterruptedFixedTimeRun = (options: {
   readonly accepted: boolean;
   readonly slotAlreadyCompleted?: boolean;
