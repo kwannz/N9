@@ -349,6 +349,20 @@ it.effect(
         { requestId: RuntimeRequestId.make("other"), decision: "decline" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "accept" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "decline" as const, feedback: "  " },
+        // Only a person may stop a thread from asking.
+        ...([undefined, "agent", "system"] as const).map((createdBy) => ({
+          requestId: RuntimeRequestId.make("other"),
+          decision: "accept" as const,
+          stopAsking: true as const,
+          ...(createdBy === undefined ? {} : { createdBy }),
+        })),
+        // A server caller skips the wire schema, which refuses this too.
+        {
+          requestId: RuntimeRequestId.make("other"),
+          decision: "acceptAlways" as const,
+          stopAsking: true as const,
+          createdBy: "user" as const,
+        },
       ].entries()) {
         const rejectedId = CommandId.make(`invalid-feedback:${index}`);
         const rejected = yield* orchestrator

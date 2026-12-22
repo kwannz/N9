@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   localizeProjectDeleteError,
   localizeRuntimeModeError,
+  localizeStopAskingError,
   wasBlockedByActiveTurn,
   wasLaunchThreadIdTaken,
 } from "./orchestration.ts";
@@ -57,6 +58,28 @@ describe("localizeRuntimeModeError", () => {
     expect(shown(blocked)).toBe("Stop the current turn to change the permission mode.");
     expect(wasBlockedByActiveTurn(refusal({}))).toBe(false);
     expect(shown(refusal({}))).toBe("From the server");
+  });
+});
+
+describe("localizeStopAskingError", () => {
+  it("marks only a refused stop-asking approval, after a wire round trip", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2DispatchCommandError);
+    const shown = (fields: { readonly stopAskingRefused?: true }) => {
+      const error = new OrchestrationV2DispatchCommandError({
+        commandId: CommandId.make("command-1"),
+        commandType: "runtime-request.respond",
+        message: "From the server",
+        ...fields,
+      });
+      return errorDisplayMessage(
+        localizeStopAskingError(Schema.decodeSync(codec)(Schema.encodeSync(codec)(error))),
+      );
+    };
+
+    expect(shown({ stopAskingRefused: true })).toBe(
+      "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+    );
+    expect(shown({})).toBe("From the server");
   });
 });
 

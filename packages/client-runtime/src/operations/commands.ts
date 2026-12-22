@@ -1,5 +1,9 @@
 import { msg } from "gt-i18n";
-import { localizeProjectDeleteError, localizeRuntimeModeError } from "../errors/orchestration.ts";
+import {
+  localizeProjectDeleteError,
+  localizeRuntimeModeError,
+  localizeStopAskingError,
+} from "../errors/orchestration.ts";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@n9tools/shared/composerContextReferences";
 import {
@@ -264,6 +268,8 @@ export interface RespondToThreadApprovalInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly decision: ProviderApprovalDecision;
   readonly feedback?: string;
+  /** Only with "accept", and only where `canStopAskingInThread` allows it. */
+  readonly stopAsking?: true;
 }
 
 export interface RespondToThreadUserInputInput extends ThreadCommandInput {
@@ -1151,7 +1157,8 @@ export const respondToThreadApproval = Effect.fn("EnvironmentCommands.respondToT
       requestId: input.requestId,
       decision: input.decision,
       ...(input.feedback === undefined ? {} : { feedback: input.feedback }),
-    });
+      ...(input.stopAsking === undefined ? {} : { stopAsking: input.stopAsking }),
+    }).pipe(Effect.mapError(localizeStopAskingError));
   },
 );
 

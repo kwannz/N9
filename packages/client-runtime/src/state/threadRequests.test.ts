@@ -27,6 +27,7 @@ import {
   derivePendingThreadRequests,
   approvalTextParts,
   answerApprovalsForSend,
+  canStopAskingInThread,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -157,6 +158,88 @@ describe("declining approvals before sending", () => {
       true,
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
+  });
+});
+
+describe("offering to stop asking in a thread", () => {
+  const approval: ThreadPendingApproval = {
+    requestId,
+    requestKind: "command",
+    createdAt: "2026-10-19T00:00:00Z",
+    responseCapability: "live",
+  };
+  const offered: Parameters<typeof canStopAskingInThread>[0] = {
+    capabilities: { stopAskingInThread: true },
+    managedPolicy: undefined,
+    runtimeMode: "approval-required",
+    approval,
+  };
+  const withApproval = (fields: Partial<ThreadPendingApproval>) => ({
+    ...offered,
+    approval: { ...approval, ...fields },
+  });
+  const option = (decision: "accept" | "acceptForSession" | "decline") => ({
+    decision,
+    label: decision,
+  });
+
+  it.each([
+    ["a live approval below full access", offered, true],
+    ["auto mode", { ...offered, runtimeMode: "auto" as const }, true],
+    ["full access", { ...offered, runtimeMode: "full-access" as const }, false],
+    ["an older server", { ...offered, capabilities: {} }, false],
+    ["an environment not loaded yet", { ...offered, capabilities: undefined }, false],
+    [
+      "a managed cap below full access",
+      {
+        ...offered,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: "auto" as const },
+        },
+      },
+      false,
+    ],
+    [
+      "a managed cap at full access",
+      {
+        ...offered,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: "full-access" as const },
+        },
+      },
+      true,
+    ],
+    [
+      "a request with no live session",
+      withApproval({ responseCapability: "not_resumable" }),
+      false,
+    ],
+    [
+      "a prompt raised in every mode",
+      withApproval({ fullAccessOverride: "provider_check" }),
+      false,
+    ],
+    [
+      "a push hooks approval",
+      withApproval({ pushHooks: { branch: "main", files: [], commands: [] } }),
+      false,
+    ],
+    [
+      "options with a plain accept",
+      withApproval({ options: [option("accept"), option("decline")] }),
+      true,
+    ],
+    [
+      "options without one",
+      withApproval({ options: [option("acceptForSession"), option("decline")] }),
+      false,
+    ],
+  ])("decides for %s", (_case, input, expected) => {
+    expect(canStopAskingInThread(input)).toBe(expected);
   });
 });
 

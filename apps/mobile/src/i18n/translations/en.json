@@ -9021,6 +9021,8 @@
   "9f2be60c5c4088af": "command",
   "9f2c6d51d49ab51c": "Could not set the side chat's permission mode.",
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
+  "9f22c856007a6fb0": "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+  "51fa6dfd05c5c807": "Approve and stop asking in this thread",
   "9f03fbedd0b69e13": "The project has new threads since removal was confirmed. Review them and try again.",
   "9f42e4d4e7c6d292": "Checked linked pull requests",
   "9f57a1daf0a75a15": "Session history and sign-in",

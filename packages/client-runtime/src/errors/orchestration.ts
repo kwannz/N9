@@ -43,6 +43,19 @@ export function localizeRuntimeModeError<E>(error: E): E {
   return withI18nMessage(error, msg("Stop the current turn to change the permission mode."));
 }
 
+/** Gives a refused "stop asking in this thread" its marked text. */
+export function localizeStopAskingError<E>(error: E): E {
+  if (!isOrchestrationV2DispatchCommandError(error) || error.stopAskingRefused !== true) {
+    return error;
+  }
+  return withI18nMessage(
+    error,
+    msg(
+      "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
+    ),
+  );
+}
+
 /** Gives a project removal refused because of unconfirmed threads its marked text. */
 export function localizeProjectDeleteError<E>(error: E): E {
   if (!isProjectMutationError(error) || error.hasUnconfirmedThreads !== true) return error;

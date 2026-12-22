@@ -4189,10 +4189,21 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /**
+     * Also sets the thread to full access, in the same commit. Only a person may set it, and only
+     * where the server advertises `stopAskingInThread`: an older one drops it and keeps asking.
+     */
+    stopAsking: Schema.optional(Schema.Literal(true)),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),
-  }),
+  }).pipe(
+    Schema.check(
+      Schema.makeFilter((command) => command.stopAsking !== true || command.decision === "accept", {
+        expected: "stopAsking only with an accept decision",
+      }),
+    ),
+  ),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
     commandId: CommandId,
@@ -5118,6 +5129,8 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     detail: Schema.optional(Schema.String),
     /** Nothing was recorded: the same command can succeed once the thread's turn ends. */
     blockedByActiveTurn: Schema.optional(Schema.Literal(true)),
+    /** `stopAsking` is not allowed here: nothing was recorded and the request is still pending. */
+    stopAskingRefused: Schema.optional(Schema.Literal(true)),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

@@ -1,16 +1,21 @@
-import type {
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadId,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2UserInputQuestion,
-  ProviderApprovalFullAccessOverride,
-  ProviderApprovalOption,
-  ProviderApprovalPushHooks,
-  ProviderApprovalDecision,
-  ProviderRequestKind,
-  RuntimeRequestId,
+import {
+  isApprovalSkippedByFullAccess,
+  isRuntimeModeAbove,
+  type ExecutionEnvironmentCapabilities,
+  type ManagedPolicySummary,
+  type RuntimeMode,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalFullAccessOverride,
+  type ProviderApprovalOption,
+  type ProviderApprovalPushHooks,
+  type ProviderApprovalDecision,
+  type ProviderRequestKind,
+  type RuntimeRequestId,
 } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -92,6 +97,29 @@ export interface ThreadPendingApproval {
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
+}
+
+/** @public */
+export const STOP_ASKING_IN_THREAD_LABEL = msg("Approve and stop asking in this thread");
+
+/**
+ * Whether to offer "Approve and stop asking in this thread" for a request. `runtimeMode` is the
+ * mode of the thread the request belongs to, which for a subagent's request is the child thread.
+ * @public
+ */
+export function canStopAskingInThread(input: {
+  readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "stopAskingInThread"> | undefined;
+  readonly managedPolicy: ManagedPolicySummary | undefined;
+  readonly runtimeMode: RuntimeMode;
+  readonly approval: ThreadPendingApproval;
+}): boolean {
+  return (
+    input.capabilities?.stopAskingInThread === true &&
+    input.approval.responseCapability === "live" &&
+    isApprovalSkippedByFullAccess(input.approval) &&
+    isRuntimeModeAbove("full-access", input.runtimeMode) &&
+    !isRuntimeModeAbove("full-access", input.managedPolicy?.limits?.maxRuntimeMode)
+  );
 }
 
 export interface ApprovalTextPart {

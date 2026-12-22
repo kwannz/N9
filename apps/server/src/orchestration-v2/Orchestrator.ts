@@ -13190,6 +13190,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
+      // Server callers skip the wire schema. Only a client's own session is stamped "user".
+      if (
+        command.stopAsking === true &&
+        (command.createdBy !== "user" || command.decision !== "accept")
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only a person can approve a request and stop asking in its thread.",
+        });
+      }
       const context = yield* projectionStore
         .getRuntimeResponseContext(command.threadId, command.requestId)
         .pipe(
