@@ -68,6 +68,7 @@ import {
 } from "./chat/threadSubagentsPanel.logic";
 import { subagentRequest } from "@n9tools/client-runtime/state/threads";
 import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
+import { useStopAskingContext } from "./chat/stopAskingInThread";
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@n9tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@n9tools/shared/threadPullRequests";
@@ -1719,6 +1720,7 @@ export default function ChatView(props: ChatViewProps) {
     activePendingIsResponding,
     respondingRequestIds,
     onRespondToApproval: onRespondToApprovalStable,
+    onStopAskingInThread: onStopAskingInThreadStable,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
     onChangeActivePendingUserInputCustomAnswer,
@@ -1736,6 +1738,9 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     setThreadError,
   });
+  const stopAskingContext = useStopAskingContext(
+    isServerThread && pendingApprovals.length > 0 ? activeThreadRef : null,
+  );
   const [heldApprovalRequestIds, setHeldApprovalRequestIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -3497,6 +3502,8 @@ export default function ChatView(props: ChatViewProps) {
     setPendingServerThreadEnvModeEntry,
     setPendingServerThreadStartFromOriginByThreadId,
     scheduleComposerFocus: scheduleComposerFocusStable,
+    capabilities: serverConfig?.environment.capabilities,
+    setThreadError,
   });
   const { onResume, isResuming } = useComposerResume({
     environmentId,
@@ -4181,6 +4188,8 @@ export default function ChatView(props: ChatViewProps) {
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}
+                  stopAskingContext={stopAskingContext}
+                  onStopAskingInThread={onStopAskingInThreadStable}
                   canOperateThread={canOperateThread}
                   threadDetailRef={routeThreadDetailRef}
                   entriesInput={timelineEntriesInput}

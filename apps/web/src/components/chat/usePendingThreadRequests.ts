@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
+import type { RespondToThreadApprovalInput } from "@n9tools/client-runtime/operations";
 import type { ThreadStructure } from "@n9tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
@@ -33,6 +34,7 @@ import {
   refreshExpiredAttachmentUploads,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
+import { stopAskingInThread } from "./stopAskingInThread";
 import { composerDraftContentChanged } from "./composerSend.logic";
 import {
   buildPendingUserInputAnswers,
@@ -361,10 +363,9 @@ export function usePendingThreadRequests(input: {
     : false;
   const activePendingApproval = pendingApprovals[0] ?? null;
 
-  const onRespondToApproval = async (
+  const answerApproval = async (
     requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-    feedback?: string,
+    answer: Pick<RespondToThreadApprovalInput, "decision" | "feedback" | "stopAsking">,
   ) => {
     if (!activeThreadId || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
       return;
@@ -379,12 +380,7 @@ export function usePendingThreadRequests(input: {
     );
     const result = await respondToThreadApproval({
       environmentId,
-      input: {
-        threadId: activeThreadId,
-        requestId,
-        decision,
-        ...(feedback === undefined ? {} : { feedback }),
-      },
+      input: { threadId: activeThreadId, requestId, ...answer },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
@@ -396,7 +392,17 @@ export function usePendingThreadRequests(input: {
     setRespondingRequestIds((existing) => existing.filter((id) => id !== requestId));
     return result;
   };
-  const onRespondToApprovalStable = useStableCallback(onRespondToApproval);
+  const onRespondToApprovalStable = useStableCallback(
+    (requestId: RuntimeRequestId, decision: ProviderApprovalDecision, feedback?: string) =>
+      answerApproval(requestId, { decision, ...(feedback === undefined ? {} : { feedback }) }),
+  );
+  const onStopAskingInThreadStable = useStableCallback(async (requestId: RuntimeRequestId) =>
+    activeThreadId
+      ? stopAskingInThread({ environmentId, threadId: activeThreadId }, () =>
+          answerApproval(requestId, { decision: "accept", stopAsking: true }),
+        )
+      : undefined,
+  );
 
   const onRespondToUserInput = async (
     requestId: RuntimeRequestId,
@@ -732,6 +738,7 @@ export function usePendingThreadRequests(input: {
     activePendingIsResponding,
     respondingRequestIds,
     onRespondToApproval: onRespondToApprovalStable,
+    onStopAskingInThread: onStopAskingInThreadStable,
     onDismissUserInput: onDismissUserInputStable,
     onSelectActivePendingUserInputOption: onSelectActivePendingUserInputOptionStable,
     onChangeActivePendingUserInputCustomAnswer,

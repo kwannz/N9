@@ -2,6 +2,7 @@
 // 边界：只包装展示层的响应回调；真实审批 RPC 与响应状态由 TimelineRowCtx 上层持有。
 // 不变量：同一次确认只播一次 ImpactFrame；同一决策与卡片槽位切换冷却期内不重复提交。
 import {
+  canStopAskingInThread,
   FULL_ACCESS_OVERRIDE_QUESTION,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_LABEL,
@@ -71,7 +72,13 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
 }: {
   approval: PendingApproval;
 }) {
-  const { respondingRequestIds, canOperateThread, onRespondToApproval } = use(TimelineRowCtx);
+  const {
+    respondingRequestIds,
+    canOperateThread,
+    onRespondToApproval,
+    stopAskingContext,
+    onStopAskingInThread,
+  } = use(TimelineRowCtx);
   const m = useMessages();
   const sharedHitstop = use(ApprovalHitstopContext);
   const [localSlotHitstop] = useState(() => createHitstopGate());
@@ -93,11 +100,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
   const { pushHooks } = approval;
   const label = pushHooks ? PUSH_HOOKS_APPROVAL_LABEL : presentation.label;
   const canRespond = approval.responseCapability === "live";
-  const respondToApproval = async (
-    requestId: RuntimeRequestId,
-    decision: ProviderApprovalDecision,
-  ) => {
-    if (!onRespondToApproval) return;
+  const submit = async (decision: ProviderApprovalDecision, send: () => Promise<unknown>) => {
     const now = performance.now();
     if (slotHitstop.evaluate(now).code !== "allow") return;
     let actionHitstop = decisionHitstops.get(decision);
@@ -108,7 +111,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
     if (actionHitstop.evaluate(now).code !== "allow") return;
     actionHitstop.noteSlotChange(now);
     setImpact((nonce) => nonce + 1);
-    const result = await onRespondToApproval(requestId, decision);
+    const result = await send();
     if (
       result !== null &&
       typeof result === "object" &&
@@ -119,6 +122,18 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
     }
     return result;
   };
+  const respondToApproval = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) =>
+    onRespondToApproval
+      ? submit(decision, () => onRespondToApproval(requestId, decision))
+      : undefined;
+  const offersStopAsking =
+    canOperateThread &&
+    onStopAskingInThread !== undefined &&
+    stopAskingContext != null &&
+    canStopAskingInThread({ ...stopAskingContext, approval });
   return (
     <div
       role="group"
@@ -203,7 +218,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       ) : null}
       {canRespond ? (
         onRespondToApproval ? (
-          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-end">
             <ComposerPendingApprovalActions
               requestId={approval.requestId}
               disabled={!canOperateThread}
@@ -211,6 +226,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
               canRespond={canRespond}
               options={approval.options}
               onRespondToApproval={respondToApproval}
+              onStopAsking={
+                offersStopAsking
+                  ? (requestId) => submit("accept", () => onStopAskingInThread(requestId))
+                  : undefined
+              }
             />
           </div>
         ) : null

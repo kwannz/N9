@@ -101,6 +101,8 @@ function Picker(props: {
     setPendingServerThreadEnvModeEntry: () => {},
     setPendingServerThreadStartFromOriginByThreadId: () => {},
     scheduleComposerFocus: () => {},
+    capabilities: undefined,
+    setThreadError: () => {},
   });
   return (
     <button

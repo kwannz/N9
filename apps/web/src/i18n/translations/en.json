@@ -6546,6 +6546,13 @@
   "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
   "9f22c856007a6fb0": "This thread can't switch to Full access, so nothing was approved. Approve just this request instead.",
   "51fa6dfd05c5c807": "Approve and stop asking in this thread",
+  "706b12932495f1a4": "To stop asking, this thread switches to Full access. You can change it back in the permissions menu.",
+  "7d575e4d80fb645b": [
+    "To stop asking, ",
+    { "i": 1, "v": "v" },
+    " switches to Full access. You can change it back in that thread's permissions menu."
+  ],
+  "ef155cbaee60822c": "Failed to update permission mode.",
   "9f03fbedd0b69e13": "The project has new threads since removal was confirmed. Review them and try again.",
   "780bf019846f3721": "Clipboard API is unavailable while copying branch name.",
   "3dad39d8368e9841": "Failed to copy branch name to the clipboard.",
