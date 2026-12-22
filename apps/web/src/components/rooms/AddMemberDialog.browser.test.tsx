@@ -71,9 +71,11 @@ vi.mock(import("../../state/query"), async (original) => ({
     const data =
       atom?.__key === "templates"
         ? { templates: state.templates }
-        : atom?.__key === "versions"
-          ? { versions: [{ version: 2 }, { version: 1 }] }
-          : null;
+        : atom?.__key === "bots"
+          ? { bots: [] }
+          : atom?.__key === "versions"
+            ? { versions: [{ version: 2 }, { version: 1 }] }
+            : null;
     return {
       data,
       dataUpdatedAt: 0,
@@ -95,6 +97,13 @@ vi.mock(
           __key: "instantiateMember",
           permissionAtom: () => Atom.make(true),
         },
+        addBotMember: {
+          __key: "addBotMember",
+          permissionAtom: () => Atom.make(false),
+        },
+      },
+      botEnvironment: {
+        list: () => ({ __key: "bots" }),
       },
       botTemplateEnvironment: {
         list: () => ({ __key: "templates" }),

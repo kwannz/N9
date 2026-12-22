@@ -78,21 +78,77 @@ export function normalizeBotNoteText(text: string): string | null {
   return trimmed.slice(0, BOT_NOTE_MAX_CHARS);
 }
 
-/** Strictly scoped to a single (room_id, instance_id) pair; never leaks notes across rooms or tombstones. */
+interface MemoryNoteRow {
+  readonly note_id: string;
+  readonly bot_id: string;
+  readonly text: string;
+  readonly source: "person" | "bot" | "seed";
+  readonly created_at: string;
+}
+
+export interface InstanceNotePartitions {
+  readonly roomNotes: ReadonlyArray<RoomBotNote>;
+  readonly botNotes: ReadonlyArray<RoomBotNote>;
+}
+
+/** Bot-level memory is shared across rooms; each partition is budgeted independently from room-local notes. */
+export const readBotMemoryNotes = Effect.fn("botNotes.readMemory")(function* (botId: BotId) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<MemoryNoteRow>`
+    SELECT note_id, bot_id, text, source, created_at
+    FROM bot_memory_notes
+    WHERE bot_id = ${botId}
+    ORDER BY created_at ASC, note_id ASC
+  `;
+  return clampBotNotesToBudget(
+    rows.map((row) => ({
+      noteId: row.note_id,
+      botId: row.bot_id as BotId,
+      text: row.text,
+      source: row.source === "bot" ? ("bot" as const) : ("person" as const),
+      createdAt: row.created_at,
+    })),
+  );
+});
+
+export const readInstanceNotePartitions = Effect.fn("botNotes.readInstancePartitions")(
+  function* (input: {
+    readonly roomId: string;
+    readonly instanceId: string;
+    readonly botId?: BotId;
+  }): Effect.fn.Return<InstanceNotePartitions, SqlError.SqlError, SqlClient.SqlClient> {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<InstanceNoteRow>`
+      SELECT note_id, room_id, instance_id, text, source, created_at
+      FROM room_instance_notes
+      WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+      ORDER BY created_at, note_id
+    `;
+    const effectiveBotId = input.botId ?? (input.instanceId as BotId);
+    const roomNotes = clampBotNotesToBudget(
+      rows.map((row) => instanceRowToBotNote(row, effectiveBotId)),
+    );
+    const memberRows = yield* sql<{ readonly source_bot_id: string | null }>`
+      SELECT source_bot_id FROM room_member_instances
+      WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+      LIMIT 1
+    `;
+    const memoryBotId =
+      memberRows[0] !== undefined && memberRows[0].source_bot_id !== null
+        ? (memberRows[0].source_bot_id as BotId)
+        : undefined;
+    const botNotes = memoryBotId === undefined ? [] : yield* readBotMemoryNotes(memoryBotId);
+    return { roomNotes, botNotes };
+  },
+);
+
 export const readInstanceNotes = Effect.fn("botNotes.readInstance")(function* (input: {
   readonly roomId: string;
   readonly instanceId: string;
   readonly botId?: BotId;
 }): Effect.fn.Return<ReadonlyArray<RoomBotNote>, SqlError.SqlError, SqlClient.SqlClient> {
-  const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<InstanceNoteRow>`
-    SELECT note_id, room_id, instance_id, text, source, created_at
-    FROM room_instance_notes
-    WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
-    ORDER BY created_at, note_id
-  `;
-  const effectiveBotId = input.botId ?? (input.instanceId as BotId);
-  return clampBotNotesToBudget(rows.map((row) => instanceRowToBotNote(row, effectiveBotId)));
+  const partitions = yield* readInstanceNotePartitions(input);
+  return [...partitions.roomNotes, ...partitions.botNotes];
 });
 
 const appendInstanceNote = Effect.fn("botNotes.appendInstance")(function* (input: {

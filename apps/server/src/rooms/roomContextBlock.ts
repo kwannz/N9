@@ -79,6 +79,8 @@ export interface RoomContextBlockInput {
   readonly identity: RoomContextIdentity;
   readonly ledger: RoomWorkLedger;
   readonly notes: ReadonlyArray<RoomBotNote>;
+  /** Shared Bot-level memory, kept apart from room-local notes in the incremental budget. */
+  readonly botMemoryNotes?: ReadonlyArray<RoomBotNote>;
   /** 旧版死字段，仅为已有调用方的对象字面量兼容；增量块不再渲染独立结论节。 */
   readonly conclusions?: ReadonlyArray<RoomContextConclusion>;
   readonly pointers: ReadonlyArray<RoomContextPointer>;
@@ -290,7 +292,7 @@ function renderFixed(
   ].join("\n");
 }
 
-type IncrementalSection = "unfinished" | "pins" | "notes" | "pointers" | "summary";
+type IncrementalSection = "unfinished" | "pins" | "notes" | "bot_memory" | "pointers" | "summary";
 
 interface IncrementalUnit {
   readonly section: IncrementalSection;
@@ -303,6 +305,7 @@ const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, 
   ["unfinished", "<unfinished_work>", "</unfinished_work>"],
   ["pins", "<room_pins>", "</room_pins>"],
   ["notes", "<bot_notes>", "</bot_notes>"],
+  ["bot_memory", "<bot_memory>", "</bot_memory>"],
   ["pointers", "<pointers>", "</pointers>"],
   ["summary", "<room_summary_delta>", "</room_summary_delta>"],
 ];
@@ -342,6 +345,16 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
         compareText(left.createdAt, right.createdAt) || compareText(left.noteId, right.noteId),
     )
     .map((note) => ({ section: "notes" as const, priority: 3, text: renderNote(identity, note) }));
+  const botMemory = (input.botMemoryNotes ?? [])
+    .toSorted(
+      (left, right) =>
+        compareText(left.createdAt, right.createdAt) || compareText(left.noteId, right.noteId),
+    )
+    .map((note) => ({
+      section: "bot_memory" as const,
+      priority: 4,
+      text: renderNote(identity, note),
+    }));
   const pointers = input.pointers
     .filter((pointer) => input.roomMessageIds.has(pointer.messageId))
     .toSorted((left, right) => compareText(left.messageId, right.messageId))
@@ -350,7 +363,7 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
       priority: 5,
       text: renderPointer(pointer),
     }));
-  return [...unfinished, ...summary, ...pins, ...notes, ...pointers];
+  return [...unfinished, ...summary, ...pins, ...notes, ...botMemory, ...pointers];
 }
 
 function renderIncremental(units: ReadonlyArray<IncrementalUnit>, droppedItems: number): string {

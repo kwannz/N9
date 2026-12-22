@@ -357,6 +357,7 @@ import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as BotTemplateService from "./bots/BotTemplateService.ts";
+import * as BotService from "./bots/BotService.ts";
 import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
 import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
@@ -1276,7 +1277,7 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
-const ROOMS_WS_RPC_PREFIXES = ["rooms", "botTemplates"] as const;
+const ROOMS_WS_RPC_PREFIXES = ["rooms", "botTemplates", "bots"] as const;
 type RoomsWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof ROOMS_WS_RPC_PREFIXES)[number]}.${string}` }
@@ -2275,6 +2276,7 @@ export const layerWsRpc = (
       const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
       const dispatchServiceOption = yield* Effect.serviceOption(DispatchService.DispatchService);
       const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
+      const botsOption = yield* Effect.serviceOption(BotService.BotService);
       const wsCaller = {
         kind: "ws_session" as const,
         sessionId: currentSession.sessionId,
@@ -2293,6 +2295,17 @@ export const layerWsRpc = (
               }),
             )
           : run(botTemplatesOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
+      const withBots = <A>(
+        run: (service: BotService.BotServiceShape) => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        Option.isNone(botsOption)
+          ? Effect.fail(
+              new RoomError({
+                code: "internal",
+                message: "BotService is not available on this server.",
+              }),
+            )
+          : run(botsOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
       const withRoomAction = <A>(
         action: import("@n9tools/contracts").RoomActionName,
         run: () => Effect.Effect<A, RoomError>,
@@ -3358,6 +3371,19 @@ export const layerWsRpc = (
           withBotTemplates((service) => service.importDirectory(input)),
         [WS_METHODS.botTemplatesExportDirectory]: (input) =>
           withBotTemplates((service) => service.exportDirectory(input)),
+        [WS_METHODS.botsList]: (input) => withBots((service) => service.list(input)),
+        [WS_METHODS.botsGet]: (input) => withBots((service) => service.get(input)),
+        [WS_METHODS.botsCreate]: (input) => withBots((service) => service.create(input)),
+        [WS_METHODS.botsUpdate]: (input) => withBots((service) => service.update(input)),
+        [WS_METHODS.botsRemove]: (input) => withBots((service) => service.remove(input)),
+        [WS_METHODS.botsRestore]: (input) => withBots((service) => service.restore(input)),
+        [WS_METHODS.botsUpgrade]: (input) => withBots((service) => service.upgrade(input)),
+        [WS_METHODS.botsListNotes]: (input) => withBots((service) => service.listNotes(input)),
+        [WS_METHODS.botsAddNote]: (input) => withBots((service) => service.addNote(input)),
+        [WS_METHODS.botsRemoveNote]: (input) => withBots((service) => service.removeNote(input)),
+        [WS_METHODS.botsSendMessage]: (input) => withBots((service) => service.sendMessage(input)),
+        [WS_METHODS.botsRotateSession]: (input) =>
+          withBots((service) => service.rotateSession(input)),
         [WS_METHODS.roomsListBots]: () => withRoomAction("rooms.listBots", () => rooms.listBots()),
         [WS_METHODS.roomsCreateBot]: (input) =>
           withRoomAction("rooms.createBot", () => rooms.createBot(input)),
@@ -3375,6 +3401,8 @@ export const layerWsRpc = (
           withRoomAction("rooms.addMember", () => rooms.addMember(input)),
         [WS_METHODS.roomsRemoveMember]: (input) =>
           withRoomAction("rooms.removeMember", () => rooms.removeMember(input)),
+        [WS_METHODS.roomsAddBotMember]: (input) =>
+          withRoomMembers("rooms.addBotMember", (service) => service.addBotMember(input)),
         [WS_METHODS.roomsInstantiateMember]: (input) =>
           withRoomMembers("rooms.instantiateMember", (service) => service.instantiate(input)),
         [WS_METHODS.roomsUpdateMemberInstance]: (input) =>
@@ -5911,6 +5939,7 @@ export const layer = Layer.unwrap(
     );
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
+    const botsOption = yield* Effect.serviceOption(BotService.BotService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -6067,11 +6096,16 @@ export const layer = Layer.unwrap(
                 Layer.merge(Layer.succeed(RoomService.RoomService, rooms), roomMembersLayer),
               ),
               Layer.provide(
-                Option.isSome(botTemplatesOption)
-                  ? Layer.succeed(BotTemplateService.BotTemplateService, botTemplatesOption.value)
-                  : BotTemplateService.layer.pipe(
-                      Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
-                    ),
+                Layer.merge(
+                  Option.isSome(botTemplatesOption)
+                    ? Layer.succeed(BotTemplateService.BotTemplateService, botTemplatesOption.value)
+                    : BotTemplateService.layer.pipe(
+                        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                      ),
+                  Option.isSome(botsOption)
+                    ? Layer.succeed(BotService.BotService, botsOption.value)
+                    : BotService.layer.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
+                ),
               ),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),

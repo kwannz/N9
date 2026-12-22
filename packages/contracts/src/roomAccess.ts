@@ -163,6 +163,71 @@ export interface RoomActionPolicy {
 }
 
 export const ROOM_ACTIONS = {
+  "bots.list": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.get": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.listNotes": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.create": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.update": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.remove": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "bots.restore": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.upgrade": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.addNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.removeNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: true,
+    allowBotCaller: false,
+  },
+  "bots.sendMessage": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.rotateSession": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "rooms.addBotMember": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
   [BOT_TEMPLATE_WS_METHODS.botTemplatesList]: {
     requiredScopes: [AuthOrchestrationReadScope],
     destructive: false,

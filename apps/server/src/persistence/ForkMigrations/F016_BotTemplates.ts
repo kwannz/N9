@@ -117,6 +117,11 @@ export default Effect.gen(function* () {
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bots'
   `;
   if (botsTable.length === 0) return;
+  // F026 replaced the legacy bots table with the Bot lifecycle schema; only backfill legacy-shaped rows.
+  const legacyShape = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('bots') WHERE name = 'persona' LIMIT 1
+  `;
+  if (legacyShape.length === 0) return;
 
   const legacyBots = yield* sql<LegacyBotRow>`
     SELECT

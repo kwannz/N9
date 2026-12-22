@@ -1,5 +1,5 @@
-// 职责：侧栏 N9 标志下方的 Bot 卡片：头像首字母、名称、状态点、活跃任务数与 SOUL.md 首行简介，点击打开该 Bot 所在房间。
-// 边界：数据只来自已有的 rooms RPC 查询（bots / list）与外壳快照，不轮询、不读文件；推导在 sidebarBotCards.logic.ts。
+// 职责：侧栏 N9 标志下方的 Bot 卡片：头像首字母、名称、状态点、活跃任务数与 SOUL.md 首行简介，点击打开该 Bot 的主独立会话。
+// 边界：数据只来自已有的 bots / list 查询与外壳快照，不轮询、不读文件；推导在 sidebarBotCards.logic.ts。
 // 不变量：Labs 关闭或无连接环境时不渲染；Bot 列表未返回前不渲染（不闪空态）；状态点静态无动画；
 // 图标折叠（data-collapsible=icon）时只剩头像，名称与简介靠 tooltip。
 import type { EnvironmentId, RoomSummary } from "@n9tools/contracts";
@@ -20,7 +20,8 @@ import {
   reportGithubIssueViaServer,
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
-import { roomEnvironment } from "../rooms/roomAtoms";
+import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
+import { BotCreateDialog } from "../rooms/BotCreateDialog";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -49,6 +50,7 @@ export function SidebarBotCardView(props: {
   readonly cards: ReadonlyArray<SidebarBotCardModel>;
   readonly onOpen: (card: SidebarBotCardModel) => void;
   readonly onOpenAll: () => void;
+  readonly onAddBot: () => void;
   readonly buildReportUrl?: () => string;
   readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
   readonly loadError?: string | null;
@@ -133,7 +135,7 @@ export function SidebarBotCardView(props: {
           <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
             {props.loadError ? <T>Could not load bots</T> : <T>No bots yet</T>}
           </span>
-          <Button type="button" size="sm" variant="ghost" onClick={props.onOpenAll}>
+          <Button type="button" size="sm" variant="ghost" onClick={props.onAddBot}>
             <PlusIcon />
             <T>Add bot</T>
           </Button>
@@ -241,7 +243,8 @@ function ConnectedSidebarBotCard({
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const botsQuery = useEnvironmentQuery(roomEnvironment.bots({ environmentId, input: {} }));
+  const [createBotOpen, setCreateBotOpen] = useState(false);
+  const botsQuery = useEnvironmentQuery(botEnvironment.list({ environmentId, input: {} }));
   const listQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
   useEffect(() => installRecentRuntimeErrorCapture(), []);
@@ -272,36 +275,48 @@ function ConnectedSidebarBotCard({
       : sidebarBotCards({ bots, rooms, live: parseLiveThreadSignature(signature) });
   if (cards === null) return null;
 
-  const go = (room: string | null) => {
+  const openRoomList = () => {
+    if (isMobile) setOpenMobile(false);
+    void navigate({ to: "/rooms", search: { env: environmentId } });
+  };
+  const openCard = (card: SidebarBotCardModel) => {
     if (isMobile) setOpenMobile(false);
     void navigate({
       to: "/rooms",
-      search: { env: environmentId as string, ...(room === null ? {} : { room }) },
+      search: { env: environmentId, bot: card.botId },
     });
   };
   return (
-    <SidebarBotCardView
-      cards={cards}
-      loadError={loadError}
-      buildReportUrl={() =>
-        buildGithubDiagnosticsIssueUrl({
-          source: "sidebar-bot-card",
-          error: loadError,
-          serverVersion,
-          serverPlatform,
-        })
-      }
-      onUploadReport={() =>
-        reportGithubIssueViaServer({
-          source: "sidebar-bot-card",
-          error: loadError,
-          serverVersion,
-          serverPlatform,
-        })
-      }
-      onOpen={(card) => go(card.roomId)}
-      onOpenAll={() => go(null)}
-    />
+    <>
+      <SidebarBotCardView
+        cards={cards}
+        loadError={loadError}
+        onAddBot={() => setCreateBotOpen(true)}
+        onOpen={openCard}
+        onOpenAll={openRoomList}
+        buildReportUrl={() =>
+          buildGithubDiagnosticsIssueUrl({
+            source: "sidebar-bot-card",
+            error: loadError,
+            serverVersion,
+            serverPlatform,
+          })
+        }
+        onUploadReport={() =>
+          reportGithubIssueViaServer({
+            source: "sidebar-bot-card",
+            error: loadError,
+            serverVersion,
+            serverPlatform,
+          })
+        }
+      />
+      <BotCreateDialog
+        environmentId={environmentId}
+        open={createBotOpen}
+        onOpenChange={setCreateBotOpen}
+      />
+    </>
   );
 }
 

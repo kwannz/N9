@@ -143,4 +143,32 @@ describe("botDescription", () => {
     expect(botDescription("- does `reviews`")).toBe("does reviews");
     expect(botDescription("---\n# leo\n***\nships growth")).toBe("ships growth");
   });
+
+  it("reads instantiated Bot fields and exposes the primary standalone thread", () => {
+    const cards = sidebarBotCards({
+      bots: [
+        {
+          botId: "bot:1",
+          name: "Scout",
+          baseline: { persona: "# Scout\nKeeps changes minimal" },
+          overrides: {},
+          standaloneThreadId: "thread:standalone",
+        } as never,
+      ],
+      rooms: [room("busy", [member("bot:1", "t-busy")])],
+      live: new Map([["t-busy", "working" as const]]),
+    });
+    expect(cards).toEqual([
+      {
+        botId: "bot:1",
+        name: "Scout",
+        initial: "S",
+        description: "Keeps changes minimal",
+        status: "working",
+        activeCount: 1,
+        roomId: "busy",
+        threadId: "thread:standalone",
+      },
+    ]);
+  });
 });

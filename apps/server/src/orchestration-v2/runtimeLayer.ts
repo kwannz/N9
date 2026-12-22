@@ -60,6 +60,7 @@ import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as BotTemplateService from "../bots/BotTemplateService.ts";
+import * as BotService from "../bots/BotService.ts";
 import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
 import * as ContextHubService from "../contextHub/ContextHubService.ts";
 import * as DispatchEffects from "../dispatch/DispatchEffects.ts";
@@ -548,6 +549,7 @@ export const layerProduction = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerDynamicWorkflowsProvided),
   Layer.provideMerge(BotTemplateService.layer),
+  Layer.provideMerge(BotService.layer),
   Layer.provideMerge(layerRoomRouter),
   Layer.provideMerge(RoomAccessPolicy.layer),
   Layer.provideMerge(ContextHubService.layer),

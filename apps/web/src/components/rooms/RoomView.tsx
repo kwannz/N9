@@ -726,6 +726,7 @@ export function RoomView(props: {
                   member={member}
                   pinnedVersion={member.pinnedVersion}
                   updateAvailable={
+                    (member.sourceBotId ?? null) === null &&
                     member.templateId !== undefined &&
                     member.pinnedVersion !== undefined &&
                     (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion

@@ -350,6 +350,9 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`DROP TABLE IF EXISTS bot_threads`;
+        yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
+        yield* sql`DROP TABLE IF EXISTS bots`;
         yield* createPreF017Tables(sql);
         yield* sql`DROP TABLE IF EXISTS bot_template_versions`;
         yield* sql`DROP TABLE IF EXISTS bot_templates`;
@@ -442,6 +445,9 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`DROP TABLE IF EXISTS bot_threads`;
+        yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
+        yield* sql`DROP TABLE IF EXISTS bots`;
         yield* createPreF017Tables(sql);
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
@@ -740,6 +746,9 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
         yield* sql`DROP TABLE IF EXISTS rooms`;
+        yield* sql`DROP TABLE IF EXISTS bot_threads`;
+        yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
+        yield* sql`DROP TABLE IF EXISTS bots`;
         yield* createPreF017Tables(sql);
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 

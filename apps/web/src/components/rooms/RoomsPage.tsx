@@ -1,12 +1,11 @@
-// 职责：房间页：环境与房间列表（已归档的折叠在下方）、建群入口，以及选中房间的完整视图。
-// 边界：环境用 `env` 查询参数钉住；房间选择写回 `room`；所有数据来自 client-runtime 的 rooms state。
-// 不变量：切换环境会清掉另一个环境的房间选择；Labs 关闭时入口不出现，但直链给出开启提示。
+// 职责：房间模块的列表页（/rooms）与房间内容窗口（/rooms/$roomId）；?room= 旧链接在路由层重定向到内容窗口。
+// 边界：环境由 `env` 查询参数钉住；房间列表数据来自 client-runtime 的 rooms state；Bot 创建不打开房间。
 import {
   EnvironmentId,
   ProjectId,
   type EnvironmentId as EnvironmentIdType,
 } from "@n9tools/contracts";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
 
@@ -23,9 +22,11 @@ import { SidebarInset } from "../ui/sidebar";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { AddMemberDialog } from "./AddMemberDialog";
+import { BotConversationView } from "./BotConversationView";
+import { BotCreateDialog } from "./BotCreateDialog";
 import { CreateRoomDialog } from "./CreateRoomDialog";
 import { RoomView } from "./RoomView";
-import { roomEnvironment } from "./roomAtoms";
+import { botEnvironment, roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
 import { partitionArchivedRooms } from "@n9tools/client-runtime/state/rooms";
 import { Button } from "../ui/button";
@@ -33,24 +34,30 @@ import { Button } from "../ui/button";
 export interface RoomsSearch {
   readonly env?: string | undefined;
   readonly room?: string | undefined;
+  readonly bot?: string | undefined;
   /** Set to open the new-room dialog, e.g. from the command palette. */
   readonly new?: string | undefined;
   /** The home folder the new-room dialog offers first. */
   readonly project?: string | undefined;
 }
 
-export function RoomsPage() {
+function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const gt = useGT();
-  const search = useSearch({ from: "/_chat/rooms" });
   const navigate = useNavigate();
   const labsEnabled = useRoomsLabsEnabled();
-  const connectedIds = useConnectedEnvironmentIds();
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const search = useSearch({ from: "/_chat/rooms" });
+  const params = useParams({ strict: false });
+  const routeRoomId =
+    props.roomId ?? (typeof params.roomId === "string" ? params.roomId : undefined);
   const [creatingRoomState, setCreatingRoom] = useState(false);
   const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
+  const [createBotOpen, setCreateBotOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
+
+  const connectedIds = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
 
   const connected = environments.filter((environment) =>
     connectedIds.includes(environment.environmentId),
@@ -64,30 +71,41 @@ export function RoomsPage() {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
-  const go = (next: RoomsSearch) => void navigate({ to: "/rooms", search: next, replace: true });
-  const pickEnvironment = (next: EnvironmentIdType) => go({ env: next });
-  const pickRoom = (roomId: string) => {
-    if (environmentId === null) return;
-    go({ env: environmentId, room: roomId });
-  };
 
   const listQuery = useEnvironmentQuery(
     environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
   );
+  const botsQuery = useEnvironmentQuery(
+    environmentId === null ? null : botEnvironment.list({ environmentId, input: {} }),
+  );
   const rooms = listQuery.data?.rooms ?? [];
   const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
+  const selectedBotId = search.bot ?? null;
   const selectedRoom =
-    search.room === undefined
+    routeRoomId === undefined
       ? null
-      : (rooms.find((summary) => summary.room.id === search.room) ?? null);
+      : (rooms.find((summary) => summary.room.id === routeRoomId) ?? null);
   const showArchived = archivedOpen || selectedRoom?.room.archivedAt != null;
-  const roomRow = (summary: (typeof rooms)[number]) => (
-    <button
-      key={summary.room.id}
-      type="button"
+  const activeBots = (botsQuery.data?.bots ?? []).filter((bot) => bot.status === "active");
+  const botRow = (bot: (typeof activeBots)[number]) => (
+    <Link
+      key={bot.botId}
+      to="/rooms"
+      search={{ env: environmentId ?? undefined, bot: bot.botId }}
       className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
-      data-selected={summary.room.id === search.room ? "true" : undefined}
-      onClick={() => pickRoom(summary.room.id)}
+      data-selected={bot.botId === selectedBotId ? "true" : undefined}
+    >
+      <span className="truncate font-medium text-sm">{bot.name}</span>
+    </Link>
+  );
+  const roomRow = (summary: (typeof rooms)[number]) => (
+    <Link
+      key={summary.room.id}
+      to="/rooms/$roomId"
+      params={{ roomId: summary.room.id }}
+      search={{ env: environmentId ?? undefined }}
+      className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
+      data-selected={summary.room.id === routeRoomId ? "true" : undefined}
     >
       <span className="flex min-w-0 items-center gap-1.5">
         <span className="truncate font-medium text-sm">{summary.room.name}</span>
@@ -101,12 +119,14 @@ export function RoomsPage() {
         {summary.members.length} ·{" "}
         {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
       </span>
-    </button>
+    </Link>
   );
   const addingMemberRoom =
     addingMemberTo === null
       ? null
       : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
+  const goList = () =>
+    void navigate({ to: "/rooms", search: { env: environmentId ?? undefined }, replace: true });
   const environmentLabel =
     environmentId === null
       ? null
@@ -146,7 +166,14 @@ export function RoomsPage() {
             <Select
               value={environmentId}
               onValueChange={(value) => {
-                if (typeof value === "string") pickEnvironment(EnvironmentId.make(value));
+                if (typeof value === "string") {
+                  const next = EnvironmentId.make(value);
+                  void navigate({
+                    to: "/rooms",
+                    search: { env: next },
+                    replace: true,
+                  });
+                }
               }}
             >
               <SelectTrigger size="sm" className="w-auto max-w-72" aria-label={gt`Environment`}>
@@ -173,16 +200,35 @@ export function RoomsPage() {
               <span className="font-medium text-sm">
                 <T>N9 Bots</T>
               </span>
-              <Button
-                size="compact"
-                variant="outline"
-                disabled={environmentId === null}
-                onClick={() => setCreatingRoom(true)}
-              >
-                <T>New room</T>
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={environmentId === null}
+                  onClick={() => setCreatingRoom(true)}
+                >
+                  <T>Create room</T>
+                </Button>
+                <Button
+                  size="compact"
+                  variant="outline"
+                  disabled={environmentId === null}
+                  aria-label={gt`Create Bot (template)`}
+                  onClick={() => setCreateBotOpen(true)}
+                >
+                  <T>Create Bot</T>
+                </Button>
+              </div>
             </div>
             <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+              {activeBots.length === 0 ? null : (
+                <div className="mb-2 flex flex-col gap-1 border-b border-border/60 pb-2">
+                  <span className="px-2 font-medium text-muted-foreground text-xs">
+                    <T>Bots</T>
+                  </span>
+                  {activeBots.map(botRow)}
+                </div>
+              )}
               {environmentId === null ? (
                 <p className="p-2 text-muted-foreground text-sm">
                   {asked === null ? (
@@ -227,13 +273,19 @@ export function RoomsPage() {
               )}
             </div>
           </aside>
-          {environmentId !== null && selectedRoom !== null ? (
+          {environmentId !== null && selectedBotId !== null ? (
+            <BotConversationView
+              key={`${environmentId}:${selectedBotId}`}
+              environmentId={environmentId}
+              botId={selectedBotId}
+            />
+          ) : routeRoomId !== undefined && selectedRoom !== null && environmentId !== null ? (
             <RoomView
               key={selectedRoom.room.id}
               environmentId={environmentId}
               roomId={selectedRoom.room.id}
               onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
-              onDeleted={() => go({ env: environmentId })}
+              onDeleted={() => goList()}
             />
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -263,7 +315,7 @@ export function RoomsPage() {
                 <p role="status" className="text-muted-foreground text-sm">
                   <T>Loading N9 Bots rooms…</T>
                 </p>
-              ) : search.room !== undefined ? (
+              ) : routeRoomId !== undefined ? (
                 <>
                   <p className="font-medium">
                     <T>That N9 Bots room is not available.</T>
@@ -296,36 +348,63 @@ export function RoomsPage() {
         </div>
       </div>
       {environmentId === null ? null : (
-        <CreateRoomDialog
-          environmentId={environmentId}
-          open={creatingRoom}
-          defaultProjectId={search.project === undefined ? null : ProjectId.make(search.project)}
-          onOpenChange={(open) => {
-            setCreatingRoom(open);
-            if (!open && search.new !== undefined) {
-              go({
-                env: environmentId,
-                ...(search.room === undefined ? {} : { room: search.room }),
+        <>
+          <CreateRoomDialog
+            environmentId={environmentId}
+            open={creatingRoom}
+            defaultProjectId={search.project === undefined ? null : ProjectId.make(search.project)}
+            onOpenChange={(open) => {
+              setCreatingRoom(open);
+              if (!open && search.new !== undefined) {
+                if (routeRoomId !== undefined) {
+                  void navigate({
+                    to: "/rooms/$roomId",
+                    params: { roomId: routeRoomId },
+                    search: { env: environmentId },
+                  });
+                } else {
+                  void navigate({ to: "/rooms", search: { env: environmentId } });
+                }
+              }
+            }}
+            onCreated={(roomId) => {
+              setCreatingRoom(false);
+              void navigate({
+                to: "/rooms/$roomId",
+                params: { roomId },
+                search: { env: environmentId },
               });
-            }
-          }}
-          onCreated={(roomId) => {
-            setCreatingRoom(false);
-            pickRoom(roomId);
-          }}
-        />
+            }}
+          />
+          {addingMemberRoom === null ? null : (
+            <AddMemberDialog
+              key={`add-member:${environmentId}:${addingMemberRoom.room.id}`}
+              environmentId={environmentId}
+              room={addingMemberRoom}
+              open={addingMemberTo !== null}
+              onOpenChange={(open) => {
+                if (!open) setAddingMemberTo(null);
+              }}
+            />
+          )}
+        </>
       )}
-      {addingMemberRoom === null || environmentId === null ? null : (
-        <AddMemberDialog
-          key={`add-member:${environmentId}:${addingMemberRoom.room.id}`}
+      {environmentId === null ? null : (
+        <BotCreateDialog
           environmentId={environmentId}
-          room={addingMemberRoom}
-          open={addingMemberTo !== null}
-          onOpenChange={(open) => {
-            if (!open) setAddingMemberTo(null);
-          }}
+          open={createBotOpen}
+          onOpenChange={setCreateBotOpen}
         />
       )}
     </SidebarInset>
   );
+}
+
+export function RoomsPage() {
+  return <RoomsSurface />;
+}
+
+export function RoomContentPage() {
+  const { roomId } = useParams({ from: "/_chat/rooms/$roomId" });
+  return <RoomsSurface roomId={roomId} />;
 }

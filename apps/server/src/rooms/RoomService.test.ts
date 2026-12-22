@@ -4355,6 +4355,85 @@ describe("rooms without a host thread first", () => {
     }),
   );
 
+  it.effect("summoning an instantiated Bot fences active dispatch threads when it joins", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const room = yield* harness.rooms.createRoom(roomInput(5));
+          const now = "2026-01-01T00:00:00.000Z";
+          const spec = {
+            persona: "Scout",
+            defaultModel: model,
+            runtimeModeLimit: "approval-required",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:scout', 'scout', 'scout', 'active', 1, '{"kind":"manual"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES (
+              'tpl:scout', 1, ${JSON.stringify(spec)}, 'hash-scout', NULL, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO bots (
+              bot_id, name, name_key, status, template_id, pinned_version, baseline_json,
+              overrides_json, standalone_thread_id, created_at, updated_at, deleted_at
+            ) VALUES (
+              'bot:scout', 'scout', 'scout', 'active', 'tpl:scout', 1, ${JSON.stringify(spec)},
+              '{}', NULL, ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-summon-bot', ${room.room.id}, 'owner', NULL, 1, 'run-summon', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              'att-summon-bot', 'binding-summon-bot', ${room.room.id}, NULL, 'T1', 1, 'running', 1,
+              NULL, 0, 1, 'null', ${projectId}, 'thread:dispatch-summon-bot', 'placed', 'none',
+              ${now}, ${now}
+            )
+          `;
+          const summoned = yield* harness.rooms.summon({ threadId: hostThread, text: "@scout hi" });
+          const member = summoned.room.members.find((candidate) => candidate.name === "scout");
+          assert.isDefined(member);
+          assert.strictEqual(member!.sourceBotId, "bot:scout");
+          const tombstones = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_deleted_tombstoned_threads
+            WHERE thread_id = 'thread:dispatch-summon-bot'
+          `;
+          assert.lengthOf(tombstones, 1);
+          const fences = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = 'thread:dispatch-summon-bot' AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fences.length, 1);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
   it.effect("archives, restores on summon, unarchives stopped and deletes a room", () =>
     Effect.gen(function* () {
       const db = tempDatabase();

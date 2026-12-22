@@ -10,6 +10,7 @@ import { expandAssistantCitationsForProvider } from "@n9tools/shared/assistantCi
 import {
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  botContextBlockOf,
   findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
@@ -1710,32 +1711,47 @@ export const layer: Layer.Layer<
       // channels hand the model the exact same bytes. Drivers that consume appContext get it as a
       // keyed note; the rest get it as the delivery prefix.
       const roomBlock = roomContextBlockOf(providerMessage.context);
-      const roomChannel = roomBlock === null ? null : roomContextChannel(session.driver);
-      const hasRoomInlineContext = roomBlock !== null && roomChannel === "inline";
-      const roomAppContext =
-        roomBlock !== null && roomChannel === "appContext"
+      const botBlock = botContextBlockOf(providerMessage.context);
+      const contextChannel =
+        roomBlock !== null || botBlock !== null ? roomContextChannel(session.driver) : null;
+      const hasInlineContext = contextChannel === "inline";
+      const appContextEntries =
+        contextChannel === "appContext"
           ? (() => {
               const updatedAt = DateTime.formatIso(providerMessage.createdAt);
               const roomKey = (roomId: string) => roomId.replace(/[^\w.-]/gu, "_");
               return [
-                {
-                  key: roomContextDelivery("appContext", {
-                    text: roomBlock.text,
-                    roomId: roomBlock.roomId,
-                  }).key,
-                  text: roomBlock.text,
-                  updatedAt,
-                },
-                // N9 Harness freezes identity into its static prefix, where compaction cannot reach it.
-                ...(session.driver === "n9" && roomBlock.identityText !== ""
-                  ? [
+                ...(roomBlock === null
+                  ? []
+                  : [
                       {
-                        key: `room_identity_${roomKey(roomBlock.roomId)}`,
-                        text: roomBlock.identityText,
+                        key: roomContextDelivery("appContext", {
+                          text: roomBlock.text,
+                          roomId: roomBlock.roomId,
+                        }).key,
+                        text: roomBlock.text,
                         updatedAt,
                       },
-                    ]
-                  : []),
+                      // N9 Harness freezes identity into its static prefix, where compaction cannot reach it.
+                      ...(session.driver === "n9" && roomBlock.identityText !== ""
+                        ? [
+                            {
+                              key: `room_identity_${roomKey(roomBlock.roomId)}`,
+                              text: roomBlock.identityText,
+                              updatedAt,
+                            },
+                          ]
+                        : []),
+                    ]),
+                ...(botBlock === null
+                  ? []
+                  : [
+                      {
+                        key: `bot_context_${botBlock.botId.replace(/[^\w.-]/gu, "_")}`,
+                        text: botBlock.text,
+                        updatedAt,
+                      },
+                    ]),
               ];
             })()
           : undefined;
@@ -2938,7 +2954,7 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        hasRoomInlineContext ||
+        hasInlineContext ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3222,9 +3238,11 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const roomInlineContext =
-            roomBlock !== null && roomChannel === "inline" ? roomBlock.text : "";
-          const context = [roomInlineContext, delivery.context, sideChatContext, restartNote]
+          const inlineContext = [
+            roomBlock !== null && contextChannel === "inline" ? roomBlock.text : "",
+            botBlock !== null && contextChannel === "inline" ? botBlock.text : "",
+          ].filter((part) => part !== "");
+          const context = [...inlineContext, delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3586,7 +3604,9 @@ export const layer: Layer.Layer<
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
         ...(workflowAppContext === undefined ? {} : { workflowAppContext }),
-        ...(roomAppContext === undefined ? {} : { roomAppContext }),
+        ...(appContextEntries === undefined || appContextEntries.length === 0
+          ? {}
+          : { roomAppContext: appContextEntries }),
       });
     });
 
