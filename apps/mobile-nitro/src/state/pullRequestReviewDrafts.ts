@@ -1,5 +1,6 @@
 import {
   EMPTY_REVIEW_DRAFT,
+  isReviewDraftOfEnvironment,
   pullRequestReviewKey,
   restoreReviewDrafts,
   type ReviewDraft,
@@ -9,11 +10,12 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";
 
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { n9Platform } from "../platform/native.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { appAtomRegistry } from "./registry.ts";
 
-/** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
+/** apps/mobile's usePullRequestReviewDraft store, kept as a file the system does not clear. */
 const DRAFTS_FILE = "pull-request-drafts.json";
 const UNREADABLE_DRAFTS_FILE = "pull-request-drafts.unreadable.json";
 const SAVE_DELAY_MS = 200;
@@ -34,9 +36,9 @@ let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 
 function load() {
   loading ??= restoreReviewDrafts({
-    readDrafts: () => n9Platform().readCacheFile(DRAFTS_FILE),
-    readUnreadable: () => n9Platform().readCacheFile(UNREADABLE_DRAFTS_FILE),
-    writeUnreadable: (contents) => n9Platform().writeCacheFile(UNREADABLE_DRAFTS_FILE, contents),
+    readDrafts: () => readDurableFile(DRAFTS_FILE),
+    readUnreadable: () => readDurableFile(UNREADABLE_DRAFTS_FILE),
+    writeUnreadable: (contents) => writeDurableFile(UNREADABLE_DRAFTS_FILE, contents),
   })
     .then(({ drafts, unreadable }) => {
       saved = drafts;
@@ -69,7 +71,7 @@ function flush(): Promise<boolean> {
       ),
     );
     try {
-      await n9Platform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
+      await writeDurableFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
       saved = current.drafts;
       if (appAtomRegistry.get(state).error !== null)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
@@ -84,6 +86,19 @@ function flush(): Promise<boolean> {
   });
   return writes;
 }
+
+// A removed environment's unsent reviews go with it.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  const current = appAtomRegistry.get(state);
+  const kept = Object.entries(current.drafts).filter(
+    ([key]) => !isReviewDraftOfEnvironment(key, environmentId),
+  );
+  // A file that could not be read has no drafts here and is not overwritten unread.
+  if (!current.ready || kept.length === Object.keys(current.drafts).length) return;
+  appAtomRegistry.set(state, { ...current, drafts: Object.fromEntries(kept) });
+  await flush();
+});
 
 /** The pull request's unsent summary, comment and line comments, saved across launches. */
 export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
