@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Console from "effect/Console";
 import * as NodeUtil from "node:util";
 import type { DatabaseMigrationProgress as Progress } from "@n9tools/contracts";
@@ -107,6 +108,30 @@ describe("runMigrations", () => {
       yield* sql`PRAGMA query_only = ON`;
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* history, migrationManifest);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("keeps progress set while only the fork ledger migrates", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations();
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = (
+        SELECT MAX(migration_id) FROM fork_sql_migrations
+      )`;
+      const current = yield* Ref.make<Progress | null>(null);
+      const steps: Array<Progress | null> = [];
+      const logger = Logger.make((options) => {
+        if (String(options.message) === "Running migration") steps.push(Ref.getUnsafe(current));
+      });
+      yield* runMigrations().pipe(
+        Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+        Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+        // The last fork migration may not be repeatable; only the progress around it matters.
+        Effect.exit,
+      );
+      assert.deepStrictEqual(steps, [{ current: 1, total: 1 }]);
+      assert.isNull(yield* Ref.get(current));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

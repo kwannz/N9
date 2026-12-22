@@ -1033,6 +1033,193 @@ if (context.update?.status === "pending") {
       }),
   );
 
+  it.effect("keeps updating when the child's IPC closes before each reply", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-closed-ipc-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const databasePath = path.join(root, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      yield* fs.writeFileString(databasePath, "before trial");
+      const childSource = `
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
+if (context.update?.status === "pending") {
+  process.send({ type: "prepared", updateId: context.update.id });
+} else {
+  const dbPath = ${JSON.stringify(databasePath)};
+  process.send({ type: "request-update", targetVersion: "1.0.0", dbPath });
+  process.send({ type: "request-update", targetVersion: "1.1.0", dbPath });
+}
+setInterval(() => {}, 1_000);
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
+      }
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const replies: Array<string> = [];
+      const committed = Promise.withResolvers<void>();
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          spawnHook.current = (child) => {
+            child.send = ((
+              message: { readonly type: string },
+              callback: (error: Error | null) => void,
+            ) => {
+              replies.push(message.type);
+              callback(new Error("Channel closed"));
+              if (message.type === "committed") committed.resolve();
+              return false;
+            }) as typeof child.send;
+          };
+        }),
+        () =>
+          Effect.sync(() => {
+            spawnHook.current = undefined;
+          }),
+      );
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        { backupSpaceProbe: { readFreeBytes: () => Promise.resolve(1024 ** 4) } },
+      );
+      const running = launcher.run();
+      // `running` rejects if a lost reply ends the launcher.
+      yield* Effect.promise(() => Promise.race([committed.promise, running]));
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+      assert.deepEqual(replies.slice(0, 3), ["update-rejected", "update-accepted", "committed"]);
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.activeVersion, "1.1.0");
+      assert.equal(state.update?.status, "committed");
+      assert.isFalse(yield* fs.exists(path.join(root, "runtime", "db-backup", state.update!.id)));
+    }),
+  );
+
+  // regression: a trial still migrating at the prepared deadline was rolled back
+  it.effect.each([true, false])(
+    "restarts the prepared deadline only for the trial's own update (%s)",
+    (own) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-service-migrating-" });
+        const statePath = path.join(root, "runtime", "service-state.json");
+        const databasePath = path.join(root, "userdata", "statev2.sqlite");
+        yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+        yield* fs.writeFileString(databasePath, "before trial");
+        const childSource = `
+const context = JSON.parse(process.env.N9CODE_SERVICE_LAUNCHER_CONTEXT);
+const updateId = context.update?.id;
+if (context.update?.status === "pending") {
+  process.on("message", (message) => {
+    if (message === "tick") {
+      process.send({ type: "migrating", updateId: ${own ? "updateId" : '"another-update"'} });
+      process.send("ticked");
+    }
+    if (message === "finish") process.send({ type: "prepared", updateId });
+    if (message.type === "committed") process.send("ready");
+  });
+  process.send("trial");
+} else {
+  process.send("rolled back");
+}
+setInterval(() => {}, 1_000);
+`;
+        for (const version of ["1.0.0", "1.1.0"]) {
+          yield* writeFakeRuntime(
+            fs,
+            path,
+            path.join(root, "runtime", "versions", version),
+            childSource,
+          );
+        }
+        yield* Effect.promise(() =>
+          writeServiceState(statePath, {
+            protocol: SERVICE_LAUNCHER_PROTOCOL,
+            activeVersion: "1.0.0",
+            update: {
+              id: "slow-migration",
+              fromVersion: "1.0.0",
+              targetVersion: "1.1.0",
+              dbPath: databasePath,
+              status: "pending",
+            },
+          }),
+        );
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+          () => Effect.sync(() => vi.useRealTimers()),
+        );
+        let trial: { send: (message: string) => boolean } | undefined;
+        let next = Promise.withResolvers<string>();
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            spawnHook.current = (child) => {
+              trial ??= child;
+              child.on("message", (message) => {
+                if (typeof message === "string") next.resolve(message);
+              });
+            };
+          }),
+          () =>
+            Effect.sync(() => {
+              spawnHook.current = undefined;
+            }),
+        );
+        const launcher = new Launcher(
+          root,
+          yield* Effect.promise(() => readServiceState(statePath)),
+          {
+            backupSpaceProbe: { readFreeBytes: () => Promise.resolve(1024 ** 4) },
+          },
+        );
+        const running = launcher.run();
+        yield* Effect.addFinalizer(() =>
+          Effect.promise(async () => {
+            await launcher.stop("SIGTERM");
+            await running;
+          }),
+        );
+        const receive = async () => {
+          const message = await next.promise;
+          next = Promise.withResolvers<string>();
+          return message;
+        };
+        assert.equal(yield* Effect.promise(receive), "trial");
+        for (let round = 0; round < (own ? 3 : 1); round += 1) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20 * 60_000));
+          trial!.send("tick");
+          assert.equal(yield* Effect.promise(receive), "ticked");
+        }
+        if (!own) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(20 * 60_000));
+          assert.equal(yield* Effect.promise(receive), "rolled back");
+          yield* Effect.promise(() => launcher.stop("SIGTERM"));
+          const state = yield* Effect.promise(() => readServiceState(statePath));
+          assert.equal(state.activeVersion, "1.0.0");
+          assert.equal(state.update?.status, "rolled-back");
+          return;
+        }
+        trial!.send("finish");
+        assert.equal(yield* Effect.promise(receive), "ready");
+        yield* Effect.promise(() => launcher.stop("SIGTERM"));
+        const state = yield* Effect.promise(() => readServiceState(statePath));
+        assert.equal(state.activeVersion, "1.1.0");
+        assert.equal(state.update?.status, "committed");
+      }),
+  );
+
   it.effect("rolls back invalid trials with the startup environment", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

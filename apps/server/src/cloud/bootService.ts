@@ -618,9 +618,10 @@ const decodeSystemdUnitPaths = Schema.decodeUnknownEffect(
 
 // The manager may not share the installer's environment; JSON preserves spaces in its paths.
 const readSystemdUnitDirectory = Effect.fn("cloud.boot_service.read_systemd_unit_directory")(
-  function* (runner: ProcessRunner.ProcessRunner["Service"]) {
+  function* (runner: ProcessRunner.ProcessRunner["Service"], managerEnv?: NodeJS.ProcessEnv) {
     const result = yield* runner.run({
       command: "busctl",
+      env: managerEnv,
       args: [
         "--user",
         "--json=short",
@@ -640,7 +641,9 @@ const readSystemdUnitDirectory = Effect.fn("cloud.boot_service.read_systemd_unit
 );
 
 /** Where this platform's service manager keeps the unit, whether or not one is installed. */
-export const bootServiceUnitPath = Effect.fn("cloud.boot_service.unit_path")(function* () {
+export const bootServiceUnitPath = Effect.fn("cloud.boot_service.unit_path")(function* (
+  managerEnv?: NodeJS.ProcessEnv,
+) {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const homeDir = yield* HostProcess.HomeDirectory;
@@ -652,7 +655,7 @@ export const bootServiceUnitPath = Effect.fn("cloud.boot_service.unit_path")(fun
   }
   if (platform !== "linux") return undefined;
   const unitDir =
-    (yield* readSystemdUnitDirectory(yield* ProcessRunner.ProcessRunner)) ??
+    (yield* readSystemdUnitDirectory(yield* ProcessRunner.ProcessRunner, managerEnv)) ??
     defaultSystemdUnitDir(path, homeDir, (yield* HostProcess.Environment).XDG_CONFIG_HOME ?? "");
   return path.join(unitDir, BOOT_SERVICE_UNIT_FILE);
 });
