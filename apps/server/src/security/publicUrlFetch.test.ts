@@ -8,6 +8,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   type AddressResolver,
+  PublicUrlFetchError,
   assertPublicUrl,
   buildImageRefererCandidates,
   fetchPublicWithHopValidation,
@@ -29,10 +30,7 @@ const makeClient = (
 ) =>
   HttpClient.make((request) =>
     Effect.succeed(
-      HttpClientResponse.fromWeb(
-        request,
-        handler({ url: request.url, headers: request.headers }),
-      ),
+      HttpClientResponse.fromWeb(request, handler({ url: request.url, headers: request.headers })),
     ),
   );
 
@@ -66,18 +64,63 @@ const isKnownBlockedIpv4 = (octets: readonly [number, number, number, number]): 
 };
 
 const blockedIpv4Arb = fc.oneof(
-  fc.tuple(fc.constant(0), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(10), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(100), fc.integer({ min: 64, max: 127 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(127), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(169), fc.constant(254), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(172), fc.integer({ min: 16, max: 31 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(192), fc.constant(168), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
+  fc.tuple(
+    fc.constant(0),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(10),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(100),
+    fc.integer({ min: 64, max: 127 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(127),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(169),
+    fc.constant(254),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(172),
+    fc.integer({ min: 16, max: 31 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
+  fc.tuple(
+    fc.constant(192),
+    fc.constant(168),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
   fc.tuple(fc.constant(192), fc.constant(0), fc.constant(2), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.constant(198), fc.integer({ min: 18, max: 19 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
+  fc.tuple(
+    fc.constant(198),
+    fc.integer({ min: 18, max: 19 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
   fc.tuple(fc.constant(198), fc.constant(51), fc.constant(100), fc.integer({ min: 0, max: 255 })),
   fc.tuple(fc.constant(203), fc.constant(0), fc.constant(113), fc.integer({ min: 0, max: 255 })),
-  fc.tuple(fc.integer({ min: 224, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 }), fc.integer({ min: 0, max: 255 })),
+  fc.tuple(
+    fc.integer({ min: 224, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+    fc.integer({ min: 0, max: 255 }),
+  ),
 );
 
 const publicIpv4Arb = fc
@@ -176,6 +219,7 @@ describe("assertPublicUrl", () => {
 
       for (const [url, expectedReason] of cases) {
         const error = yield* assertPublicUrl(url, resolver).pipe(Effect.flip);
+        assert.instanceOf(error, PublicUrlFetchError);
         assert.strictEqual(error.reason, expectedReason, `unexpected reason for ${url}`);
       }
 
@@ -227,10 +271,7 @@ describe("buildImageRefererCandidates", () => {
     fc.assert(
       fc.property(
         fc.constantFrom("http", "https"),
-        fc.array(
-          fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/u),
-          { minLength: 1, maxLength: 3 },
-        ),
+        fc.array(fc.stringMatching(/^[a-z][a-z0-9]{0,7}$/u), { minLength: 1, maxLength: 3 }),
         fc.constantFrom("com", "co.uk", "io", "vercel.app"),
         (scheme, labels, suffix) => {
           const url = `${scheme}://${labels.join(".")}.${suffix}/asset.png`;
@@ -249,11 +290,12 @@ describe("fetchPublicWithHopValidation", () => {
   it.effect("returns body and metadata for a valid public 200 witness", () =>
     Effect.gen(function* () {
       const payload = new Uint8Array([1, 2, 3, 4]);
-      const client = makeClient(() =>
-        new Response(payload, {
-          status: 200,
-          headers: { "content-type": "image/png; charset=binary" },
-        }),
+      const client = makeClient(
+        () =>
+          new Response(payload, {
+            status: 200,
+            headers: { "content-type": "image/png; charset=binary" },
+          }),
       );
       const result = yield* fetchPublicWithHopValidation({
         url: "https://cdn.example.com/photo.png",
@@ -329,66 +371,70 @@ describe("fetchPublicWithHopValidation", () => {
     }),
   );
 
-  it.effect("strips sensitive headers across origins and keeps them stripped if redirected back", () =>
-    Effect.gen(function* () {
-      const seen: Array<{ readonly url: string; readonly headers: Readonly<Record<string, string>> }> =
-        [];
-      const client = makeClient((request) => {
-        seen.push(request);
-        if (request.url === "https://a.example.com/start") {
-          return new Response(null, {
-            status: 302,
-            headers: { location: "https://a.example.com/same" },
-          });
-        }
-        if (request.url === "https://a.example.com/same") {
-          return new Response(null, {
-            status: 302,
-            headers: { location: "https://b.example.net/bounce" },
-          });
-        }
-        if (request.url === "https://b.example.net/bounce") {
-          return new Response(null, {
-            status: 302,
-            headers: { location: "https://a.example.com/final" },
-          });
-        }
-        return new Response("ok", { status: 200, headers: { "content-type": "image/webp" } });
-      });
+  it.effect(
+    "strips sensitive headers across origins and keeps them stripped if redirected back",
+    () =>
+      Effect.gen(function* () {
+        const seen: Array<{
+          readonly url: string;
+          readonly headers: Readonly<Record<string, string>>;
+        }> = [];
+        const client = makeClient((request) => {
+          seen.push(request);
+          if (request.url === "https://a.example.com/start") {
+            return new Response(null, {
+              status: 302,
+              headers: { location: "https://a.example.com/same" },
+            });
+          }
+          if (request.url === "https://a.example.com/same") {
+            return new Response(null, {
+              status: 302,
+              headers: { location: "https://b.example.net/bounce" },
+            });
+          }
+          if (request.url === "https://b.example.net/bounce") {
+            return new Response(null, {
+              status: 302,
+              headers: { location: "https://a.example.com/final" },
+            });
+          }
+          return new Response("ok", { status: 200, headers: { "content-type": "image/webp" } });
+        });
 
-      const result = yield* fetchPublicWithHopValidation({
-        url: "https://a.example.com/start",
-        headers: {
-          Authorization: "Bearer secret",
-          Cookie: "sid=1",
-          "Proxy-Authorization": "Basic xyz",
-          Accept: "image/*",
-        },
-        resolveAddresses: staticResolver({
-          "a.example.com": [PUBLIC_IP],
-          "b.example.net": [PUBLIC_IP],
-        }),
-      }).pipe(Effect.provideService(HttpClient.HttpClient, client));
+        const result = yield* fetchPublicWithHopValidation({
+          url: "https://a.example.com/start",
+          headers: {
+            Authorization: "Bearer secret",
+            Cookie: "sid=1",
+            "Proxy-Authorization": "Basic xyz",
+            Accept: "image/*",
+          },
+          resolveAddresses: staticResolver({
+            "a.example.com": [PUBLIC_IP],
+            "b.example.net": [PUBLIC_IP],
+          }),
+        }).pipe(Effect.provideService(HttpClient.HttpClient, client));
 
-      assert.strictEqual(result.redirectCount, 3);
-      assert.strictEqual(seen[0]?.headers.authorization, "Bearer secret");
-      assert.strictEqual(seen[1]?.headers.authorization, "Bearer secret");
-      assert.strictEqual(seen[1]?.headers.cookie, "sid=1");
-      assert.strictEqual(seen[2]?.headers.authorization, undefined);
-      assert.strictEqual(seen[2]?.headers.cookie, undefined);
-      assert.strictEqual(seen[2]?.headers["proxy-authorization"], undefined);
-      assert.strictEqual(seen[2]?.headers.accept, "image/*");
-      assert.strictEqual(seen[3]?.headers.authorization, undefined);
-      assert.strictEqual(seen[3]?.headers.cookie, undefined);
-    }),
+        assert.strictEqual(result.redirectCount, 3);
+        assert.strictEqual(seen[0]?.headers.authorization, "Bearer secret");
+        assert.strictEqual(seen[1]?.headers.authorization, "Bearer secret");
+        assert.strictEqual(seen[1]?.headers.cookie, "sid=1");
+        assert.strictEqual(seen[2]?.headers.authorization, undefined);
+        assert.strictEqual(seen[2]?.headers.cookie, undefined);
+        assert.strictEqual(seen[2]?.headers["proxy-authorization"], undefined);
+        assert.strictEqual(seen[2]?.headers.accept, "image/*");
+        assert.strictEqual(seen[3]?.headers.authorization, undefined);
+        assert.strictEqual(seen[3]?.headers.cookie, undefined);
+      }),
   );
 
   it.effect("enforces maxRedirects, content-type prefixes, and maxBytes", () =>
     Effect.gen(function* () {
       const resolver = staticResolver({ "public.example.com": [PUBLIC_IP] });
 
-      const loopClient = makeClient((request) =>
-        new Response(null, { status: 302, headers: { location: request.url } }),
+      const loopClient = makeClient(
+        (request) => new Response(null, { status: 302, headers: { location: request.url } }),
       );
       const tooMany = yield* fetchPublicWithHopValidation({
         url: "https://public.example.com/loop",
@@ -397,8 +443,8 @@ describe("fetchPublicWithHopValidation", () => {
       }).pipe(Effect.provideService(HttpClient.HttpClient, loopClient), Effect.flip);
       assert.strictEqual(tooMany.reason, "too_many_redirects");
 
-      const htmlClient = makeClient(() =>
-        new Response("<html/>", { status: 200, headers: { "content-type": "text/html" } }),
+      const htmlClient = makeClient(
+        () => new Response("<html/>", { status: 200, headers: { "content-type": "text/html" } }),
       );
       const badType = yield* fetchPublicWithHopValidation({
         url: "https://public.example.com/page",
@@ -407,11 +453,12 @@ describe("fetchPublicWithHopValidation", () => {
       }).pipe(Effect.provideService(HttpClient.HttpClient, htmlClient), Effect.flip);
       assert.strictEqual(badType.reason, "content_type");
 
-      const bigHeaderClient = makeClient(() =>
-        new Response("123456", {
-          status: 200,
-          headers: { "content-type": "image/png", "content-length": "999" },
-        }),
+      const bigHeaderClient = makeClient(
+        () =>
+          new Response("123456", {
+            status: 200,
+            headers: { "content-type": "image/png", "content-length": "999" },
+          }),
       );
       const headerTooLarge = yield* fetchPublicWithHopValidation({
         url: "https://public.example.com/big-header",
@@ -420,17 +467,18 @@ describe("fetchPublicWithHopValidation", () => {
       }).pipe(Effect.provideService(HttpClient.HttpClient, bigHeaderClient), Effect.flip);
       assert.strictEqual(headerTooLarge.reason, "body_too_large");
 
-      const bigStreamClient = makeClient(() =>
-        new Response(
-          new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array(6));
-              controller.enqueue(new Uint8Array(6));
-              controller.close();
-            },
-          }),
-          { status: 200, headers: { "content-type": "image/png" } },
-        ),
+      const bigStreamClient = makeClient(
+        () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array(6));
+                controller.enqueue(new Uint8Array(6));
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { "content-type": "image/png" } },
+          ),
       );
       const streamTooLarge = yield* fetchPublicWithHopValidation({
         url: "https://public.example.com/big-stream",

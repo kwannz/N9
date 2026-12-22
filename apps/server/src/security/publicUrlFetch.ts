@@ -2,14 +2,14 @@
 // 边界：仅用于公网只读抓取，禁止替换允许本机/Tailnet 同源地址的 `McpServerIcons.ts`。
 // 依赖：复用 `@n9tools/shared/hostClassification`；经注入的 `HttpClient` 与解析器执行，不直连全局 `fetch`。
 // 不变量：仅放行 `http:`/`https:` 且无 userinfo，每一跳均校全部解析 IP；任一非公网或协议降级立即 fail-closed。
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- SSRF DNS validation requires Node's all-record resolver.
+
 import * as NodeDnsPromises from "node:dns/promises";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- IP classification relies on NodeNet.isIP and BlockList subnet matching.
 import * as NodeNet from "node:net";
 
 import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
+  isPublicFaviconHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
   normalizeHostname,
@@ -71,13 +71,9 @@ export interface FetchPublicResult {
   readonly redirectCount: number;
 }
 
-export const DEFAULT_MAX_REDIRECTS = 3;
-export const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
-export const SENSITIVE_REDIRECT_HEADERS = [
-  "authorization",
-  "cookie",
-  "proxy-authorization",
-] as const;
+const DEFAULT_MAX_REDIRECTS = 3;
+const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
+const SENSITIVE_REDIRECT_HEADERS = ["authorization", "cookie", "proxy-authorization"] as const;
 
 const SENSITIVE_HEADER_SET: ReadonlySet<string> = new Set(SENSITIVE_REDIRECT_HEADERS);
 const BLOCKED_INTERNAL_SUFFIXES = [".internal", ".localdomain"] as const;
@@ -132,30 +128,6 @@ for (const [network, prefix] of [
   BLOCKED_IPV6.addSubnet(network, prefix, "ipv6");
 }
 
-const embeddedIpv4FromTrailing32Bits = (address: string): string | undefined => {
-  const dotted = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/u.exec(address);
-  if (dotted?.[1] !== undefined) {
-    return NodeNet.isIPv4(dotted[1]) ? dotted[1] : undefined;
-  }
-  const halves = address.split("::");
-  if (halves.length > 2) return undefined;
-  const head = halves[0] ? halves[0].split(":") : [];
-  const tail = halves[1] ? halves[1].split(":") : [];
-  const missing = 8 - head.length - tail.length;
-  if ((halves.length === 1 && missing !== 0) || (halves.length === 2 && missing < 1)) {
-    return undefined;
-  }
-  const groups = [...head, ...Array.from({ length: missing }, () => "0"), ...tail].map((part) =>
-    Number.parseInt(part, 16),
-  );
-  const high = groups[6];
-  const low = groups[7];
-  if (high === undefined || low === undefined || Number.isNaN(high) || Number.isNaN(low)) {
-    return undefined;
-  }
-  return `${(high >>> 8) & 0xff}.${high & 0xff}.${(low >>> 8) & 0xff}.${low & 0xff}`;
-};
-
 export const isBlockedPublicIp = (ip: string): boolean => {
   const normalized = normalizeHostname(ip.trim());
   // Zone identifiers (e.g. fe80::1%eth0) select local interfaces and are never public targets.
@@ -175,8 +147,8 @@ export const isBlockedPublicIp = (ip: string): boolean => {
     return BLOCKED_IPV4.check(normalized, "ipv6");
   }
   if (NAT64_IPV6.check(normalized, "ipv6")) {
-    const embedded = embeddedIpv4FromTrailing32Bits(normalized);
-    return embedded === undefined || BLOCKED_IPV4.check(embedded, "ipv4");
+    const canonical = URL.parse(`http://[${normalized}]/`)?.hostname;
+    return canonical === undefined || !isPublicFaviconHost(canonical);
   }
   return !GLOBAL_UNICAST_IPV6.check(normalized, "ipv6") || BLOCKED_IPV6.check(normalized, "ipv6");
 };
@@ -347,7 +319,7 @@ export const fetchPublicWithHopValidation = Effect.fn(
   const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
   const maxBytes = Math.max(0, options.maxBytes ?? DEFAULT_MAX_BYTES);
   let currentUrl = yield* assertPublicUrl(options.url, options.resolveAddresses);
-  let currentHeaders: Record<string, string> = { ...(options.headers ?? {}) };
+  let currentHeaders: Record<string, string> = { ...options.headers };
 
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const response = yield* http
@@ -368,7 +340,12 @@ export const fetchPublicWithHopValidation = Effect.fn(
       );
     const discard = readCapped(response.stream, 0).pipe(Effect.ignore);
     const location = response.headers.location;
-    if (response.status >= 300 && response.status < 400 && location !== undefined && location !== "") {
+    if (
+      response.status >= 300 &&
+      response.status < 400 &&
+      location !== undefined &&
+      location !== ""
+    ) {
       yield* discard;
       if (hop >= maxRedirects) {
         return yield* new PublicUrlFetchError({
