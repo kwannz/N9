@@ -815,8 +815,9 @@ const makeReader = Effect.fnUntraced(function* (filename: string, pool: { unavai
 const CHECKPOINT_FRAMES = 4_000;
 // Under synchronous=NORMAL, app crashes lose nothing (WAL stays in the OS page cache), while
 // power loss or a kernel panic can roll back commits since the last completed checkpoint without
-// corruption. This targets a 30 s sync attempt; a pinned reader can delay sync indefinitely.
-const CHECKPOINT_MAX_AGE_MS = 30_000;
+// corruption. This targets a sync within 0.1 s of the first unsynced commit, so an accepted message
+// is not lost; a pinned reader can delay sync indefinitely.
+const CHECKPOINT_MAX_AGE_MS = 100;
 const CHECKPOINT_NOTIFY_MS = 50;
 // If checkpoints fall behind constant writes, the writer checkpoints itself, delaying writes only.
 // Sized well above CHECKPOINT_FRAMES because PASSIVE runs during active writes leave a tail that
