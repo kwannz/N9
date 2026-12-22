@@ -1,6 +1,7 @@
 {
-  "claudeSystemAppendBytes": 6252,
-  "codexAdditionalContextBytes": 8036,
+  "claudeSystemAppendBytes": 6955,
+  "codexAdditionalContextBytes": 8560,
+  "computerToolListJsonBytes": 6583,
   "mcpToolListJsonBytes": 66125,
   "mcpToolListWithDynamicWorkflowJsonBytes": 67257,
   "n9HarnessStaticPrefixBytes": 180,

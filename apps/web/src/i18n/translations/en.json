@@ -1646,6 +1646,26 @@
       }
     ]
   ],
+  "a2441d6b3c375161": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used desktop apps ", ["count"], " time"],
+        "other": ["Used desktop apps ", ["count"], " times"]
+      }
+    ]
+  ],
+  "bcf45da7944b7183": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use desktop apps ", ["count"], " time"],
+        "other": ["Tried to use desktop apps ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -3185,6 +3205,12 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
+  "1332fee8284ae46e": ["Not available on this computer: ", ["reason"]],
+  "571eabcdf99a5224": "The screen is locked. Unlock the computer to check its permissions.",
+  "60a690ee828033a7": "Ready to use.",
+  "2a928b64d3d05b7f": "macOS has to allow N9 Computer Use before agents can use it.",
+  "52cefd6165c9f2bc": "Allow Accessibility",
+  "270e60affdab27ad": "Allow Screen Recording",
   "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -4858,6 +4884,76 @@
       }
     ]
   ],
+  "bc036511387f5d42": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Listed desktop apps",
+        "declined": "Declined to list desktop apps",
+        "failed": "Failed to list desktop apps",
+        "inProgress": "Listing desktop apps",
+        "other": "Listing desktop apps",
+        "stopped": "Stopped listing desktop apps"
+      }
+    ]
+  ],
+  "c4212c379e0c6cba": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read an app window",
+        "declined": "Declined to read an app window",
+        "failed": "Failed to read an app window",
+        "inProgress": "Reading an app window",
+        "other": "Reading an app window",
+        "stopped": "Stopped reading an app window"
+      }
+    ]
+  ],
+  "3693bd356e6a5c9b": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used an app window",
+        "declined": "Declined to use an app window",
+        "failed": "Failed to use an app window",
+        "inProgress": "Using an app window",
+        "other": "Using an app window",
+        "stopped": "Stopped using an app window"
+      }
+    ]
+  ],
+  "96650616a1234b5a": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Waited for an app window",
+        "declined": "Declined to wait for an app window",
+        "failed": "Failed to wait for an app window",
+        "inProgress": "Waiting for an app window",
+        "other": "Waiting for an app window",
+        "stopped": "Stopped waiting for an app window"
+      }
+    ]
+  ],
+  "6e8d8e90bd5a3a01": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked computer use",
+        "declined": "Declined to check computer use",
+        "failed": "Failed to check computer use",
+        "inProgress": "Checking computer use",
+        "other": "Checking computer use",
+        "stopped": "Stopped checking computer use"
+      }
+    ]
+  ],
   "b2f4351a8bff7cff": [
     [
       "status",
@@ -5817,6 +5913,11 @@
   "e302d19ce54a659b": "Open a device in the Device panel",
   "23556f5bd5185c9e": "Take a screenshot of the device",
   "0cc9f1ce3cd262ed": "Close a device",
+  "68a624b3657ddb59": "List desktop apps",
+  "cbcb3d013ba962aa": "Read an app window",
+  "f923b8528cef7009": "Use an app window",
+  "67d67eca53e8c170": "Wait for an app window",
+  "6c0aae22056f7f8c": "Check computer use",
   "db33e42cde6e999b": "Run a scheduled task",
   "98523561eba124b7": "Manage queued messages",
   "d2979ed0d123c217": "Handle pending questions",
@@ -17174,6 +17275,16 @@
   "c4e68ca143d1cb28": "Change account",
   "d356add77d113720": "Disconnect",
   "ad6392ce4488c5dc": "Use existing CLI",
+  "fc01100c044cd4b5": "Agents in full-access threads can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
+  "db1e08461795dfad": "Reset agent computer use to default",
+  "e76ec9375e6d5841": "Agent computer use",
+  "88bdb5c5a3a39ae5": "Could not open the permission window",
+  "bd6771bae518e28e": "Checking computer use…",
+  "bd4789a61f56351b": [
+    "The permission window opens on the computer that runs ",
+    ["environment"],
+    ", not on this device."
+  ],
   "1bfd45c3ccb737c8": "N9 Connect devices",
   "9cadf972da80c2d7": ["Revoke ", ["name"], "?"],
   "495adccdce09ec07": "Could not revoke the device",
@@ -22404,6 +22515,7 @@
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
   "6acc981c55b72099": "allow simulator emulator ios android drive tools sessions",
+  "848aafc6c54e8adc": "allow control desktop apps windows screen accessibility screen recording permissions",
   "d619bbb1d51bb16b": "Use devices",
   "3b5beae9541e613b": "device hub simulator emulator ios android install start version",
   "1b2f5a8deec6762f": "simulator support xcode android studio sdk avd runtime",
@@ -24143,5 +24255,19 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "34ea7b44fa34ebc9": ["Open ", ["permission"]],
+  "926f0cda71219044": "The permission window opens in a few seconds, unless a newer request replaces it",
+  "3fe4a8592185526b": "Opened the permission window",
+  "5b8d4b01fd5574df": "Computer use permissions are already granted",
+  "6dcc95312aa36407": "Reset computer use access?",
+  "a3d0dcdcbd94413a": [
+    "This removes the Accessibility and Screen Recording permissions of N9 Computer Use on ",
+    ["environment"],
+    ". Agents can't use apps there until someone allows both again at that computer."
+  ],
+  "f82b9e072b524b3a": "Could not reset computer use access",
+  "3e61f2e6c2d4cbca": "Computer use access was reset",
+  "88ffe12a25b4d1a9": "Resetting access…",
+  "e1d53e5a79790814": "Reset access"
 }

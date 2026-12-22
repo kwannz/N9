@@ -1193,6 +1193,91 @@ const N9_TOOL_SENTENCES: ReadonlyMap<string, N9ToolSentence> = new Map<string, N
     },
   ],
   [
+    "List\nListing\nListed\ndesktop apps",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Listing desktop apps",
+            completed: "Listed desktop apps",
+            failed: "Failed to list desktop apps",
+            declined: "Declined to list desktop apps",
+            stopped: "Stopped listing desktop apps",
+            other: "Listing desktop apps",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Read\nReading\nRead\nan app window",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Reading an app window",
+            completed: "Read an app window",
+            failed: "Failed to read an app window",
+            declined: "Declined to read an app window",
+            stopped: "Stopped reading an app window",
+            other: "Reading an app window",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Use\nUsing\nUsed\nan app window",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Using an app window",
+            completed: "Used an app window",
+            failed: "Failed to use an app window",
+            declined: "Declined to use an app window",
+            stopped: "Stopped using an app window",
+            other: "Using an app window",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Wait\nWaiting\nWaited\nfor an app window",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Waiting for an app window",
+            completed: "Waited for an app window",
+            failed: "Failed to wait for an app window",
+            declined: "Declined to wait for an app window",
+            stopped: "Stopped waiting for an app window",
+            other: "Waiting for an app window",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Check\nChecking\nChecked\ncomputer use",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Checking computer use",
+            completed: "Checked computer use",
+            failed: "Failed to check computer use",
+            declined: "Declined to check computer use",
+            stopped: "Stopped checking computer use",
+            other: "Checking computer use",
+          },
+        )}`,
+    },
+  ],
+  [
     "Run\nRunning\nRequested a run of\na scheduled task",
     {
       detail: ({ status }: { status: string }) =>

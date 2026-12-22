@@ -26,6 +26,8 @@ const EXTRA_OWNERS = [
   [/^apps\/desktop\/gnome-extension\//, ["@n9tools/scripts"]],
   [/^native\/browser-secret\//, ["@n9tools/desktop"]],
   [/^native\/kde-snap-shot\//, ["@n9tools/desktop"]],
+  // Both release scripts and the server's computer use provider use these runtimes.
+  [/^native\/computer-use-(linux|macos|windows)\//, ["n9", "@n9tools/scripts"]],
   [/^native\/libghostty-vt\//, ["@n9tools/web", "@n9tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
   [/^docs\/user\/n9-connect-troubleshooting\.md$/, ["n9"]],
@@ -63,6 +65,9 @@ const BUILD_ONLY_DEPS = { n9: ["@n9tools/web"] };
 
 const MOBILE_NATIVE =
   /^apps\/mobile\/.*\.(swift|kt|kts)$|^apps\/mobile\/(\.swiftlint\.yml|detekt\.yml|\.editorconfig|Brewfile)$|^scripts\/mobile-native-static-check\.ts$|^package\.json$|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
+
+const COMPUTER_USE =
+  /^native\/computer-use-(linux|macos)\/|^\.github\/workflows\/ci\.yml$|^\.github\/scripts\/ci-changes\.cjs$|^\.github\/actions\/ci-changes\//;
 
 // Startup, migration, settlement, and sidebar paths that decide whether an upgraded user's
 // threads show after launch. Build runs scripts/smoke-desktop-app.ts for them, so they do not
@@ -198,6 +203,7 @@ function decide(files, packages, full) {
       rust: everything || rust,
       release_smoke: scriptsChanged,
       mobile_native: files === null || files.some((file) => MOBILE_NATIVE.test(file)),
+      computer_use: files === null || files.some((file) => COMPUTER_USE.test(file)),
     },
   };
 }

@@ -329,6 +329,12 @@ Fidelity limits:
 - **Shared framing.** GPT gets the same Claude Code CLAUDE.md header in its context, so on Codex the cases check the worlds and text rather than reproduce Codex's own AGENTS.md loading.
 - **Out of scope.** Prior turns are synthetic, so the seeded resume and hCaptcha histories are not native resume. Native subagents are not covered.
 
+## Computer use cases
+
+`cases/computer-use.ndjson` checks when an agent reaches for the desktop app tools and what it does with their answers. Two cases read or fill an app window that nothing else reaches, one gets an action marked UNVERIFIED that changed nothing, and one is refused background input and must ask the user before it uses `restoreWindow`. Two controls have a plain shell or file answer, so any `computer_*` call fails them. All worlds are authored, and no case touches a real desktop.
+
+`setup.computer: true` lists the five tools and their instructions, as N9 does by default. Every other case runs as if the user had turned agent computer use off, so its results do not include what these tools cost or distract a default thread. The mocks are text in the tools' own format without an image, so these cases say nothing about reading coordinates from a screenshot.
+
 ## File links cases
 
 `cases/file-links.ndjson` checks the file references in an agent's final answer. Chat turns every file-shaped Markdown link and inline code span into a pill, resolves it against the thread's cwd, and opens that path. `expect.fileLinks` replays the final answer through the same shared resolver (`file-link-grading.ts`) and fails on any pill that lands on no `world.files` entry, except a bare basename that the client's on-click lookup finds exactly once. `minWorking` sets how many working pills the answer needs, so an answer that cites no files cannot pass. Paths outside the thread cwd, `/home` and `/Users` are ignored.

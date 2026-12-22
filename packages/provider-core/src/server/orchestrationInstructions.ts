@@ -69,8 +69,28 @@ export const N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${N9_CODE_DEVICE_TOOLS.map((tool) => `mcp__n9-code__${tool}`).join(",")}\`.`,
 );
 
+const N9_CODE_COMPUTER_TOOLS = [
+  "computer_apps",
+  "computer_state",
+  "computer_act",
+  "computer_wait",
+  "computer_setup",
+];
+
+const computerToolInstructions = (loadTools: string) => `## N9 computer use
+
+The \`computer_*\` tools read and use desktop app windows on the machine that runs this environment, mostly in the background. Use them when a task needs an app window that no shell command, file, API or browser tool reaches, not \`osascript\` UI scripting, \`cliclick\`, \`xdotool\` or \`screencapture\`. They work only in full access mode and outside plan mode; in any other mode use your usual tools.${loadTools} Call \`computer_state\` before \`computer_act\`. \`computer_setup\` opens missing permissions and returns the guide.`;
+
+/** For sessions holding the `computer` capability. */
+export const N9_CODE_COMPUTER_TOOL_INSTRUCTIONS = computerToolInstructions("");
+
+/** Claude's copy, which has to load the tools first. */
+export const N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = computerToolInstructions(
+  ` Load them with ToolSearch \`select:${N9_CODE_COMPUTER_TOOLS.map((tool) => `mcp__n9-code__${tool}`).join(",")}\`.`,
+);
+
 const N9_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
-  "Deferred N9 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any N9 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `n9_thread_*`, `n9_project_*`, `n9_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
+  "Deferred N9 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any N9 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `computer_*`, `html_preview`, `html_render`, `n9_thread_*`, `n9_project_*`, `n9_worktree_*`, pull requests, `schedule_task`, `request_secret`, etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
 // ACP only: some ACP agents accept the injected MCP server but never expose
 // its tools, so they need the terminal transport other harnesses never use.
@@ -89,6 +109,8 @@ export interface N9AcpInstructionState {
   readonly hasN9Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  /** Absent means no. */
+  readonly hasComputerTools?: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
 
@@ -105,6 +127,7 @@ export function n9AcpPromptWithInstructions(input: {
     input.previousState.hasN9Mcp === input.state.hasN9Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
+    (input.previousState.hasComputerTools ?? false) === (input.state.hasComputerTools ?? false) &&
     input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
@@ -117,6 +140,7 @@ export function n9AcpPromptWithInstructions(input: {
       ? [
           ...(input.state.hasBrowserTools ? [N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [N9_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(input.state.hasComputerTools === true ? [N9_CODE_COMPUTER_TOOL_INSTRUCTIONS] : []),
           N9_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [N9_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
@@ -128,10 +152,15 @@ export function n9AcpPromptWithInstructions(input: {
   return `<n9_code_instructions>\n${instructions.join("\n\n")}\n</n9_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
+  hasComputerTools = false,
+) =>
   N9_CODE_ORCHESTRATION_INSTRUCTIONS +
   (hasBrowserTools ? `\n${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
-  (hasDeviceTools ? `\n${N9_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "");
+  (hasDeviceTools ? `\n${N9_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : "") +
+  (hasComputerTools ? `\n${N9_CODE_COMPUTER_TOOL_INSTRUCTIONS}\n` : "");
 
 function prependN9OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<n9_code_orchestration_instructions>${instructions.trim()}</n9_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -143,9 +172,12 @@ export function n9OrchestrationPrompt(input: {
   readonly hasN9Mcp: boolean;
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
+  /** Absent means no. */
+  readonly hasComputerTools?: boolean;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
+  readonly computerInstructionsDelivered?: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
   readonly providerInstructionsDelivered?: boolean;
@@ -160,8 +192,17 @@ export function n9OrchestrationPrompt(input: {
           input.hasDeviceTools && !input.deviceInstructionsDelivered
             ? N9_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
+          input.hasComputerTools === true && input.computerInstructionsDelivered !== true
+            ? N9_CODE_COMPUTER_TOOL_INSTRUCTIONS
+            : undefined,
         ]
-      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            input.hasComputerTools,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -173,6 +214,9 @@ export function n9OrchestrationSystemPrompt(
   hasN9Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
+  hasComputerTools = false,
 ): string | undefined {
-  return hasN9Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
+  return hasN9Mcp
+    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, hasComputerTools)
+    : undefined;
 }

@@ -78,6 +78,20 @@ function collectStrings(value: unknown, at: string, out: Array<[string, string]>
 }
 
 describe("N9 Harness models config", () => {
+  it("lets Pi send images only to models known to read them", () => {
+    const settings = makeSettings({
+      customModels: ["deepseek-flash", "deepseek-v4-pro", "some-new-model"],
+    });
+    assert.deepEqual(
+      modelsOf(settings).map(({ id, input }) => [id, input]),
+      [
+        ["deepseek-flash", ["text", "image"]],
+        ["deepseek-v4-pro", undefined],
+        ["some-new-model", undefined],
+      ],
+    );
+  });
+
   it.effect("offers only protocols that have a checked-in fixture", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

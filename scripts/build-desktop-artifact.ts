@@ -44,6 +44,7 @@ import {
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
+import { stageComputerUseScript } from "./lib/computer-use-script.ts";
 import { stageBundledPi } from "./lib/bundled-pi.ts";
 import {
   findInlinedExternalPackages,
@@ -1015,6 +1016,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   `!apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
+  "!apps/desktop/prod-resources/computer-use",
+  "!apps/desktop/prod-resources/computer-use/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1123,6 +1126,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: `apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
     to: BUNDLED_PI_ARCHIVE,
+  },
+  {
+    from: "apps/desktop/prod-resources/computer-use",
+    to: "computer-use",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2559,6 +2566,39 @@ export const stageAppleSpeech = Effect.fn("stageAppleSpeech")(function* (input: 
   );
 });
 
+/** Every platform ships its own provider under `computer-use/`, where the server looks for it. */
+export const stageComputerUse = Effect.fn("stageComputerUse")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  const path = yield* Path.Path;
+  const destination = path.join(input.stageResourcesDir, "computer-use");
+  if (input.platform !== "mac") {
+    return yield* stageComputerUseScript({
+      repoRoot: input.repoRoot,
+      resourcesDir: input.stageResourcesDir,
+      platform: input.platform,
+    });
+  }
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-computer-use.mjs"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(destination, "N9 Computer Use.app"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS computer use helper", verbose: input.verbose },
+  );
+});
+
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
@@ -3099,6 +3139,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         "libxss1",
         "libxtst6",
         "xdg-utils",
+        // The computer use runtime: AT-SPI through PyGObject, then X11 input and the clipboard.
+        "python3",
+        "python3-gi",
+        "gir1.2-atspi-2.0",
+        "at-spi2-core",
+        "xdotool",
+        "xclip",
       ],
     };
   }
@@ -4121,6 +4168,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageAppleSpeech({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageComputerUse({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

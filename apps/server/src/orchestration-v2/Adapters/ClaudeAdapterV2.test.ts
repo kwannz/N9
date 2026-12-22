@@ -88,6 +88,7 @@ import * as ServerConfig from "../../config.ts";
 import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import {
   N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
 } from "@n9tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
@@ -771,6 +772,7 @@ describe("ClaudeAdapterV2 N9 tool instructions", () => {
     readonly mcp: boolean;
     readonly deviceToolsAvailable: boolean;
     readonly browserToolsAvailable?: boolean;
+    readonly computerToolsAvailable?: boolean;
     readonly agentFeedback?: "off" | "on-request" | "auto";
   }) =>
     ClaudeAdapterV2.makeClaudeQueryOptions({
@@ -786,6 +788,7 @@ describe("ClaudeAdapterV2 N9 tool instructions", () => {
         : {}),
       deviceToolsAvailable: input.deviceToolsAvailable,
       browserToolsAvailable: input.browserToolsAvailable ?? false,
+      computerToolsAvailable: input.computerToolsAvailable ?? false,
       agentFeedback: input.agentFeedback ?? "off",
       environment: {},
     });
@@ -800,6 +803,19 @@ describe("ClaudeAdapterV2 N9 tool instructions", () => {
       append({ mcp: true, deviceToolsAvailable: false, browserToolsAvailable: true }),
       `${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} ${NOT_INSTALLED_BROWSER_RULE}`,
     );
+  });
+
+  it("gives a session and its native subagents the computer block only with computer access", () => {
+    const computer = { mcp: true, deviceToolsAvailable: false, computerToolsAvailable: true };
+    assert.include(append(computer), N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
+    assert.lengthOf(options(computer).hooks?.SubagentStart ?? [], 1);
+    for (const without of [
+      { ...computer, computerToolsAvailable: false },
+      { ...computer, mcp: false },
+    ]) {
+      assert.notInclude(append(without), "## N9 computer use");
+      assert.isUndefined(options(without).hooks?.SubagentStart);
+    }
   });
 
   it("leaves the device and browser blocks out without that access or without N9 tools", () => {

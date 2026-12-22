@@ -1382,6 +1382,15 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "agent-computer-use",
+    title: msg("Agent computer use"),
+    to: "/settings/devices",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("allow control desktop apps windows screen accessibility screen recording permissions"),
+    ],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",
