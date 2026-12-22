@@ -816,6 +816,22 @@ const makeBotTemplateService = Effect.gen(function* () {
             }
           }
 
+          const botsTable = yield* sql<{ readonly name: string }>`
+            SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'bots'
+          `.pipe(Effect.mapError(mapSqlError));
+          if (botsTable.length > 0) {
+            const botRefs = yield* sql<{ readonly count: number }>`
+              SELECT COUNT(*) AS count FROM bots
+              WHERE template_id = ${input.templateId}
+            `.pipe(Effect.mapError(mapSqlError));
+            if ((botRefs[0]?.count ?? 0) > 0) {
+              return yield* new BotTemplateError({
+                code: "in_use",
+                message: `Bot template '${input.templateId}' is still referenced by Bot instances and cannot be hard-deleted.`,
+              });
+            }
+          }
+
           yield* sql`
             DELETE FROM bot_templates WHERE template_id = ${input.templateId}
           `.pipe(Effect.mapError(mapSqlError));

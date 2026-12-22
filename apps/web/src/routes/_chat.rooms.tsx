@@ -1,9 +1,8 @@
-// 职责：房间页的路由入口：把 `env`、`room`、`new` 与 `project` 查询参数校验后交给页面，环境始终由地址钉住。
-// 边界：只做参数收敛；页面与数据都在 components/rooms 下。
-// 不变量：空白或超长参数一律丢弃，数字等非字符串不会漏进搜索状态。
-import { createFileRoute } from "@tanstack/react-router";
+// 职责：房间模块布局路由：把旧 `?room=` 链接重定向到 `/rooms/$roomId` 内容窗口。
+// 边界：仅做参数收敛与跳转；页面与数据都在 components/rooms 下。
+import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 
-import { RoomsPage, type RoomsSearch } from "../components/rooms/RoomsPage";
+import type { RoomsSearch } from "../components/rooms/RoomsPage";
 
 const PARAM_MAX = 200;
 
@@ -20,5 +19,17 @@ export const Route = createFileRoute("/_chat/rooms")({
     new: readParam(raw.new),
     project: readParam(raw.project),
   }),
-  component: RoomsPage,
+  beforeLoad: ({ location }) => {
+    const params = new URLSearchParams(location.searchStr);
+    const room = params.get("room")?.trim();
+    if (room === undefined || room.length === 0) return;
+    const env = params.get("env")?.trim();
+    throw redirect({
+      to: "/rooms/$roomId",
+      params: { roomId: room },
+      ...(env !== undefined && env.length > 0 ? { search: { env } } : {}),
+      replace: true,
+    });
+  },
+  component: () => <Outlet />,
 });

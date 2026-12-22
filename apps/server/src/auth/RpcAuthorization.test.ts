@@ -1151,3 +1151,32 @@ describe("botTemplates RPC authorization matrix", () => {
     ]);
   });
 });
+
+describe("bots RPC authorization matrix", () => {
+  it("declares exact required scopes across all bots.* RPC methods", () => {
+    for (const readMethod of [WS_METHODS.botsList, WS_METHODS.botsGet, WS_METHODS.botsListNotes]) {
+      expect(requiredScopeForRpcMethod(readMethod)).toBe(AuthOrchestrationReadScope);
+    }
+    for (const manageMethod of [
+      WS_METHODS.botsCreate,
+      WS_METHODS.botsUpdate,
+      WS_METHODS.botsRemove,
+      WS_METHODS.botsRestore,
+      WS_METHODS.botsUpgrade,
+    ]) {
+      expect(requiredScopeForRpcMethod(manageMethod)).toBe(AuthProvidersManageScope);
+    }
+    for (const operateMethod of [
+      WS_METHODS.botsAddNote,
+      WS_METHODS.botsRemoveNote,
+      WS_METHODS.botsSendMessage,
+      WS_METHODS.botsRotateSession,
+    ]) {
+      expect(requiredScopeForRpcMethod(operateMethod)).toBe(AuthOrchestrationOperateScope);
+    }
+    expect(requiredScopeForRpcMethod("rooms.addBotMember")).toBe(AuthProvidersManageScope);
+    expect(clientRpcRequiredScopes(WS_METHODS.botsCreate, undefined)).toEqual([
+      AuthProvidersManageScope,
+    ]);
+  });
+});

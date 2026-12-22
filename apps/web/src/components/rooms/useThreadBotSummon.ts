@@ -1,17 +1,22 @@
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
 import { isBotMemberThread, leadingBotSummon } from "@n9tools/client-runtime/state/rooms";
-import type { RoomBot, ScopedThreadRef } from "@n9tools/contracts";
+import type { ScopedThreadRef } from "@n9tools/contracts";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { randomUUID } from "../../lib/utils";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { rememberPreferredRoom } from "../chat/threadN9BotsPanel.logic";
-import { fetchBotList, fetchRoomList, roomEnvironment } from "./roomAtoms";
+import {
+  fetchBotList,
+  fetchInstantiatedBotList,
+  fetchRoomList,
+  roomEnvironment,
+} from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
 export interface ThreadBotSummon {
   /** The bot a message opening with `@Name` summons, or null for an ordinary message. */
-  readonly match: (text: string) => Promise<RoomBot | null>;
+  readonly match: (text: string) => Promise<{ readonly name: string } | null>;
   /** Posts the message to the thread's room; resolves to the failure text (empty when interrupted), or null once sent. */
   readonly summon: (text: string) => Promise<string | null>;
 }
@@ -22,6 +27,9 @@ export function useThreadBotSummon(
   enabled: boolean,
 ): ThreadBotSummon | undefined {
   const fetchBots = useAtomCommand(fetchBotList, { reportFailure: false });
+  const fetchInstantiatedBots = useAtomCommand(fetchInstantiatedBotList, {
+    reportFailure: false,
+  });
   const fetchRooms = useAtomCommand(fetchRoomList, { reportFailure: false });
   const summonCommand = useAtomCommand(roomEnvironment.summon, { reportFailure: false });
   if (!enabled || threadRef === null) return undefined;
@@ -30,17 +38,28 @@ export function useThreadBotSummon(
       const mention = /^@(\S*)/u.exec(text.trimStart());
       // Path mentions (`@src/a.ts`) never name a bot, so they skip the bot list fetch.
       if (mention === null || (mention[1] ?? "").includes("/")) return null;
-      const listed = await fetchBots({ environmentId: threadRef.environmentId, input: {} });
-      // A server without rooms cannot summon; the message goes to the thread as usual.
-      if (listed._tag !== "Success") return null;
-      const bot = leadingBotSummon(text, listed.value.bots);
-      if (bot === null) return null;
-      const rooms = await fetchRooms({ environmentId: threadRef.environmentId, input: {} });
-      // The server refuses summons from a bot's own thread; there the text is a turn for that bot.
+      const instantiated = await fetchInstantiatedBots({
+        environmentId: threadRef.environmentId,
+        input: {},
+      });
+      const instantiatedMatch =
+        instantiated._tag === "Success" ? leadingBotSummon(text, instantiated.value.bots) : null;
+      if (instantiatedMatch !== null) return instantiatedMatch;
+      const legacy = await fetchBots({
+        environmentId: threadRef.environmentId,
+        input: {},
+      });
+      if (legacy._tag !== "Success") return null;
+      const legacyMatch = leadingBotSummon(text, legacy.value.bots);
+      if (legacyMatch === null) return null;
+      const rooms = await fetchRooms({
+        environmentId: threadRef.environmentId,
+        input: {},
+      });
       if (rooms._tag === "Success" && isBotMemberThread(rooms.value.rooms, threadRef.threadId)) {
         return null;
       }
-      return bot;
+      return legacyMatch;
     },
     summon: async (text) => {
       const result = await summonCommand({

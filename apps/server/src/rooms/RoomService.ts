@@ -301,6 +301,7 @@ interface MemberRow {
   readonly joined_at: string;
   readonly thread_runtime_mode: string | null;
   readonly threads_json: string | null;
+  readonly source_bot_id: string | null;
 }
 
 interface SummaryMetaRow {
@@ -1192,6 +1193,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         m.capabilities_json,
         m.current_thread_id,
         m.heartbeat_json,
+        m.source_bot_id,
         m.joined_at,
         json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode,
         (
@@ -1227,11 +1229,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
     const status: RoomMemberStatus =
       row.status === "removed" ? "removed" : row.status === "paused" ? "paused" : "active";
+    const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
     return {
       roomId: RoomId.make(row.room_id),
       memberId: RoomMemberId.make(row.instance_id),
       kind: "bot",
-      botId: BotId.make(row.template_id),
+      botId: sourceBotId ?? BotId.make(row.template_id),
       threadId,
       threads: decodedThreads,
       name: row.display_name,
@@ -1244,6 +1247,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       folderAccess,
       capabilities: [...capabilities],
       overrides,
+      origin: sourceBotId === null ? "template_member" : "bot_member",
+      sourceBotId,
     };
   };
 
@@ -3496,6 +3501,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     Effect.map((rows) => rows.map(botOfRow)),
   );
 
+  const readActiveInstantiatedBots = sql<{
+    readonly bot_id: string;
+    readonly name: string;
+  }>`
+    SELECT bot_id, name
+    FROM bots
+    WHERE status = 'active'
+    ORDER BY name_key ASC
+  `.pipe(Effect.mapError(toRoomError("list instantiated bots")));
+
   const listBots = () =>
     lockBots(
       Effect.gen(function* () {
@@ -4221,6 +4236,73 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
+  const insertBotMemberInRoom = Effect.fn("RoomService.insertBotMemberInRoom")(function* (
+    roomId: RoomId,
+    botId: string,
+  ) {
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const botRows = yield* sql<{
+          readonly bot_id: string;
+          readonly name: string;
+          readonly status: string;
+          readonly template_id: string;
+          readonly pinned_version: number;
+          readonly baseline_json: string;
+          readonly overrides_json: string;
+        }>`
+          SELECT bot_id, name, status, template_id, pinned_version, baseline_json, overrides_json
+          FROM bots
+          WHERE bot_id = ${botId}
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("read a Bot")));
+        const bot = botRows[0];
+        if (bot === undefined) return yield* fail("not_found", `Bot '${botId}' was not found.`);
+        if (bot.status !== "active") {
+          return yield* fail("conflict", `Bot '${botId}' is deleted and cannot join a room.`);
+        }
+        const existing = yield* sql<{ readonly instance_id: string }>`
+          SELECT instance_id FROM room_member_instances
+          WHERE room_id = ${roomId} AND source_bot_id = ${botId} AND status <> 'removed'
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("check Bot membership")));
+        if (existing.length > 0) return;
+        const activeNames = yield* sql<{ readonly display_name: string }>`
+          SELECT display_name FROM room_member_instances
+          WHERE room_id = ${roomId} AND status <> 'removed'
+        `.pipe(Effect.mapError(toRoomError("read room member names")));
+        const taken = new Set(activeNames.map((row) => row.display_name.toLowerCase()));
+        let displayName = bot.name;
+        if (taken.has(displayName.toLowerCase())) {
+          let suffix = 2;
+          while (taken.has(`${bot.name} ${suffix}`.toLowerCase())) suffix += 1;
+          displayName = `${bot.name} ${suffix}`;
+        }
+        const now = yield* nowIso;
+        const instanceId = RoomMemberInstanceId.make(`rmi:${yield* random.uuidV4()}`);
+        const folderAccess: MemberFolderAccess = { kind: "all_mounted" };
+        yield* sql`
+          INSERT INTO room_member_instances (
+            instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+            display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+            current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+            created_at, updated_at, source_bot_id
+          ) VALUES (
+            ${instanceId}, ${roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)}, 'active',
+            ${displayName}, ${bot.baseline_json}, ${bot.overrides_json}, ${json(folderAccess)},
+            ${json(DEFAULT_MEMBER_CAPABILITIES)}, NULL, NULL, ${now}, NULL, NULL,
+            ${now}, ${now}, ${botId}
+          )
+        `.pipe(Effect.mapError(toRoomError("add a Bot member")));
+        yield* sql`
+          UPDATE rooms SET route_generation = route_generation + 1, updated_at = ${now}
+          WHERE room_id = ${roomId}
+        `.pipe(Effect.mapError(toRoomError("add a Bot member")));
+      }),
+    );
+  });
+
   /**
    * Speaks to bots from an ordinary thread: the thread hosts a room (created on first use), every
    * @mentioned bot joins it, then the text is posted. The command id keeps retries to one post.
@@ -4246,10 +4328,29 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (botThreads.length > 0) {
           return yield* fail("invalid_request", "Summon bots from your own thread, not a bot's.");
         }
-        const bots = yield* lockBots(readAllBots);
-        const mentioned = new Set(parseRoomMentions(input.text, bots).names);
-        const summoned = bots.filter((bot) =>
-          mentioned.has(bot.name.normalize("NFC").toLowerCase()),
+        const [botOwnThread] = yield* sql<{ readonly bot_id: string }>`
+          SELECT bot_id FROM bot_threads
+          WHERE thread_id = ${input.threadId}
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("check the thread's Bot")));
+        if (botOwnThread !== undefined) {
+          return yield* fail("invalid_request", "Summon bots from your own thread, not a bot's.");
+        }
+        const instantiated = yield* lockBots(readActiveInstantiatedBots);
+        const instantiatedMentioned = new Set(parseRoomMentions(input.text, instantiated).names);
+        const summonedInstantiated = instantiated.filter((bot) =>
+          instantiatedMentioned.has(bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyBots = yield* lockBots(readAllBots);
+        const instantiatedNames = new Set(
+          instantiated.map((bot) => bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyCandidates = legacyBots.filter(
+          (bot) => !instantiatedNames.has(bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyMentioned = new Set(parseRoomMentions(input.text, legacyCandidates).names);
+        const summonedLegacy = legacyCandidates.filter((bot) =>
+          legacyMentioned.has(bot.name.normalize("NFC").toLowerCase()),
         );
         const [hosted] = yield* sql<{ readonly room_id: string }>`
           SELECT room_id FROM rooms WHERE host_thread_id = ${input.threadId}
@@ -4257,14 +4358,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("find the thread's room")));
         let existing = hosted === undefined ? null : yield* loadRoom(RoomId.make(hosted.room_id));
-        // Addressing a bot in the thread asks for the room back: restore and resume it.
         if (existing !== null && existing.room.archivedAt !== null) {
           yield* unarchive(existing.room.id);
           yield* resume(existing.room.id);
           existing = yield* loadRoom(existing.room.id);
         }
         if (
-          summoned.length === 0 &&
+          summonedInstantiated.length === 0 &&
+          summonedLegacy.length === 0 &&
           (existing === null || !existing.members.some((member) => member.kind === "bot"))
         ) {
           return yield* fail("invalid_request", "Name a bot with @ to summon it.");
@@ -4278,6 +4379,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             replyPolicy: "mentions",
             handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
           })).room;
+        const existingSourceBotIds = new Set(
+          existing?.members.flatMap((member) => (member.sourceBotId ? [member.sourceBotId] : [])) ??
+            [],
+        );
         const existingBotIds = new Set(
           existing?.members
             .filter((member) => member.kind === "bot")
@@ -4286,7 +4391,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               ...(member.botId !== null ? [member.botId] : []),
             ]) ?? [],
         );
-        for (const bot of summoned) {
+        for (const bot of summonedInstantiated) {
+          const sourceBotId = BotId.make(bot.bot_id);
+          if (existingSourceBotIds.has(sourceBotId)) continue;
+          yield* insertBotMemberInRoom(room.id, sourceBotId);
+        }
+        for (const bot of summonedLegacy) {
           if (existingBotIds.has(bot.id)) continue;
           yield* addMember({ roomId: room.id, botId: bot.id });
         }
@@ -4607,6 +4717,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           m.capabilities_json,
           m.current_thread_id,
           m.heartbeat_json,
+          m.source_bot_id,
           m.joined_at,
           NULL AS thread_runtime_mode,
           (

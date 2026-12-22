@@ -1,5 +1,5 @@
-// 职责：拉成员对话框：从 BotTemplate 列表选择未软删模板、版本、实例显示名、运行模式上限、MCP 开关与目录授权子集。
-// 边界：只调用 rooms.instantiateMember；每个成员是隔离的 RoomMemberInstance，不共享模板的后续修改。
+// 职责：拉成员对话框：从 BotTemplate 列表选择未软删模板、版本、实例显示名、运行模式上限、MCP 开关与目录授权子集，或加入已有 Bot。
+// 边界：调用 rooms.instantiateMember 创建房间自有成员，或调用 rooms.addBotMember 加入独立生命周期的 Bot。
 // 不变量：表单主体在任意内容高度下由有界 DialogPanel/ScrollArea 滚动，错误提示与底部按钮永不被裁切。
 import {
   type EnvironmentId,
@@ -9,6 +9,7 @@ import {
   type RuntimeMode,
 } from "@n9tools/contracts";
 import { activeBotTemplates } from "@n9tools/client-runtime/state/bot-templates";
+import { activeBots } from "@n9tools/client-runtime/state/bots";
 import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
@@ -31,7 +32,7 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MemberFolderAccessFields } from "./MemberFolderAccessFields";
-import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
+import { botEnvironment, botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
 interface AddMemberFormState {
@@ -81,6 +82,39 @@ export function AddMemberDialog(props: {
   const canInstantiate = useAtomValue(
     roomEnvironment.instantiateMember.permissionAtom(props.environmentId),
   );
+  const botsQuery = useEnvironmentQuery(
+    botEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
+  const addBotMember = useAtomCommand(roomEnvironment.addBotMember, {
+    reportFailure: false,
+  });
+  const canAddBot = useAtomValue(roomEnvironment.addBotMember.permissionAtom(props.environmentId));
+  const [joinBotId, setJoinBotId] = useState("");
+  const activeBotList = activeBots(botsQuery.data?.bots ?? []);
+  const selectedJoinBot = activeBotList.find((bot) => bot.botId === joinBotId) ?? null;
+
+  const submitJoinBot = async () => {
+    if (selectedJoinBot === null || submitting) return;
+    const submitScope = scopeKey;
+    updateForm({ submitting: true, error: null });
+    const result = await addBotMember({
+      environmentId: props.environmentId,
+      input: {
+        roomId: props.room.room.id,
+        botId: selectedJoinBot.botId as import("@n9tools/contracts").BotId,
+        ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
+        folderAccess,
+      },
+    });
+    if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      updateForm({ submitting: false, error: failure });
+      return;
+    }
+    resetForm();
+    props.onOpenChange(false);
+  };
 
   const scopeKey = `${props.environmentId}\u0000${props.room.room.id}\u0000${props.open ? "open" : "closed"}`;
   const [storedForm, setStoredForm] = useState<{
@@ -218,6 +252,43 @@ export function AddMemberDialog(props: {
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
+            <div className="flex flex-col gap-2 rounded-md border border-border/60 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-sm">
+                  <T>Join existing Bot</T>
+                </span>
+                <Button
+                  type="button"
+                  size="compact"
+                  variant="outline"
+                  disabled={!canAddBot || selectedJoinBot === null || submitting}
+                  onClick={() => void submitJoinBot()}
+                >
+                  <T>Add Bot</T>
+                </Button>
+              </div>
+              <Select
+                value={joinBotId}
+                disabled={submitting}
+                onValueChange={(value) => setJoinBotId(String(value))}
+              >
+                <SelectTrigger aria-label={gt`Bot`}>
+                  <SelectValue>
+                    {selectedJoinBot === null ? <T>Pick a Bot</T> : selectedJoinBot.name}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {activeBotList.map((bot) => (
+                    <SelectItem key={bot.botId} value={bot.botId}>
+                      {bot.name}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+              <span className="text-muted-foreground text-xs">
+                <T>Existing Bots keep their own memory and standalone session.</T>
+              </span>
+            </div>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="flex items-center justify-between gap-2">
                 <span className="font-medium">

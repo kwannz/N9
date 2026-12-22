@@ -22927,5 +22927,17 @@
   "2783a1a828a11aab": "The chosen moderator was removed from this room. Pick an active member.",
   "a99f9918acd28976": "Pick an active room member as moderator.",
   "64abe930b92f9525": "Removed member",
-  "eaebfd18e55e392e": "A room's home folder cannot be removed."
+  "eaebfd18e55e392e": "A room's home folder cannot be removed.",
+  "e5fabca0c6886830": "加入既有 Bot",
+  "05ef5d4d4718fc7e": "新增 Bot",
+  "7548329522e58edd": "選擇 Bot",
+  "2501ef526ec05af8": "既有 Bot 會保留各自的記憶與獨立工作階段。",
+  "8985c3f7aa076ce1": "從範本建立 Bot",
+  "492cc87166ed30db": "選擇一個啟用中的範本版本。新 Bot 獨立於房間存在。",
+  "04cf946e351bb6e6": "尚無啟用中的範本。",
+  "c5159070a4c998d3": "建立範本",
+  "a9259586993dea80": "建立中…",
+  "baaf07d893736ec8": "建立",
+  "41b044cc4ff87d90": "建立 Bot（範本）",
+  "8ba121c2c5b79207": "建立 Bot"
 }

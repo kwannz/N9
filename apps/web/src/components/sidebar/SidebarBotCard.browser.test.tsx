@@ -16,6 +16,7 @@ const card = (overrides: Partial<SidebarBotCardModel>): SidebarBotCardModel => (
   status: "idle",
   activeCount: 0,
   roomId: "room-1",
+  threadId: null,
   ...overrides,
 });
 
@@ -30,7 +31,12 @@ describe("SidebarBotCardView", () => {
       activeCount: 2,
     });
     await using screen = await render(
-      <SidebarBotCardView cards={[working, card({})]} onOpen={onOpen} onOpenAll={() => {}} />,
+      <SidebarBotCardView
+        cards={[working, card({})]}
+        onOpen={onOpen}
+        onOpenAll={() => {}}
+        onAddBot={() => {}}
+      />,
     );
     const buttons = screen.container.querySelectorAll<HTMLButtonElement>("button[data-bot-status]");
     expect([...buttons].map((button) => button.dataset.botStatus)).toEqual(["working", "idle"]);
@@ -48,7 +54,12 @@ describe("SidebarBotCardView", () => {
       card({ botId: name, name, initial: name }),
     );
     await using screen = await render(
-      <SidebarBotCardView cards={cards} onOpen={() => {}} onOpenAll={onOpenAll} />,
+      <SidebarBotCardView
+        cards={cards}
+        onOpen={() => {}}
+        onOpenAll={onOpenAll}
+        onAddBot={() => {}}
+      />,
     );
     expect(screen.container.querySelectorAll("button[data-bot-status]")).toHaveLength(3);
     const all = [...screen.container.querySelectorAll("button")].find((button) =>
@@ -60,20 +71,25 @@ describe("SidebarBotCardView", () => {
   });
 
   it("offers an add-bot action when there are no bots", async () => {
-    const onOpenAll = vi.fn();
+    const onAddBot = vi.fn();
     await using screen = await render(
-      <SidebarBotCardView cards={[]} onOpen={() => {}} onOpenAll={onOpenAll} />,
+      <SidebarBotCardView cards={[]} onOpen={() => {}} onOpenAll={() => {}} onAddBot={onAddBot} />,
     );
     expect(screen.container.querySelector("[data-testid=sidebar-bot-card-empty]")).not.toBeNull();
     expect(screen.container.textContent).toContain("No bots yet");
     await act(() => screen.container.querySelector<HTMLButtonElement>("button")!.click());
-    expect(onOpenAll).toHaveBeenCalledOnce();
+    expect(onAddBot).toHaveBeenCalledOnce();
   });
 
   it("shows only the avatar in an icon-collapsed sidebar", async () => {
     await using screen = await render(
       <div className="group" data-collapsible="icon">
-        <SidebarBotCardView cards={[card({})]} onOpen={() => {}} onOpenAll={() => {}} />
+        <SidebarBotCardView
+          cards={[card({})]}
+          onOpen={() => {}}
+          onOpenAll={() => {}}
+          onAddBot={() => {}}
+        />
       </div>,
     );
     const name = screen.container.querySelector<HTMLElement>("[data-testid=sidebar-bot-name]")!;
@@ -86,7 +102,12 @@ describe("SidebarBotCardView", () => {
   it("shows the name when the sidebar is expanded (witness for the collapsed check)", async () => {
     await using screen = await render(
       <div className="group" data-collapsible="">
-        <SidebarBotCardView cards={[card({})]} onOpen={() => {}} onOpenAll={() => {}} />
+        <SidebarBotCardView
+          cards={[card({})]}
+          onOpen={() => {}}
+          onOpenAll={() => {}}
+          onAddBot={() => {}}
+        />
       </div>,
     );
     const name = screen.container.querySelector<HTMLElement>("[data-testid=sidebar-bot-name]")!;

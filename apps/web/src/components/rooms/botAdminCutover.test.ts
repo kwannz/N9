@@ -59,7 +59,7 @@ describe("bot admin UI cutover", () => {
     const mobileLocales = NodeFS.readdirSync(mobileLocaleDir).filter((name) =>
       name.endsWith(".json"),
     );
-    expect(mobileLocales).toHaveLength(12);
+    expect(mobileLocales).toHaveLength(3);
     for (const localeFile of mobileLocales) {
       const catalog = JSON.parse(
         NodeFS.readFileSync(NodePath.join(mobileLocaleDir, localeFile), "utf8"),

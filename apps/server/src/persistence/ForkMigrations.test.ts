@@ -54,6 +54,9 @@ const rollbackToPreF017 = Effect.fn("ForkMigrationsTest.rollbackToPreF017")(func
   sql: SqlClient.SqlClient,
 ) {
   yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+  yield* sql`DROP TABLE IF EXISTS bot_threads`;
+  yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
+  yield* sql`DROP TABLE IF EXISTS bots`;
   yield* sql`DROP TABLE IF EXISTS context_hub_skills_fts`;
   yield* sql`DROP TABLE IF EXISTS context_hub_skills_index`;
   yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
@@ -179,6 +182,7 @@ describe("fork migrations", () => {
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
         [25, "F025_RoomDispatchLiveNormalize"],
+        [26, "F026_BotLifecycle"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -345,6 +349,7 @@ describe("fork migrations", () => {
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
         [25, "F025_RoomDispatchLiveNormalize"],
+        [26, "F026_BotLifecycle"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -440,6 +445,7 @@ describe("fork migrations", () => {
         [23, "F023_RoomDispatch"],
         [24, "F024_RoomDispatchUpgrade"],
         [25, "F025_RoomDispatchLiveNormalize"],
+        [26, "F026_BotLifecycle"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -869,6 +875,7 @@ describe("fork migrations", () => {
           )
         `;
 
+        yield* sql`DROP TABLE IF EXISTS bots`;
         yield* sql`
           CREATE TABLE IF NOT EXISTS bots (
             bot_id TEXT PRIMARY KEY,

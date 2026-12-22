@@ -29,6 +29,7 @@ import F022_DropLegacyTables from "./ForkMigrations/F022_DropLegacyTables.ts";
 import F023_RoomDispatch from "./ForkMigrations/F023_RoomDispatch.ts";
 import F024_RoomDispatchUpgrade from "./ForkMigrations/F024_RoomDispatchUpgrade.ts";
 import F025_RoomDispatchLiveNormalize from "./ForkMigrations/F025_RoomDispatchLiveNormalize.ts";
+import F026_BotLifecycle from "./ForkMigrations/F026_BotLifecycle.ts";
 
 import F005_DynamicWorkflows from "./ForkMigrations/F005_DynamicWorkflows.ts";
 
@@ -68,6 +69,7 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ["F023_RoomDispatch", F023_RoomDispatch],
   ["F024_RoomDispatchUpgrade", F024_RoomDispatchUpgrade],
   ["F025_RoomDispatchLiveNormalize", F025_RoomDispatchLiveNormalize],
+  ["F026_BotLifecycle", F026_BotLifecycle],
 ];
 
 const forkMigrationId = (name: string): number => {

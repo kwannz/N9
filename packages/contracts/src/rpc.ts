@@ -66,6 +66,7 @@ import {
   RoomWorkLedger,
 } from "./room.ts";
 import {
+  RoomAddBotMemberInput,
   RoomAddMemberNoteInput,
   RoomInstanceNote,
   RoomInstantiateMemberInput,
@@ -104,6 +105,28 @@ import {
   BotTemplateUpdateInput,
   BotTemplateVersion,
 } from "./botTemplate.ts";
+import {
+  BOT_WS_METHODS,
+  Bot,
+  BotAddNoteInput,
+  BotCreateInput,
+  BotGetInput,
+  BotListInput,
+  BotListNotesInput,
+  BotListNotesResult,
+  BotListResult,
+  BotNote,
+  BotRemoveInput,
+  BotRemoveNoteInput,
+  BotRemoveResult,
+  BotRestoreInput,
+  BotRotateSessionInput,
+  BotRotateSessionResult,
+  BotSendMessageInput,
+  BotSendMessageResult,
+  BotUpdateInput,
+  BotUpgradeInput,
+} from "./bot.ts";
 import {
   AgentMcpServers,
   AgentToolsList,
@@ -945,6 +968,7 @@ export const WS_METHODS = {
   issuesLinkedThreads: "issues.linkedThreads",
 
   ...BOT_TEMPLATE_WS_METHODS,
+  ...BOT_WS_METHODS,
   ...DISPATCH_WS_METHODS,
 
   roomsListBots: "rooms.listBots",
@@ -954,6 +978,7 @@ export const WS_METHODS = {
   roomsGet: "rooms.get",
   roomsCreate: "rooms.create",
   roomsAddMember: "rooms.addMember",
+  roomsAddBotMember: "rooms.addBotMember",
   roomsRemoveMember: "rooms.removeMember",
   roomsInstantiateMember: "rooms.instantiateMember",
   roomsUpdateMemberInstance: "rooms.updateMemberInstance",
@@ -2062,6 +2087,84 @@ const WsBotTemplatesExportDirectoryRpc = Rpc.make(WS_METHODS.botTemplatesExportD
   payload: BotTemplateExportDirectoryInput,
   success: BotTemplateExportDirectoryResult,
   error: BotTemplateError,
+});
+
+const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: RoomError,
+});
+
+const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
+  payload: BotGetInput,
+  success: Bot,
+  error: RoomError,
+});
+
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: Bot,
+  error: RoomError,
+});
+
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: Bot,
+  error: RoomError,
+});
+
+const WsBotsRemoveRpc = Rpc.make(WS_METHODS.botsRemove, {
+  payload: BotRemoveInput,
+  success: BotRemoveResult,
+  error: RoomError,
+});
+
+const WsBotsRestoreRpc = Rpc.make(WS_METHODS.botsRestore, {
+  payload: BotRestoreInput,
+  success: Bot,
+  error: RoomError,
+});
+
+const WsBotsUpgradeRpc = Rpc.make(WS_METHODS.botsUpgrade, {
+  payload: BotUpgradeInput,
+  success: Bot,
+  error: RoomError,
+});
+
+const WsBotsListNotesRpc = Rpc.make(WS_METHODS.botsListNotes, {
+  payload: BotListNotesInput,
+  success: BotListNotesResult,
+  error: RoomError,
+});
+
+const WsBotsAddNoteRpc = Rpc.make(WS_METHODS.botsAddNote, {
+  payload: BotAddNoteInput,
+  success: BotNote,
+  error: RoomError,
+});
+
+const WsBotsRemoveNoteRpc = Rpc.make(WS_METHODS.botsRemoveNote, {
+  payload: BotRemoveNoteInput,
+  success: Schema.Boolean,
+  error: RoomError,
+});
+
+const WsBotsSendMessageRpc = Rpc.make(WS_METHODS.botsSendMessage, {
+  payload: BotSendMessageInput,
+  success: BotSendMessageResult,
+  error: RoomError,
+});
+
+const WsBotsRotateSessionRpc = Rpc.make(WS_METHODS.botsRotateSession, {
+  payload: BotRotateSessionInput,
+  success: BotRotateSessionResult,
+  error: RoomError,
+});
+
+const WsRoomsAddBotMemberRpc = Rpc.make(WS_METHODS.roomsAddBotMember, {
+  payload: RoomAddBotMemberInput,
+  success: RoomMemberInstance,
+  error: RoomError,
 });
 
 const WsDispatchBindRpc = Rpc.make(WS_METHODS.dispatchBind, {
@@ -3689,6 +3792,19 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsBotTemplatesRestoreRpc,
   WsBotTemplatesImportDirectoryRpc,
   WsBotTemplatesExportDirectoryRpc,
+  WsBotsListRpc,
+  WsBotsGetRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsRemoveRpc,
+  WsBotsRestoreRpc,
+  WsBotsUpgradeRpc,
+  WsBotsListNotesRpc,
+  WsBotsAddNoteRpc,
+  WsBotsRemoveNoteRpc,
+  WsBotsSendMessageRpc,
+  WsBotsRotateSessionRpc,
+  WsRoomsAddBotMemberRpc,
   WsDispatchBindRpc,
   WsDispatchLaunchRpc,
   WsDispatchFollowUpRpc,

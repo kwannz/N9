@@ -51,6 +51,7 @@ export * from "./orchestrationProject.ts";
 export * from "./orchestrationV2.ts";
 export * from "./room.ts";
 export * from "./botTemplate.ts";
+export * from "./bot.ts";
 export * from "./roomAccess.ts";
 export * from "./roomInstance.ts";
 export * from "./roomRound.ts";

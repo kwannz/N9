@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   mcpClientScopes,
@@ -15,6 +16,7 @@ import {
   BotTemplateSpec,
   botTemplateSpecContentHash,
 } from "./botTemplate.ts";
+import { BOT_WS_METHODS } from "./bot.ts";
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ROOM_ACTIONS, effectiveInstanceFolders, type RoomFolderMount } from "./roomAccess.ts";
@@ -107,5 +109,29 @@ describe("roomAccess and BotTemplate contracts", () => {
     expect(spec.skills).toEqual([]);
     expect(spec.seedNotes).toEqual([]);
     expect(botTemplateSpecContentHash(spec)).toMatch(/^[0-9a-f]{16}$/u);
+  });
+
+  it("declares bots.* RPC scopes and blocks bot callers", () => {
+    expect(ROOM_ACTIONS[BOT_WS_METHODS.botsList].requiredScopes).toEqual([
+      AuthOrchestrationReadScope,
+    ]);
+    expect(ROOM_ACTIONS[BOT_WS_METHODS.botsCreate].requiredScopes).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(ROOM_ACTIONS[BOT_WS_METHODS.botsAddNote].requiredScopes).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(ROOM_ACTIONS["rooms.addBotMember"].requiredScopes).toEqual([AuthProvidersManageScope]);
+    const methods: ReadonlyArray<keyof typeof ROOM_ACTIONS> = [
+      ...Object.values(BOT_WS_METHODS),
+      "rooms.addBotMember",
+    ];
+    for (const method of methods) {
+      expect(ROOM_ACTIONS[method].allowBotCaller).toBe(false);
+    }
+    expect(clientRpcRequiredScopes(BOT_WS_METHODS.botsCreate, undefined)).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(ROOM_ACTIONS[BOT_WS_METHODS.botsRemoveNote].destructive).toBe(true);
   });
 });

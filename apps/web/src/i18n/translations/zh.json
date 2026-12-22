@@ -22923,5 +22923,17 @@
   "2783a1a828a11aab": "The chosen moderator was removed from this room. Pick an active member.",
   "a99f9918acd28976": "Pick an active room member as moderator.",
   "64abe930b92f9525": "Removed member",
-  "eaebfd18e55e392e": "A room's home folder cannot be removed."
+  "eaebfd18e55e392e": "A room's home folder cannot be removed.",
+  "e5fabca0c6886830": "加入已有 Bot",
+  "05ef5d4d4718fc7e": "添加 Bot",
+  "7548329522e58edd": "选择 Bot",
+  "2501ef526ec05af8": "已有 Bot 保留各自的记忆与独立会话。",
+  "8985c3f7aa076ce1": "从模板创建 Bot",
+  "492cc87166ed30db": "选择一个活跃模板版本。新 Bot 独立于房间存在。",
+  "04cf946e351bb6e6": "还没有活跃模板。",
+  "c5159070a4c998d3": "创建模板",
+  "a9259586993dea80": "创建中…",
+  "baaf07d893736ec8": "创建",
+  "41b044cc4ff87d90": "创建 Bot（模板）",
+  "8ba121c2c5b79207": "创建 Bot"
 }

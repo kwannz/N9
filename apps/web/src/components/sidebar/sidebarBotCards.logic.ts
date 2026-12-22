@@ -5,7 +5,6 @@
 import {
   RoomMemberId,
   type OrchestrationV2ShellSnapshot,
-  type RoomBot,
   type RoomSummary,
 } from "@n9tools/contracts";
 import { roomMemberThreadIds, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
@@ -22,6 +21,39 @@ export interface SidebarBotCardModel {
   readonly activeCount: number;
   /** The room a click opens: where it works now, else its first live room; null when in none. */
   readonly roomId: string | null;
+  /** Primary standalone session thread, when the Bot has started one. */
+  readonly threadId: string | null;
+}
+
+type SidebarBotInput =
+  | {
+      readonly botId: string;
+      readonly name: string;
+      readonly baseline?: { readonly persona?: string };
+      readonly overrides?: {
+        readonly persona?:
+          | { readonly mode: "inherit" }
+          | { readonly mode: "override"; readonly value: string }
+          | undefined;
+      };
+      readonly standaloneThreadId?: string | null;
+    }
+  | {
+      readonly id: string;
+      readonly name: string;
+      readonly persona?: string;
+      readonly standaloneThreadId?: string | null;
+    };
+
+function sidebarBotPersona(bot: SidebarBotInput): string {
+  if ("baseline" in bot || "overrides" in bot || "botId" in bot) {
+    const baseline = "baseline" in bot ? bot.baseline : undefined;
+    const override = "overrides" in bot ? bot.overrides?.persona : undefined;
+    return override !== undefined && override.mode === "override"
+      ? override.value
+      : (baseline?.persona ?? "");
+  }
+  return "persona" in bot ? (bot.persona ?? "") : "";
 }
 
 type LiveThreadState = Exclude<SidebarBotStatus, "idle">;
@@ -106,11 +138,12 @@ export function parseLiveThreadSignature(signature: string): ReadonlyMap<string,
 }
 
 export function sidebarBotCards(input: {
-  readonly bots: ReadonlyArray<Pick<RoomBot, "id" | "name" | "persona">>;
+  readonly bots: ReadonlyArray<SidebarBotInput>;
   readonly rooms: ReadonlyArray<BotRoomSummary>;
   readonly live: ReadonlyMap<string, LiveThreadState>;
 }): ReadonlyArray<SidebarBotCardModel> {
   const cards = input.bots.map((bot, order) => {
+    const botId = "botId" in bot ? bot.botId : bot.id;
     let activeCount = 0;
     let attention = false;
     let firstRoom: string | null = null;
@@ -118,7 +151,7 @@ export function sidebarBotCards(input: {
     for (const summary of input.rooms) {
       if (summary.room.archivedAt !== null) continue;
       for (const member of summary.members) {
-        if (member.kind !== "bot" || member.botId !== bot.id) continue;
+        if (member.kind !== "bot" || member.botId !== botId) continue;
         firstRoom ??= summary.room.id;
         for (const threadId of roomMemberThreadIds(member)) {
           const state = input.live.get(threadId);
@@ -131,13 +164,14 @@ export function sidebarBotCards(input: {
     }
     const status: SidebarBotStatus = attention ? "attention" : activeCount > 0 ? "working" : "idle";
     const card: SidebarBotCardModel = {
-      botId: bot.id,
+      botId,
       name: bot.name,
       initial: botInitial(bot.name),
-      description: botDescription(bot.persona),
+      description: botDescription(sidebarBotPersona(bot)),
       status,
       activeCount,
       roomId: workingRoom ?? firstRoom,
+      threadId: "standaloneThreadId" in bot ? (bot.standaloneThreadId ?? null) : null,
     };
     return { card, order };
   });

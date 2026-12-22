@@ -246,6 +246,14 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    addBotMember: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:add-bot-member",
+      tag: WS_METHODS.roomsAddBotMember,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
     instantiateMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:instantiate-member",
       tag: WS_METHODS.roomsInstantiateMember,

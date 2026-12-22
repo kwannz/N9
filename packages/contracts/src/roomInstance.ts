@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BotTemplateId, BotTemplateSpec, BotTemplateVersionNumber } from "./botTemplate.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
-import { RoomId } from "./room.ts";
+import { BotId, RoomId } from "./room.ts";
 import {
   MemberFolderAccess,
   RoomFolderAccessMode,
@@ -58,6 +58,7 @@ export const RoomMemberInstance = Schema.Struct({
   threads: Schema.Array(RoomInstanceThread),
   joinedAt: IsoDateTime,
   removedAt: Schema.NullOr(IsoDateTime),
+  sourceBotId: Schema.optional(Schema.NullOr(BotId)),
 });
 export type RoomMemberInstance = typeof RoomMemberInstance.Type;
 
@@ -220,3 +221,13 @@ export const RoomRemoveMemberNoteInput = Schema.Struct({
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomRemoveMemberNoteInput = typeof RoomRemoveMemberNoteInput.Type;
+
+export const RoomAddBotMemberInput = Schema.Struct({
+  roomId: RoomId,
+  botId: BotId,
+  displayName: Schema.optional(TrimmedNonEmptyString),
+  folderAccess: Schema.optional(MemberFolderAccess),
+  capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomAddBotMemberInput = typeof RoomAddBotMemberInput.Type;
