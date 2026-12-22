@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { localizeRuntimeModeError } from "../errors/orchestration.ts";
 import { translatableMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@n9tools/shared/composerContextReferences";
 import {
@@ -855,7 +856,7 @@ export const setThreadRuntimeMode = Effect.fn("EnvironmentCommands.setThreadRunt
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       runtimeMode: input.runtimeMode,
-    });
+    }).pipe(Effect.mapError(localizeRuntimeModeError));
   },
 );
 

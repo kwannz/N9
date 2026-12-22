@@ -6542,6 +6542,7 @@
   "0835c108d19201de": "Run on",
   "b969a1b480d68ad4": "Workspace",
   "7c2184e604649f63": "Stop the current turn to switch worktrees.",
+  "bcc8bca27f8ea7d7": "Stop the current turn to change the permission mode.",
   "780bf019846f3721": "Clipboard API is unavailable while copying branch name.",
   "3dad39d8368e9841": "Failed to copy branch name to the clipboard.",
   "707019ccc7785f68": "Loading refs...",

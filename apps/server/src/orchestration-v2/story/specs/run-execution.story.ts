@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
   ChatFileAttachment,
+  CommandId,
   type OrchestrationV2ThreadProjection,
 } from "@n9tools/contracts";
 
@@ -192,12 +193,14 @@ describe("Spec: Run Execution", () => {
       },
     });
     const t1 = Thread.ref("runtime-mode-mid-turn");
+    // A client's offline queue sends the refused command again with the same id.
+    const setMode = Thread.setRuntimeMode(t1, "approval-required", CommandId.make("set-mode"));
     return fixedMode(
       Story.runningTurn(t1, "long answer"),
-      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(setMode),
       Story.rejected(
-        "OrchestratorDispatchError",
-        /Stop the current turn to change the runtime mode/,
+        "OrchestratorRuntimeModeBusyError",
+        /^Stop the current turn to change the permission mode\.$/,
       ),
       Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "full-access")),
       // Repeating the current mode changes nothing, so the turn keeps its session.
@@ -210,7 +213,7 @@ describe("Spec: Run Execution", () => {
       ),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed"]),
-      Story.when(Thread.setRuntimeMode(t1, "approval-required")),
+      Story.when(setMode),
       Story.call(fixedMode.providers.codex.unloadThread, { threadId: t1 }),
       Story.succeed(fixedMode.providers.codex.unloadThread),
       Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "approval-required")),

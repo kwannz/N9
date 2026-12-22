@@ -1,8 +1,18 @@
-import { CommandId, OrchestrationV2ThreadLaunchError, ProjectId } from "@n9tools/contracts";
+import {
+  CommandId,
+  OrchestrationV2DispatchCommandError,
+  OrchestrationV2ThreadLaunchError,
+  ProjectId,
+} from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { wasLaunchThreadIdTaken } from "./orchestration.ts";
+import {
+  localizeRuntimeModeError,
+  wasBlockedByActiveTurn,
+  wasLaunchThreadIdTaken,
+} from "./orchestration.ts";
+import { errorDisplayMessage } from "./translatable.ts";
 
 const launchError = (fields: { readonly threadIdTaken?: true } = {}) =>
   new OrchestrationV2ThreadLaunchError({
@@ -21,5 +31,29 @@ describe("wasLaunchThreadIdTaken", () => {
     expect(wasLaunchThreadIdTaken(decode(launchError({ threadIdTaken: true })))).toBe(true);
     expect(wasLaunchThreadIdTaken(decode(launchError()))).toBe(false);
     expect(wasLaunchThreadIdTaken(new Error("Failed to launch thread"))).toBe(false);
+  });
+});
+
+describe("localizeRuntimeModeError", () => {
+  it("marks only a mode refused by a running turn, after a wire round trip", () => {
+    const codec = Schema.toCodecJson(OrchestrationV2DispatchCommandError);
+    const refusal = (fields: { readonly blockedByActiveTurn?: true }) =>
+      Schema.decodeSync(codec)(
+        Schema.encodeSync(codec)(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("command-1"),
+            commandType: "thread.runtime-mode.set",
+            message: "From the server",
+            ...fields,
+          }),
+        ),
+      );
+    const shown = (error: unknown) => errorDisplayMessage(localizeRuntimeModeError(error));
+
+    const blocked = refusal({ blockedByActiveTurn: true });
+    expect(wasBlockedByActiveTurn(blocked)).toBe(true);
+    expect(shown(blocked)).toBe("Stop the current turn to change the permission mode.");
+    expect(wasBlockedByActiveTurn(refusal({}))).toBe(false);
+    expect(shown(refusal({}))).toBe("From the server");
   });
 });

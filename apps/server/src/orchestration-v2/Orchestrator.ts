@@ -374,6 +374,16 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
   }
 }
 
+/** The running turn's session fixed its permission mode when it opened. */
+export class OrchestratorRuntimeModeBusyError extends Schema.TaggedError<OrchestratorRuntimeModeBusyError>()(
+  "OrchestratorRuntimeModeBusyError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "Stop the current turn to change the permission mode.";
+  }
+}
+
 /** An agent's steer into a turn that waits on a live question, which the message never reaches. */
 export class OrchestratorSteerBlockedByQuestionError extends Schema.TaggedError<OrchestratorSteerBlockedByQuestionError>()(
   "OrchestratorSteerBlockedByQuestionError",
@@ -452,6 +462,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorSteerBlockedByQuestionError,
+  OrchestratorRuntimeModeBusyError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -5570,16 +5581,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Detaching ends a started turn, which may never report completion. Only a workspace
       // handoff (compare-and-set or continuation) ends its own caller's turn on purpose.
       const activeTurnBlocks =
-        command.type === "thread.runtime-mode.set"
-          ? "change the runtime mode"
-          : command.type === "thread.metadata.update" &&
-              command.expectedWorktreePath === undefined &&
-              command.continuation === undefined
-            ? "switch worktrees"
-            : undefined;
+        command.type === "thread.runtime-mode.set" ||
+        (command.type === "thread.metadata.update" &&
+          command.expectedWorktreePath === undefined &&
+          command.continuation === undefined);
       // A thread can keep another provider's idle session bound; only the active run's own matters.
       if (
-        activeTurnBlocks !== undefined &&
+        activeTurnBlocks &&
         (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
           (run) =>
             (run.status === "starting" || run.status === "running") &&
@@ -5589,10 +5597,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )),
         )
       ) {
+        if (command.type === "thread.runtime-mode.set") {
+          return yield* new OrchestratorRuntimeModeBusyError({
+            commandId: command.commandId,
+            threadId: command.threadId,
+          });
+        }
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to ${activeTurnBlocks}.`,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
         });
       }
       // The provider context holds only the active and target provider threads; a session kept
@@ -18933,12 +18947,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catch((cause) =>
         Effect.gen(function* () {
-          // Refusals depend on modes or an open question the user can change; a recorded rejection
-          // would block the retry.
+          // Refusals depend on modes, an open question or a running turn that can change; a recorded
+          // rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorSteerBlockedByQuestionError"
+            cause._tag === "OrchestratorSteerBlockedByQuestionError" ||
+            cause._tag === "OrchestratorRuntimeModeBusyError"
           ) {
             return yield* cause;
           }
