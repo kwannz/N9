@@ -1742,9 +1742,9 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "log",
           ].toSorted(),
         );
-        // When Git cannot compare the index, the listing decides and the checkpoint is still saved.
-        yield* thread.git(root, "config", "diff.orderFile", "only-on-another-branch");
-        yield* thread.git(root, "rm", "--cached", "README.md");
+        // When Git cannot compare the index, the checkpoint is still saved, tracked ignored files or not.
+        yield* thread.write(`${root}/.git/info/exclude`, "README.md\n");
+        yield* thread.git(root, "config", "diff.algorithm", "unknown");
         const failed = yield* capture(5, Effect.void);
         assert.includeMembers(failed.commands, ["ls-files", "update-ref"]);
       }),

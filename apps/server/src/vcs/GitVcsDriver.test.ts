@@ -1679,6 +1679,22 @@ it.effect("captures files force-added or unstaged after the capture whose index 
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("captures force-added files when the configured diff order file is missing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    yield* fs.writeFileString(path.join(cwd, ".git", "info", "exclude"), "*.local\n");
+    yield* git(["config", "diff.orderFile", "only-on-another-branch"]);
+    yield* fs.writeFileString(path.join(cwd, "a.local"), "a\n");
+    yield* git(["add", "-f", "a.local"]);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.equal((yield* git(["show", `${checkpointRef}:a.local`])).stdout, "a\n");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.each(["renamed by case only", "deleted from disk"])(
   "reuses the checkpoint of an ordinary staged file %s",
   (kind) =>

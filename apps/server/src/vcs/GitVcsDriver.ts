@@ -1718,6 +1718,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "--no-textconv",
         "--ita-visible-in-index",
         `--diff-filter=${filter}`,
+        // A configured diff.orderFile that is missing would fail the diff.
+        "-O/dev/null",
         "--",
         ".",
         ...excludedPathspecs(input.excludePaths),
@@ -2099,6 +2101,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               })
               .pipe(Effect.andThen(Effect.sync(() => onLine(pending))));
           };
+          // Without the listing the checkpoint only lacks force-added files; still save it.
+          const orSkipSeeding = (discard: () => void) =>
+            Effect.catch((cause: VcsError) =>
+              Effect.logWarning("Could not list staged ignored files for the checkpoint", {
+                cwd: input.cwd,
+                cause,
+              }).pipe(Effect.andThen(Effect.sync(discard))),
+            );
           let ignoredPaths: Set<string> | undefined;
           if (!workspaceIgnored) {
             // Lists committed ignored paths too, so it streams rather than buffering.
@@ -2120,7 +2130,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               (line) => {
                 if (line.length > 0) paths.add(line);
               },
-            );
+            ).pipe(orSkipSeeding(() => paths.clear()));
           }
           if (ignoredPaths === undefined || ignoredPaths.size > 0) {
             // Git's core.ignorecase folds ASCII letters only.
@@ -2183,7 +2193,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               diff.stdout.split("\n").forEach(collect);
             } else {
               // Stream so a large import of ordinary files is never buffered; only ignored ones are kept.
-              yield* streamLines(diffArgs, collect);
+              yield* streamLines(diffArgs, collect).pipe(
+                orSkipSeeding(() => {
+                  additions.length = 0;
+                  deletions.length = 0;
+                }),
+              );
             }
             if (additions.length > 0) {
               const updates: Array<string> = [];

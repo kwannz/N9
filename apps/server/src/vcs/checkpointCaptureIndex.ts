@@ -570,6 +570,8 @@ export const make = (
           "--no-textconv",
           "--ita-visible-in-index",
           "--diff-filter=A",
+          // A configured diff.orderFile that is missing would fail the diff.
+          "-O/dev/null",
           "--",
           ".",
           ...input.excludePaths.map((relativePath) => `:(exclude,literal)${relativePath}`),
