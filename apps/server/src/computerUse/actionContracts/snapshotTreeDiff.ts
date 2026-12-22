@@ -64,7 +64,7 @@ const MAX_DIFF_TO_FULL_RATIO = 0.5;
 type TreeDiff = { text: string; changed: number; added: number; removed: number };
 
 // Added or moved controls need the full tree so omitted lines cannot hide their location.
-export function diffTreeText(previous: string, next: string): TreeDiff | null {
+function diffTreeText(previous: string, next: string): TreeDiff | null {
   const before = parseTreeText(previous);
   const after = parseTreeText(next);
   if (before.elements.length === 0 || after.elements.length === 0) {
