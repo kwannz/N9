@@ -3398,6 +3398,21 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A page must not read thread payloads: they are large, and the index holds every field.
+    for (const [projectIds, index] of [
+      [undefined, "orchestration_v2_projection_threads_active_shell_idx"],
+      [[ProjectId.make("project:a")], "orchestration_v2_projection_threads_project_settled_idx"],
+    ] as const) {
+      for (const limit of [0, 25]) {
+        const { statements, tracer } = traceSqlStatements();
+        yield* list(before, limit, projectIds).pipe(Effect.withTracer(tracer));
+        const plan = yield* queryPlan(statements.find((query) => query.includes("WITH older AS")));
+        assert.isTrue(
+          plan.some((detail) => detail.includes(`COVERING INDEX ${index}`)),
+          plan.join("\n"),
+        );
+      }
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 

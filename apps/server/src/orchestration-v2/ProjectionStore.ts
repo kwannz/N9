@@ -12423,20 +12423,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
+      // Both indexes cover every field read here, so neither path seeks thread payloads.
+      const index =
+        projectIds === undefined
+          ? sql`INDEXED BY orchestration_v2_projection_threads_active_shell_idx`
+          : sql`INDEXED BY orchestration_v2_projection_threads_project_settled_idx`;
       // ISO strings in one format, so string order is time order.
       const older = sql`
-        SELECT t.thread_id, t.project_id,
-          (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) AS settled_at
-        FROM orchestration_v2_projection_threads t
+        SELECT t.thread_id, t.project_id, ${indexedField("$.settledAt")} AS settled_at
+        FROM orchestration_v2_projection_threads t ${index}
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.relationshipToParent') END) IS NOT 'subagent'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.lineage.sideChat') END) IS NOT 1
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_type(t.payload_json, '$.delegatedFrom') END) IS NOT 'object'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledOverride') END) = 'settled'
-          AND (CASE WHEN json_valid(t.payload_json) THEN json_extract(t.payload_json, '$.settledAt') END) IS NOT NULL${
-            projectIds === undefined ? sql`` : sql` AND t.project_id IN ${sql.in(projectIds)}`
-          }
+          AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
+          AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+          AND (${indexedField("$.delegatedFrom.environmentId")} IS NULL
+            OR ${indexedField("$.delegatedFrom.threadId")} IS NULL)
+          AND ${indexedField("$.settledOverride")} = 'settled'
+          AND ${indexedField("$.settledAt")} IS NOT NULL
+          ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
       const belowCursor =
         before.threadId === undefined
