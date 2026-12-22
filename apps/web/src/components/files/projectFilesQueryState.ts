@@ -192,6 +192,7 @@ export function confirmProjectFileQueryData(
     data: optimisticFile.data,
     saved: true,
     confirmingQuery: queryAtom,
+    outdatedReadError: failureCause(appAtomRegistry.get(queryAtom)),
   });
   // Refresh first: it restarts the idle read's TTL, so the read never outlives this overlay.
   appAtomRegistry.refresh(queryAtom);
@@ -307,14 +308,19 @@ export function useProjectFileQuery(
   const result = useAtomValue(atom);
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
-  const cause = failureCause(result);
+  const optimisticResult = useAtomValue(
+    optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
+  );
+  const resultCause = failureCause(result);
+  // A save can recreate a deleted file; until the reread answers, the query repeats the old error.
+  const cause =
+    optimisticResult?.saved && resultCause === optimisticResult.outdatedReadError
+      ? null
+      : resultCause;
   const readError = isProjectReadFileError(cause) ? cause : null;
   // The host rejected this path (gone, renamed, now a folder); kept contents would autosave it back.
   const readData = readError ? null : AsyncResult.getOrElse(result, () => null);
   const isMissing = readData?.exists === false;
-  const optimisticResult = useAtomValue(
-    optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH),
-  );
   const optimisticFile =
     !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
       ? null

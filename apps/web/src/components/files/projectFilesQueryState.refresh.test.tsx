@@ -6,6 +6,7 @@ import {
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@n9tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -95,7 +96,13 @@ vi.mock("~/state/projects", () => ({
 vi.mock("~/state/queries", () => ({
   useProjectPathSearch: vi.fn(),
 }));
-import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  confirmProjectFileQueryData,
+  setProjectFileQueryData,
+  useProjectEntriesQuery,
+  useProjectFileQuery,
+} from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -213,6 +220,52 @@ describe("project query refresh", () => {
       });
     } finally {
       registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("keeps the editor open when a save recreates a deleted file, until a later read fails", () => {
+    const path = "src/preview.ts";
+    const fail = () =>
+      Effect.fail(
+        new ProjectReadFileError({
+          cwd: "/repo",
+          relativePath: path,
+          failure: "operation_failed",
+        }),
+      );
+    let answer: Effect.Effect<ProjectReadFileResult, ProjectReadFileError> = fail();
+    const read = Atom.make(Effect.suspend(() => answer)).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(
+      Atom.make<OptimisticProjectFile | null>(null).pipe(Atom.keepAlive),
+    );
+    atomHooks.registry = appAtomRegistry;
+    const reread = (next: typeof answer) => {
+      answer = next;
+      appAtomRegistry.refresh(read);
+      return useProjectFileQuery(environmentId, "/repo", path);
+    };
+    const closed = { data: null, error: expect.any(String), isFile: false };
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", path)).toMatchObject(closed);
+
+      // While the reread runs, the query repeats the error from before the save.
+      answer = Effect.never;
+      setProjectFileQueryData(environmentId, "/repo", path, "mine", "read");
+      expect(confirmProjectFileQueryData(environmentId, "/repo", path, "mine")).toBe(true);
+      expect(useProjectFileQuery(environmentId, "/repo", path)).toMatchObject({
+        data: { contents: "mine" },
+        error: null,
+        readError: null,
+        isPending: true,
+        isFile: true,
+      });
+
+      // Deleted again: the editor closes, and must not come back during the next reread.
+      expect(reread(fail())).toMatchObject({ ...closed, isPending: false });
+      expect(reread(Effect.never)).toMatchObject({ ...closed, isPending: true });
+    } finally {
       atomHooks.registry = null;
     }
   });

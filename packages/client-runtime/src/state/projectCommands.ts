@@ -56,6 +56,8 @@ export type OptimisticProjectFile = {
       readonly saved: true;
       /** Only this query's next successful answer can replace the saved contents. */
       readonly confirmingQuery: Atom.Atom<unknown>;
+      /** The error that query held when the save landed. It says nothing about the saved file. */
+      readonly outdatedReadError?: unknown;
     }
 );
 
