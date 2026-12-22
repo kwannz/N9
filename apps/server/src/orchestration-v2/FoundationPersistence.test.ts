@@ -743,11 +743,11 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("a command goes ahead of every progress group but the one already in line", () =>
+it.effect("stores each thread's overlapping writes in the order they were called", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "command-line-" });
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "call-order-" });
     const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
       Layer.provide(NodeCrypto.layerDigest),
       Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
@@ -756,24 +756,31 @@ it.effect("a command goes ahead of every progress group but the one already in l
       const sink = yield* EventSink.EventSinkV2;
       const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
-      const thread = makeThread(ThreadId.make("busy"), now);
-      const target = makeThread(ThreadId.make("target"), now);
+      const threads = ["target", "other", "busy"].map((id) => makeThread(ThreadId.make(id), now));
       yield* sink.write({
-        events: [thread, target].map((created) =>
-          threadCreatedEvent({ id: `created:${created.id}`, thread: created, now }),
+        events: threads.map((thread) =>
+          threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
         ),
       });
-      const node = nodeComparisonEvent(thread, now);
-      let overtook = 0;
+      const burst = (length: number) =>
+        Array.from({ length }, () => ({ thread: 2, kind: "progress" as const }));
+      const op = fc.record({
+        thread: fc.integer({ min: 0, max: 1 }),
+        kind: fc.constantFrom("progress" as const, "ordinary" as const, "command" as const),
+      });
+      // One progress group holds 16 writes, so these bursts queue up to three groups.
       const mixes = fc.sample(
-        fc.record({
-          before: fc.integer({ min: 0, max: 60 }),
-          after: fc.integer({ min: 0, max: 30 }),
-          commands: fc.integer({ min: 1, max: 3 }),
-        }),
-        { numRuns: 15, seed: 55130 },
+        fc
+          .array(fc.tuple(fc.integer({ min: 0, max: 40 }), op), { minLength: 2, maxLength: 8 })
+          .map((steps) => steps.flatMap(([before, next]) => [...burst(before), next])),
+        { numRuns: 20, seed: 55130 },
       );
-      for (const [round, { before, after, commands }] of mixes.entries()) {
+      const seen = { overlapped: 0, joined: 0 };
+      for (const kind of ["ordinary", "command"] as const) {
+        mixes.push([...burst(16), { thread: 0, kind: "progress" }, { thread: 0, kind }]);
+        mixes.push([...burst(1), { thread: 0, kind }, { thread: 0, kind: "progress" }]);
+      }
+      for (const [round, ops] of mixes.entries()) {
         const start = yield* sink.latestSequence();
         const acquired = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();
@@ -783,55 +790,86 @@ it.effect("a command goes ahead of every progress group but the one already in l
           )
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Deferred.await(acquired);
-        const progress = (from: number, count: number) =>
-          Effect.forEach(Array.from({ length: count }), (_, n) =>
-            sink
-              .write({
-                events: [
-                  {
-                    ...node,
-                    id: EventId.make(`line:${round}:${from + n}`),
-                    payload: { ...node.payload, id: NodeId.make(`line:${from + n}`) },
-                  },
-                ],
-              })
-              .pipe(Effect.forkScoped({ startImmediately: true })),
-          );
-        const early = yield* progress(0, before);
-        const sent = yield* Effect.forEach(Array.from({ length: commands }), (_, n) =>
-          sink
-            .commitCommand({
-              commandId: CommandId.make(`line:${round}:${n}`),
-              threadId: target.id,
-              commandType: "thread.metadata.update",
-              acceptedAt: now,
-              effects: [],
-              events: [
-                {
-                  id: EventId.make(`line-command:${round}:${n}`),
-                  type: "thread.metadata-updated",
-                  threadId: target.id,
-                  occurredAt: now,
-                  payload: target,
-                },
-              ],
-            })
-            .pipe(Effect.forkScoped({ startImmediately: true })),
-        );
-        const late = yield* progress(before, after);
+        atomicBatches.length = 0;
+        const writers = yield* Effect.forEach(ops, ({ thread: owner, kind }, index) => {
+          const thread = threads[owner]!;
+          const event = {
+            id: EventId.make(`call:${round}:${index}`),
+            type: "provider-turn.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`turn:${thread.id}`),
+              providerThreadId: ProviderThreadId.make(`provider-thread:${thread.id}`),
+              nodeId: NodeId.make(`node:${thread.id}`),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+              tokenUsage: { usedTokens: index, updatedAt: DateTime.formatIso(now) },
+            },
+          } satisfies OrchestrationV2DomainEvent;
+          const write =
+            kind === "command"
+              ? Effect.asVoid(
+                  sink.commitCommand({
+                    commandId: CommandId.make(`call:${round}:${index}`),
+                    threadId: thread.id,
+                    commandType: "run.interrupt",
+                    acceptedAt: now,
+                    effects: [],
+                    events: [event],
+                  }),
+                )
+              : Effect.asVoid(
+                  sink.write({
+                    events:
+                      kind === "progress"
+                        ? [event]
+                        : [
+                            event,
+                            {
+                              ...nodeComparisonEvent(thread, now),
+                              id: EventId.make(`node:${round}:${index}`),
+                            },
+                          ],
+                  }),
+                );
+          return write.pipe(Effect.forkScoped({ startImmediately: true }));
+        });
         yield* TestClock.adjust(0);
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(holder);
-        yield* Effect.forEach([...early, ...late], Fiber.join, { discard: true });
-        for (const [n, fiber] of sent.entries()) {
-          const { storedEvents } = yield* Fiber.join(fiber);
-          // One group of 16 may already queue for the writer; the rest and the late writes wait.
-          assert.isAtMost(storedEvents[0]!.sequence - start - 1, 16 + n);
+        yield* Effect.forEach(writers, Fiber.join, { discard: true });
+        for (const [owner, thread] of threads.entries()) {
+          const called = ops.flatMap((op, index) => (op.thread === owner ? [index] : []));
+          const rows = yield* sql<{ readonly id: string }>`
+            SELECT event_id AS id FROM orchestration_events
+            WHERE sequence > ${start} AND stream_id = ${thread.id}
+              AND event_type = 'provider-turn.updated'
+            ORDER BY sequence
+          `;
+          assert.deepEqual(
+            rows.map(({ id }) => id),
+            called.map((index) => `call:${round}:${index}`),
+          );
+          if (called.length === 0) continue;
+          const turns = yield* sql<{ readonly used: number }>`
+            SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used
+            FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${thread.id}
+          `;
+          assert.deepEqual(turns, [{ used: called.at(-1)! }]);
+          if (owner < 2 && new Set(called.map((index) => ops[index]!.kind)).size > 1)
+            seen.overlapped++;
         }
-        assert.equal(yield* sink.latestSequence(), start + before + after + commands);
-        if (before + after > 16) overtook += 1;
+        const ids = ops.map((_, index) => `call:${round}:${index}`);
+        if (atomicBatches.some((params) => ids.filter((id) => params.has(id)).length > 1))
+          seen.joined++;
       }
-      assert.isAbove(overtook, 0);
+      assert.isAbove(seen.overlapped, 0);
+      assert.isAbove(seen.joined, 0);
     }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
