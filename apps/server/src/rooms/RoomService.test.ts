@@ -1960,6 +1960,157 @@ it.effect("keeps relaying after one event fails and one of a thread's rooms fail
   }),
 );
 
+it.effect.each(["ask", "nudge"] as const)(
+  "after a skipped answer, a run started by an %s answers only its own question",
+  (kind) =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const { roomId } = yield* seed(harness.rooms, 10);
+            const green = yield* harness.rooms.createBot({
+              name: "green",
+              persona: "planner",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            const withGreen = yield* harness.rooms.addMember({ roomId, botId: green.id });
+            const greenThread = withGreen.members.find((m) => m.botId === green.id)!.threadId;
+            const openAsks = harness.rooms
+              .getRoom(roomId)
+              .pipe(Effect.map((room) => room.state.openAsks));
+            const answersTo = (threadId: ThreadId) =>
+              Ref.get(harness.dispatched).pipe(
+                Effect.map((sent) =>
+                  sent.filter((m) => m.threadId === threadId).map((m) => m.text),
+                ),
+              );
+            const createdAt = "2100-01-01T00:00:00.000Z";
+            const projectQuestion = (id: string, runId: string, markerKind: string) =>
+              insertMarkedUserProjection(sql, {
+                id,
+                threadId: blueThread,
+                runId,
+                text: "question",
+                context: {
+                  version: 1,
+                  records: [{ kind: "n9-room", payload: { roomId, kind: markerKind } }],
+                },
+                createdAt,
+              });
+            const say = (runId: string, text: string) =>
+              harness.rooms.observeMemberMessage({
+                type: "assistant_message",
+                threadId: blueThread,
+                runId,
+                text,
+              });
+
+            yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "Q-RED",
+              threadId: redThread,
+            });
+            yield* Ref.set(harness.busy, new Set([blueThread]));
+            yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "Q-GREEN",
+              threadId: greenThread,
+            });
+            const [redAsk, greenAsk] = yield* openAsks;
+            const redRun = `run:${redAsk!.askId}`;
+            yield* projectQuestion(redAsk!.askId, redRun, "ask");
+
+            yield* insertAssistantProjection(sql, {
+              id: "room:red-answer",
+              threadId: blueThread,
+              runId: redRun,
+              text: "ANSWER-FOR-RED",
+              createdAt,
+            });
+            yield* sql`ALTER TABLE room_route_state RENAME TO room_route_state_unreadable`;
+            yield* say(redRun, "ANSWER-FOR-RED");
+            yield* sql`ALTER TABLE room_route_state_unreadable RENAME TO room_route_state`;
+
+            yield* Ref.set(harness.busy, new Set());
+            yield* harness.rooms.observeMemberMessage({
+              type: "run_terminal",
+              threadId: blueThread,
+              runId: redRun,
+            });
+            yield* projectQuestion(greenAsk!.askId, `run:${greenAsk!.askId}`, "ask");
+            let greenRun = `run:${greenAsk!.askId}`;
+            if (kind === "nudge") {
+              const nudgeId = roomDeliveryId(
+                roomId,
+                `nudge:${greenAsk!.askId}`,
+                greenAsk!.targetMemberId,
+              );
+              greenRun = "run:nudge";
+              yield* projectQuestion(nudgeId, greenRun, "nudge");
+              yield* insertTimelineRow(sql, {
+                roomId,
+                messageId: nudgeId,
+                threadId: blueThread,
+                runId: greenRun,
+                role: "user",
+                eventSequence: 2,
+                createdAt,
+              });
+              yield* insertRunOwner(sql, { threadId: blueThread, runId: greenRun, roomId });
+            }
+            yield* say(greenRun, "ANSWER-FOR-GREEN");
+            // The question is closed now; more output from its run must not close the other one.
+            yield* say(greenRun, "MORE-FOR-GREEN");
+
+            assert.deepStrictEqual(
+              (yield* openAsks).map((ask) => ask.askId),
+              [redAsk!.askId],
+            );
+            assert.lengthOf(yield* answersTo(redThread), 0);
+            const toGreen = yield* answersTo(greenThread);
+            assert.lengthOf(toGreen, 1);
+            assert.include(toGreen[0], "ANSWER-FOR-GREEN");
+
+            // A restart finds the skipped answer behind the newer one that belongs to green.
+            for (const [messageId, runId, eventSequence] of [
+              ["room:red-answer", redRun, 3],
+              ["room:z-green-answer", greenRun, 4],
+            ] as const) {
+              yield* insertTimelineRow(sql, {
+                roomId,
+                messageId,
+                threadId: blueThread,
+                runId,
+                role: "assistant",
+                eventSequence,
+                createdAt,
+              });
+            }
+            yield* insertAssistantProjection(sql, {
+              id: "room:z-green-answer",
+              threadId: blueThread,
+              runId: greenRun,
+              text: "ANSWER-FOR-GREEN",
+              createdAt: "2100-01-01T00:00:01.000Z",
+            });
+            yield* Effect.scoped(harness.rooms.start());
+            assert.lengthOf(yield* openAsks, 0);
+            const toRed = yield* answersTo(redThread);
+            assert.lengthOf(toRed, 1);
+            assert.include(toRed[0], "ANSWER-FOR-RED");
+          }),
+        { emitDispatchEvents: true },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+);
+
 it.effect("drops an assistant reply when the legacy fallback names two rooms", () =>
   Effect.gen(function* () {
     const db = tempDatabase();
