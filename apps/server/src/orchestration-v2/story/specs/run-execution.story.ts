@@ -200,6 +200,14 @@ describe("Spec: Run Execution", () => {
         /Stop the current turn to change the runtime mode/,
       ),
       Story.projection(t1, (p) => assert.equal(p.thread.runtimeMode, "full-access")),
+      // Repeating the current mode changes nothing, so the turn keeps its session.
+      Story.when(Thread.setRuntimeMode(t1, "full-access")),
+      Story.projection(t1, (p) =>
+        assert.deepEqual(
+          p.providerSessions.map((session) => session.status),
+          ["ready"],
+        ),
+      ),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["completed"]),
       Story.when(Thread.setRuntimeMode(t1, "approval-required")),

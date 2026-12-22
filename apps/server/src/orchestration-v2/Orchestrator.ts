@@ -5431,7 +5431,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : command.type === "thread.runtime-mode.set"
             ? (providerContext?.providerSessions ?? [])
                 .filter(
-                  (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
+                  // A stale client can send the mode the thread already has; that changes no session.
+                  (session) =>
+                    command.runtimeMode !== thread.runtimeMode &&
+                    !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
             : toolOverridesChanged
