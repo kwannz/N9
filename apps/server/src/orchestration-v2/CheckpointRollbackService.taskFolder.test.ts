@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
   CommandId,
   EventId,
   MessageId,
@@ -66,6 +67,8 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  /** Runs while the provider rewinds, before the rollback takes the thread's lock. */
+  duringRewind?: Effect.Effect<void>;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -180,8 +183,13 @@ const layerFor = (state: State, options: Options) => {
             checkCompatible: () => Effect.void,
             open: () =>
               Effect.succeed({
-                rollbackThread: (input: { readonly providerThread: unknown }) =>
-                  Effect.succeed({ providerThread: input.providerThread }),
+                // A provider that starts a new native session returns a row of its own.
+                rollbackThread: (input: { readonly providerThread: object }) =>
+                  Effect.suspend(() => state.duringRewind ?? Effect.void).pipe(
+                    Effect.as({
+                      providerThread: { ...input.providerThread, id: "provider-thread:replaced" },
+                    }),
+                  ),
               } as never),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -206,6 +214,10 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
   const rollbacks = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
   const { committed } = state;
+  const duringRewind = (effect: Effect.Effect<void>) =>
+    Effect.sync(() => {
+      state.duringRewind = effect;
+    });
   const now = yield* DateTime.now;
   const tmp = yield* fileSystem.realPath(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-rewind-" }),
@@ -477,6 +489,7 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     folders,
     taskFolder,
     turn,
+    duringRewind,
     rewind,
     recorded,
     records,
@@ -778,4 +791,84 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
       });
     }),
   ),
+);
+
+it.live("a rewind keeps what the thread committed while the provider was rewinding", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"));
+      yield* thread.turn(2, write(path.join(folders.shop, "a.txt"), "2"));
+      const { checkpoints, runs } = yield* thread.records;
+      const discarded = checkpoints.find((checkpoint) => checkpoint.ordinalWithinScope === 2)!;
+      const stopped = {
+        ...runs.find((run) => run.ordinal === 2)!,
+        id: RunId.make("run:rewind:stopped"),
+        ordinal: 3,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "interrupted" as const,
+      };
+      const lateId = CheckpointId.make("checkpoint:rewind:late");
+      yield* thread.duringRewind(
+        Effect.gen(function* () {
+          yield* thread.apply({
+            type: "checkpoint.captured",
+            nodeId: discarded.nodeId,
+            payload: { ...discarded, id: lateId, ordinalWithinScope: 3, appRunOrdinal: 3 },
+          });
+          yield* thread.apply({ type: "run.created", payload: stopped });
+        }),
+      );
+
+      yield* thread.rewind(1);
+
+      const after = yield* thread.records;
+      assert.equal(
+        after.checkpoints.find((checkpoint) => checkpoint.id === lateId)?.status,
+        "stale",
+      );
+      // The run stopped before it started was not one of the rewound turns.
+      assert.deepEqual((yield* thread.recorded).runs, ["completed", "rolled_back", "interrupted"]);
+      assert.equal((yield* store.getThread(threadId)).activeProviderThreadId, providerThreadId);
+    }),
+  ),
+);
+
+it.live.each([{ change: "deleted" }, { change: "switched" }] as const)(
+  "a rewind commits nothing to a thread $change while the provider was rewinding",
+  ({ change }) =>
+    withThread({ projectIsRepository: true }, (thread) =>
+      Effect.gen(function* () {
+        const { path, folders, write } = thread;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"));
+        yield* thread.turn(2, write(path.join(folders.shop, "a.txt"), "2"));
+        const before = yield* store.getThread(threadId);
+        const now = yield* DateTime.now;
+        yield* thread.duringRewind(
+          thread.apply({
+            type: "thread.metadata-updated",
+            payload:
+              change === "deleted"
+                ? { ...before, deletedAt: now }
+                : {
+                    ...before,
+                    modelSelection: { ...modelSelection, instanceId: ProviderInstanceId.make("b") },
+                  },
+          }),
+        );
+
+        const failure = yield* thread
+          .rewind(1)
+          .pipe(Effect.match({ onSuccess: () => null, onFailure: (error) => error }));
+
+        assert.equal(
+          failure !== null && "reason" in failure ? failure.reason : null,
+          change === "deleted" ? null : "active-provider-changed",
+        );
+        assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+      }),
+    ),
 );

@@ -1300,6 +1300,160 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect.each([{ outcome: "succeeds" }, { outcome: "fails" }] as const)(
+    "holds provider changes until a pending rewind $outcome, then starts the queued message",
+    ({ outcome }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const name = `runtime-rollback-queue-${outcome}`;
+        const { threadId, rollback } = yield* seedFailingRollbackThread(name);
+        if (outcome === "succeeds") {
+          const sessionSpy = vi
+            .spyOn(sessions, "open")
+            .mockReturnValue(
+              Effect.succeed({} as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+            );
+          yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
+        }
+        const alternate = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+        const send = (messageId: string, start: "queue_after_active" | "start_immediately") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(messageId),
+            threadId,
+            messageId: MessageId.make(messageId),
+            text: messageId,
+            attachments: [],
+            modelSelection: alternate,
+            dispatchMode: { type: start },
+          });
+        yield* send(`${name}-queued`, "queue_after_active");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const queued = before.runs.find((run) => run.status === "queued")!;
+        const ended = before.runs.find((run) => run.status !== "queued")!;
+        const rollbackCommandId = CommandId.make(`${name}-rollback`);
+        yield* rollback(rollbackCommandId);
+        const now = yield* DateTime.now;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${name}-ended`),
+              type: "run.updated",
+              threadId,
+              runId: ended.id,
+              occurredAt: now,
+              payload: { ...ended, status: "interrupted", completedAt: now },
+            },
+          ],
+        });
+
+        const refused = yield* orchestrator
+          .dispatch({
+            type: "provider.switch",
+            commandId: CommandId.make(`${name}-switch`),
+            threadId,
+            modelSelection: alternate,
+          })
+          .pipe(Effect.flip);
+        assert.include(String(refused.cause), "finish rewinding");
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${name}-send-now`),
+          threadId,
+          runId: queued.id,
+        });
+        yield* send(`${name}-later`, "start_immediately");
+        const held = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(held.thread.activeProviderThreadId, before.thread.activeProviderThreadId);
+        assert.deepEqual(
+          held.runs.map((run) => run.status),
+          ["interrupted", "queued", "queued"],
+        );
+
+        const started = yield* orchestrator.streamDomainEventsFrom(0).pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === queued.id &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        for (let attempt = 0; attempt < 5; attempt++) {
+          yield* worker.drain();
+          yield* TestClock.adjust("30 seconds");
+        }
+        yield* Fiber.join(started);
+
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(rollbackCommandId)).map((effect) => effect.status),
+          [outcome === "succeeds" ? "succeeded" : "failed"],
+        );
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          after.runs.find((run) => run.id === ended.id)?.status,
+          outcome === "succeeds" ? "rolled_back" : "interrupted",
+        );
+        assert.notEqual(after.thread.activeProviderThreadId, before.thread.activeProviderThreadId);
+      }),
+  );
+
+  it.effect("refuses a message that would change providers while a rewind is pending", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const name = "runtime-rollback-direct";
+      const { threadId, rollback } = yield* seedFailingRollbackThread(name);
+      yield* rollback(CommandId.make(`${name}-rollback`));
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${name}-ended`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "interrupted", completedAt: now },
+          },
+        ],
+      });
+      const send = (messageId: string, selection: ModelSelection) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(messageId),
+          threadId,
+          messageId: MessageId.make(messageId),
+          text: messageId,
+          attachments: [],
+          modelSelection: selection,
+          dispatchMode: { type: "start_immediately" },
+        });
+
+      const refused = yield* send(`${name}-other`, {
+        instanceId: alternateInstanceId,
+        model: "gpt-5.5",
+      }).pipe(Effect.flip);
+      assert.include(String(refused.cause), "finish rewinding");
+      yield* send(`${name}-same`, modelSelection);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.map(({ status }) => status),
+        ["interrupted", "starting"],
+      );
+    }),
+  );
+
   it.effect("captures and repeatedly rewinds non-Git conversations without losing run links", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
