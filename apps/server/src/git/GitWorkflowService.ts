@@ -33,7 +33,12 @@ import { trimAsciiWhitespace } from "@n9tools/contracts";
 import * as GitManager from "./GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import { withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+import { withGitActionLease, withGitCheckoutLease } from "../workspace/workspaceLease.ts";
+
+export interface GitWorkflowCheckoutOptions {
+  /** Runs inside the checkout lease before changing HEAD. */
+  readonly beforeCheckout?: Effect.Effect<void, GitCommandError>;
+}
 
 export class GitWorkflowService extends Context.Service<
   GitWorkflowService,
@@ -93,6 +98,7 @@ export class GitWorkflowService extends Context.Service<
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
+      options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
     readonly listRefs: (
       input: VcsListRefsInput,
@@ -155,9 +161,11 @@ export class GitWorkflowService extends Context.Service<
     ) => Effect.Effect<void, GitCommandError>;
     readonly createRef: (
       input: VcsCreateRefInput,
+      options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsCreateRefResult, GitCommandError>;
     readonly switchRef: (
       input: VcsSwitchRefInput,
+      options?: GitWorkflowCheckoutOptions,
     ) => Effect.Effect<VcsSwitchRefResult, GitCommandError>;
     readonly renameBranch: (input: {
       readonly exactName?: boolean;
@@ -230,11 +238,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
   const fileSystem = yield* FileSystem.FileSystem;
 
   // Nested projects and path aliases must share the checkout's branch-mutation lease.
+  const checkoutRoot = (rootPath: string) =>
+    fileSystem.realPath(rootPath).pipe(Effect.orElseSucceed(() => rootPath));
   const withCheckoutLease = <A, E, R>(rootPath: string, effect: Effect.Effect<A, E, R>) =>
-    fileSystem.realPath(rootPath).pipe(
-      Effect.orElseSucceed(() => rootPath),
-      Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)),
-    );
+    checkoutRoot(rootPath).pipe(Effect.flatMap((cwd) => withGitCheckoutLease(cwd, effect)));
 
   const ensureGit = Effect.fn("GitWorkflowService.ensureGit")(function* (
     operation: string,
@@ -493,10 +500,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
-        Effect.flatMap((handle) =>
-          withCheckoutLease(
-            handle.repository.rootPath,
-            gitManager.runStackedAction(input, options),
+        Effect.flatMap((handle) => checkoutRoot(handle.repository.rootPath)),
+        Effect.flatMap((cwd) =>
+          withGitActionLease(cwd, input.featureBranch === true, (withLocalChanges) =>
+            gitManager.runStackedAction(input, { ...options, withLocalChanges }),
           ),
         ),
       );
@@ -506,13 +513,15 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
       gitManager.resolvePullRequest,
     ),
     preparePullRequestThread: Effect.fn("GitWorkflowService.preparePullRequestThread")(
-      function (input) {
+      function (input, options) {
         return ensureGit("GitWorkflowService.preparePullRequestThread", input.cwd).pipe(
           Effect.flatMap((handle) =>
             input.mode === "local"
               ? withCheckoutLease(
                   handle.repository.rootPath,
-                  gitManager.preparePullRequestThread(input),
+                  (options?.beforeCheckout ?? Effect.void).pipe(
+                    Effect.andThen(gitManager.preparePullRequestThread(input)),
+                  ),
                 )
               : gitManager.preparePullRequestThread(input),
           ),
@@ -612,19 +621,27 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         Effect.andThen(git.deleteLocalBranch(input)),
       );
     }),
-    createRef: Effect.fn("GitWorkflowService.createRef")(function (input) {
+    createRef: Effect.fn("GitWorkflowService.createRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.createRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
           input.switchRef
-            ? withCheckoutLease(handle.repository.rootPath, git.createRef(input))
+            ? withCheckoutLease(
+                handle.repository.rootPath,
+                (options?.beforeCheckout ?? Effect.void).pipe(Effect.andThen(git.createRef(input))),
+              )
             : git.createRef(input),
         ),
       );
     }),
-    switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input) {
+    switchRef: Effect.fn("GitWorkflowService.switchRef")(function (input, options) {
       return ensureGitCommand("GitWorkflowService.switchRef", input.cwd).pipe(
         Effect.flatMap((handle) =>
-          withCheckoutLease(handle.repository.rootPath, Effect.scoped(git.switchRef(input))),
+          withCheckoutLease(
+            handle.repository.rootPath,
+            (options?.beforeCheckout ?? Effect.void).pipe(
+              Effect.andThen(Effect.scoped(git.switchRef(input))),
+            ),
+          ),
         ),
       );
     }),

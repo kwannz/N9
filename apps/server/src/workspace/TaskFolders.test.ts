@@ -33,6 +33,7 @@ import {
   threadCreatedEvent,
   type TaskFoldersTestState,
 } from "./TaskFolders.testkit.ts";
+import { withTurnStartLease } from "./workspaceLease.ts";
 
 const threadId = ThreadId.make("thread:task-folders");
 
@@ -603,6 +604,49 @@ it.live("refuses a forced retry after another thread takes the worktree", () =>
       const retry = yield* remove(true).pipe(Effect.exit);
       assert.equal(yield* fileSystem.readFileString(file), "new thread's work");
       assert.include((yield* Effect.flip(retry)).message, "still used by a thread");
+    }),
+  ),
+);
+
+it.live("a turn waits for a worktree or task folder that is being removed", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = path.join(tmp, "shop");
+      state.trackedFolders = tracked(api);
+      const plain = path.join(tmp, "plain");
+      yield* run(api, "worktree", "add", "-q", "-b", "plain", plain);
+      const { taskFolder } = yield* create("feature");
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const nested = taskFolder.repositories[0]!.worktreePath;
+      for (const { worktreePath, folderPaths } of [
+        { worktreePath: plain, folderPaths: [] },
+        // Its removal leases the task folder's project folder, not the checkout itself.
+        { worktreePath: nested, folderPaths: [taskFolder.projectPath, nested] },
+        { worktreePath: taskFolder.projectPath, folderPaths: [taskFolder.projectPath] },
+      ]) {
+        const exists = fileSystem.exists(worktreePath).pipe(Effect.orDie);
+        const starts: Array<Fiber.Fiber<boolean>> = [];
+        // The turn arrives once the removal has seen that no thread uses the folder.
+        state.onWorktreePathsRead = Effect.gen(function* () {
+          starts.push(
+            yield* withTurnStartLease(worktreePath, exists, folderPaths).pipe(
+              Effect.forkDetach({ startImmediately: true }),
+            ),
+          );
+          // The file-system reads an unblocked start would have made by now.
+          yield* Effect.repeat(exists, { times: 10 });
+        });
+        yield* taskFolders.removeWorktree({
+          cwd: api,
+          path: worktreePath,
+          force: true,
+          projectCommands: "permitted",
+        });
+        assert.isAbove(starts.length, 0);
+        for (const start of starts) assert.isFalse(yield* Fiber.join(start));
+      }
     }),
   ),
 );
