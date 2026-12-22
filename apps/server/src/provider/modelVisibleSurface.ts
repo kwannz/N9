@@ -49,7 +49,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@n9tools/pstack/workerContract";
-import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server";
+import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server/mcpExtensionSource";
 import { buildSummaryRequest, serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
 import {
   renderInstructionSections,

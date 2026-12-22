@@ -1,10 +1,6 @@
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@n9tools/shared/nodeRuntime";
-import {
-  type ModelSelection,
-  ProviderDriverKind,
-  type OrchestrationV2ProviderCapabilities,
-} from "@n9tools/contracts";
+import { type ModelSelection, ProviderDriverKind } from "@n9tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@n9tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -21,7 +17,6 @@ import * as EffectAcpErrors from "effect-acp/errors";
 
 import type * as AcpSessionRuntime from "@n9tools/provider-acp/server/AcpSessionRuntime";
 import {
-  AcpProviderCapabilitiesV2,
   makeAcpAdapterV2,
   type AcpAdapterV2Flavor,
   type AcpAdapterV2RuntimeInput,
@@ -51,45 +46,16 @@ import {
   kiroPermissionDisposition,
   makeKiroAcpRuntime,
 } from "./acpSupport.ts";
+import { KiroProviderCapabilitiesV2 } from "./constants.ts";
 
 export const KIRO_PROVIDER = ProviderDriverKind.make("kiro");
 /** N9's slug for "Kiro default", and Kiro's documented default model id. */
+
 const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
 const DEFAULT_KIRO_SETTINGS = Schema.decodeSync(KiroSettings)({});
-
-const KiroProviderCapabilitiesV2 = {
-  ...AcpProviderCapabilitiesV2,
-  sessions: {
-    ...AcpProviderCapabilitiesV2.sessions,
-    supportsModelSwitchInSession: true,
-  },
-  // Kiro 2.27 and later fork at a turn's prompt (`_meta.kiro.messageId`); see kiroForkFromTurn.
-  threads: {
-    ...AcpProviderCapabilitiesV2.threads,
-    canForkThread: true,
-    canForkFromTurn: true,
-  },
-  // `_session/steer` waits for the running tool, then Kiro reads the message at its next step.
-  turns: {
-    ...AcpProviderCapabilitiesV2.turns,
-    supportsActiveSteering: true,
-    activeSteeringInterruptsTools: false,
-    // `_session/steer` takes a string, so a message with images restarts the turn.
-    activeSteeringAcceptsAttachments: false,
-  },
-  tools: {
-    ...AcpProviderCapabilitiesV2.tools,
-    supportsMcpTools: true,
-  },
-  subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
-    supportsSubagents: true,
-    emitsSubagentLifecycle: true,
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 const KiroCompactResult = Schema.Struct({ success: Schema.Boolean });
 const decodeKiroCompactResult = Schema.decodeUnknownOption(KiroCompactResult);

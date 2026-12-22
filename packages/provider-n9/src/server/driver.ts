@@ -39,8 +39,14 @@ import {
 import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { readCustomModelEntries } from "@n9tools/shared/model";
-import { makePiAdapterV2, type PiAdapterV2DriverEnv } from "@n9tools/provider-pi/server";
+import type { PiAdapterV2DriverEnv } from "@n9tools/provider-pi/server/adapter";
+import { mergePiCapabilities } from "@n9tools/provider-pi/server/capabilities";
 import { PiSettings } from "@n9tools/provider-pi/settings";
+import {
+  loadProviderModule,
+  makeLazyProviderAdapter,
+} from "@n9tools/provider-core/server/lazyAdapter";
+import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 import {
@@ -54,7 +60,6 @@ import { N9_HARNESS_SUPPORTED_RUNTIME_MODES } from "./capabilities.ts";
 import { readN9HarnessAdmittedModels } from "./conformance.ts";
 import { n9HarnessModelCapabilities } from "./modelCapabilities.ts";
 import { modelsConfigApiKey, writeN9HarnessModelsConfig } from "./modelsConfig.ts";
-import { writeHarnessExtensions } from "./extensionFiles.ts";
 
 const decodeN9HarnessSettings = Schema.decodeSync(N9HarnessSettings);
 const decodePiSettings = Schema.decodeSync(PiSettings);
@@ -533,7 +538,8 @@ export const N9HarnessDriver: ProviderDriver<N9HarnessSettings, N9HarnessDriverE
 
     // Materialize the harness extensions beside the Pi models config. They load after the
     // base bridge, and the harness permissions extension takes over tool_call approvals.
-    const harnessExtensions = yield* writeHarnessExtensions(agentDir).pipe(
+    const harnessExtensions = yield* loadProviderModule(() => import("./extensionFiles.ts")).pipe(
+      Effect.flatMap(({ writeHarnessExtensions }) => writeHarnessExtensions(agentDir)),
       Effect.mapError(
         (cause) =>
           new ProviderDriverError({
@@ -567,29 +573,28 @@ export const N9HarnessDriver: ProviderDriver<N9HarnessSettings, N9HarnessDriverE
       instanceId,
     });
 
-    const piAdapter = yield* makePiAdapterV2<N9HarnessSettings>({
+    // The todo harness extension gives the model todo_write; the adapter projects it.
+    const capabilities = { planning: { emitsTodoList: true } };
+    const piAdapter = yield* makeLazyProviderAdapter({
       instanceId,
-      settings: effectiveConfig,
-      environment: processEnvironment,
-      injection: {
-        driver: DRIVER_KIND,
-        mapSettings,
-        agentDir,
-        extensions: harnessExtensions,
-        // The todo harness extension gives the model todo_write; the adapter projects it.
-        capabilities: { planning: { emitsTodoList: true } },
-      },
-    }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new ProviderDriverError({
+      driver: DRIVER_KIND,
+      getCapabilities: () => Effect.succeed(mergePiCapabilities(capabilities)),
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => import("@n9tools/provider-pi/server/adapter"),
+      create: ({ makePiAdapterV2 }) =>
+        makePiAdapterV2<N9HarnessSettings>({
+          instanceId,
+          settings: effectiveConfig,
+          environment: processEnvironment,
+          injection: {
             driver: DRIVER_KIND,
-            instanceId,
-            detail: "Failed to build the N9 Harness orchestration adapter.",
-            cause,
-          }),
-      ),
-    );
+            mapSettings,
+            agentDir,
+            extensions: harnessExtensions,
+            capabilities,
+          },
+        }),
+    });
     const readAdmittedModels = (settings: N9HarnessSettings) =>
       readN9HarnessAdmittedModels({
         providerStatusCacheDir: host.paths.providerStatusCacheDir,

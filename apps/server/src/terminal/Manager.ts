@@ -51,7 +51,7 @@ import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@n9tools/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@n9tools/provider-acp-registry/server";
+import { acpRegistryManagedBinaryDirectories } from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@n9tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
