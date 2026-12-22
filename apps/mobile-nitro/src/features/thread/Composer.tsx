@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@n9tools/client-runtime/composer-model-mentions";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
@@ -854,7 +855,8 @@ export function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
-  const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
+  const failureText = (cause: Cause.Cause<unknown>) =>
+    errorDisplayMessage(Cause.squash(cause), m) ?? Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {

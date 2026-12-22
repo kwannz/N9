@@ -32,7 +32,13 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
+import {
+  composerSettingsAtom,
+  environmentThreadDetails,
+  releaseSavedPicks,
+  saveThreadRuntimeMode,
+  threadEnvironment,
+} from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -86,11 +92,15 @@ export function stopThread(ref: ThreadRef, runId: RunId) {
   });
 }
 
-/** apps/mobile's Resume: continues a stopped or usage-limited run, else releases the held queue. */
+/**
+ * apps/mobile's Resume: continues a stopped or usage-limited run with the composer's picked
+ * permission mode, else releases the held queue.
+ */
 export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection | null) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
   if (thread === null) return Promise.resolve(null);
   const { projection } = thread;
+  releaseSavedPicks(ref, { runtimeMode: projection.thread.runtimeMode });
   const runtime = deriveThreadRuntime(projection);
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
   const command =
@@ -106,12 +116,13 @@ export function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelection |
     },
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
-    runtimeMode: projection.thread.runtimeMode,
+    runtimeMode:
+      appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode ?? projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     modelSelection,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
-    setRuntimeMode: command(threadEnvironment.setRuntimeMode),
+    setRuntimeMode: ({ input }) => saveThreadRuntimeMode(ref, input.runtimeMode),
     setInteractionMode: command(threadEnvironment.setInteractionMode),
     startTurn: command(threadEnvironment.startTurn),
     resumeQueue: command(threadEnvironment.resumeThreadQueue),
