@@ -743,6 +743,99 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("a command goes ahead of every progress group but the one already in line", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "command-line-" });
+    const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+    );
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("busy"), now);
+      const target = makeThread(ThreadId.make("target"), now);
+      yield* sink.write({
+        events: [thread, target].map((created) =>
+          threadCreatedEvent({ id: `created:${created.id}`, thread: created, now }),
+        ),
+      });
+      const node = nodeComparisonEvent(thread, now);
+      let overtook = 0;
+      const mixes = fc.sample(
+        fc.record({
+          before: fc.integer({ min: 0, max: 60 }),
+          after: fc.integer({ min: 0, max: 30 }),
+          commands: fc.integer({ min: 1, max: 3 }),
+        }),
+        { numRuns: 15, seed: 55130 },
+      );
+      for (const [round, { before, after, commands }] of mixes.entries()) {
+        const start = yield* sink.latestSequence();
+        const acquired = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* sql
+          .withTransaction(
+            Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(acquired);
+        const progress = (from: number, count: number) =>
+          Effect.forEach(Array.from({ length: count }), (_, n) =>
+            sink
+              .write({
+                events: [
+                  {
+                    ...node,
+                    id: EventId.make(`line:${round}:${from + n}`),
+                    payload: { ...node.payload, id: NodeId.make(`line:${from + n}`) },
+                  },
+                ],
+              })
+              .pipe(Effect.forkScoped({ startImmediately: true })),
+          );
+        const early = yield* progress(0, before);
+        const sent = yield* Effect.forEach(Array.from({ length: commands }), (_, n) =>
+          sink
+            .commitCommand({
+              commandId: CommandId.make(`line:${round}:${n}`),
+              threadId: target.id,
+              commandType: "thread.metadata.update",
+              acceptedAt: now,
+              effects: [],
+              events: [
+                {
+                  id: EventId.make(`line-command:${round}:${n}`),
+                  type: "thread.metadata-updated",
+                  threadId: target.id,
+                  occurredAt: now,
+                  payload: target,
+                },
+              ],
+            })
+            .pipe(Effect.forkScoped({ startImmediately: true })),
+        );
+        const late = yield* progress(before, after);
+        yield* TestClock.adjust(0);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+        yield* Effect.forEach([...early, ...late], Fiber.join, { discard: true });
+        for (const [n, fiber] of sent.entries()) {
+          const { storedEvents } = yield* Fiber.join(fiber);
+          // One group of 16 may already queue for the writer; the rest and the late writes wait.
+          assert.isAtMost(storedEvents[0]!.sequence - start - 1, 16 + n);
+        }
+        assert.equal(yield* sink.latestSequence(), start + before + after + commands);
+        if (before + after > 16) overtook += 1;
+      }
+      assert.isAbove(overtook, 0);
+    }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
