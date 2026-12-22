@@ -5056,6 +5056,120 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Codex holds a rename behind every running resume, and the thread's later requests behind it.
+  it.effect.each(["completes", "fails", "is interrupted"] as const)(
+    "sends renames made during a resume once it %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "renamed-thread";
+        const resumeSent = yield* Deferred.make<void>();
+        const releaseResume = yield* Deferred.make<void>();
+        const renames: Array<unknown> = [];
+        const renameSent = yield* Deferred.make<void>();
+        const resumeId = outcome === "is interrupted" ? undefined : 4;
+        const renameId = resumeId === undefined ? 4 : 5;
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `rename-during-resume-${outcome.replaceAll(" ", "-")}`,
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId: "unused-turn",
+                prompt: "unused-prompt",
+              }).slice(0, 5),
+              {
+                type: "expect_outbound",
+                label: "config read",
+                frame: {
+                  id: 3,
+                  method: "config/read",
+                  params: { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+                },
+              },
+              {
+                type: "emit_inbound",
+                label: "config read result",
+                frame: { id: 3, result: { config: {}, origins: {} } },
+              },
+              ...(resumeId === undefined
+                ? []
+                : ([
+                    {
+                      type: "expect_outbound",
+                      label: "slow resume",
+                      frame: {
+                        id: resumeId,
+                        method: "thread/resume",
+                        params: {
+                          threadId: nativeThreadId,
+                          excludeTurns: true,
+                          cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+                          model: CODEX_TEST_MODEL_SELECTION.model,
+                          config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                        },
+                      },
+                    },
+                    {
+                      type: "emit_inbound",
+                      label: "slow resume result",
+                      frame:
+                        outcome === "fails"
+                          ? { id: resumeId, error: { code: -32600, message: "resume failed" } }
+                          : {
+                              id: resumeId,
+                              result: {
+                                thread: { id: nativeThreadId, updatedAt: 1782622450, turns: [] },
+                              },
+                            },
+                    },
+                  ] satisfies ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>)),
+              {
+                type: "expect_outbound",
+                label: "deferred rename",
+                frame: {
+                  id: renameId,
+                  method: "thread/name/set",
+                  params: { threadId: nativeThreadId, name: "Second title" },
+                },
+              },
+              { type: "emit_inbound", label: "renamed", frame: { id: renameId, result: {} } },
+            ],
+          }),
+          undefined,
+          (method, params) => {
+            if (method === "thread/resume")
+              return Deferred.succeed(resumeSent, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseResume)),
+              );
+            if (method !== "thread/name/set") return Effect.void;
+            renames.push(params);
+            return Deferred.succeed(renameSent, undefined);
+          },
+        );
+        const { providerThread, runtime } = harness;
+        const resuming = yield* runtime
+          .resumeThread({
+            providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          })
+          .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(resumeSent);
+        yield* runtime.applyThreadTitle!({ providerThread, title: "First title" });
+        yield* runtime.applyThreadTitle!({ providerThread, title: "Second title" });
+        assert.isEmpty(renames);
+
+        if (outcome === "is interrupted") yield* Fiber.interrupt(resuming);
+        else {
+          yield* Deferred.succeed(releaseResume, undefined);
+          const exit = yield* Fiber.join(resuming);
+          assert.equal(Exit.isSuccess(exit), outcome === "completes");
+        }
+        yield* Deferred.await(renameSent);
+        assert.deepEqual(renames, [{ threadId: nativeThreadId, name: "Second title" }]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect.each([{ name: "waits for thread/closed after a closing error", closedFirst: false }])(
     "$name",
