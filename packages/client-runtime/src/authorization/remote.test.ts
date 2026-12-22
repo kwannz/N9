@@ -332,4 +332,23 @@ describe("remote environment authorization", () => {
       expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
+
+  it.effect("never repeats a hung DPoP ticket request, whose proof the server would refuse", () =>
+    Effect.gen(function* () {
+      let requests = 0;
+      const fetchFn = (() => {
+        requests += 1;
+        return new Promise<Response>(() => {});
+      }) satisfies typeof fetch;
+      yield* resolveRemoteDpopWebSocketConnectionUrl({
+        wsBaseUrl: "wss://remote.example.com/",
+        httpBaseUrl: "https://remote.example.com/",
+        accessToken: "dpop-access-token",
+        createProof: () => Effect.succeed("proof"),
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust("5 seconds");
+      expect(requests).toBe(1);
+    }),
+  );
 });

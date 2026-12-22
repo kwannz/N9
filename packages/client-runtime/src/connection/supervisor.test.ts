@@ -7,6 +7,7 @@ import {
 } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { RelayClientTracer } from "@n9tools/shared/relayTracing";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Clock from "effect/Clock";
@@ -178,6 +180,32 @@ function awaitState(
     Effect.map(Option.getOrThrow),
   );
 }
+
+// "slow" answers after a replacement socket opened and before it is ready.
+const AnswerMode = Schema.Literals(["works", "slow", "fails", "hangs"]);
+const ConnectionStep = Schema.Union([
+  Schema.TaggedStruct("Wake", {
+    reason: Schema.Literals([
+      "application-active",
+      "application-active-probe",
+      "application-active-long",
+      "network-changed",
+      "credentials-changed",
+    ]),
+    probe: AnswerMode,
+    wait: Schema.Literals([50, 270, 1_000]),
+  }),
+  Schema.TaggedStruct("Network", { status: Schema.Literals(["online", "offline"]) }),
+  Schema.TaggedStruct("CloseSession", { route: AnswerMode }),
+  Schema.TaggedStruct("RetryOnceRouteWorks", {}),
+  Schema.TaggedStruct("Route", { mode: AnswerMode }),
+  Schema.TaggedStruct("SlowClose", { slow: Schema.Boolean }),
+  Schema.TaggedStruct("Pass", { millis: Schema.Literals([50, 1_000, 20_000]) }),
+]);
+const ConnectionSteps = Arbitrary.array(Arbitrary.schema(ConnectionStep), {
+  minLength: 8,
+  maxLength: 24,
+});
 
 function recordLogs(logs: Array<unknown>, annotations?: Array<unknown>) {
   return Logger.layer(
@@ -2381,5 +2409,119 @@ describe("EnvironmentSupervisor background fibers", () => {
       yield* TestClock.adjust("10 minutes");
       expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "ends connected on one session after any order of wakes, failures and slow closes",
+    () =>
+      Effect.gen(function* () {
+        const witness = {
+          failedAfterWakeInSetup: 0,
+          replacementLost: 0,
+          replacementWon: 0,
+          slowCloses: 0,
+          disconnectedWhenRouteWorks: 0,
+        };
+        const result = yield* Arbitrary.checkEffect(
+          ConnectionSteps,
+          Effect.fnUntraced(
+            function* (steps) {
+              let route: typeof AnswerMode.Type = "works";
+              let probe: typeof AnswerMode.Type = "works";
+              let slowClose = false;
+              const act = (mode: typeof AnswerMode.Type) =>
+                mode === "hangs"
+                  ? Effect.never
+                  : mode === "fails"
+                    ? Effect.fail(transient())
+                    : Effect.sleep(mode === "slow" ? "300 millis" : "20 millis");
+              const harness = yield* makeHarness({
+                prepare: (_attempt, target) =>
+                  Effect.suspend(() => act(route)).pipe(Effect.as(preparedFor(target))),
+                ready: () => Effect.sleep("200 millis"),
+                probe: () => Effect.suspend(() => act(probe)),
+                release: () =>
+                  Effect.suspend(() => {
+                    if (!slowClose) return Effect.void;
+                    witness.slowCloses += 1;
+                    return Effect.sleep("2 seconds");
+                  }),
+              });
+              const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+                initiallyDesired: true,
+              }).pipe(Effect.provide(harness.dependencies));
+              const current = SubscriptionRef.get(supervisor.state);
+
+              let wokeInSetup = false;
+              for (const step of steps) {
+                const before = yield* current;
+                const sessions = yield* Ref.get(harness.sessionCount);
+                switch (step._tag) {
+                  case "Wake":
+                    if (before.phase === "connecting") wokeInSetup = true;
+                    probe = step.probe;
+                    yield* harness.wake(step.reason);
+                    yield* TestClock.adjust(step.wait);
+                    break;
+                  case "Network":
+                    yield* harness.setNetworkStatus(step.status);
+                    break;
+                  case "CloseSession":
+                    route = step.route;
+                    yield* harness.closeLatestSession();
+                    break;
+                  case "RetryOnceRouteWorks":
+                    route = "works";
+                    yield* supervisor.retryNow;
+                    break;
+                  case "Route":
+                    route = step.mode;
+                    break;
+                  case "SlowClose":
+                    slowClose = step.slow;
+                    break;
+                  case "Pass":
+                    yield* TestClock.adjust(step.millis);
+                    break;
+                }
+                yield* TestClock.adjust(0);
+                const after = yield* current;
+                if (wokeInSetup && after.phase === "backoff") witness.failedAfterWakeInSetup += 1;
+                if (after.phase !== "connecting") wokeInSetup = false;
+                if (
+                  before.phase === "connected" &&
+                  after.phase === "connected" &&
+                  (yield* Ref.get(harness.sessionCount)) > sessions
+                ) {
+                  if (after.generation === before.generation) witness.replacementLost += 1;
+                  else witness.replacementWon += 1;
+                }
+              }
+
+              if ((yield* current).phase !== "connected") witness.disconnectedWhenRouteWorks += 1;
+              route = "works";
+              probe = "works";
+              yield* harness.setNetworkStatus("online");
+              // Longer than the longest backoff plus one attempt that hung before the route worked.
+              yield* TestClock.adjust("8 minutes");
+              expect((yield* current).phase).toBe("connected");
+              // The scope closes the live session with the test clock stopped.
+              slowClose = false;
+              // Every session but the live one is closing or closed, losing replacements included.
+              const [opened, released] = [
+                yield* Ref.get(harness.sessionCount),
+                yield* Ref.get(harness.releaseCount),
+              ];
+              expect(opened - released).toBe(1);
+              return true;
+            },
+            Effect.scoped,
+            Effect.provide(TestClock.layer()),
+          ),
+          { runs: 150, size: 24, seed: 54342 },
+        );
+        expect(Arbitrary.formatCheckFailure(result)).toBeUndefined();
+        for (const [name, hits] of Object.entries(witness)) expect(hits, name).toBeGreaterThan(0);
+      }),
   );
 });
