@@ -1,0 +1,105 @@
+# N9-Harness（lixeo/N9）项目说明
+
+> 本文档说明本仓库与上游 N9 的关系、在原始 N9 基础上所做的主要改动与调整，以及上游同步来源与方式。
+> 截至 2026-12-23，对应应用版本 `0.4.0`，`main` 为 `857131e9`。
+
+## 1. 仓库关系与上游来源
+
+| 角色             | 地址 / 标识                                                 | 说明                                                                |
+| ---------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| 上游原版 N9      | `https://github.com/kwannz/N9`（git remote `upstream`）     | 只读跟踪：仅 fetch，push 已禁用                                     |
+| 本仓库（增强版） | `https://github.com/lixeo/N9`（git remote `origin`）        | 团队维护的 N9-Harness，默认分支 `main`                              |
+| 能力迁移来源     | `https://github.com/lixeo/orca-custom`（`dev/integration`） | Rooms / Bot / 群聊编排 / dispatch 等改造的来源；`gemini-tasks` 暂缓 |
+
+- **上游同步基线**：`v0.4.0`（`2699c534c3f6bfb2c00e205db89f072f4b01ce2a`）；此前基线为 `v0.3.6`（`370e5fdf364de1c23e7d3abd6dd673588695f04b`）。
+- 两次同步均以整包合并进入 `main`，保留上游提交历史。
+- 上游 tag 可能领先 `upstream/main` 分支；同步时优先合并最新 release tag。
+- `upstream` 远端只读，所有改动只进入 `origin`（`lixeo/N9`）。
+
+### 同步上游的命令
+
+```sh
+git fetch origin upstream --prune --tags
+git tag --sort=-v:refname | head -n 5
+git log --oneline -5 upstream/main
+git merge --no-ff vX.Y.Z
+```
+
+同步时需要重点复核的 fork 相交文件：
+
+- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F026 条目）
+- `apps/server/src/rooms/RoomService.ts`、`apps/server/src/rooms/RoomMemberService.ts`、`apps/server/src/rooms/round/`
+- `apps/server/src/bots/BotService.ts`、`apps/server/src/bots/BotTemplateService.ts`
+- `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
+- `apps/server/src/mcp/WorktreeMcpService.ts`
+- `apps/server/src/provider/agentContextBudget.json`
+- `packages/provider-n9/src/extension/harnessExtensions.generated.ts`
+
+## 2. 在原始 N9 基础上的主要改动
+
+### 2.1 Rooms 与 Bot 模板/实例隔离
+
+- BotTemplate 是可复用、带版本号的模板；Room 添加成员时从模板实例化隔离的 `RoomMemberInstance`（独立身份、会话、记忆与生命周期），模板变更不会静默影响已运行的成员。
+- 支持 0/1/N 项目文件夹挂载（含无目录纯群聊），锁定主 Home 文件夹；每个文件夹使用独立线程。
+- 成员实例支持本 Room 覆盖：显示名、`runtimeModeLimit`、`Allow MCP tools`、文件夹访问范围；有效权限取成员设置与房间上限中更严格者。
+- 模板默认软删、移出成员 tombstone；移除跨群全局 `bots.admin` 开关，改为 Room 级目录/能力授权；移出成员前中断在途 provider run。
+- 移除了仓库内 `n9-bots/` 个人样例目录，不再在运行期自动导入。
+
+### 2.2 独立 Bot 一等实体与生命周期（F026）
+
+- 新增 `bots` 表（`bot:<uuid>` 实体）、`bot_memory_notes`、`bot_threads`，并通过 `room_member_instances.source_bot_id` 关联到来源 Bot。
+- 新增 `BotService` 与 12 个 `bots.*` RPC（`list`、`get`、`listNotes`、`create`、`update`、`remove`、`restore`、`upgrade`、`addNote`、`removeNote`、`sendMessage`、`rotateSession`），以及 `rooms.addBotMember`；权限沿用 `providers:manage`。
+- 每个 Bot 拥有独立主会话、独立线程与共享记忆笔记；provider 输入注入 `n9-bot-context`，`bot_memory_notes` 与房间本地 notes 按分区合并。Bot 可作为成员加入 Room，且与模板实例保持隔离。
+- Web 端提供 Bot 会话窗口、发送消息与 notes 管理界面，并补齐 zh / zh-Hant 文案。
+
+### 2.3 Bot 创建入口去重与表单体验（2026-12）
+
+- 侧栏顶部 `Add bot` 为唯一主创建入口并常驻可见（非空态显示 `+` 按钮，受 `providers:manage` 门控）；房间页重复的 `Create Bot` 按钮与本地创建对话框挂载已移除。
+- `Bot templates` 入口从侧栏底部移至 N9 Bots 页面头部并携带当前 `env`，保留 `/bot-templates` 的 `?env` / `?new=1` 深链行为。
+- 新建 Bot 默认「自定义」模式：名称（文本，必填 trim）、人设（文本）、默认模型（环境/解析默认/首个可用模型选择器）、默认权限/审批模式（含 managed policy 与 provider 兼容性禁用原因）、Allow MCP tools（Allowed / Blocked）；支持「保存为模板」及本地大小写不敏感重名预检、本地化冲突兜底提示。
+- 模板编辑对话框复用 `BotSpecFields` / `botSpecDraft`，隐藏 Avatar / Allowed tools / Skills 但保留编辑前旧值；提交中锁定全部交互控件并守卫 Escape / X / 遮罩关闭。
+- 新增契约 `BotCreateInput` 的 `{ templateId }` / `{ spec }` 互斥 union 与 `{ kind: "bot_snapshot" }` 隐藏模板来源；隐藏快照不进入模板列表、`rooms.listBots`、`@` 提及、`rooms.summon`、`rooms.addMember` / `rooms.updateBot` / `rooms.instantiateMember`。
+- 上游特性（如 approve-stop-asking、computer-use、v0.4.0 ForkMigrations 懒加载清单）在同步时保留。
+
+## 3. Fork 迁移账本（F001–F026）
+
+- 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。
+- F001–F015：fork 账本基线、本地问题与 Rooms/RoomContext、动态工作流、摘要/置顶/索引、文件夹/管理员 Bot、归档、定时任务、成员心跳、帖子等。
+- F016–F018、F026：Bot 模板、RoomMemberInstances 与零目录、群聊轮次 Wave 1、独立 Bot 生命周期（`bots`、`bot_memory_notes`、`bot_threads`、`room_member_instances.source_bot_id`）。
+- F019–F021：ContextHub（SQLite/FTS5、SSOT CAS、大文本指针 TTL/GC、skill 索引与来源）。
+- F022：删除 `_legacy_*` 旧表。
+- F023–F025：RoomDispatch 台账、升级与 live 归一化。
+- 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
+
+## 4. 关键代码位置
+
+- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F026`
+- `apps/server/src/rooms/`（含 `round/`）
+- `apps/server/src/bots/`（`BotService.ts`、`BotTemplateService.ts`）
+- `apps/server/src/contextHub/`、`apps/server/src/dispatch/`
+- `packages/contracts/src/`（`bot.ts`、`botTemplate.ts`、`roomAccess.ts`、`rpc.ts`）
+- `packages/client-runtime/src/state/`
+- `apps/web/src/components/rooms/`、`apps/web/src/components/sidebar/`、`apps/web/src/components/CommandPalette.tsx`
+- 文档：`docs/user/rooms.md`、`docs/user/bot-templates.md`
+
+## 5. 验证与构建命令
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run check          # 全量静态门禁（建议独立/远程环境）
+pnpm run check:changed
+pnpm fmt:check
+pnpm knip:check
+pnpm run i18n:check
+node scripts/build-pi-extension.ts --check
+pnpm --filter @n9tools/web build
+pnpm build
+pnpm run dist:desktop:linux   # 需要 libsecret-1 头文件（PKG_CONFIG_PATH）
+```
+
+## 6. 已知边界与后续事项
+
+- `orca-custom` 的 `gemini-tasks` 迁移暂缓，保留扩展位。
+- Mobile（`apps/mobile`、`apps/mobile-nitro`）暂无 Bot 创建入口与模板编辑体验对齐，仅读取服务端过滤后的列表。
+- 隐藏 `bot_snapshot` 模板不出现在模板列表、`rooms.listBots`、`@` 提及、`rooms.summon`、`rooms.addMember` / `rooms.updateBot`、`rooms.instantiateMember`；但 Bot 对象仍暴露 `templateId`，按已知 `templateId` 直查的 `botTemplates.get` / `getVersion` / `listVersions` / `exportDirectory` 端点尚未额外收紧（非阻断残余）。
+- 独立 AppImage 未签名、未配置更新源。
