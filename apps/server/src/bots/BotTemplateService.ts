@@ -413,7 +413,9 @@ const makeBotTemplateService = Effect.gen(function* () {
               ORDER BY t.updated_at DESC, t.template_id ASC
             `
       ).pipe(Effect.mapError(mapSqlError));
-      const templates = yield* Effect.forEach(rows, decodeTemplateRow);
+      const templates = (yield* Effect.forEach(rows, decodeTemplateRow)).filter(
+        (template) => template.source.kind !== "bot_snapshot",
+      );
       return { templates };
     },
   );

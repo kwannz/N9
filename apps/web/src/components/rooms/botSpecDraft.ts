@@ -1,0 +1,178 @@
+// 职责：Bot 创建与模板编辑共用的纯草稿逻辑：默认值、模型选择与运行时模式选项推导。
+// 边界：不依赖 React 或 RPC；只处理纯数据。
+import type {
+  BotSkillRef,
+  BotTemplate,
+  BotTemplateSpec,
+  ManagedPolicySummary,
+  ModelSelection,
+  RuntimeMode,
+  ServerProvider,
+  ServerSettings,
+} from "@n9tools/contracts";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { msg } from "gt-react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
+import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
+import type { BotModelChoice } from "../chat/threadN9BotsPanel.logic";
+import { resolveRuntimeModeOptions, runtimeModeOptions } from "../chat/runtimeModeConfig";
+
+export interface BotSpecHiddenFields {
+  readonly avatar: BotTemplateSpec["avatar"];
+  readonly allowedTools: BotTemplateSpec["allowedTools"];
+  readonly skills: ReadonlyArray<BotSkillRef>;
+}
+
+export interface BotSpecDraft {
+  readonly name: string;
+  readonly persona: string;
+  readonly modelKey: string;
+  readonly runtimeModeLimit: RuntimeMode;
+  readonly allowMcp: boolean;
+  readonly systemPrompt: string;
+  readonly specialty: string;
+  readonly seedNotes: string;
+  readonly changeNote: string;
+  readonly hidden: BotSpecHiddenFields;
+}
+
+export interface BotRuntimeModeChoice {
+  readonly mode: RuntimeMode;
+  readonly label: string;
+  readonly description: string;
+  readonly disabledReason?: string | undefined;
+}
+
+export function modelKeyOf(selection: ModelSelection): string {
+  return `${selection.instanceId}:${selection.model}`;
+}
+
+export function emptyBotSpecDraft(): BotSpecDraft {
+  return {
+    name: "",
+    persona: "",
+    modelKey: "",
+    runtimeModeLimit: "approval-required",
+    allowMcp: true,
+    systemPrompt: "",
+    specialty: "",
+    seedNotes: "",
+    changeNote: "",
+    hidden: { avatar: null, allowedTools: null, skills: [] },
+  };
+}
+
+export function botSpecDraftFromTemplate(
+  template: Pick<BotTemplate, "name" | "spec">,
+): BotSpecDraft {
+  return {
+    name: template.name,
+    persona: template.spec.persona,
+    modelKey: modelKeyOf(template.spec.defaultModel),
+    runtimeModeLimit: template.spec.runtimeModeLimit,
+    allowMcp: template.spec.allowMcp,
+    systemPrompt: template.spec.systemPrompt ?? "",
+    specialty: template.spec.specialty ?? "",
+    seedNotes: template.spec.seedNotes.join("\n"),
+    changeNote: "",
+    hidden: {
+      avatar: template.spec.avatar,
+      allowedTools: template.spec.allowedTools,
+      skills: template.spec.skills,
+    },
+  };
+}
+
+export function defaultBotModelKey(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettings,
+  choices: ReadonlyArray<BotModelChoice>,
+): string {
+  if (choices.length === 0) return "";
+  const projectDefault = resolveProjectSettings(settings, null).settings.defaultModelSelection;
+  const resolvedDefault = resolveProjectDefaultProviderModelSelection(providers, settings, null);
+  for (const candidate of [projectDefault, resolvedDefault]) {
+    if (candidate === null || candidate === undefined) continue;
+    const key = modelKeyOf(candidate);
+    if (choices.some((choice) => choice.key === key)) return key;
+  }
+  return choices[0]!.key;
+}
+
+export function resolveBotSpecModel(
+  draft: BotSpecDraft,
+  choices: ReadonlyArray<BotModelChoice>,
+  options: {
+    readonly initialModel?: ModelSelection | null;
+    readonly defaultModelKey?: string;
+  } = {},
+): { readonly key: string; readonly selection: ModelSelection | null } {
+  const initialModel = options.initialModel ?? null;
+  const defaultKey = options.defaultModelKey ?? choices[0]?.key ?? "";
+  const initialKey = initialModel === null ? null : modelKeyOf(initialModel);
+  let key = draft.modelKey;
+  if (key === "") key = initialKey ?? defaultKey;
+  const choice = choices.find((candidate) => candidate.key === key);
+  if (choice !== undefined) {
+    return {
+      key,
+      selection: { instanceId: choice.instanceId, model: choice.model },
+    };
+  }
+  if (initialModel !== null && key === initialKey) {
+    return { key, selection: initialModel };
+  }
+  const fallback = choices.find((candidate) => candidate.key === defaultKey);
+  return {
+    key: fallback?.key ?? key,
+    selection:
+      fallback === undefined ? null : { instanceId: fallback.instanceId, model: fallback.model },
+  };
+}
+
+export function buildBotSpec(draft: BotSpecDraft, model: ModelSelection): BotTemplateSpec {
+  const hidden = draft.hidden;
+  return {
+    persona: draft.persona.trim(),
+    defaultModel: model,
+    runtimeModeLimit: draft.runtimeModeLimit,
+    ...(hidden.avatar !== undefined ? { avatar: hidden.avatar } : {}),
+    systemPrompt: draft.systemPrompt.trim().length > 0 ? draft.systemPrompt : null,
+    specialty: draft.specialty.trim().length > 0 ? draft.specialty.trim() : null,
+    allowMcp: draft.allowMcp,
+    ...(hidden.allowedTools !== undefined ? { allowedTools: hidden.allowedTools } : {}),
+    skills: [...hidden.skills],
+    seedNotes: draft.seedNotes
+      .split("\n")
+      .map((note) => note.trim())
+      .filter((note) => note.length > 0),
+  };
+}
+
+export function botRuntimeModeChoices(input: {
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly selection: ModelSelection | null;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
+  readonly resolve?: MessageResolver;
+}): ReadonlyArray<BotRuntimeModeChoice> {
+  const resolve = input.resolve ?? m;
+  const supportedRuntimeModes = input.providers.find(
+    (provider) => provider.instanceId === input.selection?.instanceId,
+  )?.supportedRuntimeModes;
+  const options = resolveRuntimeModeOptions(runtimeModeOptions, input.managedPolicy, resolve);
+  return options.map((option) => {
+    if (
+      supportedRuntimeModes === undefined ||
+      supportedRuntimeModes.length === 0 ||
+      supportedRuntimeModes.includes(option.mode)
+    ) {
+      return option;
+    }
+    return {
+      ...option,
+      disabledReason:
+        option.disabledReason ?? resolve(msg("This provider does not support this mode.")),
+    };
+  });
+}

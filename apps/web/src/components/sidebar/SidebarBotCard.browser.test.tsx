@@ -1,7 +1,8 @@
-// 职责：侧栏 Bot 卡片的浏览器组件测试：有 Bot 的卡片、空态与图标折叠态。
+// 职责：侧栏 Bot 卡片的浏览器组件测试：有 Bot 的卡片、空态、权限门控与图标折叠态。
 // 边界：只测展示组件 SidebarBotCardView，数据与导航由 props 注入，不挂 RPC 或路由。
 // 不变量：折叠态（data-collapsible=icon）名称不可见但头像按钮仍可点击并带可读标签。
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
@@ -36,6 +37,7 @@ describe("SidebarBotCardView", () => {
         onOpen={onOpen}
         onOpenAll={() => {}}
         onAddBot={() => {}}
+        canCreate={true}
       />,
     );
     const buttons = screen.container.querySelectorAll<HTMLButtonElement>("button[data-bot-status]");
@@ -59,6 +61,7 @@ describe("SidebarBotCardView", () => {
         onOpen={() => {}}
         onOpenAll={onOpenAll}
         onAddBot={() => {}}
+        canCreate={true}
       />,
     );
     expect(screen.container.querySelectorAll("button[data-bot-status]")).toHaveLength(3);
@@ -73,12 +76,63 @@ describe("SidebarBotCardView", () => {
   it("offers an add-bot action when there are no bots", async () => {
     const onAddBot = vi.fn();
     await using screen = await render(
-      <SidebarBotCardView cards={[]} onOpen={() => {}} onOpenAll={() => {}} onAddBot={onAddBot} />,
+      <SidebarBotCardView
+        cards={[]}
+        onOpen={() => {}}
+        onOpenAll={() => {}}
+        onAddBot={onAddBot}
+        canCreate={true}
+      />,
     );
     expect(screen.container.querySelector("[data-testid=sidebar-bot-card-empty]")).not.toBeNull();
     expect(screen.container.textContent).toContain("No bots yet");
-    await act(() => screen.container.querySelector<HTMLButtonElement>("button")!.click());
+    const addButton = page.getByRole("button", { name: "Add bot" });
+    await expect.element(addButton).toBeVisible();
+    await userEvent.click(addButton);
     expect(onAddBot).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the add-bot action visible when bots already exist", async () => {
+    const onAddBot = vi.fn();
+    await using _screen = await render(
+      <SidebarBotCardView
+        cards={[card({})]}
+        onOpen={() => {}}
+        onOpenAll={() => {}}
+        onAddBot={onAddBot}
+        canCreate={true}
+      />,
+    );
+    const addButton = page.getByRole("button", { name: "Add bot" });
+    await expect.element(addButton).toBeVisible();
+    await userEvent.click(addButton);
+    expect(onAddBot).toHaveBeenCalledOnce();
+  });
+
+  it("hides the add-bot action without the create permission", async () => {
+    await using _screen = await render(
+      <SidebarBotCardView
+        cards={[card({})]}
+        onOpen={() => {}}
+        onOpenAll={() => {}}
+        onAddBot={() => {}}
+        canCreate={false}
+      />,
+    );
+    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
+  });
+
+  it("hides the add-bot action in the empty state without permission", async () => {
+    await using _screen = await render(
+      <SidebarBotCardView
+        cards={[]}
+        onOpen={() => {}}
+        onOpenAll={() => {}}
+        onAddBot={() => {}}
+        canCreate={false}
+      />,
+    );
+    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
   });
 
   it("shows only the avatar in an icon-collapsed sidebar", async () => {
@@ -89,6 +143,7 @@ describe("SidebarBotCardView", () => {
           onOpen={() => {}}
           onOpenAll={() => {}}
           onAddBot={() => {}}
+          canCreate={true}
         />
       </div>,
     );
@@ -107,6 +162,7 @@ describe("SidebarBotCardView", () => {
           onOpen={() => {}}
           onOpenAll={() => {}}
           onAddBot={() => {}}
+          canCreate={true}
         />
       </div>,
     );

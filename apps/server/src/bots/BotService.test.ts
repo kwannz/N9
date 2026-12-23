@@ -482,6 +482,92 @@ describe("BotService", () => {
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 
+  it.effect(
+    "creates Bots from inline specs with hidden snapshots and optional saved templates",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const sql = yield* SqlClient.SqlClient;
+
+        const created = yield* bots.create({
+          spec: baseSpec,
+          name: "Custom",
+          copySeedNotes: true,
+          commandId: CommandId.make("cmd-inline-create"),
+        });
+        expect(created.botId.startsWith("bot:")).toBe(true);
+        expect(created.pinnedVersion).toBe(1);
+        expect(
+          (yield* bots.listNotes({ botId: created.botId })).notes.map((n) => n.text).toSorted(),
+        ).toEqual(baseSpec.seedNotes.toSorted());
+        expect((yield* bots.list({})).bots.map((bot) => bot.botId)).toContain(created.botId);
+        expect((yield* templates.list({})).templates).toEqual([]);
+        expect((yield* templates.list({ includeDeleted: true })).templates).toEqual([]);
+        const snapshotRows = yield* sql<{ readonly source_json: string }>`
+            SELECT source_json FROM bot_templates WHERE template_id = ${created.templateId}
+          `;
+        expect(JSON.parse(snapshotRows[0]!.source_json)).toEqual({ kind: "bot_snapshot" });
+
+        const replay = yield* bots.create({
+          spec: baseSpec,
+          name: "Custom",
+          copySeedNotes: true,
+          commandId: CommandId.make("cmd-inline-create"),
+        });
+        expect(replay).toEqual(created);
+        const replayConflict = yield* bots
+          .create({
+            spec: { ...baseSpec, persona: "Other" },
+            name: "Custom",
+            copySeedNotes: true,
+            commandId: CommandId.make("cmd-inline-create"),
+          })
+          .pipe(Effect.flip);
+        expect(replayConflict.code).toBe("conflict");
+        const duplicate = yield* bots.create({ spec: baseSpec, name: "Custom" }).pipe(Effect.flip);
+        expect(duplicate.code).toBe("conflict");
+
+        const saved = yield* bots.create({
+          spec: baseSpec,
+          name: "SavedBot",
+          saveAsTemplate: true,
+          templateName: "Saved Template",
+          copySeedNotes: true,
+        });
+        const listed = yield* templates.list({});
+        expect(listed.templates.map((template) => template.name)).toEqual(["Saved Template"]);
+        expect(listed.templates[0]!.spec).toEqual(baseSpec);
+        expect(saved.templateId).not.toBe(listed.templates[0]!.templateId);
+        const savedConflict = yield* bots
+          .create({
+            spec: baseSpec,
+            name: "SavedBotTwo",
+            saveAsTemplate: true,
+            templateName: "Saved Template",
+          })
+          .pipe(Effect.flip);
+        expect(savedConflict.code).toBe("conflict");
+
+        yield* bots.remove({ botId: created.botId, mode: "hard" });
+        expect(
+          yield* sql`SELECT template_id FROM bot_templates WHERE template_id = ${created.templateId}`,
+        ).toEqual([]);
+        yield* bots.remove({ botId: saved.botId, mode: "hard" });
+        expect(
+          yield* sql<{ readonly source_json: string }>`
+            SELECT source_json FROM bot_templates WHERE template_id = ${saved.templateId}
+          `,
+        ).toEqual([]);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
+
   it.effect("propagates Bot upgrades to room members and rejects room member upgrades", () => {
     const harness = makeHarness();
     return Effect.gen(function* () {

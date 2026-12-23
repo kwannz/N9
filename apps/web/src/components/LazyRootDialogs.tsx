@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect } from "react";
 
 import { finishCustomSnooze, useCustomSnoozeRequest } from "./customSnoozeDialogStore";
 import { DialogWindow } from "./DialogWindow";
 import { mcpAppDialogRequestAtom } from "./mcp/useInAnotherAppDialogStore";
+import { clearBotCreateDialog, useBotCreateDialogRequest } from "./rooms/botCreateDialogStore";
 
 const LazyCustomSnoozeDialog = lazy(() =>
   import("./CustomSnoozeDialog").then((module) => ({ default: module.CustomSnoozeDialog })),
@@ -11,6 +13,11 @@ const LazyCustomSnoozeDialog = lazy(() =>
 const LazyUseInAnotherAppDialog = lazy(() =>
   import("./mcp/UseInAnotherAppDialog").then((module) => ({
     default: module.UseInAnotherAppDialog,
+  })),
+);
+const LazyBotCreateDialog = lazy(() =>
+  import("./rooms/BotCreateDialog").then((module) => ({
+    default: module.BotCreateDialog,
   })),
 );
 
@@ -36,5 +43,33 @@ export function UseInAnotherAppDialogHost() {
     <Suspense fallback={null}>
       <LazyUseInAnotherAppDialog requested={request.environmentId} />
     </Suspense>
+  );
+}
+
+/** Hosts Bot creation once for the sidebar and command palette. */
+export function BotCreateDialogHost() {
+  const request = useBotCreateDialogRequest((state) => state.request);
+  const navigate = useNavigate();
+  if (request === null) return null;
+  const close = () => clearBotCreateDialog(request);
+  return (
+    <DialogWindow key={request.key} onWindowClosed={close}>
+      <Suspense fallback={null}>
+        <LazyBotCreateDialog
+          environmentId={request.environmentId}
+          open
+          onOpenChange={(open) => {
+            if (!open) close();
+          }}
+          onCreated={(bot) => {
+            clearBotCreateDialog(request);
+            void navigate({
+              to: "/rooms",
+              search: { env: request.environmentId, bot: bot.botId },
+            });
+          }}
+        />
+      </Suspense>
+    </DialogWindow>
   );
 }

@@ -1,14 +1,15 @@
 // oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证组件在最小 query/command 原子替身下的布局、载荷与门控，隔离 WebSocket 运行时。
-// 职责：验证 BotTemplateEditorDialog 的 allowedTools 载荷与异步默认模型选择。
+// 职责：验证 BotTemplateEditorDialog 的 hidden 字段载荷、异步默认模型选择与权限门控。
 // 边界：以最小命令替身隔离 WebSocket 运行时。
 import {
   BotTemplateId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
   type BotTemplate,
 } from "@n9tools/contracts";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -50,11 +51,21 @@ const state = vi.hoisted(() => ({
   canUpdate: true,
 }));
 
+vi.mock(import("./roomAtoms"), async () => {
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  return {
+    botTemplateEnvironment: {
+      create: { __key: "create", permissionAtom: () => AtomModule.make(state.canCreate) },
+      update: { __key: "update", permissionAtom: () => AtomModule.make(state.canUpdate) },
+    },
+  } as never;
+});
+
 vi.mock(
   import("../../hooks/useSettings"),
   () =>
     ({
-      useEnvironmentSettings: () => ({}),
+      useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS,
     }) as never,
 );
 
@@ -63,35 +74,22 @@ vi.mock(
   () =>
     ({
       providerInstanceEntriesFor: () => state.entries,
+      resolveProjectDefaultProviderModelSelection: () => null,
     }) as never,
 );
 
 vi.mock(
-  import("../../state/server"),
+  import("../../state/managedPolicy"),
   () =>
     ({
-      serverEnvironment: {
-        providersValueAtom: () => Atom.make([]),
-      },
+      useManagedPolicy: () => undefined,
     }) as never,
 );
 
-vi.mock(
-  import("./roomAtoms"),
-  () =>
-    ({
-      botTemplateEnvironment: {
-        create: {
-          __key: "create",
-          permissionAtom: () => Atom.make(state.canCreate),
-        },
-        update: {
-          __key: "update",
-          permissionAtom: () => Atom.make(state.canUpdate),
-        },
-      },
-    }) as never,
-);
+vi.mock(import("../../state/server"), async () => {
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  return { serverEnvironment: { providersValueAtom: () => AtomModule.make([]) } } as never;
+});
 
 vi.mock(
   import("../../state/use-atom-command"),
@@ -113,8 +111,17 @@ import { BotTemplateEditorDialog } from "./BotTemplateEditorDialog";
 const environmentId = EnvironmentId.make("env");
 
 describe("BotTemplateEditorDialog", () => {
-  it("creates with blank allowedTools as null and auto-selects the first model", async () => {
-    state.entries = [providerEntry];
+  it("creates with blank hidden fields preserved and auto-selects the default model", async () => {
+    state.entries = [
+      {
+        instanceId: ProviderInstanceId.make("n9"),
+        driverKind: ProviderDriverKind.make("n9"),
+        displayName: "N9",
+        enabled: true,
+        isAvailable: true,
+        models: [{ slug: "deepseek-chat", name: "DeepSeek Chat" }],
+      },
+    ];
     state.calls = [];
     state.canCreate = true;
     state.canUpdate = true;
@@ -146,39 +153,58 @@ describe("BotTemplateEditorDialog", () => {
       });
   });
 
-  it("sends allowedTools as an array when non-empty", async () => {
+  it("preserves hidden avatar, allowed tools, and skills when editing a template", async () => {
+    const hiddenTemplate: BotTemplate = {
+      ...template,
+      templateId: BotTemplateId.make("tpl:hidden"),
+      name: "Hidden Reviewer",
+      spec: {
+        ...template.spec,
+        avatar: "robot.png",
+        allowedTools: ["read", "search"],
+        skills: [{ name: "strict-review", content: "Review carefully", description: "Strict" }],
+      },
+    };
     state.entries = [providerEntry];
     state.calls = [];
-    await using screen = await render(
-      <BotTemplateEditorDialog environmentId={environmentId} template={null} onClose={() => {}} />,
-    );
-    expect(screen).toBeDefined();
-    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Reviewer");
-    await userEvent.type(page.getByRole("textbox", { name: "Allowed tools" }), "read, search");
-    await userEvent.click(page.getByRole("button", { name: "Save template" }));
-    await expect
-      .poll(() => state.calls[0]?.value)
-      .toMatchObject({ input: { spec: { allowedTools: ["read", "search"] } } });
-  });
-
-  it("keeps null allowedTools when editing an existing template", async () => {
-    state.entries = [providerEntry];
-    state.calls = [];
+    state.canCreate = true;
+    state.canUpdate = true;
     await using screen = await render(
       <BotTemplateEditorDialog
         environmentId={environmentId}
-        template={template}
+        template={hiddenTemplate}
         onClose={() => {}}
       />,
     );
     expect(screen).toBeDefined();
+    expect(page.getByRole("textbox", { name: "Avatar" }).elements()).toHaveLength(0);
+    expect(page.getByRole("textbox", { name: "Allowed tools" }).elements()).toHaveLength(0);
     const name = page.getByRole("textbox", { name: "Name" });
     await userEvent.clear(name);
     await userEvent.type(name, "Reviewer Edited");
     await userEvent.click(page.getByRole("button", { name: "Save template" }));
     await expect
       .poll(() => state.calls[0]?.value)
-      .toMatchObject({ input: { spec: { allowedTools: null } } });
+      .toEqual({
+        environmentId,
+        input: {
+          templateId: "tpl:hidden",
+          expectedHeadVersion: 2,
+          name: "Reviewer Edited",
+          spec: {
+            persona: "Reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "approval-required",
+            avatar: "robot.png",
+            systemPrompt: null,
+            specialty: null,
+            allowMcp: true,
+            allowedTools: ["read", "search"],
+            skills: [{ name: "strict-review", content: "Review carefully", description: "Strict" }],
+            seedNotes: [],
+          },
+        },
+      });
   });
 
   it("enables save when async provider choices arrive", async () => {
@@ -206,6 +232,7 @@ describe("BotTemplateEditorDialog", () => {
     state.entries = [providerEntry];
     state.calls = [];
     state.canCreate = false;
+    state.canUpdate = true;
     await using screen = await render(
       <BotTemplateEditorDialog environmentId={environmentId} template={null} onClose={() => {}} />,
     );

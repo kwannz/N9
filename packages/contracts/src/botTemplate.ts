@@ -77,6 +77,9 @@ export const BotTemplateSource = Schema.Union([
     kind: Schema.Literal("legacy_bot"),
     legacyBotId: TrimmedNonEmptyString,
   }),
+  Schema.Struct({
+    kind: Schema.Literal("bot_snapshot"),
+  }),
 ]);
 export type BotTemplateSource = typeof BotTemplateSource.Type;
 

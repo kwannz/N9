@@ -1,6 +1,6 @@
 # Bot templates
 
-Bot templates are reusable bot definitions stored on an environment. You manage them on the **Bot templates** page (`/bot-templates`) and instantiate them into [Rooms](./rooms.md) as isolated member copies.
+Bot templates are reusable bot definitions stored on an environment. You manage them from the **Bot templates** page (`/bot-templates`), opened from the **N9 Bots** page or the command palette, and instantiate them into [Rooms](./rooms.md) as isolated member copies. You can also create a Bot directly with custom settings from the sidebar **Add bot** action or the command palette **New Bot** action.
 
 ## Templates vs. room member instances
 
@@ -13,7 +13,7 @@ A template is a versioned blueprint; a room member is an isolated instance copie
 
 ## Create and edit templates
 
-Open **Bot templates** (`/bot-templates`), pick the connected environment if you have more than one, and choose **New template**.
+Open **N9 Bots**, choose **Bot templates**, pick the connected environment if you have more than one, and choose **New template**.
 
 Each template defines:
 
@@ -22,7 +22,7 @@ Each template defines:
 - **Default model.** Provider instance and model used by members created from this template.
 - **Runtime mode limit.** Default maximum permission mode for members instantiated from this template.
 - **Allow MCP tools.** Default MCP setting (`Allowed` or `Blocked`) inherited by new members unless overridden in a room.
-- **Optional fields.** System prompt, specialty, avatar, allowed tools list, attached skills, and **seed notes** (copied into a member's room-local notes by default only when you add a member through the **Add member** dialog, not on the legacy `@` summon path, and never overwritten during template upgrades).
+- **Optional fields.** System prompt, specialty, and **seed notes** (copied into a member's room-local notes by default only when you add a member through the **Add member** dialog, not on the legacy `@` summon path, and never overwritten during template upgrades). Avatar, allowed tools, and attached skills from existing or imported templates are kept when you edit the template, but are not shown in the form.
 
 Saving edits to an existing template creates a new numbered version (`v1`, `v2`, ...) with an optional change note. Older versions stay immutable and can be inspected at any time under **Versions**.
 

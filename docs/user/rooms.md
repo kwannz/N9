@@ -1,6 +1,6 @@
 # Rooms
 
-Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Rooms are on by default; turn **Rooms** off in **Settings -> Labs** to hide the **N9 Bots** and [Bot templates](./bot-templates.md) entries in the sidebar and command palette.
+Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Rooms are on by default; turn **Rooms** off in **Settings -> Labs** to hide the **N9 Bots** entry in the sidebar and the N9 Bots actions in the command palette.
 
 ## Start a room
 

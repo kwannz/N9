@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   search: {} as Record<string, string | undefined>,
   params: {} as Record<string, string | undefined>,
   refresh: vi.fn(),
+  links: [] as Array<unknown>,
   roomsQuery: {
     data: { rooms: [] } as unknown,
     error: null as string | null,
@@ -34,7 +35,18 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
       },
     useSearch: () => state.search,
     useParams: () => state.params,
-    Link: ({ children }: { readonly children?: unknown }) => <a>{children as never}</a>,
+    Link: ({
+      children,
+      to,
+      search,
+    }: {
+      readonly children?: unknown;
+      readonly to?: unknown;
+      readonly search?: unknown;
+    }) => {
+      state.links.push({ to, search });
+      return <a>{children as never}</a>;
+    },
   } as never;
 });
 
@@ -120,7 +132,6 @@ vi.mock(
     }) as never,
 );
 vi.mock(import("./AddMemberDialog"), () => ({ AddMemberDialog: () => null }) as never);
-vi.mock(import("./BotCreateDialog"), () => ({ BotCreateDialog: () => null }) as never);
 vi.mock(import("./RoomView"), () => ({ RoomView: () => null }) as never);
 vi.mock(
   import("./BotConversationView"),
@@ -144,6 +155,7 @@ describe("RoomsPage", () => {
     state.search = { env: environmentId };
     state.params = {};
     state.navigations = [];
+    state.links = [];
     state.roomsQuery = {
       data: { rooms: [] },
       error: null,
@@ -153,6 +165,8 @@ describe("RoomsPage", () => {
     state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: state.refresh };
     await using screen = await render(<RoomsPage />);
     expect(screen).toBeDefined();
+    expect(page.getByRole("button", { name: "Create Bot" }).elements()).toHaveLength(0);
+    expect(state.links).toContainEqual({ to: "/bot-templates", search: { env: environmentId } });
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await userEvent.click(page.getByRole("button", { name: "create-room-submit" }));
     expect(state.navigations).toEqual([

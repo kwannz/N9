@@ -8,6 +8,7 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  BotTemplateId,
   ProviderInstanceId,
   ThreadId,
   type AuthEnvironmentScope,
@@ -66,6 +67,59 @@ const withTemplateDb = <A, E>(
   );
 
 describe("BotTemplateService", () => {
+  it.effect(
+    "hides bot_snapshot templates from list and refuses to hard-delete referenced snapshots",
+    () =>
+      withTemplateDb((service) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const now = "2026-01-01T00:00:00.000Z";
+          const specJson = JSON.stringify(baseSpec);
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:snapshot', 'bot:snapshot', 'bot:snapshot', 'active', 1,
+              '{"kind":"bot_snapshot"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES ('tpl:snapshot', 1, ${specJson}, 'hash-1', NULL, ${now})
+          `;
+          yield* sql`
+            INSERT INTO bots (
+              bot_id, name, name_key, status, template_id, pinned_version,
+              baseline_json, overrides_json, standalone_thread_id,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'bot:1', 'SnapshotBot', 'snapshotbot', 'active', 'tpl:snapshot', 1,
+              ${specJson}, '{}', NULL, ${now}, ${now}, NULL
+            )
+          `;
+
+          expect((yield* service.list({})).templates).toEqual([]);
+          expect((yield* service.list({ includeDeleted: true })).templates).toEqual([]);
+          const inUse = yield* service
+            .remove({ templateId: BotTemplateId.make("tpl:snapshot"), mode: "hard" })
+            .pipe(Effect.flip);
+          expect(inUse.code).toBe("in_use");
+
+          yield* sql`DELETE FROM bots WHERE bot_id = 'bot:1'`;
+          const removed = yield* service.remove({
+            templateId: BotTemplateId.make("tpl:snapshot"),
+            mode: "hard",
+          });
+          expect(removed.mode).toBe("hard");
+          expect(
+            yield* sql`SELECT template_id FROM bot_templates WHERE template_id = 'tpl:snapshot'`,
+          ).toEqual([]);
+        }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+      ),
+  );
+
   it.effect("enforces commandId idempotent replay vs conflicting payload", () =>
     withTemplateDb((service) =>
       Effect.gen(function* () {

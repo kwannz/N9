@@ -58,14 +58,27 @@ export const BotGetInput = Schema.Struct({
 });
 export type BotGetInput = typeof BotGetInput.Type;
 
-export const BotCreateInput = Schema.Struct({
+const BotCreateFromTemplateInput = Schema.Struct({
   templateId: BotTemplateId,
   pinnedVersion: Schema.optional(BotTemplateVersionNumber),
   name: TrimmedNonEmptyString,
   overrides: Schema.optional(RoomMemberOverrides),
   copySeedNotes: Schema.optional(Schema.Boolean),
   commandId: Schema.optional(TrimmedNonEmptyString),
+  spec: Schema.optional(Schema.Never),
 });
+
+const BotCreateFromSpecInput = Schema.Struct({
+  spec: BotTemplateSpec,
+  name: TrimmedNonEmptyString,
+  saveAsTemplate: Schema.optional(Schema.Boolean),
+  templateName: Schema.optional(TrimmedNonEmptyString),
+  copySeedNotes: Schema.optional(Schema.Boolean),
+  commandId: Schema.optional(TrimmedNonEmptyString),
+  templateId: Schema.optional(Schema.Never),
+});
+
+export const BotCreateInput = Schema.Union([BotCreateFromTemplateInput, BotCreateFromSpecInput]);
 export type BotCreateInput = typeof BotCreateInput.Type;
 
 export const BotUpdateInput = Schema.Struct({

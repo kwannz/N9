@@ -206,4 +206,15 @@ describe("CommandPalette open intents", () => {
     await expect.element(option).toBeVisible();
     await expect.element(option.getByText("Remote")).toBeVisible();
   });
+
+  it("offers New Bot and Open bot templates actions under N9 Bots", async () => {
+    setup();
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+
+    openCommandPalette({ query: "new bot" });
+    await expect.element(page.getByText("New Bot")).toBeVisible();
+
+    openCommandPalette({ query: "open bot templates" });
+    await expect.element(page.getByRole("option", { name: /Open bot templates/ })).toBeVisible();
+  });
 });

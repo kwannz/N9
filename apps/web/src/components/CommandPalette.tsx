@@ -77,6 +77,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  LayoutTemplateIcon,
   LinkIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
@@ -146,6 +147,7 @@ import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
+import { openBotCreateDialog } from "./rooms/botCreateDialogStore";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -2557,10 +2559,21 @@ function OpenCommandPaletteDialog(props: {
     });
     actionItems.push({
       kind: "action",
+      value: "action:new-bot",
+      searchTerms: ["new bot", "bot", "create bot", "add bot", "n9 bots", "custom bot"],
+      title: gt`New Bot`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      disabled: primaryEnvironmentId === null,
+      run: async () => {
+        if (primaryEnvironmentId !== null) openBotCreateDialog(primaryEnvironmentId);
+      },
+    });
+    actionItems.push({
+      kind: "action",
       value: "action:bot-templates",
       searchTerms: ["bot templates", "templates", "bot template", "rooms", "bots"],
       title: gt`Open bot templates`,
-      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/bot-templates" });
       },

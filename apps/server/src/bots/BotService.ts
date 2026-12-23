@@ -7,6 +7,7 @@ import {
   BOT_MEMORY_MAX_BYTES,
   BOT_WS_METHODS,
   BotTemplateId,
+  BotTemplateSource,
   BotTemplateSpec,
   BotTemplateVersionNumber,
   CommandId,
@@ -79,6 +80,7 @@ const UnknownJson = Schema.fromJsonString(Schema.Unknown);
 const decodeUnknownJson = Schema.decodeUnknownSync(UnknownJson);
 const encodeUnknownJson = Schema.encodeSync(UnknownJson);
 const decodeSpecJson = Schema.decodeUnknownSync(Schema.fromJsonString(BotTemplateSpec));
+const decodeTemplateSourceJson = Schema.decodeUnknownSync(Schema.fromJsonString(BotTemplateSource));
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
 const isRoomError = Schema.is(RoomError);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
@@ -313,6 +315,69 @@ const loadTemplate = Effect.fn("BotService.loadTemplate")(function* (
   }
   const spec = yield* decodeSpec(versionRow.spec_json);
   return { version, specJson: versionRow.spec_json, spec } satisfies LoadedTemplate;
+});
+
+const insertBotTemplate = Effect.fn("BotService.insertBotTemplate")(function* (
+  sql: SqlClient.SqlClient,
+  params: {
+    readonly templateId: string;
+    readonly name: string;
+    readonly specJson: string;
+    readonly contentHash: string;
+    readonly sourceJson: string;
+    readonly now: string;
+  },
+) {
+  yield* sql`
+      INSERT INTO bot_templates (
+        template_id, name, name_key, status, head_version, source_json,
+        created_at, updated_at, deleted_at
+      ) VALUES (
+        ${params.templateId}, ${params.name}, ${params.name.toLowerCase()}, 'active', 1,
+        ${params.sourceJson}, ${params.now}, ${params.now}, NULL
+      )
+    `;
+  yield* sql`
+      INSERT INTO bot_template_versions (
+        template_id, version, spec_json, content_hash, change_note, created_at
+      ) VALUES (
+        ${params.templateId}, 1, ${params.specJson}, ${params.contentHash}, NULL, ${params.now}
+      )
+    `;
+}, Effect.mapError(mapSqlError));
+
+const deleteSnapshotTemplateIfUnreferenced = Effect.fn(
+  "BotService.deleteSnapshotTemplateIfUnreferenced",
+)(function* (sql: SqlClient.SqlClient, templateId: string) {
+  const rows = yield* sql<{ readonly source_json: string }>`
+      SELECT source_json FROM bot_templates WHERE template_id = ${templateId} LIMIT 1
+    `.pipe(Effect.mapError(mapSqlError));
+  const row = rows[0];
+  if (row === undefined) return;
+  const source = yield* Effect.try({
+    try: () => decodeTemplateSourceJson(row.source_json),
+    catch: mapSqlError,
+  });
+  if (source.kind !== "bot_snapshot") return;
+  const botRefs = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM bots WHERE template_id = ${templateId}
+    `.pipe(Effect.mapError(mapSqlError));
+  if ((botRefs[0]?.count ?? 0) > 0) return;
+  const instancesTable = yield* sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master
+      WHERE type = 'table' AND name = 'room_member_instances'
+      LIMIT 1
+    `.pipe(Effect.mapError(mapSqlError));
+  if (instancesTable.length > 0) {
+    const refs = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM room_member_instances
+        WHERE template_id = ${templateId}
+      `.pipe(Effect.mapError(mapSqlError));
+    if ((refs[0]?.count ?? 0) > 0) return;
+  }
+  yield* sql`DELETE FROM bot_templates WHERE template_id = ${templateId}`.pipe(
+    Effect.mapError(mapSqlError),
+  );
 });
 
 const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
@@ -966,15 +1031,23 @@ const makeBotService = Effect.gen(function* () {
       commandId: input.commandId,
       scopeId: "global",
       action: BOT_WS_METHODS.botsCreate,
-      requestPayload: {
-        templateId: input.templateId,
-        pinnedVersion: input.pinnedVersion ?? null,
-        name,
-        overrides: input.overrides ?? {},
-        copySeedNotes: input.copySeedNotes ?? true,
-      },
+      requestPayload:
+        input.templateId !== undefined
+          ? {
+              templateId: input.templateId,
+              pinnedVersion: input.pinnedVersion ?? null,
+              name,
+              overrides: input.overrides ?? {},
+              copySeedNotes: input.copySeedNotes ?? true,
+            }
+          : {
+              spec: input.spec,
+              name,
+              saveAsTemplate: input.saveAsTemplate ?? false,
+              templateName: input.templateName ?? null,
+              copySeedNotes: input.copySeedNotes ?? true,
+            },
       execute: Effect.fnUntraced(function* (now) {
-        const template = yield* loadTemplate(sql, input.templateId, input.pinnedVersion);
         const existing = yield* sql<{ readonly bot_id: string }>`
             SELECT bot_id FROM bots
             WHERE name_key = ${name.toLowerCase()} AND status <> 'deleted'
@@ -983,15 +1056,61 @@ const makeBotService = Effect.gen(function* () {
         if (existing.length > 0) {
           return yield* fail("conflict", `A Bot named ${name} already exists.`);
         }
+        let template: LoadedTemplate;
+        let templateId: string;
+        let overrides: RoomMemberOverrides = {};
+        let baselineJson: string;
+        if (input.templateId !== undefined) {
+          templateId = input.templateId;
+          overrides = input.overrides ?? {};
+          template = yield* loadTemplate(sql, input.templateId, input.pinnedVersion);
+          baselineJson = template.specJson;
+        } else {
+          templateId = `tpl:${NodeCrypto.randomUUID()}`;
+          const specJson = json(input.spec);
+          const contentHash = canonicalJsonDigest(input.spec);
+          yield* insertBotTemplate(sql, {
+            templateId,
+            name: `bot:${NodeCrypto.randomUUID()}`,
+            specJson,
+            contentHash,
+            sourceJson: json({ kind: "bot_snapshot" } satisfies BotTemplateSource),
+            now,
+          });
+          if (input.saveAsTemplate === true) {
+            const templateName = input.templateName ?? name;
+            const conflict = yield* sql<{ readonly template_id: string }>`
+                SELECT template_id FROM bot_templates
+                WHERE name_key = ${templateName.toLowerCase()} AND status <> 'deleted'
+                LIMIT 1
+              `.pipe(Effect.mapError(mapSqlError));
+            if (conflict.length > 0) {
+              return yield* fail(
+                "conflict",
+                `An active bot template named '${templateName}' already exists.`,
+              );
+            }
+            yield* insertBotTemplate(sql, {
+              templateId: `tpl:${NodeCrypto.randomUUID()}`,
+              name: templateName,
+              specJson,
+              contentHash,
+              sourceJson: json({ kind: "manual" } satisfies BotTemplateSource),
+              now,
+            });
+          }
+          template = { version: 1, specJson, spec: input.spec };
+          baselineJson = specJson;
+        }
         const botId = `bot:${NodeCrypto.randomUUID()}`;
-        const overridesJson = json(input.overrides ?? {});
+        const overridesJson = json(overrides);
         yield* sql`
             INSERT INTO bots (
               bot_id, name, name_key, status, template_id, pinned_version,
               baseline_json, overrides_json, standalone_thread_id, created_at, updated_at, deleted_at
             ) VALUES (
-              ${botId}, ${name}, ${name.toLowerCase()}, 'active', ${input.templateId},
-              ${template.version}, ${template.specJson}, ${overridesJson}, NULL, ${now}, ${now}, NULL
+              ${botId}, ${name}, ${name.toLowerCase()}, 'active', ${templateId},
+              ${template.version}, ${baselineJson}, ${overridesJson}, NULL, ${now}, ${now}, NULL
             )
           `.pipe(Effect.mapError(mapSqlError));
         yield* seedNotes(sql, botId, template.spec, input.copySeedNotes ?? true, now);
@@ -1001,9 +1120,9 @@ const makeBotService = Effect.gen(function* () {
             name,
             name_key: name.toLowerCase(),
             status: "active",
-            template_id: input.templateId,
+            template_id: templateId,
             pinned_version: template.version,
-            baseline_json: template.specJson,
+            baseline_json: baselineJson,
             overrides_json: overridesJson,
             standalone_thread_id: null,
             created_at: now,
@@ -1137,6 +1256,7 @@ const makeBotService = Effect.gen(function* () {
               yield* sql`DELETE FROM bots WHERE bot_id = ${input.botId}`.pipe(
                 Effect.mapError(mapSqlError),
               );
+              yield* deleteSnapshotTemplateIfUnreferenced(sql, row.template_id);
               return { value: { botId: input.botId, mode: "hard" as const, deletedAt: null } };
             }
             if (row.status === "deleted") {

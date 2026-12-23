@@ -21,7 +21,7 @@ import {
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
 import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
-import { BotCreateDialog } from "../rooms/BotCreateDialog";
+import { openBotCreateDialog } from "../rooms/botCreateDialogStore";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -51,6 +51,7 @@ export function SidebarBotCardView(props: {
   readonly onOpen: (card: SidebarBotCardModel) => void;
   readonly onOpenAll: () => void;
   readonly onAddBot: () => void;
+  readonly canCreate: boolean;
   readonly buildReportUrl?: () => string;
   readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
   readonly loadError?: string | null;
@@ -135,10 +136,12 @@ export function SidebarBotCardView(props: {
           <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
             {props.loadError ? <T>Could not load bots</T> : <T>No bots yet</T>}
           </span>
-          <Button type="button" size="sm" variant="ghost" onClick={props.onAddBot}>
-            <PlusIcon />
-            <T>Add bot</T>
-          </Button>
+          {props.canCreate ? (
+            <Button type="button" size="sm" variant="ghost" onClick={props.onAddBot}>
+              <PlusIcon />
+              <T>Add bot</T>
+            </Button>
+          ) : null}
         </div>
         <Button
           type="button"
@@ -160,6 +163,31 @@ export function SidebarBotCardView(props: {
   const hidden = props.cards.length - shown.length;
   return (
     <div data-testid="sidebar-bot-card" className="relative z-10 mx-2 flex flex-col gap-0.5">
+      <div
+        data-testid="sidebar-bot-card-header"
+        className="flex w-full items-center justify-between gap-1 px-1.5 group-data-[collapsible=icon]:justify-center"
+      >
+        <span className="min-w-0 flex-1 truncate font-medium text-muted-foreground text-xs group-data-[collapsible=icon]:hidden">
+          <T>Bots</T>
+        </span>
+        {props.canCreate ? (
+          <SharedTooltipTrigger
+            side="right"
+            label={gt`Add bot`}
+            render={
+              <Button
+                type="button"
+                size="icon-micro"
+                variant="ghost"
+                aria-label={gt`Add bot`}
+                onClick={props.onAddBot}
+              />
+            }
+          >
+            <PlusIcon />
+          </SharedTooltipTrigger>
+        ) : null}
+      </div>
       {shown.map((card) => {
         const status = statusLabel(card.status);
         const tooltip = (
@@ -243,7 +271,7 @@ function ConnectedSidebarBotCard({
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const [createBotOpen, setCreateBotOpen] = useState(false);
+  const canCreate = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const botsQuery = useEnvironmentQuery(botEnvironment.list({ environmentId, input: {} }));
   const listQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
@@ -287,36 +315,30 @@ function ConnectedSidebarBotCard({
     });
   };
   return (
-    <>
-      <SidebarBotCardView
-        cards={cards}
-        loadError={loadError}
-        onAddBot={() => setCreateBotOpen(true)}
-        onOpen={openCard}
-        onOpenAll={openRoomList}
-        buildReportUrl={() =>
-          buildGithubDiagnosticsIssueUrl({
-            source: "sidebar-bot-card",
-            error: loadError,
-            serverVersion,
-            serverPlatform,
-          })
-        }
-        onUploadReport={() =>
-          reportGithubIssueViaServer({
-            source: "sidebar-bot-card",
-            error: loadError,
-            serverVersion,
-            serverPlatform,
-          })
-        }
-      />
-      <BotCreateDialog
-        environmentId={environmentId}
-        open={createBotOpen}
-        onOpenChange={setCreateBotOpen}
-      />
-    </>
+    <SidebarBotCardView
+      cards={cards}
+      loadError={loadError}
+      canCreate={canCreate}
+      onAddBot={() => openBotCreateDialog(environmentId)}
+      onOpen={openCard}
+      onOpenAll={openRoomList}
+      buildReportUrl={() =>
+        buildGithubDiagnosticsIssueUrl({
+          source: "sidebar-bot-card",
+          error: loadError,
+          serverVersion,
+          serverPlatform,
+        })
+      }
+      onUploadReport={() =>
+        reportGithubIssueViaServer({
+          source: "sidebar-bot-card",
+          error: loadError,
+          serverVersion,
+          serverPlatform,
+        })
+      }
+    />
   );
 }
 

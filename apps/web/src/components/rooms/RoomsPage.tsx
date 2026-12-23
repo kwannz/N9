@@ -7,6 +7,7 @@ import {
 } from "@n9tools/contracts";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
+import { LayoutTemplateIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
@@ -23,7 +24,6 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { AddMemberDialog } from "./AddMemberDialog";
 import { BotConversationView } from "./BotConversationView";
-import { BotCreateDialog } from "./BotCreateDialog";
 import { CreateRoomDialog } from "./CreateRoomDialog";
 import { RoomView } from "./RoomView";
 import { botEnvironment, roomEnvironment } from "./roomAtoms";
@@ -52,7 +52,6 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const [creatingRoomState, setCreatingRoom] = useState(false);
   const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
-  const [createBotOpen, setCreateBotOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
 
   const connectedIds = useConnectedEnvironmentIds();
@@ -213,10 +212,10 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
                   size="compact"
                   variant="outline"
                   disabled={environmentId === null}
-                  aria-label={gt`Create Bot (template)`}
-                  onClick={() => setCreateBotOpen(true)}
+                  render={<Link to="/bot-templates" search={{ env: environmentId ?? undefined }} />}
                 >
-                  <T>Create Bot</T>
+                  <LayoutTemplateIcon />
+                  <T>Bot templates</T>
                 </Button>
               </div>
             </div>
@@ -388,13 +387,6 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             />
           )}
         </>
-      )}
-      {environmentId === null ? null : (
-        <BotCreateDialog
-          environmentId={environmentId}
-          open={createBotOpen}
-          onOpenChange={setCreateBotOpen}
-        />
       )}
     </SidebarInset>
   );
