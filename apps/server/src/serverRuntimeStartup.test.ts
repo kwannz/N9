@@ -440,7 +440,8 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    // Projects are checked concurrently; only membership matters, not push order.
+    assert.deepStrictEqual([...workingTreeReads].sort(), ["/clean", "/dirty", "/switched"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
