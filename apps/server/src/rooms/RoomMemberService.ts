@@ -568,10 +568,20 @@ const makeRoomMemberService = Effect.gen(function* () {
   const requireProjectBoundRoom = Effect.fn("RoomMemberService.requireProjectBoundRoom")(function* (
     roomId: RoomId,
   ) {
-    const rows = yield* sql<{ readonly project_binding: string }>`
-        SELECT project_binding FROM rooms WHERE room_id = ${roomId} LIMIT 1
+    const rows = yield* sql<{
+      readonly room_id: string;
+      readonly project_binding: string;
+    }>`
+        SELECT room_id, project_binding FROM rooms WHERE room_id = ${roomId} LIMIT 1
       `.pipe(Effect.mapError((cause) => (isRoomError(cause) ? cause : mapSqlError(cause))));
-    if (rows[0]?.project_binding !== "project") {
+    const room = rows[0];
+    if (room === undefined) {
+      return yield* new RoomError({
+        code: "not_found",
+        message: `Room '${roomId}' not found.`,
+      });
+    }
+    if (room.project_binding !== "project") {
       return yield* new RoomError({
         code: "invalid_request",
         message: "This room is not bound to a project yet. Bind it to a project before continuing.",

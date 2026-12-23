@@ -48,15 +48,34 @@ const makeOwnerCaller = (
 });
 
 const insertRoom = (sql: SqlClient.SqlClient, roomId: RoomId, ceiling: string) =>
+  Effect.gen(function* () {
+    yield* sql`
+      INSERT INTO rooms (
+        room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+        metadata_version, paused, archived_at, project_binding, created_at, updated_at
+      ) VALUES (
+        ${roomId}, 'Room', 'User', 'thread:room-host', 'mentions', 4, ${ceiling},
+        '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+        0, 0, 0, 0, NULL, 'project', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+      VALUES (${roomId}, 'proj:test', 'read-write', '2026-01-01T00:00:00.000Z', 0)
+    `;
+  });
+
+const insertLegacyRoom = (sql: SqlClient.SqlClient, roomId: RoomId, ceiling: string) =>
   sql`
     INSERT INTO rooms (
       room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
       runtime_mode_ceiling, orchestration_json, epoch, route_generation,
-      metadata_version, paused, archived_at, created_at, updated_at
+      metadata_version, paused, archived_at, project_binding, created_at, updated_at
     ) VALUES (
-      ${roomId}, 'Room', 'User', NULL, 'mentions', 4, ${ceiling},
+      ${roomId}, 'Legacy Room', 'User', NULL, 'mentions', 4, ${ceiling},
       '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
-      0, 0, 0, 0, NULL, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+      0, 0, 0, 0, NULL, 'legacy', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
     )
   `;
 
@@ -291,13 +310,13 @@ describe("BotService", () => {
       expect(member.sourceBotId).toBe(bot.botId);
       yield* sql`
         INSERT INTO room_instance_threads (room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at)
-        VALUES (${roomId}, ${member.instanceId}, 'project:one', 'mounted', 'active', 'thread:room-one', NULL, '2026-01-01T00:00:00.000Z')
+        VALUES (${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active', 'thread:room-one', NULL, '2026-01-01T00:00:00.000Z')
       `;
       yield* sql`UPDATE room_member_instances SET current_thread_id = 'thread:room-one' WHERE room_id = ${roomId} AND instance_id = ${member.instanceId}`;
       harness.shells.set("thread:room-one", {
         deletedAt: null,
         runtimeMode: "full-access",
-        projectId: "project:one",
+        projectId: "proj:test",
       });
       const before = yield* sql<{ readonly route_generation: number }>`
         SELECT route_generation FROM rooms WHERE room_id = ${roomId}
@@ -626,6 +645,45 @@ describe("BotService", () => {
         })
         .pipe(Effect.flip);
       expect(rejected.code).toBe("conflict");
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("rejects legacy or missing room membership writes with binding guidance", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      const legacyRoomId = RoomId.make("room:legacy");
+      yield* insertLegacyRoom(sql, legacyRoomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const instantiate = yield* members
+        .instantiate({ roomId: legacyRoomId, templateId: template.templateId })
+        .pipe(Effect.flip);
+      expect(instantiate.code).toBe("invalid_request");
+      expect(instantiate.message).toContain("not bound to a project yet");
+      const add = yield* members
+        .addBotMember({
+          roomId: legacyRoomId,
+          botId: bot.botId as import("@n9tools/contracts").BotId,
+        })
+        .pipe(Effect.flip);
+      expect(add.code).toBe("invalid_request");
+      expect(add.message).toContain("Bind it to a project");
+      const missing = yield* members
+        .instantiate({ roomId: RoomId.make("room:missing"), templateId: template.templateId })
+        .pipe(Effect.flip);
+      expect(missing.code).toBe("not_found");
+      expect(missing.message).toContain("room:missing");
+      expect(yield* members.listInstances(legacyRoomId)).toEqual([]);
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 });
