@@ -151,7 +151,7 @@ describe("F026 Bot lifecycle migration", () => {
           '["room.read_timeline"]', NULL, NULL, ${now}, NULL, NULL, ${now}, ${now}
         )
       `;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id = 26`;
+      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 26`;
       yield* sql`DROP INDEX IF EXISTS idx_room_member_instances_source_bot`;
       yield* sql`DROP INDEX IF EXISTS idx_room_member_instances_source_bot_lookup`;
       yield* sql`ALTER TABLE room_member_instances DROP COLUMN source_bot_id`;

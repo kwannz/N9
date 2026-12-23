@@ -57,6 +57,10 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
     () => import("./ForkMigrations/F025_RoomDispatchLiveNormalize.ts"),
   ],
   ["F026_BotLifecycle", () => import("./ForkMigrations/F026_BotLifecycle.ts")],
+  [
+    "F027_ActiveShellIndexCovering",
+    () => import("./ForkMigrations/F027_ActiveShellIndexCovering.ts"),
+  ],
 ];
 
 const forkMigrationId = (name: string): number => {

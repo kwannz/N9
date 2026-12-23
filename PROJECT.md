@@ -27,7 +27,7 @@ git merge --no-ff vX.Y.Z
 
 同步时需要重点复核的 fork 相交文件：
 
-- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F026 条目）
+- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F027 条目）
 - `apps/server/src/rooms/RoomService.ts`、`apps/server/src/rooms/RoomMemberService.ts`、`apps/server/src/rooms/round/`
 - `apps/server/src/bots/BotService.ts`、`apps/server/src/bots/BotTemplateService.ts`
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
@@ -61,7 +61,7 @@ git merge --no-ff vX.Y.Z
 - 新增契约 `BotCreateInput` 的 `{ templateId }` / `{ spec }` 互斥 union 与 `{ kind: "bot_snapshot" }` 隐藏模板来源；隐藏快照不进入模板列表、`rooms.listBots`、`@` 提及、`rooms.summon`、`rooms.addMember` / `rooms.updateBot` / `rooms.instantiateMember`。
 - 上游特性（如 approve-stop-asking、computer-use、v0.4.0 ForkMigrations 懒加载清单）在同步时保留。
 
-## 3. Fork 迁移账本（F001–F026）
+## 3. Fork 迁移账本（F001–F027）
 
 - 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。
 - F001–F015：fork 账本基线、本地问题与 Rooms/RoomContext、动态工作流、摘要/置顶/索引、文件夹/管理员 Bot、归档、定时任务、成员心跳、帖子等。
@@ -69,11 +69,12 @@ git merge --no-ff vX.Y.Z
 - F019–F021：ContextHub（SQLite/FTS5、SSOT CAS、大文本指针 TTL/GC、skill 索引与来源）。
 - F022：删除 `_legacy_*` 旧表。
 - F023–F025：RoomDispatch 台账、升级与 live 归一化。
+- F027：重建 `orchestration_v2_projection_threads_active_shell_idx`，在 `project_id` 后补入 `deleted_at`、`archived_at` 谓词列，使 `listOlderSettledThreads` 的旧线程分页与计数查询保持覆盖索引读取。
 - 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
 
 ## 4. 关键代码位置
 
-- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F026`
+- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F027`
 - `apps/server/src/rooms/`（含 `round/`）
 - `apps/server/src/bots/`（`BotService.ts`、`BotTemplateService.ts`）
 - `apps/server/src/contextHub/`、`apps/server/src/dispatch/`

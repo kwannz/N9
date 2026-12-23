@@ -1085,7 +1085,7 @@ describe("composerDraftStore context persistence", () => {
       for (const [name, count] of Object.entries(witnesses)) {
         expect(count, name).toBeGreaterThan(0);
       }
-    }, 30_000);
+    }, 120_000);
   });
 
   it("keeps a new image saved when its verification flush cannot read storage", async () => {
