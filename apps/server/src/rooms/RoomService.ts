@@ -54,13 +54,21 @@ import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   RoomMemberThread,
   RuntimeMode,
-  isProviderAvailable,
   isRuntimeModeAbove,
   resolveProjectProviderInstanceEnabled,
   roomFolderIds,
 } from "@n9tools/contracts";
+import {
+  advertisedProviderModel,
+  advertisedProviderModelError,
+  antigravitySuffixedProviderModel,
+  normalizeProviderModelOptions,
+  providerModelCatalogSwitchedByOptions,
+  providerModelConstraints,
+  withWorkspaceProviderModels,
+} from "@n9tools/shared/model";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
-import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
+import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
 import {
   OrchestrationV2ConversationMessage,
   RoomOpenAsk,
@@ -4458,8 +4466,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const newThreadDefaults = Effect.fn("RoomService.newThreadDefaults")(function* (
     projectId: ProjectId,
   ) {
-    const [project] = yield* sql<{ readonly default_model_selection_json: string | null }>`
-      SELECT default_model_selection_json FROM projection_projects
+    const [project] = yield* sql<{
+      readonly default_model_selection_json: string | null;
+      readonly workspace_root: string;
+    }>`
+      SELECT default_model_selection_json, workspace_root FROM projection_projects
       WHERE project_id = ${projectId} AND deleted_at IS NULL
       LIMIT 1
     `.pipe(Effect.mapError(toRoomError("read a project")));
@@ -4475,20 +4486,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const resolved = resolveProjectSettings(current, projectId, {
       defaultModelSelection: legacyModel,
     }).settings;
-    const providers = yield* providerRegistry.getProviders;
-    const modelSelection = resolveNewThreadModelSelection({
-      defaultSelection: resolved.defaultModelSelection,
-      fallbackSelection: resolved.fallbackModelSelection,
-      providers,
-      settings: resolved,
+    const rawProviders = yield* providerRegistry.getProviders;
+    const providers = withWorkspaceProviderModels(rawProviders, project.workspace_root);
+    const modelSelection = resolveRoomDefaultModelSelection({
+      settings: current,
+      providers: rawProviders,
       projectId,
+      project: {
+        id: projectId,
+        defaultModelSelection: legacyModel,
+        workspaceRoot: project.workspace_root,
+      },
+      workspaceRoot: project.workspace_root,
       now: DateTime.toEpochMillis(yield* DateTime.now),
-    }).selection;
+    });
     return {
       modelSelection,
       runtimeMode: resolved.defaultRuntimeMode,
       settings: resolved,
       providers,
+      workspaceRoot: project.workspace_root,
     };
   });
 
@@ -4502,52 +4519,79 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const selection = modelSelection ?? defaults.modelSelection;
     if (selection === null) {
       return yield* fail(
-        "invalid_request",
+        "default_model_missing",
         "Choose a default model in Settings before creating a room in this folder.",
       );
     }
-    if (modelSelection !== undefined) {
-      if (
-        !resolveProjectProviderInstanceEnabled(
-          defaults.settings,
-          projectId,
-          modelSelection.instanceId,
-        )
-      ) {
-        return yield* fail(
-          "invalid_request",
-          `Provider instance '${modelSelection.instanceId}' is disabled for this project.`,
-        );
-      }
-      const provider = defaults.providers.find(
-        (candidate) => candidate.instanceId === modelSelection.instanceId,
+    if (
+      !resolveProjectProviderInstanceEnabled(defaults.settings, projectId, selection.instanceId)
+    ) {
+      return yield* fail(
+        "provider_disabled",
+        `Provider instance '${selection.instanceId}' is disabled for this project.`,
       );
-      if (provider === undefined) {
-        return yield* fail(
-          "invalid_request",
-          `Provider instance '${modelSelection.instanceId}' was not found.`,
-        );
-      }
-      if (!provider.enabled || !isProviderAvailable(provider)) {
-        return yield* fail(
-          "invalid_request",
-          `Provider instance '${modelSelection.instanceId}' is unavailable.`,
-        );
-      }
-      if (
-        provider.models.length > 0 &&
-        !provider.models.some(
-          (candidate) =>
-            candidate.slug === modelSelection.model ||
-            candidate.aliases?.includes(modelSelection.model) === true,
-        )
-      ) {
-        return yield* fail(
-          "invalid_request",
-          `Model '${modelSelection.model}' is not available for provider instance '${modelSelection.instanceId}'.`,
-        );
-      }
     }
+    const provider = defaults.providers.find(
+      (candidate) => candidate.instanceId === selection.instanceId,
+    );
+    if (provider === undefined) {
+      return yield* fail(
+        "provider_unavailable",
+        `Provider instance '${selection.instanceId}' was not found.`,
+      );
+    }
+    const constraints = providerModelConstraints(provider, true);
+    if (constraints.length > 0) {
+      return yield* fail(
+        "provider_unavailable",
+        `Provider instance '${selection.instanceId}' is unavailable: ${constraints.join(" ")}`,
+      );
+    }
+    const antigravityTarget = antigravitySuffixedProviderModel(provider, selection.model);
+    const requestedModel = antigravityTarget?.model ?? selection.model;
+    const optionCatalogModel = providerModelCatalogSwitchedByOptions(
+      provider,
+      requestedModel,
+      selection.options,
+    );
+    const advertised = advertisedProviderModel(provider, requestedModel);
+    if (
+      provider.models.length > 0 &&
+      advertised === undefined &&
+      optionCatalogModel === undefined
+    ) {
+      const detail = advertisedProviderModelError(provider, requestedModel);
+      return yield* fail(
+        "model_unavailable",
+        `Model '${selection.model}' is not available for provider instance '${provider.instanceId}'.${detail === null ? "" : ` ${detail}`}`,
+      );
+    }
+    const normalized = normalizeProviderModelOptions(
+      provider,
+      requestedModel,
+      selection.options,
+      advertised ?? optionCatalogModel,
+    );
+    if (normalized.problems.length > 0) {
+      return yield* fail(
+        "invalid_model_options",
+        `Model '${selection.model}' on provider instance '${provider.instanceId}' rejected options: ${normalized.problems.join(" ")}`,
+      );
+    }
+    let options = normalized.options;
+    if (antigravityTarget !== undefined) {
+      const selections = new Map((options ?? []).map((option) => [option.id, option]));
+      if (options?.length !== 0) {
+        selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
+      }
+      for (const option of options ?? []) selections.set(option.id, option);
+      options = selections.size === 0 ? undefined : [...selections.values()];
+    }
+    const normalizedSelection: ModelSelection = {
+      instanceId: selection.instanceId,
+      model: advertised?.slug ?? requestedModel,
+      ...(options === undefined ? {} : { options }),
+    };
     const threadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
     yield* threads
       .dispatch({
@@ -4559,7 +4603,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         projectId,
         title: name,
         titleRenamed: true,
-        modelSelection: selection,
+        modelSelection: normalizedSelection,
         runtimeMode: defaults.runtimeMode,
         interactionMode: "default",
         branch: null,

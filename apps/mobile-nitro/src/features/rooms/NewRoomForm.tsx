@@ -15,6 +15,7 @@ import {
   type RoomFolderAccessMode,
   type RoomId,
 } from "@n9tools/contracts";
+import { roomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -31,11 +32,7 @@ import { environmentSnapshotAtom } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { Button } from "../../ui/Button.tsx";
-import {
-  isDefaultModelRoomError,
-  roomFormModelField,
-  roomFormModelState,
-} from "./newRoomForm.logic.ts";
+import { roomFormModelField, roomFormModelState, roomModelMenuItems } from "./newRoomForm.logic.ts";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms.ts";
 
 interface FolderSelection {
@@ -80,36 +77,25 @@ export function NewRoomForm(props: {
       : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
   const modelState = roomFormModelState(config, primaryProject, selectedModel);
   const menuOptions = modelState.options;
+  const selectedKey = modelState.selectedOption?.key ?? null;
+  const defaultOptionKey = modelState.defaultOption?.key ?? null;
   const usingDefault =
-    modelState.selectedOption === null ||
-    (modelState.defaultOption !== null &&
-      modelState.selectedOption.key === modelState.defaultOption.key);
+    modelState.defaultSelection !== null &&
+    (selectedKey === null || selectedKey === defaultOptionKey);
   const selectedModelLabel = usingDefault
     ? (modelState.defaultOption?.label ??
       (modelState.defaultSelection !== null
         ? `${modelState.defaultSelection.model} · ${modelState.defaultSelection.instanceId}`
         : m(msg("Choose a model"))))
-    : modelState.selectedOption.label;
-  const modelMenuItems = [
-    ...(menuOptions.length === 0 || modelState.defaultSelection === null
-      ? []
-      : [
-          {
-            id: "__room_default__",
-            title: m(msg("Use project default")),
-            group: "room-model",
-            on: usingDefault,
-            disabled: false,
-          },
-        ]),
-    ...menuOptions.map((option) => ({
-      id: option.key,
-      title: option.label,
-      group: option.providerLabel,
-      on: option.key === modelState.selectedOption?.key,
-      disabled: false,
-    })),
-  ];
+    : (modelState.selectedOption?.label ?? m(msg("Choose a model")));
+  const modelMenuItems = roomModelMenuItems({
+    options: menuOptions,
+    selectedKey,
+    defaultOptionKey,
+    defaultSelectionExists: modelState.defaultSelection !== null,
+    defaultGroup: m(msg("Default")),
+    defaultLabel: m(msg("Use project default")),
+  });
 
   const toggleFolder = (projectId: ProjectId) => {
     setFolders((current) =>
@@ -151,13 +137,38 @@ export function NewRoomForm(props: {
     if (created._tag !== "Success") {
       setBusy(false);
       const failure = Cause.squash(created.cause);
-      const failureMessage = errorDisplayMessage(failure);
-      const defaultModelFailure = isDefaultModelRoomError(failureMessage);
-      setError({
-        message: defaultModelFailure
+      const kind = roomModelFailureKind(failure);
+      const localized =
+        kind === "default_model_missing"
           ? m(msg("Choose a default model in Settings before creating a room in this folder."))
-          : (errorDisplayMessage(failure, m) ?? m(msg("The room request failed."))),
-        showModelSettings: defaultModelFailure,
+          : kind === "provider_disabled"
+            ? m(
+                msg(
+                  "The selected provider is disabled for this project. Choose another model or update its project settings.",
+                ),
+              )
+            : kind === "provider_unavailable"
+              ? m(
+                  msg(
+                    "The selected provider is unavailable. Choose another model or check provider settings.",
+                  ),
+                )
+              : kind === "model_unavailable"
+                ? m(
+                    msg(
+                      "The selected model is not available for its provider. Choose another model or update the provider.",
+                    ),
+                  )
+                : kind === "invalid_model_options"
+                  ? m(
+                      msg(
+                        "The selected model options are not supported. Choose another model or reset its options.",
+                      ),
+                    )
+                  : null;
+      setError({
+        message: localized ?? errorDisplayMessage(failure, m) ?? m(msg("The room request failed.")),
+        showModelSettings: kind !== null && kind !== "invalid_model_options",
       });
       return;
     }

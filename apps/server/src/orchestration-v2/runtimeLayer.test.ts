@@ -5829,6 +5829,7 @@ const productionBotProjectId = ProjectId.make("project:production-bot-test");
 // ThreadManagementService/OrchestratorV2/ManagedProjectFolders/ProviderSessionManager layers.
 const layerProductionBotServiceTest = Layer.mergeAll(RuntimeLayer.layerCore).pipe(
   Layer.provideMerge(RuntimeLayer.layerBotServiceProduction),
+  Layer.provideMerge(RuntimeLayer.layerManagedProjectFoldersProvided),
   Layer.provideMerge(RuntimeLayer.layerLeaves),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -6004,5 +6005,98 @@ it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (i
           orchestratorService.dispatch = originalOrchestratorDispatch;
         }
       }),
+  );
+  it.effect("captures the shared provider session instance", () =>
+    Effect.gen(function* () {
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mutableSessions = sessions as unknown as {
+        clearMcpSession: ProviderSessionManager.ProviderSessionManagerV2Shape["clearMcpSession"];
+      };
+      const originalClear = mutableSessions.clearMcpSession;
+      const cleared: Array<ThreadId> = [];
+      mutableSessions.clearMcpSession = (threadId) => {
+        cleared.push(threadId);
+        return originalClear(threadId);
+      };
+      try {
+        const bots = yield* BotService.BotService;
+        const spec: BotTemplateSpec = {
+          persona: "Provider session wiring check",
+          defaultModel: modelSelection,
+          runtimeModeLimit: "full-access",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* Effect.gen(function* () {
+          const bot = yield* bots.create({ name: "Session Graph Bot", spec, copySeedNotes: false });
+          const sent = yield* bots.sendMessage({ botId: bot.botId, text: "session graph message" });
+          yield* bots.update({
+            botId: bot.botId,
+            overrides: { allowMcp: { mode: "override", value: false } },
+          });
+          assert.include(cleared, sent.threadId);
+        }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+      } finally {
+        mutableSessions.clearMcpSession = originalClear;
+      }
+    }),
+  );
+  it.effect("captures the shared managed folders instance", () =>
+    Effect.gen(function* () {
+      const managed = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const mutableManaged = managed as unknown as {
+        ensureScratchProject: ManagedProjectFolders.ManagedProjectFolders["Service"]["ensureScratchProject"];
+        folderForThread: ManagedProjectFolders.ManagedProjectFolders["Service"]["folderForThread"];
+      };
+      const originalEnsure = mutableManaged.ensureScratchProject;
+      const originalFolder = mutableManaged.folderForThread;
+      let ensureCalls = 0;
+      let folderCalls = 0;
+      mutableManaged.ensureScratchProject = Effect.tap(originalEnsure, () =>
+        Effect.sync(() => {
+          ensureCalls += 1;
+        }),
+      );
+      mutableManaged.folderForThread = (input) => {
+        folderCalls += 1;
+        return originalFolder(input);
+      };
+      try {
+        const bots = yield* BotService.BotService;
+        const spec: BotTemplateSpec = {
+          persona: "Managed folders wiring check",
+          defaultModel: modelSelection,
+          runtimeModeLimit: "full-access",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* Effect.gen(function* () {
+          const bot = yield* bots.create({ name: "Managed Graph Bot", spec, copySeedNotes: false });
+          yield* bots.sendMessage({ botId: bot.botId, text: "managed graph message" });
+          assert.isAtLeast(folderCalls, 1);
+        }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+        assert.isAtLeast(ensureCalls, 1);
+      } finally {
+        mutableManaged.ensureScratchProject = originalEnsure;
+        mutableManaged.folderForThread = originalFolder;
+      }
+    }),
+  );
+  it.effect("captures the shared orchestration services by identity", () =>
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const managed = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const dependencies = BotService.botServiceLayerDependencies(bots);
+      assert.isDefined(dependencies);
+      assert.strictEqual(dependencies!.threads, threads);
+      assert.strictEqual(dependencies!.orchestrator, orchestrator);
+      assert.strictEqual(dependencies!.managedFolders, managed);
+      assert.strictEqual(dependencies!.providerSessions, sessions);
+    }),
   );
 });

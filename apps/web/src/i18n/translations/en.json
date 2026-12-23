@@ -24410,11 +24410,15 @@
   "d36e2b2e78e9b90c": "Open default model settings",
   "ec9ab3996061f657": "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
   "fb831ae7b38d7b2b": "No member was mentioned. Add @member or @everyone to wake a bot.",
-  "7f4f5ef8e7430216": "Choose a default model in Settings before creating a room in this folder.",
   "38cff4f1fa314e4a": "Restore",
   "dda0b75fc5854fda": "Delete",
   "964170d5e9680955": "Add member",
   "201d23b39a70d0df": "Resume",
   "765cff869ed51b4e": "Create room",
-  "7907bcfcf572c8d3": "Bot templates"
+  "7907bcfcf572c8d3": "Bot templates",
+  "e9877c44338aee68": "Choose a default model in Settings before creating a room in this folder.",
+  "60b87e401c498e23": "The selected provider is disabled for this project. Choose another model or update its project settings.",
+  "a1904d4f4d8fea2a": "The selected provider is unavailable. Choose another model or check provider settings.",
+  "bc8d4b4522223c98": "The selected model is not available for its provider. Choose another model or update the provider.",
+  "533173fcc72c928d": "The selected model options are not supported. Choose another model or reset its options."
 }

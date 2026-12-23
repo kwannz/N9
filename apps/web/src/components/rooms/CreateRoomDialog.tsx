@@ -18,8 +18,9 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
 import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
+import type { RoomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -35,7 +36,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { roomEnvironment } from "./roomAtoms";
-import { roomCommandFailure } from "./roomCommandResult";
+import { roomCommandFailureInfo } from "./roomCommandResult";
 
 interface RoomFolderSelection {
   readonly projectId: ProjectId;
@@ -51,6 +52,7 @@ interface CreateRoomFormState {
   readonly handoffLimit: string;
   readonly submitting: boolean;
   readonly error: string | null;
+  readonly errorKind: RoomModelFailureKind | null;
 }
 
 const EMPTY_FORM: CreateRoomFormState = {
@@ -61,6 +63,7 @@ const EMPTY_FORM: CreateRoomFormState = {
   handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
   error: null,
+  errorKind: null,
 };
 
 const DEFAULT_MODEL_ROOM_ERROR =
@@ -86,6 +89,7 @@ export function CreateRoomDialog(props: {
       ? EMPTY_FORM
       : { ...EMPTY_FORM, folders: [{ projectId: props.defaultProjectId, access: "read-write" }] };
   const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}\u0000${props.defaultProjectId ?? ""}`;
+  const [now] = useState(() => Date.now());
   const [storedForm, setStoredForm] = useState<{
     readonly scope: string;
     readonly form: CreateRoomFormState;
@@ -111,7 +115,7 @@ export function CreateRoomDialog(props: {
     };
   }, []);
 
-  const { name, modelKey, folders, replyPolicy, handoffLimit, submitting, error } = form;
+  const { name, modelKey, folders, replyPolicy, handoffLimit, submitting, error, errorKind } = form;
   const projects = (snapshot?.projects ?? [])
     .filter((project) => (project.archivedAt ?? null) === null)
     .toSorted((left, right) => left.title.localeCompare(right.title));
@@ -122,12 +126,13 @@ export function CreateRoomDialog(props: {
   const primaryProjectId = selected[0]?.projectId ?? null;
   const primaryProject =
     snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null;
-  const projectSettings = resolveProjectSettings(
+  const projectDefaultSelection = resolveRoomDefaultModelSelection({
     settings,
-    primaryProjectId,
-    primaryProject ?? undefined,
-  ).settings;
-  const projectDefaultSelection = projectSettings.defaultModelSelection ?? null;
+    providers,
+    projectId: primaryProjectId,
+    project: primaryProject,
+    now,
+  });
   const modelChoices = botModelChoices(
     providerInstanceEntriesFor(providers, settings, primaryProjectId),
   );
@@ -136,7 +141,9 @@ export function CreateRoomDialog(props: {
     selection: ModelSelection,
   ): boolean =>
     choice.instanceId === selection.instanceId &&
-    (choice.model === selection.model || choice.aliases?.includes(selection.model) === true);
+    (choice.model === selection.model ||
+      choice.aliases?.some((alias) => alias.toLowerCase() === selection.model.toLowerCase()) ===
+        true);
   const projectDefaultChoice =
     projectDefaultSelection === null
       ? null
@@ -149,21 +156,14 @@ export function CreateRoomDialog(props: {
   const selectedModelKey = modelKey.length > 0 ? modelKey : projectDefaultKey;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
-  const selectedModelLabel =
-    selectedModelChoice?.label ??
-    (modelKey.length === 0 && projectDefaultSelection !== null
-      ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
-      : messages(msg("Choose a model")));
+  const selectedModelLabel = selectedModelChoice?.label ?? messages(msg("Choose a model"));
   const chosenModel =
     modelKey.length === 0 ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
   // Unmodified dialogs leave model resolution to the server, preserving project defaults/options/fallback.
   const explicitModelSelection: ModelSelection | null =
     chosenModel === null
       ? null
-      : projectDefaultSelection !== null &&
-          chosenModel.instanceId === projectDefaultSelection.instanceId &&
-          (chosenModel.model === projectDefaultSelection.model ||
-            chosenModel.aliases?.includes(projectDefaultSelection.model) === true)
+      : projectDefaultChoice !== null && chosenModel.key === projectDefaultChoice.key
         ? null
         : { instanceId: chosenModel.instanceId, model: chosenModel.model };
   const limit = Number.parseInt(handoffLimit, 10);
@@ -178,7 +178,7 @@ export function CreateRoomDialog(props: {
   const submit = async () => {
     if (!valid) return;
     const submitScope = scopeKey;
-    updateForm({ submitting: true, error: null });
+    updateForm({ submitting: true, error: null, errorKind: null });
     const result = await create({
       environmentId: props.environmentId,
       input: {
@@ -190,9 +190,9 @@ export function CreateRoomDialog(props: {
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-    const failure = roomCommandFailure(result);
+    const failure = roomCommandFailureInfo(result);
     if (failure !== null) {
-      updateForm({ submitting: false, error: failure });
+      updateForm({ submitting: false, error: failure.message, errorKind: failure.kind });
       return;
     }
     setStoredForm({ scope: submitScope, form: initialForm });
@@ -201,6 +201,41 @@ export function CreateRoomDialog(props: {
     }
     props.onOpenChange(false);
   };
+
+  const localizedError =
+    errorKind === "default_model_missing"
+      ? messages(msg("Choose a default model in Settings before creating a room in this folder."))
+      : errorKind === "provider_disabled"
+        ? messages(
+            msg(
+              "The selected provider is disabled for this project. Choose another model or update its project settings.",
+            ),
+          )
+        : errorKind === "provider_unavailable"
+          ? messages(
+              msg(
+                "The selected provider is unavailable. Choose another model or check provider settings.",
+              ),
+            )
+          : errorKind === "model_unavailable"
+            ? messages(
+                msg(
+                  "The selected model is not available for its provider. Choose another model or update the provider.",
+                ),
+              )
+            : errorKind === "invalid_model_options"
+              ? messages(
+                  msg(
+                    "The selected model options are not supported. Choose another model or reset its options.",
+                  ),
+                )
+              : error;
+  const showModelSettings =
+    errorKind === "default_model_missing" ||
+    errorKind === "provider_disabled" ||
+    errorKind === "provider_unavailable" ||
+    errorKind === "model_unavailable" ||
+    error === DEFAULT_MODEL_ROOM_ERROR;
 
   return (
     <Dialog
@@ -404,16 +439,10 @@ export function CreateRoomDialog(props: {
               </span>
             </label>
           </DialogPanel>
-          {error !== null ? (
+          {localizedError !== null ? (
             <div role="alert" className="flex flex-col gap-1 px-6 pb-2 text-sm text-destructive">
-              <p>
-                {error === DEFAULT_MODEL_ROOM_ERROR ? (
-                  <T>Choose a default model in Settings before creating a room in this folder.</T>
-                ) : (
-                  error
-                )}
-              </p>
-              {error === DEFAULT_MODEL_ROOM_ERROR ? (
+              <p>{localizedError}</p>
+              {showModelSettings ? (
                 <Link
                   to="/settings/threads"
                   hash="default-model"

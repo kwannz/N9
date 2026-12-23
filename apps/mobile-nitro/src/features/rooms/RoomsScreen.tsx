@@ -12,6 +12,7 @@ import {
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
+  roomNoticeContextKey,
   roomOrchestration,
   roomPostWokeNobody,
   shouldRefreshRoomTimeline,
@@ -469,7 +470,12 @@ function RoomTimelineScreen(props: {
   const noticeReplyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
   const botMemberCount = members.filter((member) => member.kind === "bot").length;
-  const noticeContextKey = `${roomId}:${room.routeGeneration ?? 0}:${orchestration.mode}:${noticeReplyPolicy}:${botMemberCount}`;
+  const noticeContextKey = roomNoticeContextKey({
+    roomId,
+    routingMode: orchestration.mode,
+    replyPolicy: noticeReplyPolicy,
+    botMemberCount,
+  });
 
   const incrementInFlight = useRef(false);
   const pendingIncrement = useRef(false);

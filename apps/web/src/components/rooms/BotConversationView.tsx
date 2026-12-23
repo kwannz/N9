@@ -36,12 +36,12 @@ export function BotConversationView(props: {
 }) {
   const m = useMessages();
   const ownerWindow = useOwnerWindow();
-  const [rootRef, rootWidth] = useObservedWidth<HTMLDivElement>();
-  const compactLayout = rootWidth === null || rootWidth < ROOM_COMPACT_MAX_WIDTH;
+  const [rootRef, compactLayout] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
   const [notesOpen, setNotesOpen] = useState(false);
   const notesDrawerId = useId();
   const notesToggleRef = useRef<HTMLButtonElement | null>(null);
   const notesPanelRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -115,7 +115,7 @@ export function BotConversationView(props: {
       ) {
         previousFocus.focus();
       } else {
-        notesToggleRef.current?.focus();
+        (notesToggleRef.current ?? headingRef.current)?.focus();
       }
     };
   }, [compactLayout, notesOpen, ownerWindow]);
@@ -174,14 +174,20 @@ export function BotConversationView(props: {
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1">
       <div inert={compactLayout && notesOpen} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-          <h2 className="min-w-0 flex-1 truncate font-semibold text-lg">{bot.name}</h2>
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="min-w-0 flex-1 truncate font-semibold text-lg outline-none"
+          >
+            {bot.name}
+          </h2>
           {compactLayout ? (
             <Button
               ref={notesToggleRef}
               size="compact"
               variant={notesOpen ? "secondary" : "outline"}
               aria-expanded={notesOpen}
-              aria-controls={notesDrawerId}
+              aria-controls={notesOpen ? notesDrawerId : undefined}
               aria-label={m(msg("Bot notes"))}
               title={m(msg("Bot notes"))}
               onClick={() => setNotesOpen((open) => !open)}

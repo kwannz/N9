@@ -153,9 +153,8 @@ export function RoomView(props: {
   const m = useMessages();
   const view = useOwnerWindow();
   const navigate = useNavigate();
-  const [roomRootRef, roomWidth] = useObservedWidth<HTMLDivElement>();
-  const compactLayout =
-    props.compact === true || roomWidth === null || roomWidth < ROOM_COMPACT_MAX_WIDTH;
+  const [roomRootRef, roomCompact] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
+  const compactLayout = props.compact === true || roomCompact;
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
   );
@@ -198,6 +197,7 @@ export function RoomView(props: {
   const [showIgnored, setShowIgnored] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const contextPanelId = useId();
+  const roomHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [highlight, setHighlight] = useState<{
     readonly messageId: string;
     readonly nonce: number;
@@ -551,10 +551,12 @@ export function RoomView(props: {
       >
         <div className="flex flex-wrap items-center gap-2">
           <h1
+            ref={roomHeadingRef}
+            tabIndex={-1}
             className={
               props.compact
-                ? "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-sm"
-                : "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-lg"
+                ? "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-sm outline-none"
+                : "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-lg outline-none"
             }
           >
             {room.name}
@@ -563,6 +565,8 @@ export function RoomView(props: {
             <Button
               size="compact"
               variant="outline"
+              aria-expanded={contextOpen}
+              aria-controls={contextOpen ? contextPanelId : undefined}
               aria-label={gt`Folders`}
               title={gt`Folders`}
               onClick={() => setContextOpen(true)}
@@ -904,7 +908,6 @@ export function RoomView(props: {
             members={visibleMembers}
             routingMode={orchestration.mode}
             replyPolicy={replyPolicy}
-            policyRevision={`${room.routeGeneration ?? 0}:${room.updatedAt}`}
             paused={state.paused}
             archived={archived}
             canPost={canChange}
@@ -935,6 +938,7 @@ export function RoomView(props: {
                   canEdit={!archived}
                   discardPendingPinRemoval={discardPendingPinRemoval}
                   compact
+                  fallbackFocusRef={roomHeadingRef}
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
                   onOpenThread={openThread}

@@ -892,6 +892,10 @@ describe("room mention prefix, code block and normalization support", () => {
         everyone: false,
         names: [],
       });
+      assert.deepStrictEqual(
+        parseRoomMentions("> @everyone\n~~~\n@everyone\n~~~\n``@everyone``", members),
+        { everyone: false, names: [] },
+      );
     }),
   );
 

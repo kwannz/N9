@@ -14,6 +14,7 @@ import {
   type RoomFolderAccessMode,
   type RoomId,
 } from "@n9tools/contracts";
+import { roomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -30,11 +31,7 @@ import { groupByProvider } from "../../lib/modelOptions";
 import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  isDefaultModelRoomError,
-  roomFormModelField,
-  roomFormModelState,
-} from "./newRoomForm.logic";
+import { roomFormModelField, roomFormModelState } from "./newRoomForm.logic";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 
 interface FolderSelection {
@@ -108,7 +105,10 @@ export function NewRoomForm(props: {
       subactions: group.models.map((option) => ({
         id: option.key,
         title: option.label,
-        state: option.key === modelState.selectedOption?.key ? ("on" as const) : ("off" as const),
+        state:
+          !usingDefault && option.key === modelState.selectedOption?.key
+            ? ("on" as const)
+            : ("off" as const),
       })),
     })),
   ];
@@ -153,13 +153,38 @@ export function NewRoomForm(props: {
     if (created._tag !== "Success") {
       setBusy(false);
       const failure = Cause.squash(created.cause);
-      const failureMessage = errorDisplayMessage(failure);
-      const defaultModelFailure = isDefaultModelRoomError(failureMessage);
-      setError({
-        message: defaultModelFailure
+      const kind = roomModelFailureKind(failure);
+      const localized =
+        kind === "default_model_missing"
           ? m(msg("Choose a default model in Settings before creating a room in this folder."))
-          : (errorDisplayMessage(failure, m) ?? m(msg("The room request failed."))),
-        showModelSettings: defaultModelFailure,
+          : kind === "provider_disabled"
+            ? m(
+                msg(
+                  "The selected provider is disabled for this project. Choose another model or update its project settings.",
+                ),
+              )
+            : kind === "provider_unavailable"
+              ? m(
+                  msg(
+                    "The selected provider is unavailable. Choose another model or check provider settings.",
+                  ),
+                )
+              : kind === "model_unavailable"
+                ? m(
+                    msg(
+                      "The selected model is not available for its provider. Choose another model or update the provider.",
+                    ),
+                  )
+                : kind === "invalid_model_options"
+                  ? m(
+                      msg(
+                        "The selected model options are not supported. Choose another model or reset its options.",
+                      ),
+                    )
+                  : null;
+      setError({
+        message: localized ?? errorDisplayMessage(failure, m) ?? m(msg("The room request failed.")),
+        showModelSettings: kind !== null && kind !== "invalid_model_options",
       });
       return;
     }

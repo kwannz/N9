@@ -866,6 +866,16 @@ export const RoomErrorCode = Schema.Literals([
   "mode_ceiling",
   /** The bot named a folder it may not work in; the message lists the folders it may use. */
   "folder_not_allowed",
+  /** The room's host thread model needs a provider disabled for its project. */
+  "provider_disabled",
+  /** The room's host thread model names a provider that is missing or cannot run. */
+  "provider_unavailable",
+  /** The room's host thread model is not advertised by its provider. */
+  "model_unavailable",
+  /** The room's host thread model options were rejected by its provider descriptor. */
+  "invalid_model_options",
+  /** No explicit or configured default model exists for a room with mounted folders. */
+  "default_model_missing",
   "internal",
 ]);
 export type RoomErrorCode = typeof RoomErrorCode.Type;

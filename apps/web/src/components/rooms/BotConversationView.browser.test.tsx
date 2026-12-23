@@ -17,43 +17,45 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   bot: null as unknown,
+  botError: null as string | null,
+  botPending: false,
   notes: [] as ReadonlyArray<BotNote>,
   messages: [] as ReadonlyArray<unknown>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   sendFailure: null as string | null,
 }));
 
-vi.mock(
-  import("../../state/query"),
-  () =>
-    ({
-      useEnvironmentQuery: (atom: { readonly __key?: string } | null) => {
-        if (atom?.__key === "bot-get") {
-          return {
-            data: state.bot,
-            dataUpdatedAt: 0,
-            error: null,
-            failure: null,
-            isPending: false,
-            isSuccess: state.bot !== null,
-            refresh: () => {},
-          };
-        }
-        if (atom?.__key === "bot-notes") {
-          return {
-            data: { notes: state.notes },
-            dataUpdatedAt: 0,
-            error: null,
-            failure: null,
-            isPending: false,
-            isSuccess: true,
-            refresh: () => {},
-          };
-        }
-        return null;
-      },
-    }) as never,
-);
+vi.mock(import("../../state/query"), async () => {
+  const React = await import("react");
+  return {
+    useEnvironmentQuery: (atom: { readonly __key?: string } | null) => {
+      const [, refresh] = React.useState(0);
+      if (atom?.__key === "bot-get") {
+        return {
+          data: state.bot,
+          dataUpdatedAt: 0,
+          error: state.botError,
+          failure: null,
+          isPending: state.botPending,
+          isSuccess: state.bot !== null,
+          refresh: () => refresh((version) => version + 1),
+        };
+      }
+      if (atom?.__key === "bot-notes") {
+        return {
+          data: { notes: state.notes },
+          dataUpdatedAt: 0,
+          error: null,
+          failure: null,
+          isPending: false,
+          isSuccess: true,
+          refresh: () => refresh((version) => version + 1),
+        };
+      }
+      return null;
+    },
+  } as never;
+});
 
 vi.mock(
   import("../../state/threads"),
@@ -126,6 +128,14 @@ const scout = {
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
 } satisfies Bot;
+
+const note: BotNote = {
+  noteId: "note:1",
+  botId: BotId.make(botId),
+  text: "keep this",
+  source: "person",
+  createdAt: "2026-01-01T00:00:00.000Z",
+};
 
 describe("BotConversationView", () => {
   it("renders thread history and sends through bots.sendMessage", async () => {
@@ -235,7 +245,7 @@ describe("BotConversationView", () => {
     expect(screen).toBeDefined();
     expect(page.getByText("keep this").elements()).toHaveLength(0);
     const toggle = page.getByRole("button", { name: "Bot notes" });
-    expect(toggle.element().getAttribute("aria-controls")).toBeTruthy();
+    expect(toggle.element().getAttribute("aria-controls")).toBeNull();
     await userEvent.click(toggle);
     const dialog = page.getByRole("dialog", { name: "Bot notes" });
     await expect.element(dialog).toBeVisible();
@@ -263,5 +273,67 @@ describe("BotConversationView", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.poll(() => document.activeElement).toBe(toggle.element());
+  });
+
+  it("measures a wide Bot container after the query loads", async () => {
+    state.botPending = true;
+    state.bot = null;
+    state.botError = null;
+    state.messages = [];
+    state.notes = [note];
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "600px";
+    await using screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("Loading Bot…")).toBeVisible();
+    state.botPending = false;
+    state.bot = scout;
+    await screen.rerender(<BotConversationView environmentId={environmentId} botId={botId} />);
+    await expect.element(page.getByText("keep this")).toBeVisible();
+    expect(page.getByRole("button", { name: "Bot notes" }).elements()).toHaveLength(0);
+  });
+
+  it("falls back to the heading when resizing unmounts the notes toggle", async () => {
+    state.bot = scout;
+    state.botError = null;
+    state.botPending = false;
+    state.messages = [];
+    state.notes = [note];
+    const container = document.createElement("div");
+    container.style.width = "600px";
+    container.style.height = "600px";
+    await using _screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+      { container },
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bot notes" }));
+    const dialog = page.getByRole("dialog", { name: "Bot notes" });
+    await expect.element(dialog).toBeVisible();
+    container.style.width = "1200px";
+    await expect.poll(() => (document.activeElement as HTMLElement | null)?.tagName).toBe("H2");
+    expect(page.getByRole("button", { name: "Bot notes" }).elements()).toHaveLength(0);
+  });
+
+  it("re-measures a wide container after an error recovers through Retry", async () => {
+    state.bot = null;
+    state.botError = "Could not load Scout.";
+    state.notes = [note];
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "600px";
+    await using _screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+      { container },
+    );
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Could not load Scout.");
+    state.bot = scout;
+    state.botError = null;
+    await userEvent.click(page.getByRole("button", { name: "Retry" }));
+    await expect.element(page.getByText("keep this")).toBeVisible();
+    expect(page.getByRole("button", { name: "Bot notes" }).elements()).toHaveLength(0);
   });
 });

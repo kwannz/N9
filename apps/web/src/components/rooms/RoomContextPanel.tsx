@@ -79,6 +79,7 @@ export function RoomContextPanel(props: {
   readonly canEdit: boolean;
   readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => (() => void) | null) | null>;
   readonly compact?: boolean;
+  readonly fallbackFocusRef?: RefObject<HTMLElement | null> | undefined;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
   readonly onOpenThread: (threadId: string) => void;
@@ -141,9 +142,11 @@ export function RoomContextPanel(props: {
         typeof previousFocus.focus === "function"
       ) {
         previousFocus.focus();
+      } else {
+        props.fallbackFocusRef?.current?.focus();
       }
     };
-  }, [closePanel, ownerWindow, props.compact]);
+  }, [closePanel, ownerWindow, props.compact, props.fallbackFocusRef]);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
     input: { roomId: props.roomId },

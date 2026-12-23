@@ -14345,5 +14345,10 @@
   "96ae6672e460e753": "No model available",
   "f2d78b606cf0ef17": "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
   "4d6e99a8f2d89906": "Open provider settings",
-  "55800370906519db": "No member was mentioned. Add @member or @everyone to wake a bot."
+  "55800370906519db": "No member was mentioned. Add @member or @everyone to wake a bot.",
+  "bfe26ebd9eb97d4f": "Default",
+  "60b87e401c498e23": "The selected provider is disabled for this project. Choose another model or update its project settings.",
+  "a1904d4f4d8fea2a": "The selected provider is unavailable. Choose another model or check provider settings.",
+  "bc8d4b4522223c98": "The selected model is not available for its provider. Choose another model or update the provider.",
+  "533173fcc72c928d": "The selected model options are not supported. Choose another model or reset its options."
 }

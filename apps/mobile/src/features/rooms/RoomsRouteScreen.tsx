@@ -12,6 +12,7 @@ import {
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
+  roomNoticeContextKey,
   roomOrchestration,
   roomPostWokeNobody,
   shouldRefreshRoomTimeline,
@@ -440,7 +441,12 @@ function RoomTimelineScreen(props: {
   const noticeReplyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
   const botMemberCount = members.filter((member) => member.kind === "bot").length;
-  const noticeContextKey = `${roomId}:${room.routeGeneration ?? 0}:${orchestration.mode}:${noticeReplyPolicy}:${botMemberCount}`;
+  const noticeContextKey = roomNoticeContextKey({
+    roomId,
+    routingMode: orchestration.mode,
+    replyPolicy: noticeReplyPolicy,
+    botMemberCount,
+  });
 
   const refreshContext = contextQuery.refresh;
 
@@ -989,7 +995,11 @@ function RoomTimelineScreen(props: {
           multiline
         />
         {emptyMentionNoticeKey === noticeContextKey ? (
-          <Text className="text-xs text-foreground-muted">
+          <Text
+            className="text-xs text-foreground-muted"
+            accessibilityLiveRegion="polite"
+            role="status"
+          >
             {m(msg("No member was mentioned. Add @member or @everyone to wake a bot."))}
           </Text>
         ) : null}

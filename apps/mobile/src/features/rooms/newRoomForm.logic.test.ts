@@ -144,3 +144,116 @@ describe("roomFormModelField", () => {
     expect(roomFormModelField(selection)).toEqual({ modelSelection: selection });
   });
 });
+
+describe("model defaults closure", () => {
+  const codex = ProviderInstanceId.make("codex");
+  const project = { id: projectId } as EnvironmentProject;
+  const effortCaps = {
+    optionDescriptors: [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select",
+        currentValue: "low",
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+    ],
+  };
+
+  it("resolves an alias+options default back to the default row without sending it explicitly", () => {
+    const config = fixture({
+      settings: {
+        defaultModelSelection: {
+          instanceId: codex,
+          model: "Gpt-Alias",
+          options: [{ id: "effort", value: "high" }],
+        },
+      },
+      providers: [
+        {
+          instanceId: codex,
+          driver: "codex",
+          displayName: "Codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [
+            {
+              slug: "gpt-real",
+              name: "GPT Real",
+              aliases: ["GPT-Alias"],
+              capabilities: effortCaps,
+            },
+            { slug: "gpt-other", name: "GPT Other", aliases: [], capabilities: null },
+          ],
+        } as unknown as ServerConfig["providers"][number],
+      ],
+    });
+    const resolved = roomFormModelState(config, project, null);
+    expect(resolved.defaultSelection?.model).toBe("Gpt-Alias");
+    expect(resolved.defaultOption?.key).toBe("codex:gpt-real");
+    const pickedOther = roomFormModelState(config, project, {
+      instanceId: codex,
+      model: "gpt-other",
+    });
+    const defaultRow = pickedOther.options.find((option) => option.key === "codex:gpt-real")!;
+    const backToDefault = roomFormModelState(config, project, defaultRow.selection);
+    expect(backToDefault.defaultOption?.key).toBe("codex:gpt-real");
+    expect(backToDefault.explicitSelection).toBeNull();
+  });
+
+  it("shows usage fallback instead of the exhausted default", () => {
+    const config = fixture({
+      settings: {
+        defaultModelSelection: { instanceId: codex, model: "gpt-room" },
+        fallbackModelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-fb",
+        },
+      },
+      providers: [
+        {
+          ...provider("codex", ["gpt-room"]),
+          usageLimits: {
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: "2099-01-01T00:00:00.000Z",
+                windowDurationMins: 300,
+              },
+            ],
+          },
+        } as never,
+        provider("claudeAgent", ["claude-fb"]),
+      ],
+    });
+    const resolved = roomFormModelState(config, project, null);
+    expect(resolved.defaultSelection).toEqual({
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-fb",
+    });
+    expect(resolved.defaultOption?.key).toBe("claudeAgent:claude-fb");
+  });
+
+  it("returns no default when the configured default provider is disabled for the project", () => {
+    const config = fixture({
+      settings: {
+        defaultModelSelection: { instanceId: codex, model: "gpt-room" },
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { codex: { enabled: false } } },
+        },
+      } as never,
+      providers: [provider("codex", ["gpt-room"])],
+    });
+    const resolved = roomFormModelState(config, project, null);
+    expect(resolved.defaultSelection).toBeNull();
+    expect(resolved.defaultOption).toBeNull();
+  });
+});

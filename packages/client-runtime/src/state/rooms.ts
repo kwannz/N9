@@ -19,6 +19,7 @@ import {
   type RoomRouteStateSummary,
   type RoomTimelineItem,
 } from "@n9tools/contracts";
+import { stripRoomMentionMarkdown } from "@n9tools/shared/roomMentions";
 import * as Effect from "effect/Effect";
 import type { Atom, AtomRegistry } from "effect/reactivity";
 
@@ -341,6 +342,44 @@ export function createRoomEnvironmentAtoms<R, E>(
   };
 }
 
+export type RoomModelFailureKind =
+  | "default_model_missing"
+  | "provider_disabled"
+  | "provider_unavailable"
+  | "model_unavailable"
+  | "invalid_model_options";
+
+export const DEFAULT_MODEL_ROOM_ERROR =
+  "Choose a default model in Settings before creating a room in this folder.";
+
+const ROOM_MODEL_FAILURE_KINDS: ReadonlySet<string> = new Set<RoomModelFailureKind>([
+  "default_model_missing",
+  "provider_disabled",
+  "provider_unavailable",
+  "model_unavailable",
+  "invalid_model_options",
+]);
+
+/** The structured model failure carried by a room RPC error, falling back to the legacy message. */
+export function roomModelFailureKind(error: unknown): RoomModelFailureKind | null {
+  if (typeof error !== "object" || error === null) return null;
+  const code =
+    "code" in error && typeof (error as { readonly code?: unknown }).code === "string"
+      ? (error as { readonly code: string }).code
+      : null;
+  if (code !== null && ROOM_MODEL_FAILURE_KINDS.has(code)) {
+    return code as RoomModelFailureKind;
+  }
+  if (
+    "message" in error &&
+    typeof (error as { readonly message?: unknown }).message === "string" &&
+    (error as { readonly message: string }).message.trim() === DEFAULT_MODEL_ROOM_ERROR
+  ) {
+    return "default_model_missing";
+  }
+  return null;
+}
+
 /** Room folders with explicit read-only / read-write access, tolerating older servers. */
 export interface RoomMountedFolderRow {
   readonly projectId: ProjectId;
@@ -386,8 +425,7 @@ const ROOM_MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》、”�
 
 /** Mirrors the server's reserved `@everyone` token rules for composer notices. */
 export function textMentionsEveryone(text: string): boolean {
-  const searchable = text.replace(/```[\s\S]*?```/gu, " ").replace(/`[^`\n]*`/gu, " ");
-  const lower = searchable.toLowerCase();
+  const lower = stripRoomMentionMarkdown(text).toLowerCase();
   for (let index = 0; index < lower.length; index += 1) {
     if (lower[index] !== "@") continue;
     if (index > 0 && /[A-Za-z0-9._+-]/u.test(lower[index - 1]!)) continue;
@@ -423,6 +461,16 @@ export function roomPostWokeNobody(input: {
     input.queued.length === 0 &&
     !textMentionsEveryone(input.text)
   );
+}
+
+/** Policy context for the empty-recipient notice; room refreshes and resume generations do not change it. */
+export function roomNoticeContextKey(input: {
+  readonly roomId: RoomId;
+  readonly routingMode: "router" | "group_engine";
+  readonly replyPolicy: RoomReplyPolicy;
+  readonly botMemberCount: number;
+}): string {
+  return `${input.roomId}:${input.routingMode}:${input.replyPolicy}:${input.botMemberCount}`;
 }
 
 export interface RoomHomeFolderInput {

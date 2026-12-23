@@ -47,6 +47,9 @@
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "jsdom": "^31.3.0",
+    "react-dom": "catalog:",
     "vite-plus": "catalog:"
   }
 }

@@ -46,6 +46,7 @@ const state = vi.hoisted(() => ({
   routeState: null as unknown,
   items: [] as ReadonlyArray<RoomTimelineItem>,
   templates: [] as ReadonlyArray<unknown>,
+  error: null as string | null,
 }));
 
 vi.mock(
@@ -70,7 +71,7 @@ vi.mock(
         return {
           data,
           dataUpdatedAt: 0,
-          error: null,
+          error: state.error,
           failure: null,
           isPending: false,
           isSuccess: data !== null,
@@ -194,7 +195,7 @@ vi.mock(
 );
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { RoomView } from "./RoomView";
 
 const environmentId = EnvironmentId.make("env");
@@ -271,6 +272,7 @@ function configure(
   state.members = members;
   state.routeState = summary.state;
   state.items = items;
+  state.error = null;
 }
 
 function makeMessage(threadId: string, text = "hello"): RoomTimelineItem {
@@ -715,5 +717,119 @@ describe("RoomView permissions", () => {
     await expect.element(panel).toHaveAttribute("data-compact", "false");
     expect(panel.element().parentElement?.className).not.toContain("absolute");
     await page.viewport(previous.width, previous.height);
+  });
+
+  it("measures a wide room container after a cold query load", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.room = null;
+    state.members = [];
+    state.routeState = null;
+    state.items = [];
+    state.error = null;
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "700px";
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("Loading the room…")).toBeVisible();
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await screen.rerender(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "false");
+    expect(panel.element().parentElement?.className).not.toContain("absolute");
+  });
+
+  it("re-measures after an error clears and the room mounts again", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.room = null;
+    state.members = [];
+    state.routeState = null;
+    state.items = [];
+    state.error = "Room failed to load.";
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "700px";
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("Room failed to load.")).toBeVisible();
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await screen.rerender(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "false");
+    expect(panel.element().parentElement?.className).not.toContain("absolute");
+  });
+
+  it("measures synchronously when ResizeObserver is unavailable", async () => {
+    using _resizeObserver = stubGlobal("ResizeObserver", undefined);
+    state.canOperate = true;
+    state.canManage = true;
+    state.room = null;
+    state.members = [];
+    state.routeState = null;
+    state.items = [];
+    state.error = null;
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "700px";
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await screen.rerender(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "false");
+    expect(panel.element().parentElement?.className).not.toContain("absolute");
   });
 });

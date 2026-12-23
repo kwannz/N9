@@ -51,7 +51,9 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const params = useParams({ strict: false });
   const routeRoomId =
     props.roomId ?? (typeof params.roomId === "string" ? params.roomId : undefined);
-  const [layoutRef, layoutWidth] = useObservedWidth<HTMLDivElement>();
+  const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
+    ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
+  );
   const [creatingRoomState, setCreatingRoom] = useState(false);
   const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
@@ -198,9 +200,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             aria-label={gt`N9 Bots`}
             className={cn(
               "flex min-h-0 shrink-0 flex-col border-e border-border/60",
-              layoutWidth !== null && layoutWidth < ROOMS_SIDEBAR_COMPACT_MAX_WIDTH
-                ? "w-52"
-                : "w-64",
+              sidebarCompact ? "w-52" : "w-64",
             )}
           >
             <div className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">

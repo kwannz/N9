@@ -1,9 +1,12 @@
 // oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 query/command 原子替身隔离 WebSocket 运行时，真实渲染 RoomView、RoomContextPanel 与 RoomComposer。
 import {
+  BotId,
+  BotTemplateId,
   EnvironmentId,
   ProjectId,
   RoomId,
   RoomMemberId,
+  RoomMemberInstanceId,
   ThreadId,
   type RoomMember,
   type RoomTimelineItem,
@@ -267,10 +270,15 @@ describe("RoomView narrow integration", () => {
     expect(input.element().getBoundingClientRect().width).toBeGreaterThan(350);
 
     const trigger = page.getByRole("button", { name: "Context" });
+    const folders = page.getByRole("button", { name: "Folders" });
+    expect(folders.element().getAttribute("aria-expanded")).toBe("false");
+    expect(folders.element().getAttribute("aria-controls")).toBeNull();
     await userEvent.click(trigger);
     const dialog = page.getByRole("dialog", { name: "Room context" });
     await expect.element(dialog).toBeVisible();
     expect(trigger.element().getAttribute("aria-controls")).toBe(dialog.element().id);
+    expect(folders.element().getAttribute("aria-expanded")).toBe("true");
+    expect(folders.element().getAttribute("aria-controls")).toBe(dialog.element().id);
     expect(input.element().closest("[inert]")).not.toBeNull();
     expect(dialog.element().getBoundingClientRect().width).toBeGreaterThan(0);
 
@@ -304,5 +312,59 @@ describe("RoomView narrow integration", () => {
 
     await page.viewport(previous.width, previous.height);
     expect(screen).toBeDefined();
+  });
+
+  it("keeps the empty-recipient notice through post refresh and clears only on policy change", async () => {
+    configure();
+    state.members = [
+      ...state.members,
+      {
+        roomId,
+        memberId: RoomMemberId.make("rmi:scout"),
+        kind: "bot",
+        botId: BotId.make("tpl:scout"),
+        instanceId: RoomMemberInstanceId.make("rmi:scout"),
+        templateId: BotTemplateId.make("tpl:scout"),
+        pinnedVersion: 1,
+        status: "active",
+        folderAccess: { kind: "all_mounted" },
+        threadId: ThreadId.make("thread:scout"),
+        threads: [],
+        name: "Scout",
+        joinedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    state.room = { ...(state.room as Record<string, unknown>), paused: true, routeGeneration: 0 };
+    state.routeState = { ...(state.routeState as Record<string, unknown>), paused: true };
+    const container = document.createElement("div");
+    container.style.width = "600px";
+    container.style.height = "650px";
+    const ui = () => (
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />
+    );
+    await using screen = await render(ui(), { container });
+    await userEvent.type(page.getByRole("textbox", { name: "Message the room" }), "hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("No member was mentioned. Add @member or @everyone to wake a bot.");
+    state.room = {
+      ...(state.room as Record<string, unknown>),
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      routeGeneration: 1,
+      paused: false,
+    };
+    await screen.rerender(ui());
+    await expect
+      .element(page.getByRole("status"))
+      .toHaveTextContent("No member was mentioned. Add @member or @everyone to wake a bot.");
+    state.room = { ...(state.room as Record<string, unknown>), replyPolicy: "all" };
+    await screen.rerender(ui());
+    expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 });

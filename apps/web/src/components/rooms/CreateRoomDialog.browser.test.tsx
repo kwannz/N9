@@ -310,4 +310,89 @@ describe("CreateRoomDialog folders", () => {
     await expect.element(page.getByRole("option", { name: "N9 · DeepSeek Chat" })).toBeVisible();
     expect(page.getByRole("option", { name: "Codex · GPT" }).elements()).toHaveLength(0);
   });
+
+  it("does not select a provider disabled for the primary project as the default", async () => {
+    setup();
+    state.providers = [n9Provider, codexProvider];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "deepseek-chat",
+      },
+      projectSettingsOverrides: {
+        [home]: {
+          providerInstances: { [n9Provider.instanceId]: { enabled: false } },
+        },
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("Choose a model");
+  });
+  it("shows a usable fallback model when the configured default is usage exhausted", async () => {
+    setup();
+    const limited = {
+      ...n9Provider,
+      usageLimits: {
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent: 100,
+            resetsAt: "2099-01-01T00:00:00.000Z",
+            windowDurationMins: 300,
+          },
+        ],
+      },
+    } as unknown as ServerProvider;
+    state.providers = [limited, codexProvider];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "deepseek-chat",
+      },
+      fallbackModelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "gpt-5",
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "fallback room");
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("Codex · GPT");
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toMatchObject({
+      environmentId,
+      input: {
+        name: "fallback room",
+        mountedFolders: [{ projectId: home, access: "read-write" }],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      },
+    });
+    expect("modelSelection" in (state.calls[0]!.input as object)).toBe(false);
+  });
 });

@@ -19,6 +19,7 @@ import type {
   ThreadId,
 } from "@n9tools/contracts";
 import { isRuntimeModeAbove } from "@n9tools/contracts";
+import { stripRoomMentionMarkdown } from "@n9tools/shared/roomMentions";
 
 /** A member as routing sees it: identity, display name, thread and the thread's runtime mode. */
 export interface RoomRouteMember {
@@ -112,37 +113,6 @@ const MENTION_TOKEN = /^[^\s@]+/u;
 const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]+$/u;
 const MENTION_TRAILING_CHAR = /^[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]$/u;
 
-const stripFencedCodeBlocks = (text: string): string => {
-  const lines = text.split("\n");
-  const output: Array<string> = [];
-  let fence: { readonly char: "`" | "~"; readonly length: number } | null = null;
-  for (const line of lines) {
-    const marker = /^[ \t]{0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (fence === null) {
-      if (marker !== undefined) {
-        fence = { char: marker[0] as "`" | "~", length: marker.length };
-        output.push("");
-        continue;
-      }
-      output.push(line);
-      continue;
-    }
-    if (
-      marker !== undefined &&
-      marker[0] === fence.char &&
-      marker.length >= fence.length &&
-      line.slice(line.indexOf(marker) + marker.length).trim().length === 0
-    ) {
-      fence = null;
-    }
-    output.push("");
-  }
-  return output.join("\n");
-};
-
-const INLINE_CODE = /(`+)[^`\n]*?\1/gu;
-/** A Markdown quote repeats someone else's words, so its mentions wake nobody. */
-const BLOCKQUOTE_LINE = /^[ \t]{0,3}>.*$/gmu;
 const MENTION_PREFIX_BOUNDARY = /^[A-Za-z0-9._+-]$/u;
 
 export interface RoomMentions {
@@ -198,10 +168,7 @@ export function parseRoomMentions(
   const knownByLength = [...known].sort((left, right) => right.length - left.length);
   const names = new Set<string>();
   let everyone = false;
-  const searchable = stripFencedCodeBlocks(text.normalize("NFC"))
-    .replace(BLOCKQUOTE_LINE, " ")
-    .replace(INLINE_CODE, " ")
-    .normalize("NFC");
+  const searchable = stripRoomMentionMarkdown(text);
   const haystack = searchable.toLowerCase();
   for (let index = 0; index < haystack.length; index += 1) {
     if (haystack[index] !== "@") continue;

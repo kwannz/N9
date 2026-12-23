@@ -27,6 +27,7 @@ import {
   type RoomTimelineItem,
   type RuntimeMode,
   type ServerProvider,
+  type ServerProviderModel,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -85,25 +86,43 @@ const model = { instanceId: "claudeAgent", model: "claude-opus-5-5" } as unknown
 const providerFixture = (input: {
   readonly instanceId: string;
   readonly driver: string;
-  readonly models: ReadonlyArray<string>;
+  readonly models: ReadonlyArray<
+    string | (Partial<ServerProviderModel> & { readonly slug: string })
+  >;
   readonly enabled?: boolean;
+  readonly installed?: boolean;
   readonly availability?: string;
+  readonly status?: ServerProvider["status"];
+  readonly authStatus?: ServerProvider["auth"]["status"];
+  readonly workspaceSnapshots?: ServerProvider["workspaceSnapshots"];
 }): ServerProvider =>
   ({
     instanceId: ProviderInstanceId.make(input.instanceId),
     driver: ProviderDriverKind.make(input.driver),
     enabled: input.enabled ?? true,
-    installed: true,
-    status: "ready",
-    auth: { status: "authenticated" },
+    installed: input.installed ?? true,
+    status: input.status ?? "ready",
+    auth: { status: input.authStatus ?? "authenticated" },
     checkedAt: "2026-01-01T00:00:00.000Z",
     ...(input.availability === undefined ? {} : { availability: input.availability }),
-    models: input.models.map((slug) => ({
-      slug,
-      name: slug,
-      isCustom: false,
-      capabilities: null,
-    })),
+    ...(input.workspaceSnapshots === undefined
+      ? {}
+      : { workspaceSnapshots: input.workspaceSnapshots }),
+    models: input.models.map((model) =>
+      typeof model === "string"
+        ? {
+            slug: model,
+            name: model,
+            isCustom: false,
+            capabilities: null,
+          }
+        : {
+            name: model.slug,
+            isCustom: false,
+            capabilities: null,
+            ...model,
+          },
+    ),
     slashCommands: [],
     skills: [],
   }) as unknown as ServerProvider;
@@ -427,11 +446,17 @@ const withHarness = <A, E>(
         }),
       ),
       Layer.provide(
-        options.providers === undefined
-          ? ProviderRegistry.layerEmpty
-          : Layer.succeed(ProviderRegistry.ProviderRegistry, {
-              getProviders: Effect.succeed(options.providers),
-            } as never),
+        Layer.succeed(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed(
+            options.providers ?? [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: ["claude-opus-5-5"],
+              }),
+            ],
+          ),
+        } as never),
       ),
     );
     const mcpLayer =
@@ -5853,7 +5878,7 @@ describe("room create model selection", () => {
                 handoffLimit: 4,
               })
               .pipe(Effect.flip);
-            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.strictEqual(errorCode(refused), "default_model_missing");
             assert.include(refused.message, "Choose a default model");
 
             const created = yield* harness.rooms.createRoom({
@@ -5906,7 +5931,7 @@ describe("room create explicit model validation", () => {
                 handoffLimit: 4,
               })
               .pipe(Effect.flip);
-            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.strictEqual(errorCode(refused), "provider_disabled");
             assert.include(refused.message, "disabled for this project");
             assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
           }),
@@ -5945,7 +5970,7 @@ describe("room create explicit model validation", () => {
                 handoffLimit: 4,
               })
               .pipe(Effect.flip);
-            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.strictEqual(errorCode(refused), "model_unavailable");
             assert.include(refused.message, "not available");
             assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
           }),
@@ -5994,6 +6019,408 @@ describe("room create explicit model validation", () => {
           settingsOverrides: {
             projectSettingsOverrides: {
               [String(projectId)]: { defaultModelSelection: projectDefault },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room host model validation closure", () => {
+  const workspaceRoot = NodePath.join(NodeOS.tmpdir(), String(projectId).replace(":", "-"));
+  const selection = (
+    instanceId: string,
+    model: string,
+    options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>,
+  ) =>
+    ({
+      instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    }) as unknown as ModelSelection;
+
+  it.effect("refuses a configured default whose provider is disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "disabled default",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "default_model_missing");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit"),
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("uses a usable fallback when the default provider is disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const fallback = selection("claudeAgent", "claude-fallback");
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "fallback default",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, fallback);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit"),
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: ["claude-fallback"],
+            }),
+          ],
+          settingsOverrides: {
+            fallbackModelSelection: fallback,
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "rejects explicit selection on a provider that is not installed, signed in or available",
+    () =>
+      Effect.gen(function* () {
+        for (const providerInput of [
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            installed: false,
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            authStatus: "unauthenticated",
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            status: "error",
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            availability: "unavailable",
+          }),
+        ]) {
+          const db = tempDatabase();
+          yield* withHarness(
+            db.file,
+            (harness) =>
+              Effect.gen(function* () {
+                yield* seedFolders;
+                const refused = yield* harness.rooms
+                  .createRoom({
+                    name: "unavailable provider",
+                    projectId,
+                    modelSelection: selection("codex", "gpt-explicit"),
+                    replyPolicy: "mentions",
+                    handoffLimit: 4,
+                  })
+                  .pipe(Effect.flip);
+                assert.strictEqual(errorCode(refused), "provider_unavailable");
+                assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+              }),
+            {
+              defaultModelSelection: null,
+              providers: [providerInput],
+            },
+          );
+          NodeFS.rmSync(db.dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "accepts case-insensitive aliases and validated options, and rejects invalid options",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const provider = providerFixture({
+          instanceId: "codex",
+          driver: "codex",
+          models: [
+            {
+              slug: "gpt-real",
+              aliases: ["GPT-Alias"],
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Effort",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const created = yield* harness.rooms.createRoom({
+                name: "alias model",
+                projectId,
+                modelSelection: selection("codex", "gpt-alias", [{ id: "effort", value: "high" }]),
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              const creates = yield* Ref.get(harness.threadCreates);
+              const hostCreate = creates.find(
+                (command) => command.threadId === created.room.hostThreadId,
+              );
+              assert.isDefined(hostCreate);
+              assert.deepStrictEqual(hostCreate!.modelSelection, {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-real",
+                options: [{ id: "effort", value: "high" }],
+              });
+              const before = creates.length;
+              const refused = yield* harness.rooms
+                .createRoom({
+                  name: "bad options",
+                  projectId,
+                  modelSelection: selection("codex", "gpt-real", [
+                    { id: "effort", value: "turbo" },
+                  ]),
+                  replyPolicy: "mentions",
+                  handoffLimit: 4,
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(refused), "invalid_model_options");
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), before);
+            }),
+          { defaultModelSelection: null, providers: [provider] },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("accepts a model declared only by the project workspace snapshot", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "workspace model",
+              projectId,
+              modelSelection: selection("codex", "workspace-model"),
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.strictEqual(hostCreate!.modelSelection.model, "workspace-model");
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: ["base-model"],
+              workspaceSnapshots: [
+                {
+                  cwd: workspaceRoot,
+                  checkedAt: "2026-01-01T00:00:00.000Z",
+                  slashCommands: [],
+                  skills: [],
+                  models: [
+                    {
+                      slug: "workspace-model",
+                      name: "Workspace Model",
+                      isCustom: false,
+                      capabilities: null,
+                    },
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("accepts an Antigravity thinking suffix and folds it into options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "antigravity suffix",
+              projectId,
+              modelSelection: selection("antigravity", "gemini-3.8-flash-high"),
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, {
+              instanceId: ProviderInstanceId.make("antigravity"),
+              model: "gemini-3.8-flash",
+              options: [{ id: "thinking", value: "high" }],
+            });
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "antigravity",
+              driver: "antigravity",
+              models: [
+                {
+                  slug: "gemini-3.8-flash",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "thinking",
+                        label: "Thinking",
+                        type: "select",
+                        role: "reasoning",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { antigravity: { enabled: true } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("accepts an ACP model switched by options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "acp catalog",
+              projectId,
+              modelSelection: selection("acp", "unlisted-model", [{ id: "agent", value: "codex" }]),
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.strictEqual(hostCreate!.modelSelection.model, "unlisted-model");
+            assert.deepStrictEqual(hostCreate!.modelSelection.options, [
+              { id: "agent", value: "codex" },
+            ]);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "acp",
+              driver: "acpRegistry",
+              models: [
+                {
+                  slug: "listed-model",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "agent",
+                        label: "Agent",
+                        type: "select",
+                        currentValue: "claude",
+                        options: [
+                          { id: "claude", label: "Claude" },
+                          { id: "codex", label: "Codex" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { acp: { enabled: true } } },
             },
           } as never,
         },

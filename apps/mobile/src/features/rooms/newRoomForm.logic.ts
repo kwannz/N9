@@ -8,19 +8,18 @@ import {
   type ProjectId,
   type ServerConfig,
 } from "@n9tools/contracts";
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@n9tools/shared/projectSettings";
+import type { LegacyProjectSettingsFields } from "@n9tools/shared/projectSettings";
+import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
 
-import {
-  buildModelOptions,
-  resolveDefaultableModelSelection,
-  type ModelOption,
-} from "../../lib/modelOptions";
+import { buildModelOptions, type ModelOption } from "../../lib/modelOptions";
 
 export const DEFAULT_MODEL_ROOM_ERROR =
   "Choose a default model in Settings before creating a room in this folder.";
+
+export type RoomFormProject = LegacyProjectSettingsFields & {
+  readonly id: ProjectId;
+  readonly workspaceRoot?: string | undefined;
+};
 
 export interface RoomFormModelState {
   readonly options: ReadonlyArray<ModelOption>;
@@ -30,29 +29,39 @@ export interface RoomFormModelState {
   readonly explicitSelection: ModelSelection | null;
 }
 
-function selectionMatches(option: ModelOption, selection: ModelSelection): boolean {
-  return (
-    option.selection.instanceId === selection.instanceId &&
-    (option.selection.model === selection.model || option.slug === selection.model)
+function selectionMatches(
+  config: ServerConfig | null | undefined,
+  option: ModelOption,
+  selection: ModelSelection,
+): boolean {
+  if (option.selection.instanceId !== selection.instanceId) return false;
+  const provider = config?.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
   );
+  const selectedModel = provider?.models.find(
+    (candidate) =>
+      candidate.slug === selection.model ||
+      candidate.aliases?.some((alias) => alias.toLowerCase() === selection.model.toLowerCase()) ===
+        true,
+  );
+  const slug = selectedModel?.slug ?? selection.model;
+  return option.slug === slug || option.selection.model === slug;
 }
 
 export function roomFormModelState(
   config: ServerConfig | null | undefined,
-  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
+  project: RoomFormProject | null,
   selectedModel: ModelSelection | null,
 ): RoomFormModelState {
   const projectId = project?.id ?? null;
-  const settings = resolveProjectSettings(
-    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+  const defaultSelection = resolveRoomDefaultModelSelection({
+    settings: config?.settings ?? DEFAULT_SERVER_SETTINGS,
+    providers: config?.providers ?? [],
     projectId,
-    project ?? undefined,
-  ).settings;
-  const defaultSelection = resolveDefaultableModelSelection(
-    config,
-    settings.defaultModelSelection ?? null,
-    projectId,
-  );
+    project,
+    now: Date.now(),
+    ...(project?.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+  });
   const options = buildModelOptions(
     config,
     selectedModel ?? defaultSelection,
@@ -62,11 +71,11 @@ export function roomFormModelState(
   const defaultOption =
     defaultSelection === null
       ? null
-      : (options.find((option) => selectionMatches(option, defaultSelection)) ?? null);
+      : (options.find((option) => selectionMatches(config, option, defaultSelection)) ?? null);
   const foundSelected =
     selectedModel === null
       ? null
-      : (options.find((option) => selectionMatches(option, selectedModel)) ?? null);
+      : (options.find((option) => selectionMatches(config, option, selectedModel)) ?? null);
   const selectedOption =
     foundSelected !== null && foundSelected.isUnavailable !== true ? foundSelected : null;
   const explicitSelection =

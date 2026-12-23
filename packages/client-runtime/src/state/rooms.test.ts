@@ -12,6 +12,7 @@ import type {
 } from "@n9tools/contracts";
 
 import {
+  DEFAULT_MODEL_ROOM_ERROR,
   isBotMemberThread,
   isPendingRoomThreadId,
   leadingBotSummon,
@@ -22,6 +23,8 @@ import {
   roomHomeFolderLocked,
   roomMountedFolders,
   roomOrchestration,
+  roomModelFailureKind,
+  roomNoticeContextKey,
   roomPostWokeNobody,
   roomThreadOpenable,
   textMentionsEveryone,
@@ -916,6 +919,18 @@ describe("room thread openability and mention notices", () => {
     expect(textMentionsEveryone("`@everyone`")).toBe(false);
     expect(textMentionsEveryone("@everyone.com")).toBe(false);
     expect(textMentionsEveryone("mail a@everyone.com")).toBe(false);
+    expect(textMentionsEveryone("> @everyone")).toBe(false);
+    expect(textMentionsEveryone("~~~\n@everyone\n~~~")).toBe(false);
+    expect(textMentionsEveryone("`` @everyone ``")).toBe(false);
+    expect(textMentionsEveryone("> quoted\n@everyone")).toBe(true);
+    expect(
+      roomNoticeContextKey({
+        roomId: "room:1" as never,
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+      }),
+    ).toBe("room:1:router:mentions:2");
   });
 
   it("only warns when a router mentions-policy post with bots woke nobody", () => {
@@ -959,5 +974,17 @@ describe("room thread openability and mention notices", () => {
         queued: [],
       }),
     ).toBe(false);
+  });
+});
+
+describe("roomModelFailureKind", () => {
+  it("reads structured model failure codes and legacy messages", () => {
+    expect(roomModelFailureKind({ code: "provider_disabled" })).toBe("provider_disabled");
+    expect(roomModelFailureKind({ code: "invalid_model_options" })).toBe("invalid_model_options");
+    expect(roomModelFailureKind({ message: DEFAULT_MODEL_ROOM_ERROR })).toBe(
+      "default_model_missing",
+    );
+    expect(roomModelFailureKind({ code: "forbidden", message: "nope" })).toBeNull();
+    expect(roomModelFailureKind(null)).toBeNull();
   });
 });

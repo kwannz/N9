@@ -1,5 +1,5 @@
 /**
- * 职责：Nitro 端新建房间表单的模型解析纯逻辑：按首个挂载目录所属项目解析默认模型与可用模型选项。
+ * 职责：Nitro 端新建房间表单的模型解析纯逻辑：按首个挂载目录所属项目解析默认模型、可用模型选项与菜单项。
  * 边界：只处理配置与契约值，不依赖 React 或渲染层；实际发送给服务端的 modelSelection 可选。
  */
 import {
@@ -8,10 +8,8 @@ import {
   type ProjectId,
   type ServerConfig,
 } from "@n9tools/contracts";
-import {
-  resolveProjectSettings,
-  type LegacyProjectSettingsFields,
-} from "@n9tools/shared/projectSettings";
+import type { LegacyProjectSettingsFields } from "@n9tools/shared/projectSettings";
+import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
 
 import {
   buildModelOptions,
@@ -23,6 +21,11 @@ import {
 export const DEFAULT_MODEL_ROOM_ERROR =
   "Choose a default model in Settings before creating a room in this folder.";
 
+export type RoomFormProject = LegacyProjectSettingsFields & {
+  readonly id: ProjectId;
+  readonly workspaceRoot?: string | undefined;
+};
+
 export interface RoomFormModelState {
   readonly options: ReadonlyArray<ModelOption>;
   readonly defaultSelection: ModelSelection | null;
@@ -33,21 +36,19 @@ export interface RoomFormModelState {
 
 export function roomFormModelState(
   config: ServerConfig | null | undefined,
-  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
+  project: RoomFormProject | null,
   selectedModel: ModelSelection | null,
 ): RoomFormModelState {
   const current = config ?? null;
   const projectId = project?.id ?? null;
-  const settings = resolveProjectSettings(
-    current?.settings ?? DEFAULT_SERVER_SETTINGS,
+  const defaultSelection = resolveRoomDefaultModelSelection({
+    settings: current?.settings ?? DEFAULT_SERVER_SETTINGS,
+    providers: current?.providers ?? [],
     projectId,
-    project ?? undefined,
-  ).settings;
-  const defaultSelection = resolveSelectableDefault(
-    current,
-    settings.defaultModelSelection ?? null,
-    projectId,
-  );
+    project,
+    now: Date.now(),
+    ...(project?.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+  });
   const options = buildModelOptions(current, selectedModel ?? defaultSelection, projectId);
   const defaultOption = findModelOption(current, options, defaultSelection);
   const foundSelected = findModelOption(current, options, selectedModel);
@@ -75,14 +76,46 @@ export function roomFormModelState(
   };
 }
 
-function resolveSelectableDefault(
-  config: ServerConfig | null | undefined,
-  selection: ModelSelection | null,
-  projectId: ProjectId | null,
-): ModelSelection | null {
-  if (selection === null) return null;
-  if (config === null || config === undefined) return selection;
-  return isModelSelectionUnavailable(config, selection, projectId) ? null : selection;
+export interface RoomModelMenuItem {
+  readonly id: string;
+  readonly title: string;
+  readonly group: string;
+  readonly on: boolean;
+  readonly disabled: boolean;
+}
+
+/** Menu rows for the room host model picker. The default row and model rows are mutually exclusive. */
+export function roomModelMenuItems(input: {
+  readonly options: ReadonlyArray<ModelOption>;
+  readonly selectedKey: string | null;
+  readonly defaultOptionKey: string | null;
+  readonly defaultSelectionExists: boolean;
+  readonly defaultGroup: string;
+  readonly defaultLabel: string;
+}): ReadonlyArray<RoomModelMenuItem> {
+  const defaultOn =
+    input.defaultSelectionExists &&
+    (input.selectedKey === null || input.selectedKey === input.defaultOptionKey);
+  const items: Array<RoomModelMenuItem> = [];
+  if (input.defaultSelectionExists) {
+    items.push({
+      id: "__room_default__",
+      title: input.defaultLabel,
+      group: input.defaultGroup,
+      on: defaultOn,
+      disabled: false,
+    });
+  }
+  for (const option of input.options) {
+    items.push({
+      id: option.key,
+      title: option.label,
+      group: option.providerLabel,
+      on: !defaultOn && option.key === input.selectedKey,
+      disabled: false,
+    });
+  }
+  return items;
 }
 
 export function roomFormModelField(selection: ModelSelection | null): {

@@ -41,7 +41,9 @@ type Provider = ServerConfig["providers"][number];
 function findSelectedModel(provider: Provider | undefined, model: string) {
   return (
     provider?.models.find((candidate) => candidate.slug === model) ??
-    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+    provider?.models.find((candidate) =>
+      candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
+    )
   );
 }
 

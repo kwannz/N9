@@ -179,6 +179,22 @@ export class BotService extends Context.Service<BotService, BotServiceShape>()(
   "n9/bots/BotService",
 ) {}
 
+export interface BotServiceLayerDependencies {
+  readonly threads: ThreadManagementService.ThreadManagementService["Service"] | undefined;
+  readonly orchestrator: Orchestrator.OrchestratorV2["Service"] | undefined;
+  readonly managedFolders: ManagedProjectFolders.ManagedProjectFolders["Service"] | undefined;
+  readonly providerSessions: ProviderSessionManager.ProviderSessionManagerV2["Service"] | undefined;
+}
+
+const botServiceDependencies = new WeakMap<BotServiceShape, BotServiceLayerDependencies>();
+
+/** Exposes the services BotService captured while its layer was built, so production wiring tests can assert shared instances. */
+export function botServiceLayerDependencies(
+  service: BotServiceShape,
+): BotServiceLayerDependencies | undefined {
+  return botServiceDependencies.get(service);
+}
+
 const messageOf = (cause: unknown): string => {
   if (cause instanceof Error) return cause.message;
   if (typeof cause === "object" && cause !== null && "message" in cause) {
@@ -1673,7 +1689,7 @@ const makeBotService = Effect.gen(function* () {
     },
   );
 
-  return {
+  const service = {
     list,
     get,
     create,
@@ -1687,6 +1703,13 @@ const makeBotService = Effect.gen(function* () {
     sendMessage,
     rotateSession,
   } satisfies BotServiceShape;
+  botServiceDependencies.set(service, {
+    threads: Option.getOrUndefined(maybeThreads),
+    orchestrator: Option.getOrUndefined(maybeOrchestrator),
+    managedFolders: Option.getOrUndefined(maybeManagedFolders),
+    providerSessions: Option.getOrUndefined(maybeProviderSessions),
+  });
+  return service;
 });
 
 export const layer = Layer.effect(BotService, makeBotService);
