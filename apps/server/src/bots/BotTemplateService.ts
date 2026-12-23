@@ -391,6 +391,7 @@ const makeBotTemplateService = Effect.gen(function* () {
               FROM bot_templates t
               JOIN bot_template_versions v
                 ON v.template_id = t.template_id AND v.version = t.head_version
+              WHERE CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
               ORDER BY t.updated_at DESC, t.template_id ASC
             `
           : sql<TemplateJoinedRow>`
@@ -410,12 +411,11 @@ const makeBotTemplateService = Effect.gen(function* () {
               JOIN bot_template_versions v
                 ON v.template_id = t.template_id AND v.version = t.head_version
               WHERE t.status = 'active'
+                AND CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
               ORDER BY t.updated_at DESC, t.template_id ASC
             `
       ).pipe(Effect.mapError(mapSqlError));
-      const templates = (yield* Effect.forEach(rows, decodeTemplateRow)).filter(
-        (template) => template.source.kind !== "bot_snapshot",
-      );
+      const templates = yield* Effect.forEach(rows, decodeTemplateRow);
       return { templates };
     },
   );

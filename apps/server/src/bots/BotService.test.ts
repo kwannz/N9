@@ -551,6 +551,19 @@ describe("BotService", () => {
           .pipe(Effect.flip);
         expect(savedConflict.code).toBe("conflict");
 
+        const members = yield* RoomMemberService.RoomMemberService;
+        yield* insertRoom(sql, roomId, "full-access");
+        const rejectedSnapshot = yield* members
+          .instantiate({ roomId, templateId: created.templateId })
+          .pipe(Effect.flip);
+        expect(rejectedSnapshot.code).toBe("not_found");
+        const visible = yield* templates.create({ name: "Visible Template", spec: baseSpec });
+        const instantiated = yield* members.instantiate({
+          roomId,
+          templateId: visible.templateId,
+        });
+        expect(instantiated.templateId).toBe(visible.templateId);
+
         yield* bots.remove({ botId: created.botId, mode: "hard" });
         expect(
           yield* sql`SELECT template_id FROM bot_templates WHERE template_id = ${created.templateId}`,

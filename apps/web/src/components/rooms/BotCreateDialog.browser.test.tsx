@@ -8,6 +8,7 @@ import {
   type Bot,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -49,6 +50,9 @@ const state = vi.hoisted(() => ({
   managedPolicy: undefined as unknown,
   settings: undefined as unknown,
   entries: [] as ReadonlyArray<unknown>,
+  commandMode: "success" as "success" | "deferred" | "failure",
+  failure: null as unknown,
+  resolveCommand: null as (() => void) | null,
 }));
 
 vi.mock(
@@ -109,6 +113,14 @@ vi.mock(
       useAtomCommand:
         () => (value: { readonly environmentId: string; readonly input: unknown }) => {
           state.calls.push(value);
+          if (state.commandMode === "deferred") {
+            return new Promise<AsyncResult.AsyncResult<Bot, never>>((resolve) => {
+              state.resolveCommand = () => resolve(AsyncResult.success(createdBot));
+            });
+          }
+          if (state.commandMode === "failure") {
+            return Promise.resolve(AsyncResult.failure(Cause.fail(state.failure as Error)));
+          }
           return Promise.resolve(AsyncResult.success(createdBot));
         },
     }) as never,
@@ -131,7 +143,11 @@ vi.mock(import("../../state/server"), async () => {
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { BotCreateDialogHost } from "../LazyRootDialogs";
-import { closeBotCreateDialog, openBotCreateDialog } from "./botCreateDialogStore";
+import {
+  closeBotCreateDialog,
+  openBotCreateDialog,
+  useBotCreateDialogRequest,
+} from "./botCreateDialogStore";
 import { BotCreateDialog } from "./BotCreateDialog";
 
 const environmentId = EnvironmentId.make("env");
@@ -144,7 +160,9 @@ function setup() {
   state.canCreate = true;
   state.managedPolicy = undefined;
   state.settings = DEFAULT_SERVER_SETTINGS;
-  state.entries = [providerEntry];
+  state.commandMode = "success";
+  state.failure = null;
+  state.resolveCommand = null;
   closeBotCreateDialog();
 }
 
@@ -354,6 +372,195 @@ describe("BotCreateDialog", () => {
     expect(navigate).toHaveBeenCalledWith({
       to: "/rooms",
       search: { env: environmentId, bot: createdBot.botId },
+    });
+  });
+
+  it("validates the template name case-insensitively before submitting", async () => {
+    setup();
+    state.templates = [
+      {
+        templateId: "tpl:existing",
+        name: "Squad",
+        status: "active",
+        headVersion: 1,
+        spec: {
+          persona: "Existing",
+          defaultModel: model,
+          runtimeModeLimit: "approval-required",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        },
+        contentHash: "hash-existing",
+        source: { kind: "manual" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        deletedAt: null,
+      },
+    ];
+    await using _screen = await render(
+      <BotCreateDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Scout");
+    await userEvent.click(page.getByRole("checkbox", { name: "Save as template" }));
+    const templateName = page.getByRole("textbox", { name: "Template name" });
+    await userEvent.clear(templateName);
+    await userEvent.type(templateName, "squad");
+    await expect
+      .element(
+        page.getByText("An active template with this name already exists. Choose another name."),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Create" })).toBeDisabled();
+    await userEvent.clear(templateName);
+    await expect.element(page.getByText("Leave blank to use the Bot name.")).toBeVisible();
+    await userEvent.type(templateName, "Squad Two");
+    await expect.element(page.getByRole("button", { name: "Create" })).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toEqual({
+      environmentId,
+      input: {
+        spec: {
+          persona: "",
+          defaultModel: model,
+          runtimeModeLimit: "approval-required",
+          avatar: null,
+          systemPrompt: null,
+          specialty: null,
+          allowMcp: true,
+          allowedTools: null,
+          skills: [],
+          seedNotes: [],
+        },
+        name: "Scout",
+        saveAsTemplate: true,
+        templateName: "Squad Two",
+      },
+    });
+  });
+
+  it("shows localized server conflict errors inside the form and keeps input", async () => {
+    setup();
+    state.commandMode = "failure";
+    state.failure = new Error("An active bot template named 'Squad' already exists.");
+    await using _screen = await render(
+      <BotCreateDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Scout");
+    await userEvent.click(page.getByRole("checkbox", { name: "Save as template" }));
+    const templateName = page.getByRole("textbox", { name: "Template name" });
+    await userEvent.clear(templateName);
+    await userEvent.type(templateName, "Squad");
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+    await expect
+      .element(
+        page.getByText("An active template with this name already exists. Choose another name."),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Name" })).toHaveValue("Scout");
+    await expect.element(page.getByRole("textbox", { name: "Template name" })).toHaveValue("Squad");
+    await expect.element(page.getByRole("button", { name: "Create" })).toBeEnabled();
+  });
+
+  it("locks all controls and blocks closing while submitting", async () => {
+    setup();
+    state.commandMode = "deferred";
+    const onOpenChange = vi.fn();
+    await using _screen = await render(
+      <BotCreateDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={onOpenChange}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Scout");
+    await userEvent.click(page.getByRole("button", { name: "More options" }));
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    await expect.element(page.getByRole("button", { name: "Creating…" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "More options" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "From template" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("BotCreateDialog extras", () => {
+  it("closes the global dialog before navigating to provider settings", async () => {
+    setup();
+    state.entries = [];
+    await using screen = await render(<BotCreateDialogHost />);
+    await act(() => {
+      openBotCreateDialog(environmentId);
+    });
+    await expect.element(page.getByText("No model available")).toBeVisible();
+    await userEvent.click(page.getByRole("link", { name: "Manage providers" }));
+    await expect.poll(() => useBotCreateDialogRequest.getState().request).toBeNull();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/settings/providers"),
+    );
+  });
+
+  it("shows the selected version in the template version trigger", async () => {
+    setup();
+    state.templates = [
+      {
+        templateId: "tpl:1",
+        name: "Builder",
+        status: "active",
+        headVersion: 2,
+        spec: {
+          persona: "Engineer",
+          defaultModel: model,
+          runtimeModeLimit: "approval-required",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        },
+        contentHash: "hash-1",
+        source: { kind: "manual" },
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        deletedAt: null,
+      },
+    ];
+    state.versions = [{ version: 2 }, { version: 1 }];
+    await using _screen = await render(
+      <BotCreateDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "From template" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Template" }));
+    await userEvent.click(page.getByRole("option", { name: "Builder" }));
+    const trigger = page.getByRole("combobox", { name: "Version" });
+    await expect.element(trigger).toHaveTextContent("v2");
+    await userEvent.click(trigger);
+    await userEvent.click(page.getByRole("option", { name: "v1" }));
+    await expect.element(trigger).toHaveTextContent("v1");
+    await userEvent.clear(page.getByRole("textbox", { name: "Name" }));
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Scout");
+    await userEvent.click(page.getByRole("button", { name: "Create" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toEqual({
+      environmentId,
+      input: { templateId: "tpl:1", pinnedVersion: 1, name: "Scout" },
     });
   });
 });

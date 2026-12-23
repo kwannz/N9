@@ -108,6 +108,7 @@ export function BotTemplateEditorDialog(props: {
     <Dialog
       open
       onOpenChange={(open) => {
+        if (submitting) return;
         if (!open) props.onClose();
       }}
     >
@@ -141,6 +142,9 @@ export function BotTemplateEditorDialog(props: {
               managedPolicy={managedPolicy}
               disabled={submitting}
               showChangeNote={props.template !== null}
+              onNavigate={() => {
+                if (!submitting) props.onClose();
+              }}
             />
           </DialogPanel>
           {error === null ? null : (

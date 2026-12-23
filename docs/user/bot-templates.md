@@ -10,6 +10,7 @@ A template is a versioned blueprint; a room member is an isolated instance copie
 - **No silent drift.** Editing, exporting, or deleting a template never modifies members already running in rooms.
 - **Explicit upgrades.** Changes to a template reach an existing room member only when you open **Upgrade** on that member inside the room and confirm the 3-way diff.
 - **Room-scoped authority.** Templates never store global admin flags or room folder grants. Folder access, runtime mode ceilings, and per-room MCP overrides are always granted on the member instance inside each room.
+- **Custom Bots stay private.** A Bot created with custom settings is backed by an internal snapshot template. That snapshot never appears in template lists or `@` summon suggestions, and it cannot be added to a room as a legacy member.
 
 ## Create and edit templates
 

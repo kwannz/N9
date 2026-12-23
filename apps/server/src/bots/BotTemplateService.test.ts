@@ -120,6 +120,83 @@ describe("BotTemplateService", () => {
       ),
   );
 
+  it.effect(
+    "filters snapshots in SQL before decoding and keeps manual rows including deleted ones",
+    () =>
+      withTemplateDb((service) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const now = "2026-01-01T00:00:00.000Z";
+          const specJson = JSON.stringify(baseSpec);
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:corrupt-snapshot', 'bot:corrupt', 'bot:corrupt', 'active', 1,
+              '{"kind":"bot_snapshot"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES ('tpl:corrupt-snapshot', 1, '{not json', 'hash-corrupt', NULL, ${now})
+          `;
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:manual', 'Manual', 'manual', 'active', 1,
+              '{"kind":"manual"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES ('tpl:manual', 1, ${specJson}, 'hash-manual', NULL, ${now})
+          `;
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:deleted', 'Deleted', 'deleted', 'deleted', 1,
+              '{"kind":"manual"}', ${now}, ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES ('tpl:deleted', 1, ${specJson}, 'hash-deleted', NULL, ${now})
+          `;
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:legacysource', 'Legacy', 'legacy', 'active', 1,
+              '{"kind":"legacy_bot","legacyBotId":"bot:old"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES ('tpl:legacysource', 1, ${specJson}, 'hash-legacy', NULL, ${now})
+          `;
+
+          expect(
+            (yield* service.list({})).templates.map((template) => template.templateId).toSorted(),
+          ).toEqual(["tpl:legacysource", "tpl:manual"]);
+          expect(
+            (yield* service.list({ includeDeleted: true })).templates
+              .map((template) => template.templateId)
+              .toSorted(),
+          ).toEqual(["tpl:deleted", "tpl:legacysource", "tpl:manual"]);
+        }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+      ),
+  );
+
   it.effect("enforces commandId idempotent replay vs conflicting payload", () =>
     withTemplateDb((service) =>
       Effect.gen(function* () {

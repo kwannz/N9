@@ -50,11 +50,17 @@ export function BotSpecFields(props: {
   readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly disabled: boolean;
   readonly showChangeNote?: boolean | undefined;
+  readonly onNavigate?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const initialModel = props.initialModel ?? null;
+  const initialModelKey = initialModel === null ? null : modelKeyOf(initialModel);
+  const initialModelUnavailable =
+    initialModelKey !== null &&
+    !props.modelChoices.some((choice) => choice.key === initialModelKey);
+  const showNoModelEmptyState = props.modelChoices.length === 0 && initialModel === null;
   const resolvedModel = resolveBotSpecModel(props.draft, props.modelChoices, {
     initialModel,
     defaultModelKey: props.defaultModelKey,
@@ -70,11 +76,18 @@ export function BotSpecFields(props: {
   const selectedRuntimeChoice = runtimeChoices.find(
     (choice) => choice.mode === props.draft.runtimeModeLimit,
   );
+  const unavailableModelLabel =
+    initialModelUnavailable && initialModel !== null && initialModelKey !== null
+      ? `${initialModel.model} · ${initialModel.instanceId} (${messages(msg("Currently unavailable"))})`
+      : null;
   const displayedModelLabel =
     selectedChoice?.label ??
+    unavailableModelLabel ??
     (initialModel === null
       ? messages(msg("No model available"))
       : `${initialModel.model} · ${initialModel.instanceId}`);
+  const keepingUnavailableInitialModel =
+    initialModelUnavailable && resolvedModel.key === initialModelKey;
 
   const update = (patch: Partial<BotSpecDraft>) =>
     props.onDraftChange({ ...props.draft, ...patch });
@@ -107,38 +120,49 @@ export function BotSpecFields(props: {
         <span className="font-medium">
           <T>Default model</T>
         </span>
-        {props.modelChoices.length === 0 ? (
+        {showNoModelEmptyState ? (
           <p className="text-muted-foreground text-xs">
             <span>
               <T>No model available</T>
             </span>{" "}
-            <Link to="/settings/providers" className="text-primary hover:underline">
+            <Link
+              to="/settings/providers"
+              onClick={() => props.onNavigate?.()}
+              className="text-primary hover:underline"
+            >
               <T>Manage providers</T>
             </Link>
           </p>
         ) : (
-          <Select
-            value={resolvedModel.key}
-            disabled={props.disabled}
-            onValueChange={(value) => update({ modelKey: String(value) })}
-          >
-            <SelectTrigger aria-label={gt`Default model`}>
-              <SelectValue>{displayedModelLabel}</SelectValue>
-            </SelectTrigger>
-            <SelectPopup>
-              {initialModel !== null &&
-              !props.modelChoices.some((choice) => choice.key === modelKeyOf(initialModel)) ? (
-                <SelectItem value={modelKeyOf(initialModel)}>
-                  {`${initialModel.model} · ${initialModel.instanceId}`}
-                </SelectItem>
-              ) : null}
-              {props.modelChoices.map((choice) => (
-                <SelectItem key={choice.key} value={choice.key}>
-                  {choice.label}
-                </SelectItem>
-              ))}
-            </SelectPopup>
-          </Select>
+          <>
+            <Select
+              value={resolvedModel.key}
+              disabled={props.disabled}
+              onValueChange={(value) => update({ modelKey: String(value) })}
+            >
+              <SelectTrigger aria-label={gt`Default model`}>
+                <SelectValue>{displayedModelLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {unavailableModelLabel === null || initialModel === null ? null : (
+                  <SelectItem value={modelKeyOf(initialModel)}>{unavailableModelLabel}</SelectItem>
+                )}
+                {props.modelChoices.map((choice) => (
+                  <SelectItem key={choice.key} value={choice.key}>
+                    {choice.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+            {keepingUnavailableInitialModel ? (
+              <p className="text-muted-foreground text-xs">
+                <T>
+                  This model is unavailable right now. Saving keeps it unless you pick another
+                  model.
+                </T>
+              </p>
+            ) : null}
+          </>
         )}
       </label>
       <label className="flex flex-col gap-1.5 text-sm">
@@ -209,6 +233,7 @@ export function BotSpecFields(props: {
         type="button"
         variant="ghost"
         size="compact"
+        disabled={props.disabled}
         aria-expanded={advancedOpen}
         onClick={() => setAdvancedOpen(!advancedOpen)}
       >

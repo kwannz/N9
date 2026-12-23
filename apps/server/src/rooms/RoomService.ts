@@ -1071,6 +1071,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ON v.template_id = t.template_id AND v.version = t.head_version
       WHERE (t.template_id = ${botId} OR t.template_id = ${`tpl:legacy:${botId}`})
         AND t.status = 'active'
+        AND CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
       LIMIT 1
     `.pipe(
       Effect.mapError(toRoomError("read a bot template")),
@@ -3500,6 +3501,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     JOIN bot_template_versions v
       ON v.template_id = t.template_id AND v.version = t.head_version
     WHERE t.status = 'active'
+      AND CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
     ORDER BY t.name_key
   `.pipe(
     Effect.mapError(toRoomError("list bots")),

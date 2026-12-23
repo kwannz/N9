@@ -980,6 +980,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 SELECT template_id, name, status, head_version
                 FROM bot_templates
                 WHERE template_id = ${input.templateId}
+                  AND CASE WHEN json_valid(source_json) THEN json_extract(source_json, '$.kind') END IS NOT 'bot_snapshot'
                 LIMIT 1
               `.pipe(Effect.mapError(mapSqlError));
                 const template = templateRows[0];

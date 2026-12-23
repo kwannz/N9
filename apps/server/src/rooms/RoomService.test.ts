@@ -15,6 +15,7 @@ import {
   roomContextBlockOf,
   roomEnvelopeText,
   roomMarkerRecord,
+  type BotTemplateSpec,
   type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
@@ -60,6 +61,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BotService from "../bots/BotService.ts";
 import { CurrentCaller, type CallerContext } from "./access/RoomManagementGuard.ts";
 import { executeThreadStop } from "./RoomStop.ts";
 import * as RoomService from "./RoomService.ts";
@@ -113,6 +115,7 @@ interface CreatedThreadShell {
 
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
+  readonly bots: BotService.BotService["Service"];
   readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
   readonly threadCreates: Ref.Ref<ReadonlyArray<ThreadCreateCommand>>;
   readonly threadDeletes: Ref.Ref<ReadonlyArray<ThreadDeleteCommand>>;
@@ -412,11 +415,14 @@ const withHarness = <A, E>(
             } as never),
           );
     const layer = baseLayer.pipe(Layer.provide(mcpLayer));
+    const botsLayer = BotService.layer.pipe(Layer.provide(database));
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const rooms = yield* RoomService.RoomService;
+      const bots = yield* BotService.BotService;
       return yield* use({
         rooms,
+        bots,
         dispatched,
         threadCreates,
         threadDeletes,
@@ -436,7 +442,7 @@ const withHarness = <A, E>(
       });
     }).pipe(
       Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
-      Effect.provide(Layer.mergeAll(database, layer, mcpLayer)),
+      Effect.provide(Layer.mergeAll(database, layer, mcpLayer, botsLayer)),
     );
   });
 
@@ -4668,6 +4674,84 @@ describe("rooms without a host thread first", () => {
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
+  );
+
+  it.effect(
+    "hides snapshot templates from legacy bot listing, summoning, addMember and updateBot",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const now = "2026-01-01T00:00:00.000Z";
+            const spec: BotTemplateSpec = {
+              persona: "Hidden snapshot",
+              defaultModel: model,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            };
+            const legacySpec: BotTemplateSpec = {
+              ...spec,
+              persona: "Legacy",
+            };
+            yield* sql`
+              INSERT INTO bot_templates (
+                template_id, name, name_key, status, head_version, source_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                'tpl:legacy', 'legacybot', 'legacybot', 'active', 1,
+                '{"kind":"legacy_bot","legacyBotId":"bot:old"}', ${now}, ${now}, NULL
+              )
+            `;
+            yield* sql`
+              INSERT INTO bot_template_versions (
+                template_id, version, spec_json, content_hash, change_note, created_at
+              ) VALUES (
+                'tpl:legacy', 1, ${JSON.stringify(legacySpec)}, 'hash-legacy', NULL, ${now}
+              )
+            `;
+
+            const listed = yield* harness.rooms.listBots();
+            assert.deepEqual(
+              listed.bots.map((bot) => bot.id),
+              [BotId.make("tpl:legacy")],
+            );
+
+            const created = yield* harness.bots.create({
+              spec,
+              name: "CustomBot",
+              copySeedNotes: true,
+            });
+            const room = yield* harness.rooms.createRoom(roomInput(5));
+            const addRejected = yield* harness.rooms
+              .addMember({ roomId: room.room.id, botId: BotId.make(String(created.templateId)) })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(addRejected), "not_found");
+            const updateRejected = yield* harness.rooms
+              .updateBot({ botId: BotId.make(String(created.templateId)), name: "renamed" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(updateRejected), "not_found");
+            const snapshotName = (yield* sql<{
+              readonly name: string;
+            }>`SELECT name FROM bot_templates WHERE template_id = ${created.templateId}`)[0]!.name;
+            assert.strictEqual(snapshotName.startsWith("bot:"), true);
+            const summonRejected = yield* harness.rooms
+              .summon({ threadId: hostThread, text: `@${snapshotName} hello` })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(summonRejected), "invalid_request");
+            assert.lengthOf(yield* harness.rooms.listRooms(), 1);
+            const summoned = yield* harness.rooms.summon({
+              threadId: hostThread,
+              text: "@legacybot hello",
+            });
+            assert.isDefined(summoned.room.members.find((member) => member.name === "legacybot"));
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
   );
 
   it.effect("archives, restores on summon, unarchives stopped and deletes a room", () =>

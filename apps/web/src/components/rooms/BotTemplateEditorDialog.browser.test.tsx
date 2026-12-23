@@ -49,6 +49,8 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   canCreate: true,
   canUpdate: true,
+  defer: false,
+  resolveCommand: null as (() => void) | null,
 }));
 
 vi.mock(import("./roomAtoms"), async () => {
@@ -99,13 +101,19 @@ vi.mock(
         (command: { readonly __key: string }) =>
         (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
           state.calls.push({ command: command.__key, value });
+          if (state.defer) {
+            state.defer = false;
+            return new Promise<AsyncResult.AsyncResult<unknown, never>>((resolve) => {
+              state.resolveCommand = () => resolve(AsyncResult.success(undefined));
+            });
+          }
           return Promise.resolve(AsyncResult.success(undefined));
         },
     }) as never,
 );
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { BotTemplateEditorDialog } from "./BotTemplateEditorDialog";
 
 const environmentId = EnvironmentId.make("env");
@@ -240,5 +248,91 @@ describe("BotTemplateEditorDialog", () => {
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "Reviewer");
     await expect.element(page.getByRole("button", { name: "Save template" })).toBeDisabled();
     state.canCreate = true;
+  });
+
+  it("keeps the existing model visible when provider choices are unavailable", async () => {
+    state.entries = [];
+    state.calls = [];
+    state.defer = false;
+    await using _screen = await render(
+      <BotTemplateEditorDialog
+        environmentId={environmentId}
+        template={template}
+        onClose={() => {}}
+      />,
+    );
+    expect(page.getByText("No model available").elements()).toHaveLength(0);
+    const modelSelect = page.getByRole("combobox", { name: "Default model" });
+    await expect.element(modelSelect).toBeVisible();
+    await expect
+      .element(modelSelect)
+      .toHaveTextContent("deepseek-chat · n9 (Currently unavailable)");
+    await expect
+      .element(
+        page.getByText(
+          "This model is unavailable right now. Saving keeps it unless you pick another model.",
+        ),
+      )
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Save template" })).toBeEnabled();
+    await userEvent.click(page.getByRole("button", { name: "Save template" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]?.value).toEqual({
+      environmentId,
+      input: {
+        templateId: "tpl:reviewer",
+        expectedHeadVersion: 2,
+        name: "Reviewer",
+        spec: {
+          persona: "Reviewer",
+          defaultModel: model,
+          runtimeModeLimit: "approval-required",
+          systemPrompt: null,
+          specialty: null,
+          allowMcp: true,
+          allowedTools: null,
+          skills: [],
+          seedNotes: [],
+        },
+      },
+    });
+  });
+
+  it("closes before navigating to provider settings from the no-model empty state", async () => {
+    state.entries = [];
+    const onClose = vi.fn();
+    await using screen = await render(
+      <BotTemplateEditorDialog environmentId={environmentId} template={null} onClose={onClose} />,
+    );
+    await userEvent.click(page.getByRole("link", { name: "Manage providers" }));
+    expect(onClose).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/settings/providers"),
+    );
+  });
+
+  it("blocks closing while saving", async () => {
+    state.entries = [providerEntry];
+    state.calls = [];
+    state.defer = true;
+    state.resolveCommand = null;
+    const onClose = vi.fn();
+    await using _screen = await render(
+      <BotTemplateEditorDialog
+        environmentId={environmentId}
+        template={template}
+        onClose={onClose}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Save template" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    expect(onClose).not.toHaveBeenCalled();
+    await expect.element(page.getByRole("button", { name: "Save template" })).toBeDisabled();
+    await act(async () => {
+      state.resolveCommand?.();
+    });
+    await expect.poll(() => onClose).toHaveBeenCalledOnce();
   });
 });

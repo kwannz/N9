@@ -4,7 +4,7 @@ import { type Bot, type EnvironmentId } from "@n9tools/contracts";
 import { activeBotTemplates } from "@n9tools/client-runtime/state/bot-templates";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
@@ -102,6 +102,16 @@ export function BotCreateDialog(props: {
   );
   const selectedTemplate =
     activeTemplates.find((template) => template.templateId === form.templateId) ?? null;
+  const templateNameInput = form.templateName ?? form.draft.name;
+  const effectiveTemplateName =
+    templateNameInput.trim().length > 0 ? templateNameInput.trim() : form.draft.name.trim();
+  const templateNameConflict =
+    form.mode === "custom" &&
+    form.saveAsTemplate &&
+    effectiveTemplateName.length > 0 &&
+    activeTemplates.some(
+      (template) => template.name.trim().toLowerCase() === effectiveTemplateName.toLowerCase(),
+    );
   const versionQuery = useEnvironmentQuery(
     selectedTemplate === null
       ? null
@@ -117,6 +127,7 @@ export function BotCreateDialog(props: {
     canCreate &&
     form.draft.name.trim().length > 0 &&
     !form.submitting &&
+    !templateNameConflict &&
     (form.mode === "template"
       ? selectedTemplate !== null && Number.isSafeInteger(version) && version > 0
       : resolvedModel.selection !== null && selectedRuntimeChoice?.disabledReason === undefined);
@@ -130,10 +141,17 @@ export function BotCreateDialog(props: {
   const submit = async () => {
     if (!valid) return;
     updateForm({ submitting: true, error: null });
+    const savingAsTemplate = form.mode === "custom" && form.saveAsTemplate;
     const finish = (result: Awaited<ReturnType<typeof create>>) => {
       const failure = roomCommandFailure(result);
       if (failure !== null) {
-        updateForm({ submitting: false, error: failure });
+        const errorMessage =
+          savingAsTemplate && /bot template named/i.test(failure)
+            ? messages(
+                msg("An active template with this name already exists. Choose another name."),
+              )
+            : failure;
+        updateForm({ submitting: false, error: errorMessage });
         return;
       }
       if (result._tag === "Success") props.onCreated?.(result.value);
@@ -165,8 +183,7 @@ export function BotCreateDialog(props: {
           ...(form.saveAsTemplate
             ? {
                 saveAsTemplate: true,
-                templateName:
-                  (form.templateName ?? form.draft.name).trim() || form.draft.name.trim(),
+                templateName: effectiveTemplateName,
               }
             : {}),
         },
@@ -205,6 +222,7 @@ export function BotCreateDialog(props: {
             <ToggleGroup
               aria-label={gt`Creation mode`}
               value={[form.mode]}
+              disabled={form.submitting}
               onValueChange={(next) => {
                 const value = next[0];
                 if (value === "custom" || value === "template") {
@@ -231,6 +249,7 @@ export function BotCreateDialog(props: {
                   managedPolicy={managedPolicy}
                   disabled={form.submitting}
                   showChangeNote={false}
+                  onNavigate={resetAndClose}
                 />
                 <label className="flex cursor-pointer items-center gap-2 text-sm">
                   <Checkbox
@@ -246,16 +265,32 @@ export function BotCreateDialog(props: {
                   <T>Save as template</T>
                 </label>
                 {form.saveAsTemplate ? (
-                  <label className="flex flex-col gap-1.5 text-sm">
-                    <span className="font-medium">
-                      <T>Template name</T>
-                    </span>
-                    <Input
-                      value={form.templateName ?? form.draft.name}
-                      disabled={form.submitting}
-                      onChange={(event) => updateForm({ templateName: event.currentTarget.value })}
-                    />
-                  </label>
+                  <div className="flex flex-col gap-1.5 text-sm">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="font-medium">
+                        <T>Template name</T>
+                      </span>
+                      <Input
+                        value={templateNameInput}
+                        disabled={form.submitting}
+                        onChange={(event) =>
+                          updateForm({ templateName: event.currentTarget.value })
+                        }
+                      />
+                    </label>
+                    {templateNameInput.trim().length === 0 ? (
+                      <p className="text-muted-foreground text-xs">
+                        <T>Leave blank to use the Bot name.</T>
+                      </p>
+                    ) : null}
+                    {templateNameConflict ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        <T>
+                          An active template with this name already exists. Choose another name.
+                        </T>
+                      </p>
+                    ) : null}
+                  </div>
                 ) : null}
               </>
             ) : (
@@ -305,8 +340,20 @@ export function BotCreateDialog(props: {
                       <Link
                         to="/bot-templates"
                         search={{ env: props.environmentId, new: "1" }}
-                        onClick={resetAndClose}
-                        className="text-primary hover:underline"
+                        aria-disabled={form.submitting}
+                        tabIndex={form.submitting ? -1 : undefined}
+                        onClick={(event) => {
+                          if (form.submitting) {
+                            event.preventDefault();
+                            return;
+                          }
+                          resetAndClose();
+                        }}
+                        className={
+                          form.submitting
+                            ? "text-primary hover:underline pointer-events-none opacity-64"
+                            : "text-primary hover:underline"
+                        }
                       >
                         <T>Create a new template</T>
                       </Link>
@@ -319,12 +366,12 @@ export function BotCreateDialog(props: {
                       <T>Version</T>
                     </span>
                     <Select
-                      value={form.version || String(initialVersion)}
+                      value={String(version)}
                       disabled={form.submitting}
                       onValueChange={(value) => updateForm({ version: String(value) })}
                     >
                       <SelectTrigger aria-label={gt`Version`}>
-                        <SelectValue>{versionChoices[0]?.version ?? initialVersion}</SelectValue>
+                        <SelectValue>{`v${version}`}</SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
                         {versionChoices.map((choice) => (
