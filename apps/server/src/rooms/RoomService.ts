@@ -1157,6 +1157,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       routeGeneration: row.route_generation,
       metadataVersion: row.metadata_version,
       isZeroFolder,
+      hasHostThread: row.host_thread_id !== null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -4487,9 +4488,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const createHostThread = Effect.fn("RoomService.createHostThread")(function* (
     projectId: ProjectId,
     name: string,
+    modelSelection?: ModelSelection,
   ) {
     const defaults = yield* newThreadDefaults(projectId);
-    if (defaults.modelSelection === null) {
+    const selection = modelSelection ?? defaults.modelSelection;
+    if (selection === null) {
       return yield* fail(
         "invalid_request",
         "Choose a default model in Settings before creating a room in this folder.",
@@ -4506,7 +4509,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         projectId,
         title: name,
         titleRenamed: true,
-        modelSelection: defaults.modelSelection,
+        modelSelection: selection,
         runtimeMode: defaults.runtimeMode,
         interactionMode: "default",
         branch: null,
@@ -4563,6 +4566,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       runtimeModeCeiling,
       orchestration,
       hostName: input.hostName ?? null,
+      modelSelection: input.modelSelection ?? null,
     };
 
     // Pre-check commandId receipt BEFORE creating any host thread so retries never orphan threads or conflict.
@@ -4612,7 +4616,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     let hostTitle = input.hostName ?? "You";
     if (!isZeroFolder && primaryProjectId !== undefined) {
       if (input.hostThreadId === undefined) {
-        hostThreadId = yield* createHostThread(primaryProjectId, name);
+        hostThreadId = yield* createHostThread(primaryProjectId, name, input.modelSelection);
         createdHostThreadId = hostThreadId;
         hostTitle = input.hostName ?? "You";
       } else {

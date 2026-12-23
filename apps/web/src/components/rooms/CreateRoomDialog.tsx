@@ -1,18 +1,25 @@
 // 职责：建群对话框：名称、按需挂载的 0/1/N 个目录及每目录权限、回复策略与移交上限；创建后把新房间交给页面选中。
-// 边界：只调用 rooms.create，且不带宿主线程：服务端为独立群聊创建宿主线程。
+// 边界：只调用 rooms.create，且不带宿主线程：服务端仅在挂载至少一个目录时为房间创建宿主线程；0 目录房间没有真实宿主线程。
 // 不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 projectId "__chat__"；名称非空；移交上限为非负整数。
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type RoomFolderAccessMode,
   type RoomReplyPolicy,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT } from "gt-react";
+import { Link } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentSnapshotAtom } from "../../state/shell";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { serverEnvironment } from "../../state/server";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
+import { defaultBotModelKey } from "./botSpecDraft";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -37,6 +44,7 @@ interface RoomFolderSelection {
 
 interface CreateRoomFormState {
   readonly name: string;
+  readonly modelKey: string;
   /** Folders mounted on the new room; empty means a chat-only room. */
   readonly folders: ReadonlyArray<RoomFolderSelection>;
   readonly replyPolicy: RoomReplyPolicy;
@@ -47,12 +55,16 @@ interface CreateRoomFormState {
 
 const EMPTY_FORM: CreateRoomFormState = {
   name: "",
+  modelKey: "",
   folders: [],
   replyPolicy: "mentions",
   handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
   error: null,
 };
+
+const DEFAULT_MODEL_ROOM_ERROR =
+  "Choose a default model in Settings before creating a room in this folder.";
 
 export function CreateRoomDialog(props: {
   readonly environmentId: EnvironmentId;
@@ -63,9 +75,14 @@ export function CreateRoomDialog(props: {
   readonly defaultProjectId?: ProjectId | null;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const settings = useEnvironmentSettings(props.environmentId);
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, null));
+  const defaultModelKey = defaultBotModelKey(providers, settings, modelChoices);
   const initialForm: CreateRoomFormState =
     props.defaultProjectId == null
       ? EMPTY_FORM
@@ -96,13 +113,21 @@ export function CreateRoomDialog(props: {
     };
   }, []);
 
-  const { name, folders, replyPolicy, handoffLimit, submitting, error } = form;
+  const { name, modelKey, folders, replyPolicy, handoffLimit, submitting, error } = form;
   const projects = (snapshot?.projects ?? [])
     .filter((project) => (project.archivedAt ?? null) === null)
     .toSorted((left, right) => left.title.localeCompare(right.title));
   const selected = folders.filter((folder) =>
     projects.some((project) => project.id === folder.projectId),
   );
+  const selectedModelKey = modelKey.length > 0 ? modelKey : defaultModelKey;
+  const selectedModelChoice =
+    modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
+  const selectedModelLabel = selectedModelChoice?.label ?? messages(msg("No model available"));
+  const selectedModelSelection: ModelSelection | null =
+    selectedModelChoice === null
+      ? null
+      : { instanceId: selectedModelChoice.instanceId, model: selectedModelChoice.model };
   const limit = Number.parseInt(handoffLimit, 10);
   const valid = name.trim().length > 0 && Number.isFinite(limit) && limit >= 0 && !submitting;
 
@@ -123,6 +148,7 @@ export function CreateRoomDialog(props: {
         mountedFolders: selected.map(({ projectId, access }) => ({ projectId, access })),
         replyPolicy,
         handoffLimit: limit,
+        ...(selectedModelSelection === null ? {} : { modelSelection: selectedModelSelection }),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
@@ -257,6 +283,44 @@ export function CreateRoomDialog(props: {
             </fieldset>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
+                <T>Default model</T>
+              </span>
+              {modelChoices.length === 0 ? (
+                <p className="text-muted-foreground text-xs">
+                  <T>No model available</T>{" "}
+                  <Link to="/settings/providers" className="text-primary hover:underline">
+                    <T>Manage providers</T>
+                  </Link>
+                </p>
+              ) : (
+                <>
+                  <Select
+                    value={selectedModelKey}
+                    disabled={submitting}
+                    onValueChange={(value) => updateForm({ modelKey: String(value) })}
+                  >
+                    <SelectTrigger aria-label={gt`Default model`}>
+                      <SelectValue>{selectedModelLabel}</SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {modelChoices.map((choice) => (
+                        <SelectItem key={choice.key} value={choice.key}>
+                          {choice.label}
+                        </SelectItem>
+                      ))}
+                    </SelectPopup>
+                  </Select>
+                  <span className="text-muted-foreground text-xs">
+                    <T>
+                      Used by the room's host thread when folders are mounted. 0-folder chat rooms
+                      need no model.
+                    </T>
+                  </span>
+                </>
+              )}
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
                 <T>Who replies</T>
               </span>
               <Select
@@ -303,9 +367,20 @@ export function CreateRoomDialog(props: {
             </label>
           </DialogPanel>
           {error !== null ? (
-            <p role="alert" className="px-6 pb-2 text-sm text-destructive">
-              {error}
-            </p>
+            <div role="alert" className="flex flex-col gap-1 px-6 pb-2 text-sm text-destructive">
+              <p>
+                {error === DEFAULT_MODEL_ROOM_ERROR ? (
+                  <T>Choose a default model in Settings before creating a room in this folder.</T>
+                ) : (
+                  error
+                )}
+              </p>
+              {error === DEFAULT_MODEL_ROOM_ERROR ? (
+                <Link to="/settings/general" className="text-primary hover:underline">
+                  <T>Open default model settings</T>
+                </Link>
+              ) : null}
+            </div>
           ) : null}
           <DialogFooter>
             <Button type="button" variant="ghost" disabled={submitting} onClick={resetAndClose}>

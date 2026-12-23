@@ -12,7 +12,12 @@ import {
   type OrchestrationV2ConversationMessage,
   type ThreadId,
 } from "@n9tools/contracts";
-import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@n9tools/contracts";
+import {
+  roomEnvelopePayload,
+  roomHandoffPausedNotice,
+  roomMarkerOf,
+  roomHasRealHostThread,
+} from "@n9tools/contracts";
 
 import { isNoReply } from "./roomHeartbeat.ts";
 import { roomDeliveryId, type RoomRouteState } from "./roomRouter.ts";
@@ -80,6 +85,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
 
   // The routing state holds the canonical copy of each human utterance, so it appears once even
   // before any member thread commits its copy.
+  const hostThreadOpenable = roomHasRealHostThread(input.room);
   for (const utterance of input.state.humanUtterances) {
     items.push({
       type: "message",
@@ -92,6 +98,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       text: utterance.text,
       createdAt: utterance.createdAt,
       utteranceNumber: utterance.utteranceNumber,
+      ...(hostThreadOpenable ? {} : { openable: false }),
     });
   }
 

@@ -1,7 +1,14 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、投向本房间的定时任务、bot 心跳与记事编辑器、上下文块统计与会话轮换/摘要重建操作。
 // 边界：只读 rooms.context / 定时任务订阅两个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
 // 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作经 canEdit 与各自命令的 permissionAtom 门控。
-import type { EnvironmentId, Room, RoomId, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
+import {
+  isSyntheticRoomHostThreadId,
+  type EnvironmentId,
+  type Room,
+  type RoomId,
+  type RoomMember,
+  type RoomTimelineItem,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { roomInstanceMembers, isPendingRoomThreadId } from "@n9tools/client-runtime/state/rooms";
@@ -59,7 +66,7 @@ export type RoomContextRoom = Pick<
   Room,
   "id" | "projectId" | "folders" | "replyPolicy" | "handoffLimit"
 > &
-  Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "orchestration">> & {
+  Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "orchestration" | "hasHostThread">> & {
     readonly hostThreadId?: Room["hostThreadId"] | null;
   };
 
@@ -169,18 +176,26 @@ export function RoomContextPanel(props: {
     overview === null
       ? parsed
       : filterSummaryUnits({ parsed, members: props.members, ledger: overview.ledger });
+  const threadCanOpen = (threadId: string) =>
+    !isPendingRoomThreadId(threadId) &&
+    !isSyntheticRoomHostThreadId(threadId) &&
+    !(props.room.hasHostThread === false && threadId === String(props.room.hostThreadId ?? ""));
+  const targetJumpable = (target: NonNullable<ReturnType<typeof summaryUnitTarget>>) =>
+    target.kind === "timeline"
+      ? !isPendingRoomThreadId(target.threadId)
+      : threadCanOpen(target.threadId);
   const jumpableUnitIds = new Set<string>();
   for (const section of SECTION_ORDER) {
     for (const unit of visible.units[section]) {
       const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-      if (target !== null && !isPendingRoomThreadId(target.threadId)) {
+      if (target !== null && targetJumpable(target)) {
         jumpableUnitIds.add(unit.id);
       }
     }
   }
   for (const unit of visible.units.excerpt) {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target !== null && !isPendingRoomThreadId(target.threadId)) {
+    if (target !== null && targetJumpable(target)) {
       jumpableUnitIds.add(unit.id);
     }
   }
@@ -195,7 +210,7 @@ export function RoomContextPanel(props: {
 
   const jump = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target === null || isPendingRoomThreadId(target.threadId)) return;
+    if (target === null || !targetJumpable(target)) return;
     if (target.kind === "timeline") props.onJumpToTimeline(target.messageId);
     else props.onOpenThread(target.threadId);
   };

@@ -184,6 +184,7 @@ const withHarness = <A, E>(
     };
     readonly activeSubagents?: ReadonlyArray<string>;
     readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
+    readonly defaultModelSelection?: ModelSelection | null;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
@@ -388,7 +389,12 @@ const withHarness = <A, E>(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
-      Layer.provide(ServerSettings.layerTest({ defaultModelSelection: model })),
+      Layer.provide(
+        ServerSettings.layerTest({
+          defaultModelSelection:
+            options.defaultModelSelection === undefined ? model : options.defaultModelSelection,
+        }),
+      ),
       Layer.provide(ProviderRegistry.layerEmpty),
     );
     const mcpLayer =
@@ -5660,3 +5666,168 @@ it.effect(
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
 );
+
+describe("room mentions with spaced full member names", () => {
+  it.effect("posts @01 Lead（负责人） and dispatches into the member thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const spec: BotTemplateSpec = {
+            persona: "owner",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* harness.bots.create({
+            spec,
+            name: "01 Lead（负责人）",
+            copySeedNotes: false,
+          });
+          const summon = yield* harness.rooms.summon({
+            threadId: hostThread,
+            text: "@01 Lead（负责人） init",
+          });
+          assert.isDefined(
+            summon.room.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === "01 Lead（负责人）",
+            ),
+          );
+          const member = summon.room.members.find(
+            (candidate) => candidate.kind === "bot" && candidate.name === "01 Lead（负责人）",
+          )!;
+          yield* Ref.set(harness.dispatched, []);
+          const posted = yield* harness.rooms.postHumanMessage({
+            roomId: summon.room.room.id,
+            text: "@01 Lead（负责人）  测试点名",
+          });
+          assert.deepStrictEqual(posted.recipients, [member.memberId]);
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(dispatches, 1);
+          assert.include(dispatches[0]!.text, "@01 Lead（负责人）  测试点名");
+          const timeline = yield* harness.rooms.timeline({ roomId: summon.room.room.id });
+          assert.strictEqual(timeline.state.humanUtteranceCount, 2);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room host thread boundaries", () => {
+  it.effect(
+    "keeps 0-folder rooms without a real host thread before and after addFolder, while folder rooms have one",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const zero = yield* harness.rooms.createRoom({
+                name: "chat only",
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              assert.isTrue(zero.room.isZeroFolder === true);
+              assert.strictEqual(zero.room.hasHostThread, false);
+              assert.isTrue(String(zero.room.hostThreadId).startsWith(`room-host:${zero.room.id}`));
+              yield* harness.rooms.postHumanMessage({
+                roomId: zero.room.id,
+                text: "hello room",
+              });
+              const zeroTimeline = yield* harness.rooms.timeline({ roomId: zero.room.id });
+              const zeroItem = zeroTimeline.items.find((item) => item.type === "message")!;
+              assert.strictEqual(zeroItem.type, "message");
+              assert.strictEqual(zeroItem.openable, false);
+              assert.strictEqual(zeroItem.threadId, zero.room.hostThreadId);
+
+              const mounted = yield* harness.rooms.addFolder({
+                roomId: zero.room.id,
+                projectId,
+              });
+              assert.strictEqual(mounted.room.hasHostThread, false);
+              assert.isTrue(
+                String(mounted.room.hostThreadId).startsWith(`room-host:${zero.room.id}`),
+              );
+              const afterMount = yield* harness.rooms.timeline({ roomId: zero.room.id });
+              const afterItem = afterMount.items.find((item) => item.type === "message")!;
+              assert.strictEqual(afterItem.type, "message");
+              assert.strictEqual(afterItem.openable, false);
+
+              const hosted = yield* harness.rooms.createRoom({
+                name: "with folder",
+                projectId,
+                modelSelection: model,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              assert.strictEqual(hosted.room.hasHostThread, true);
+              assert.isFalse(String(hosted.room.hostThreadId).startsWith("room-host:"));
+              yield* harness.rooms.postHumanMessage({
+                roomId: hosted.room.id,
+                text: "hello hosted",
+              });
+              const hostedTimeline = yield* harness.rooms.timeline({
+                roomId: hosted.room.id,
+              });
+              const hostedItem = hostedTimeline.items.find((item) => item.type === "message")!;
+              assert.strictEqual(hostedItem.type, "message");
+              assert.isUndefined(hostedItem.openable);
+              assert.strictEqual(hostedItem.threadId, hosted.room.hostThreadId);
+            }),
+          { defaultModelSelection: null },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+});
+
+describe("room create model selection", () => {
+  it.effect("uses an explicitly chosen model when no default model exists", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const chosen = {
+        instanceId: "codex",
+        model: "gpt-explicit",
+      } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "needs model",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.include(refused.message, "Choose a default model");
+
+            const created = yield* harness.rooms.createRoom({
+              name: "chosen model",
+              projectId,
+              modelSelection: chosen,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            assert.strictEqual(created.room.hasHostThread, true);
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, chosen);
+          }),
+        { defaultModelSelection: null },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});

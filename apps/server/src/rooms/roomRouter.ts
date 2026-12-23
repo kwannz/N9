@@ -108,8 +108,9 @@ export const roomDeliveryId = (
   `room:${fnv1aHex(`${roomId}\u0000${sourceKey}\u0000${targetMemberId}`)}` as MessageId;
 
 // 邮箱主文里的 @ 不是点名：只有行首、空白、标点或 Unicode 名称字符之后的 @ 才算。
-const MENTION = /(?<![A-Za-z0-9._+-])@([^\s@]+)/gu;
+const MENTION_TOKEN = /^[^\s@]+/u;
 const MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]+$/u;
+const MENTION_TRAILING_CHAR = /^[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]$/u;
 
 const stripFencedCodeBlocks = (text: string): string => {
   const lines = text.split("\n");
@@ -150,6 +151,40 @@ export interface RoomMentions {
   readonly names: ReadonlyArray<string>;
 }
 
+const isMentionWhitespace = (character: string | undefined): boolean =>
+  character !== undefined && /\s/u.test(character);
+
+/**
+ * A known name may end before whitespace, an `@`, punctuation or CJK text, but never inside a
+ * longer ASCII word. A trailing full stop is punctuation when it is the end of the token
+ * (`@Ann.`), not when another word follows (`@Ann.Next`).
+ */
+const isValidMentionTail = (text: string, index: number): boolean => {
+  if (index >= text.length) return true;
+  const character = text[index]!;
+  if (character === "@" || isMentionWhitespace(character)) return true;
+  if (!MENTION_PREFIX_BOUNDARY.test(character)) return true;
+  if (!MENTION_TRAILING_CHAR.test(character)) return false;
+  let cursor = index;
+  while (cursor < text.length && MENTION_TRAILING_CHAR.test(text[cursor]!)) cursor += 1;
+  if (cursor >= text.length) return true;
+  const next = text[cursor]!;
+  return next === "@" || isMentionWhitespace(next);
+};
+
+/** Matches the reserved `@everyone` word with the lexical token's trailing-punctuation rules. */
+const matchesEveryoneMention = (text: string, index: number): boolean => {
+  const word = "everyone";
+  if (!text.startsWith(word, index)) return false;
+  const afterWord = index + word.length;
+  if (afterWord >= text.length) return true;
+  const next = text[afterWord]!;
+  if (next === "@" || isMentionWhitespace(next)) return true;
+  const tokenMatch = MENTION_TOKEN.exec(text.slice(index));
+  const token = tokenMatch?.[0]?.replace(MENTION_TRAILING, "");
+  return token === word;
+};
+
 /** Parses human text only. Bot wakeups are typed tool calls; model output is never scanned for @. */
 export function parseRoomMentions(
   text: string,
@@ -167,13 +202,33 @@ export function parseRoomMentions(
     .replace(BLOCKQUOTE_LINE, " ")
     .replace(INLINE_CODE, " ")
     .normalize("NFC");
-  for (const match of searchable.matchAll(MENTION)) {
-    const token = match[1]?.replace(MENTION_TRAILING, "").normalize("NFC").toLowerCase();
-    if (token === undefined || token.length === 0) continue;
-    if (token === "everyone") {
+  const haystack = searchable.toLowerCase();
+  for (let index = 0; index < haystack.length; index += 1) {
+    if (haystack[index] !== "@") continue;
+    // 邮箱、路径或标识符里的 @ 不是点名：前导边界与词法兜底共用。
+    if (index > 0 && MENTION_PREFIX_BOUNDARY.test(haystack[index - 1]!)) continue;
+    const after = index + 1;
+    if (after >= haystack.length) continue;
+    if (matchesEveryoneMention(haystack, after)) {
       everyone = true;
       continue;
     }
+    // Known names may contain spaces, punctuation and CJK; match the longest name at this @.
+    let matched: string | null = null;
+    for (const candidate of knownByLength) {
+      if (!haystack.startsWith(candidate, after)) continue;
+      if (!isValidMentionTail(haystack, after + candidate.length)) continue;
+      matched = candidate;
+      break;
+    }
+    if (matched !== null) {
+      names.add(matched);
+      continue;
+    }
+    // Preserve the original whitespace-token fallback (trailing punctuation, ASCII word boundary).
+    const tokenMatch = MENTION_TOKEN.exec(haystack.slice(after));
+    const token = tokenMatch?.[0]?.replace(MENTION_TRAILING, "");
+    if (token === undefined || token.length === 0) continue;
     if (known.has(token)) {
       names.add(token);
       continue;

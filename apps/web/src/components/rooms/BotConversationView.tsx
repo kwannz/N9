@@ -6,8 +6,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
 import * as Option from "effect/Option";
+import { PanelRightIcon } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -32,6 +34,8 @@ export function BotConversationView(props: {
   readonly botId: string;
 }) {
   const m = useMessages();
+  const narrowViewport = useMediaQuery("max-xl");
+  const [notesOpen, setNotesOpen] = useState(false);
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -107,10 +111,24 @@ export function BotConversationView(props: {
   const visibleMessages = messages.filter((message) => message.role !== "system");
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1">
+    <div className="relative flex min-h-0 min-w-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="border-b border-border/60 px-4 py-3">
-          <h2 className="truncate font-semibold text-lg">{bot.name}</h2>
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+          <h2 className="min-w-0 flex-1 truncate font-semibold text-lg">{bot.name}</h2>
+          {narrowViewport ? (
+            <Button
+              size="compact"
+              variant={notesOpen ? "secondary" : "outline"}
+              aria-expanded={notesOpen}
+              aria-label={m(msg("Bot notes"))}
+              onClick={() => setNotesOpen((open) => !open)}
+            >
+              <PanelRightIcon aria-hidden />
+              <span className="sr-only">
+                <T>Bot notes</T>
+              </span>
+            </Button>
+          ) : null}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4">
           {visibleMessages.length === 0 ? (
@@ -132,32 +150,64 @@ export function BotConversationView(props: {
           )}
         </div>
         <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
-          <Textarea
-            rows={2}
-            value={local.draft}
-            disabled={local.sending}
-            aria-label={m(msg`Message ${{ name: bot.name }}`)}
-            placeholder={m(msg("Send this Bot a message."))}
-            onChange={(event) => update({ draft: event.currentTarget.value })}
-            onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                void send();
-              }
-            }}
-          />
-          <Button
-            size="sm"
-            onClick={() => void send()}
-            disabled={!canSend || local.sending || local.draft.trim().length === 0}
-          >
-            <T>Send</T>
-          </Button>
+          {local.error === null ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {local.error}
+            </p>
+          )}
+          <div className="flex min-w-0 items-end gap-2">
+            <Textarea
+              className="min-w-0 flex-1"
+              rows={2}
+              value={local.draft}
+              disabled={local.sending}
+              aria-label={m(msg`Message ${{ name: bot.name }}`)}
+              placeholder={m(msg("Send this Bot a message."))}
+              onChange={(event) => update({ draft: event.currentTarget.value })}
+              onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              onClick={() => void send()}
+              disabled={!canSend || local.sending || local.draft.trim().length === 0}
+            >
+              <T>Send</T>
+            </Button>
+          </div>
         </div>
       </div>
-      <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-border/60 p-3">
-        <BotMemoryEditor environmentId={props.environmentId} botId={props.botId} />
-      </aside>
+      {narrowViewport ? (
+        notesOpen ? (
+          <div
+            className="absolute inset-0 z-20 flex justify-end bg-background/40"
+            onClick={() => setNotesOpen(false)}
+          >
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label={m(msg("Bot notes"))}
+              className="flex h-full w-80 max-w-[92%] flex-col overflow-y-auto border-s border-border/60 bg-background p-3 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex justify-end">
+                <Button size="compact" variant="ghost" onClick={() => setNotesOpen(false)}>
+                  <T>Close</T>
+                </Button>
+              </div>
+              <BotMemoryEditor environmentId={props.environmentId} botId={props.botId} />
+            </aside>
+          </div>
+        ) : null
+      ) : (
+        <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-border/60 p-3">
+          <BotMemoryEditor environmentId={props.environmentId} botId={props.botId} />
+        </aside>
+      )}
     </div>
   );
 }

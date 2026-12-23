@@ -28,6 +28,11 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthSessionId,
+  type BotTemplateSpec,
   CheckpointId,
   CheckpointRef,
   CommandId,
@@ -98,6 +103,8 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as BotService from "../bots/BotService.ts";
+import { CurrentCaller } from "../rooms/access/RoomManagementGuard.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -5814,3 +5821,90 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+const productionBotProjectId = ProjectId.make("project:production-bot-test");
+
+// Mirrors how layerProduction assembles BotService with the shared orchestration graph:
+// BotService's production layer is built over RuntimeLayer.layer in one memo map, so its
+// ThreadManagementService/OrchestratorV2 references resolve to the same singletons.
+const layerProductionBotServiceTest = RuntimeLayer.layerBotServiceProduction.pipe(
+  Layer.provideMerge(RuntimeLayer.layer),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provide(layerProjectServiceTest),
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provide(layerServerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerPlatformTest),
+);
+
+const productionCaller = {
+  kind: "ws_session" as const,
+  sessionId: AuthSessionId.make("production-bot-test-owner"),
+  scopes: [AuthProvidersManageScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
+};
+
+it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (it) => {
+  it.effect("sends and rotates a Bot standalone session through the shared thread services", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json, scripts_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          ${productionBotProjectId}, 'Production Bot Project', ${process.cwd()}, NULL, '[]',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+        )
+      `.pipe(Effect.orDie);
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const spec: BotTemplateSpec = {
+        persona: "Production wiring check",
+        defaultModel: modelSelection,
+        runtimeModeLimit: "full-access",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* Effect.gen(function* () {
+        const bot = yield* bots.create({ name: "Production Bot", spec, copySeedNotes: false });
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "hello from production layer",
+          projectId: productionBotProjectId,
+        });
+        const sentShell = yield* threads.getThreadShell(sent.threadId);
+        assert.isNotNull(sentShell);
+        assert.equal(String(sentShell?.projectId), String(productionBotProjectId));
+        assert.equal(sentShell?.runtimeMode, "full-access");
+        const rotated = yield* bots.rotateSession({
+          botId: bot.botId,
+          projectId: productionBotProjectId,
+        });
+        assert.notEqual(rotated.threadId, sent.threadId);
+        assert.equal(rotated.previousThreadId, sent.threadId);
+        const rotatedShell = yield* threads.getThreadShell(rotated.threadId);
+        assert.isNotNull(rotatedShell);
+        assert.equal(rotatedShell?.runtimeMode, "full-access");
+        const reused = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "second message reuses the active session",
+          projectId: productionBotProjectId,
+        });
+        assert.equal(reused.threadId, rotated.threadId);
+        const updated = yield* bots.get({ botId: bot.botId });
+        assert.equal(updated.standaloneThreadId, rotated.threadId);
+        yield* bots.update({
+          botId: bot.botId,
+          overrides: { runtimeModeLimit: { mode: "override", value: "approval-required" } },
+        });
+        const clampedShell = yield* threads.getThreadShell(rotated.threadId);
+        assert.equal(clampedShell?.runtimeMode, "approval-required");
+      }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+    }),
+  );
+});

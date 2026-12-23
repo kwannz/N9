@@ -24406,5 +24406,9 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "d36e2b2e78e9b90c": "Open default model settings",
+  "ec9ab3996061f657": "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
+  "fb831ae7b38d7b2b": "No member was mentioned. Add @member or @everyone to wake a bot.",
+  "7f4f5ef8e7430216": "Choose a default model in Settings before creating a room in this folder."
 }

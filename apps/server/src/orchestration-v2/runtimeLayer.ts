@@ -524,6 +524,12 @@ const layerRoomRouter = Layer.effectDiscard(
   Layer.provide(layerOrchestratorProvided),
 );
 
+// BotService reads ThreadManagementService/OrchestratorV2 during layer construction;
+// provide the same memoized references so it shares the orchestration graph singletons.
+export const layerBotServiceProduction = BotService.layer.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+);
+
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
@@ -550,7 +556,7 @@ export const layerProduction = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(layerDynamicWorkflowsProvided),
   Layer.provideMerge(BotTemplateService.layer),
-  Layer.provideMerge(BotService.layer),
+  Layer.provideMerge(layerBotServiceProduction),
   Layer.provideMerge(layerRoomRouter),
   Layer.provideMerge(RoomAccessPolicy.layer),
   Layer.provideMerge(ContextHubService.layer),

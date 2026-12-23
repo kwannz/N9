@@ -129,8 +129,15 @@ vi.mock(
   import("./RoomContextPanel"),
   () =>
     ({
-      RoomContextPanel: (props: { readonly canEdit?: boolean }) => (
-        <div data-testid="room-context-panel" data-can-edit={String(props.canEdit)} />
+      RoomContextPanel: (props: { readonly canEdit?: boolean; readonly compact?: boolean }) => (
+        <div
+          data-testid="room-context-panel"
+          data-can-edit={String(props.canEdit)}
+          data-compact={String(props.compact === true)}
+          className={
+            props.compact === true ? "w-80 max-w-full min-w-0 shrink-0" : "w-80 min-w-64 shrink-0"
+          }
+        />
       ),
     }) as never,
 );
@@ -466,5 +473,191 @@ describe("RoomView permissions", () => {
     expect(scoutItem?.textContent).not.toContain("Update available");
     expect(plainItem?.textContent).toContain("Update available");
     state.templates = [];
+  });
+
+  it("never renders synthetic room host threads as navigable", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const synthetic = ThreadId.make(`room-host:${roomId}`);
+    const base = makeSummary();
+    const zeroSummary = {
+      ...base,
+      room: {
+        ...base.room,
+        hostThreadId: synthetic,
+        hasHostThread: false,
+        isZeroFolder: true,
+        folders: [],
+        mountedFolders: [],
+        projectId: ProjectId.make("__chat__"),
+      },
+    } as RoomSummary;
+    const human = {
+      roomId,
+      memberId: RoomMemberId.make("human:room"),
+      kind: "human",
+      botId: null,
+      threadId: synthetic,
+      threads: [],
+      name: "You",
+      joinedAt: "2026-01-01T00:00:00.000Z",
+    } as RoomMember;
+    const humanMessage = {
+      type: "message",
+      order: 1,
+      eventSequence: 1,
+      messageId: MessageId.make("message:human"),
+      threadId: synthetic,
+      role: "user",
+      author: { kind: "human", name: "You" },
+      text: "zero folder message",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      openable: false,
+    } as RoomTimelineItem;
+    configure(zeroSummary, [human], [humanMessage]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText("zero folder message")).toBeVisible();
+    expect(page.getByRole("button", { name: "Open thread" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Open member thread" }).elements()).toHaveLength(0);
+  });
+
+  it("overlays room context at 1024x700 without shrinking the room column", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1024, 700);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    const base = makeSummary();
+    const summary = {
+      ...base,
+      room: { ...base.room, name: "N9-Test" },
+    } as RoomSummary;
+    const members = Array.from({ length: 9 }, (_, index) =>
+      makeMember(`thread:member-${index}`, {
+        memberId: RoomMemberId.make(`rmi:member-${index}`),
+        instanceId: RoomMemberInstanceId.make(`rmi:member-${index}`),
+        name: `Member ${index} with a longer name`,
+      }),
+    );
+    configure(summary, members);
+    const container = document.createElement("div");
+    container.style.width = "496px";
+    container.style.height = "658px";
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
+    expect(title.getBoundingClientRect().width).toBeGreaterThan(40);
+    const list = screen.container.querySelector<HTMLElement>('ul[aria-label="Room members"]')!;
+    expect(list.getBoundingClientRect().height).toBeLessThan(60);
+    expect(getComputedStyle(list).flexWrap).toBe("nowrap");
+    const composer = page.getByTestId("room-composer").element();
+    const widthBefore = composer.getBoundingClientRect().width;
+    expect(widthBefore).toBeGreaterThan(400);
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "true");
+    expect(panel.element().parentElement?.parentElement?.className).toContain("absolute");
+    const widthAfter = composer.getBoundingClientRect().width;
+    expect(Math.abs(widthAfter - widthBefore)).toBeLessThanOrEqual(1);
+    expect(widthAfter).toBeGreaterThan(400);
+  });
+
+  it("keeps the room compact at 1132x822 with context overlaid", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1132, 822);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    const base = makeSummary();
+    const summary = {
+      ...base,
+      room: { ...base.room, name: "N9-Test" },
+    } as RoomSummary;
+    const members = Array.from({ length: 9 }, (_, index) =>
+      makeMember(`thread:member-${index}`, {
+        memberId: RoomMemberId.make(`rmi:member-${index}`),
+        instanceId: RoomMemberInstanceId.make(`rmi:member-${index}`),
+        name: `Member ${index} with a longer name`,
+      }),
+    );
+    configure(summary, members);
+    const container = document.createElement("div");
+    container.style.width = "604px";
+    container.style.height = "780px";
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    expect(screen).toBeDefined();
+    const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
+    expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
+    const list = screen.container.querySelector<HTMLElement>('ul[aria-label="Room members"]')!;
+    expect(list.getBoundingClientRect().height).toBeLessThan(60);
+    expect(getComputedStyle(list).flexWrap).toBe("nowrap");
+    const composer = page.getByTestId("room-composer").element();
+    const widthBefore = composer.getBoundingClientRect().width;
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "true");
+    const widthAfter = composer.getBoundingClientRect().width;
+    expect(Math.abs(widthAfter - widthBefore)).toBeLessThanOrEqual(1);
+    expect(widthAfter).toBeGreaterThan(500);
+  });
+
+  it("keeps room context beside the room at 1440x900", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1440, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    configure(makeSummary(), [makeMember("thread:red")]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    const composer = page.getByTestId("room-composer").element();
+    const widthBefore = composer.getBoundingClientRect().width;
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toBeVisible();
+    expect(panel).toHaveAttribute("data-compact", "false");
+    expect(panel.element().parentElement?.className).not.toContain("absolute");
+    const widthAfter = composer.getBoundingClientRect().width;
+    expect(widthBefore - widthAfter).toBeGreaterThan(200);
   });
 });

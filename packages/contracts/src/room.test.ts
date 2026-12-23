@@ -8,11 +8,14 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   RoomAddMemberInput,
   RoomBot,
+  RoomCreateInput,
   RoomSummary,
   RoomTimeline,
   RoomTimelineInput,
   botMayUseFolder,
+  isSyntheticRoomHostThreadId,
   roomFolderIds,
+  roomHasRealHostThread,
 } from "./room.ts";
 
 const decodeTimelineInput = Schema.decodeUnknownSync(RoomTimelineInput);
@@ -241,5 +244,33 @@ describe("multi-folder rooms and admin bots", () => {
     expect(botMayUseFolder({ admin: false }, decoded.room, decoded.room.folders[0]!)).toBe(true);
     expect(botMayUseFolder({ admin: false }, decoded.room, elsewhere)).toBe(false);
     expect(botMayUseFolder({ admin: true }, decoded.room, elsewhere)).toBe(true);
+  });
+});
+
+describe("room host thread and creation model contract", () => {
+  it("distinguishes synthetic host thread ids from real host threads", () => {
+    expect(isSyntheticRoomHostThreadId("room-host:room-1")).toBe(true);
+    expect(isSyntheticRoomHostThreadId("thread:real")).toBe(false);
+    expect(isSyntheticRoomHostThreadId(null)).toBe(false);
+    expect(roomHasRealHostThread({ hostThreadId: "thread:real" as never })).toBe(true);
+    expect(roomHasRealHostThread({ hostThreadId: "room-host:room-1" as never })).toBe(false);
+    expect(
+      roomHasRealHostThread({ hostThreadId: "thread:real" as never, hasHostThread: false }),
+    ).toBe(false);
+    expect(
+      roomHasRealHostThread({ hostThreadId: "thread:real" as never, hasHostThread: true }),
+    ).toBe(true);
+  });
+
+  it("accepts an optional host model selection on room creation", () => {
+    const decodeCreate = Schema.decodeUnknownSync(RoomCreateInput);
+    const decoded = decodeCreate({
+      name: "rooms",
+      projectId: "project-1",
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+      modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
+    });
+    expect(decoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
   });
 });

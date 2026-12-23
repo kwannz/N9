@@ -119,10 +119,31 @@ export const Room = Schema.Struct({
   metadataVersion: Schema.optional(NonNegativeInt),
   /** True when the room has zero mounted project folders (chat-only room). */
   isZeroFolder: Schema.optional(Schema.Boolean),
+  /** True when the room has a real host thread; zero-folder rooms have none. */
+  hasHostThread: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type Room = typeof Room.Type;
+
+const SYNTHETIC_HOST_THREAD_PREFIX = "room-host:";
+
+/**
+ * Whether a thread id belongs to a real host thread. Older servers synthesize
+ * `room-host:<roomId>` for zero-folder rooms, which is not backed by any projection.
+ */
+export function isSyntheticRoomHostThreadId(threadId: string | null | undefined): boolean {
+  return typeof threadId === "string" && threadId.startsWith(SYNTHETIC_HOST_THREAD_PREFIX);
+}
+
+/** Whether the room's host thread is real and can be opened in a thread view. */
+export function roomHasRealHostThread(
+  room: Pick<Room, "hostThreadId"> & { readonly hasHostThread?: boolean | null | undefined },
+): boolean {
+  if (room.hasHostThread === false) return false;
+  if (room.hasHostThread === true) return true;
+  return !isSyntheticRoomHostThreadId(room.hostThreadId);
+}
 
 /** The room's folders, home first, tolerating servers that predate multi-folder rooms. */
 export function roomFolderIds(room: Pick<Room, "projectId" | "folders">): ReadonlyArray<ProjectId> {
@@ -424,6 +445,8 @@ const RoomTimelineMessage = Schema.Struct({
   text: Schema.String,
   createdAt: IsoDateTime,
   utteranceNumber: Schema.optional(NonNegativeInt),
+  /** False when the message's thread is synthetic (no real host thread to open). */
+  openable: Schema.optional(Schema.Boolean),
 });
 
 const RoomTimelineNotice = Schema.Struct({
@@ -663,6 +686,11 @@ export const RoomCreateInput = Schema.Struct({
   orchestration: Schema.optional(RoomOrchestrationPolicy),
   /** Human display name in the room; defaults to the host thread's title. */
   hostName: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Model for the host thread created when folders are mounted. Falls back to
+   * the folder's/default model settings; 0-folder rooms have no host thread.
+   */
+  modelSelection: Schema.optional(ModelSelection),
   /** Idempotency key for room creation. */
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
@@ -677,6 +705,7 @@ export const RoomAddMemberInput = Schema.Struct({
 });
 export type RoomAddMemberInput = typeof RoomAddMemberInput.Type;
 
+/** Mounting a folder never creates or changes a host thread, so it needs no default model. */
 export const RoomFolderInput = Schema.Struct({
   roomId: RoomId,
   projectId: ProjectId,

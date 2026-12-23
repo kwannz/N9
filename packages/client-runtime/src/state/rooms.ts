@@ -2,6 +2,7 @@
 // 边界：只通过 WebSocket RPC 契约访问环境；不复制服务端路由逻辑，也不在本地推进移交计数或纪元。
 // 不变量：每个房间的读模型按 roomId 分键；任何写成功后都刷新该房间的摘要与时间线，避免显示过期的待投或暂停状态。
 import {
+  isSyntheticRoomHostThreadId,
   roomFolderIds,
   WS_METHODS,
   type EnvironmentId,
@@ -376,7 +377,7 @@ export function roomHomeFolderLocked(room: RoomHomeFolderInput, projectId: Proje
     projectId === room.projectId &&
     hostThreadId !== undefined &&
     hostThreadId !== null &&
-    !String(hostThreadId).startsWith("room-host:")
+    !isSyntheticRoomHostThreadId(hostThreadId)
   );
 }
 

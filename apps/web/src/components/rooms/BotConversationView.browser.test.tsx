@@ -10,6 +10,7 @@ import {
   type BotNote,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -19,6 +20,7 @@ const state = vi.hoisted(() => ({
   notes: [] as ReadonlyArray<BotNote>,
   messages: [] as ReadonlyArray<unknown>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+  sendFailure: null as string | null,
 }));
 
 vi.mock(
@@ -71,6 +73,13 @@ vi.mock(
         (command: { readonly __key: string }) =>
         (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
           state.calls.push({ command: command.__key, value });
+          if (command.__key === "sendMessage" && state.sendFailure !== null) {
+            return Promise.resolve(
+              AsyncResult.failure(
+                Cause.fail(new Error(state.sendFailure)),
+              ) as AsyncResult.AsyncResult<unknown, never>,
+            );
+          }
           return Promise.resolve(AsyncResult.success(undefined));
         },
     }) as never,
@@ -126,6 +135,7 @@ describe("BotConversationView", () => {
       { id: MessageId.make("m2"), role: "assistant", text: "hello person" },
     ];
     state.calls = [];
+    state.sendFailure = null;
     await using screen = await render(
       <BotConversationView environmentId={environmentId} botId={botId} />,
     );
@@ -137,6 +147,28 @@ describe("BotConversationView", () => {
     await expect
       .poll(() => state.calls.find((call) => call.command === "sendMessage")?.value)
       .toEqual({ environmentId, input: { botId, text: "hi" } });
+  });
+
+  it("renders send failures and keeps the draft", async () => {
+    state.bot = scout;
+    state.messages = [];
+    state.calls = [];
+    state.sendFailure = "ThreadManagementService is not available on this server.";
+    try {
+      await using screen = await render(
+        <BotConversationView environmentId={environmentId} botId={botId} />,
+      );
+      expect(screen).toBeDefined();
+      const input = page.getByRole("textbox", { name: "Message Scout" });
+      await userEvent.type(input, "keep me");
+      await userEvent.click(page.getByRole("button", { name: "Send" }));
+      await expect
+        .element(page.getByRole("alert"))
+        .toHaveTextContent("ThreadManagementService is not available on this server.");
+      await expect.element(input).toHaveValue("keep me");
+    } finally {
+      state.sendFailure = null;
+    }
   });
 
   it("lists, adds and removes Bot memory notes", async () => {
@@ -152,11 +184,18 @@ describe("BotConversationView", () => {
       },
     ];
     state.calls = [];
+    state.sendFailure = null;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
     await using screen = await render(
       <BotConversationView environmentId={environmentId} botId={botId} />,
     );
     expect(screen).toBeDefined();
     await expect.element(page.getByText("keep this")).toBeVisible();
+    expect(page.getByRole("button", { name: "Bot notes" }).elements()).toHaveLength(0);
     await userEvent.type(page.getByRole("textbox", { name: "New Bot note" }), "remember");
     await userEvent.click(page.getByRole("button", { name: "Add note" }));
     await expect
@@ -166,5 +205,37 @@ describe("BotConversationView", () => {
     await expect
       .poll(() => state.calls.find((call) => call.command === "removeNote")?.value)
       .toEqual({ environmentId, input: { botId, noteId: "note:1" } });
+  });
+
+  it("collapses Bot notes into a toggleable drawer on narrow viewports", async () => {
+    state.bot = scout;
+    state.messages = [];
+    state.notes = [
+      {
+        noteId: "note:1",
+        botId: BotId.make(botId),
+        text: "keep this",
+        source: "person",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    state.calls = [];
+    state.sendFailure = null;
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1000, 700);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await using screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+    );
+    expect(screen).toBeDefined();
+    expect(page.getByText("keep this").elements()).toHaveLength(0);
+    const toggle = page.getByRole("button", { name: "Bot notes" });
+    await userEvent.click(toggle);
+    await expect.element(page.getByRole("dialog", { name: "Bot notes" })).toBeVisible();
+    await expect.element(page.getByText("keep this")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    await expect.element(page.getByRole("dialog", { name: "Bot notes" })).not.toBeInTheDocument();
   });
 });

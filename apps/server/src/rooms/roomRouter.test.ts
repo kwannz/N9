@@ -978,6 +978,120 @@ describe("room mention prefix, code block and normalization support", () => {
   );
 });
 
+describe("room mention spaced, punctuation and prefix-overlap names", () => {
+  it.effect("matches full member names containing spaces, CJK and full-width punctuation", () =>
+    Effect.sync(() => {
+      const members = [
+        { name: "01 Lead（负责人）" },
+        { name: "02 Researcher（调研工程师）" },
+        { name: "Ann" },
+        { name: "Ann Lee" },
+      ] as const;
+      assert.deepStrictEqual(parseRoomMentions("@01 Lead（负责人）  测试点名", members), {
+        everyone: false,
+        names: ["01 lead（负责人）"],
+      });
+      assert.deepStrictEqual(
+        parseRoomMentions("请 @02 Researcher（调研工程师），并看看 @01 Lead（负责人）！", members),
+        { everyone: false, names: ["02 researcher（调研工程师）", "01 lead（负责人）"] },
+      );
+      assert.deepStrictEqual(parseRoomMentions("（@Ann Lee）请回复", members), {
+        everyone: false,
+        names: ["ann lee"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("前 @Ann Lee，后 @Ann。", members), {
+        everyone: false,
+        names: ["ann lee", "ann"],
+      });
+      assert.deepStrictEqual(
+        humanRecipients("mentions", parseRoomMentions("@Ann Lee hi", members), [
+          human,
+          { ...bot("ann"), name: "Ann" },
+          { ...bot("ann-lee"), name: "Ann Lee" },
+        ]),
+        [RoomMemberId.make("bot:ann-lee")],
+      );
+    }),
+  );
+
+  it.effect("prefers the longest known name at each @ and validates the tail boundary", () =>
+    Effect.sync(() => {
+      const members = [{ name: "Ann" }, { name: "Ann Lee" }] as const;
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee please", members), {
+        everyone: false,
+        names: ["ann lee"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann please", members), {
+        everyone: false,
+        names: ["ann"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann LeeX", members), {
+        everyone: false,
+        names: ["ann"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann LeeX", [{ name: "Ann Lee" }]), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann.Lee", [{ name: "Ann Lee" }]), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee.", members), {
+        everyone: false,
+        names: ["ann lee"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee.Next", members), {
+        everyone: false,
+        names: ["ann"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee.Next", [{ name: "Ann Lee" }]), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee!", members), {
+        everyone: false,
+        names: ["ann lee"],
+      });
+    }),
+  );
+
+  it.effect("keeps @everyone reserved and ignores emails and code blocks", () =>
+    Effect.sync(() => {
+      const members = [{ name: "01 Lead（负责人）" }, { name: "everyone" }] as const;
+      assert.deepStrictEqual(parseRoomMentions("@everyone 大家好", members), {
+        everyone: true,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Everyone， 大家好", members), {
+        everyone: true,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Everyone，", members), {
+        everyone: true,
+        names: [],
+      });
+      const plain = [{ name: "01 Lead（负责人）" }] as const;
+      assert.deepStrictEqual(parseRoomMentions("mail a@everyone.com", plain), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@everyone's", plain), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("`@01 Lead（负责人）` 请 `@everyone`", plain), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(
+        parseRoomMentions("```\n@01 Lead（负责人）\n```\n@everyone 请看", members),
+        { everyone: true, names: [] },
+      );
+    }),
+  );
+});
+
 describe("room mention Unicode and email routing", () => {
   it.effect("property: Chinese names match without a space while email addresses never do", () =>
     Effect.sync(() => {

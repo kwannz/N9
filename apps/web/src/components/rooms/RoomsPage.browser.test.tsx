@@ -255,6 +255,36 @@ describe("RoomsPage", () => {
     await expect.element(page.getByTestId("bot-conversation")).toHaveTextContent("bot:scout");
   });
 
+  it("keeps the room sidebar title on one line at 1024x700", async () => {
+    state.search = { env: environmentId };
+    state.params = {};
+    state.navigations = [];
+    state.links = [];
+    state.roomsQuery = {
+      data: { rooms: [] },
+      error: null,
+      isPending: false,
+      refresh: state.refresh,
+    };
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: state.refresh };
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1024, 700);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+    };
+    await using screen = await render(<RoomsPage />);
+    expect(screen).toBeDefined();
+    const aside = screen.container.querySelector('aside[aria-label="N9 Bots"]');
+    expect(aside).not.toBeNull();
+    const title = [...aside!.querySelectorAll("span")].find(
+      (span) => span.textContent === "N9 Bots",
+    );
+    expect(title).toBeDefined();
+    expect(title!.getBoundingClientRect().height).toBeLessThan(32);
+    await expect.element(page.getByRole("button", { name: "Create room" })).toBeVisible();
+    await expect.element(page.getByText("Bot templates")).toBeVisible();
+  });
+
   it("redirects legacy ?room= links to the content window preserving env", () => {
     const options = Route.options as unknown as {
       readonly beforeLoad?: (input: {

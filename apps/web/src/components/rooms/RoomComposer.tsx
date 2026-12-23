@@ -1,7 +1,7 @@
 // 职责：房间输入框：发送人类发言，并在 @ 后只列出房间里的 bot 成员与 @everyone。
 // 边界：只调用 rooms.postMessage；点名解析与投递由服务端负责，客户端不做本地路由。
 // 不变量：点发送即乐观上屏并清空输入；RPC 失败时回滚乐观消息、恢复草稿并显示原因；成功时通知回收本地乐观消息；同一时刻至多一个发送请求。
-import type { EnvironmentId, RoomId, RoomMember } from "@n9tools/contracts";
+import type { EnvironmentId, RoomId, RoomMember, RoomReplyPolicy } from "@n9tools/contracts";
 import { T, useGT } from "gt-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 
@@ -21,6 +21,7 @@ export function RoomComposer(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly members: ReadonlyArray<RoomMember>;
+  readonly replyPolicy: RoomReplyPolicy;
   readonly paused: boolean;
   /** 已归档房间拒绝发言；调用方同时把 canPost 置为 false。 */
   readonly archived: boolean;
@@ -40,6 +41,7 @@ export function RoomComposer(props: {
   const [closedToken, setClosedToken] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [emptyMentionNotice, setEmptyMentionNotice] = useState(false);
 
   const token = mentionTokenAt(draft, caret);
   const tokenKey = token === null ? null : `${token.start}:${token.query}`;
@@ -69,6 +71,7 @@ export function RoomComposer(props: {
     const localId = props.onPostStart(text);
     setSending(true);
     setError(null);
+    setEmptyMentionNotice(false);
     setDraft("");
     setCaret(0);
     setActiveIndex(0);
@@ -83,6 +86,10 @@ export function RoomComposer(props: {
       setDraft(text);
       setError(failure);
       return;
+    }
+    if (result._tag === "Success") {
+      const wokeNobody = result.value.recipients.length === 0 && result.value.queued.length === 0;
+      setEmptyMentionNotice(props.replyPolicy === "mentions" && wokeNobody);
     }
     const utteranceNumber = result._tag === "Success" ? result.value.utteranceNumber : undefined;
     void props.onPostSettled(localId, utteranceNumber);
@@ -142,9 +149,10 @@ export function RoomComposer(props: {
           ))}
         </ul>
       ) : null}
-      <div className="flex items-end gap-2">
+      <div className="flex min-w-0 items-end gap-2">
         <Textarea
           ref={textareaRef}
+          className="min-w-0 flex-1"
           rows={2}
           value={draft}
           disabled={!props.canPost}
@@ -155,6 +163,7 @@ export function RoomComposer(props: {
             setCaret(event.currentTarget.selectionStart);
             setActiveIndex(0);
             setClosedToken(null);
+            setEmptyMentionNotice(false);
           }}
           onClick={(event) => setCaret(event.currentTarget.selectionStart)}
           onKeyDown={onKeyDown}
@@ -171,6 +180,11 @@ export function RoomComposer(props: {
       {error !== null ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      ) : null}
+      {emptyMentionNotice ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          <T>No member was mentioned. Add @member or @everyone to wake a bot.</T>
         </p>
       ) : null}
       {props.archived ? (

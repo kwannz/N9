@@ -195,11 +195,11 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             aria-label={gt`N9 Bots`}
             className="flex w-64 min-h-0 shrink-0 flex-col border-e border-border/60"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
-              <span className="font-medium text-sm">
+            <div className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">
+              <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
                 <T>N9 Bots</T>
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 <Button
                   size="compact"
                   variant="outline"
