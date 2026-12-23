@@ -61,6 +61,7 @@ import {
   primaryMemberThreadId,
   roomFolderRows,
   roomThreadOpenableFor,
+  roomWriteState,
   timelineAuthorOpenable,
 } from "./roomContext.logic.ts";
 import {
@@ -472,7 +473,7 @@ function RoomTimelineScreen(props: {
   const signature = roomTimelineSignature(snapshot, members);
   // 归档的房间只读：服务端拒绝发言、恢复、提议与改动，界面只留还原与删除。
   const archived = room.archivedAt !== null;
-  const canChange = canOperate && !archived;
+  const { legacy, canChange } = roomWriteState(room, canOperate);
   const orchestration = roomOrchestration(room);
   const noticeReplyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
@@ -805,7 +806,7 @@ function RoomTimelineScreen(props: {
                     {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
                   </Text>
                 ) : null}
-                {member.kind === "bot" && canRemoveMember && !archived ? (
+                {member.kind === "bot" && canRemoveMember && !archived && !legacy ? (
                   <Pressable
                     onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}
                   >
@@ -890,6 +891,15 @@ function RoomTimelineScreen(props: {
         {archived ? (
           <Text fontSize={12} color={theme.muted} numberOfLines={0}>
             {m(msg("This room is archived and read-only. Restore it to continue."))}
+          </Text>
+        ) : null}
+        {legacy && !archived ? (
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {m(
+              msg(
+                "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+              ),
+            )}
           </Text>
         ) : null}
         {canOperate || lifecycle.canManage ? null : (
@@ -1069,7 +1079,13 @@ function RoomTimelineScreen(props: {
               ? m(msg("Read-only connection: sending is disabled."))
               : archived
                 ? m(msg("This room is archived. Restore it to send messages."))
-                : m(msg("Message the room. @ a member to wake it."))
+                : legacy
+                  ? m(
+                      msg(
+                        "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+                      ),
+                    )
+                  : m(msg("Message the room. @ a member to wake it."))
           }
           multiline
           onTextChanged={(change) => {

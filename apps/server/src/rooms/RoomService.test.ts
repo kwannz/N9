@@ -7,6 +7,7 @@ import {
   AuthSessionId,
   BotId,
   MessageId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RoomId,
@@ -48,6 +49,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { roomDeliveryId } from "./roomRouter.ts";
@@ -64,6 +66,10 @@ import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemb
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -237,7 +243,6 @@ const withHarness = <A, E>(
     readonly defaultModelSelection?: ModelSelection | null;
     readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly providers?: ReadonlyArray<ServerProvider>;
-    readonly scratchProjectIds?: ReadonlyArray<string>;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
@@ -283,13 +288,34 @@ const withHarness = <A, E>(
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
-          const [running, waitingThreads, usages, compactionTimes, fixtures] = yield* Effect.all([
+          const [
+            running,
+            waitingThreads,
+            usages,
+            compactionTimes,
+            fixtures,
+            currentModes,
+            created,
+          ] = yield* Effect.all([
             Ref.get(busy),
             Ref.get(waiting),
             Ref.get(usage),
             Ref.get(compactions),
             Ref.get(providerThreadFixtures),
+            Ref.get(modes),
+            Ref.get(createdThreadShells),
           ]);
+          if (
+            String(threadId).startsWith("room-host:") ||
+            String(threadId).startsWith("pending:") ||
+            (shellFor(currentModes, threadId) === null && created[threadId] === undefined)
+          ) {
+            return yield* Effect.fail({
+              _tag: "ProjectionStoreThreadNotFoundError",
+              threadId,
+              message: `No orchestration projection exists for thread ${threadId}.`,
+            } as never);
+          }
           const threadUsage = usages[threadId];
           const providerThreads =
             fixtures[threadId] ??
@@ -433,17 +459,76 @@ const withHarness = <A, E>(
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
     );
-    const scratchProjectIds = new Set(options.scratchProjectIds ?? []);
-    const managedFoldersLayer = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
-      scratchRoot: Effect.succeedNone,
-      settledScratchRoot: Effect.succeedNone,
-      ensureScratchProject: Effect.die("unused"),
-      isScratchProject: (candidate: unknown) =>
-        Effect.succeed(scratchProjectIds.has(String(candidate))),
-      folderForThread: () => Effect.succeedNone,
-      namedProjectsRoot: "",
-      createNamedProject: () => Effect.die("unused"),
-    } as unknown as ManagedProjectFolders.ManagedProjectFolders["Service"]);
+    const baseDir = NodePath.dirname(file);
+    const projectServiceLayer = Layer.effect(
+      ProjectService.ProjectService,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        type ProjectRow = {
+          readonly project_id: string;
+          readonly title: string;
+          readonly workspace_root: string;
+        };
+        const projectOfRow = (row: ProjectRow) => ({
+          id: row.project_id,
+          title: row.title,
+          workspaceRoot: row.workspace_root,
+        });
+        return {
+          getById: (id: ProjectId) =>
+            sql<ProjectRow>`
+              SELECT project_id, title, workspace_root FROM projection_projects
+              WHERE project_id = ${id} AND deleted_at IS NULL LIMIT 1
+            `.pipe(
+              Effect.map((rows) =>
+                rows[0] === undefined ? Option.none() : Option.some(projectOfRow(rows[0])),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    projectId: id,
+                    cause,
+                  }),
+              ),
+            ),
+          getByWorkspaceRoot: (workspaceRoot: string) =>
+            sql<ProjectRow>`
+              SELECT project_id, title, workspace_root FROM projection_projects
+              WHERE workspace_root = ${workspaceRoot} AND deleted_at IS NULL LIMIT 1
+            `.pipe(
+              Effect.map((rows) =>
+                rows[0] === undefined ? Option.none() : Option.some(projectOfRow(rows[0])),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    workspaceRoot,
+                    cause,
+                  }),
+              ),
+            ),
+          bootstrap: () => Effect.die("scratch project bootstrap is not used in this test harness"),
+          update: () => Effect.die("scratch project update is not used in this test harness"),
+        } as unknown as ProjectService.ProjectService["Service"];
+      }),
+    ).pipe(Layer.provide(database));
+    const managedFoldersLayer = ManagedProjectFolders.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          database,
+          projectServiceLayer,
+          NodeServices.layer,
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+          Layer.succeed(GitWorkflow.GitWorkflowService, {
+            repositoryRoot: () => Effect.succeed(null),
+          } as never),
+          Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+          secureRandom,
+        ),
+      ),
+    );
     const baseLayer = RoomService.layerWithOptions({
       botsRootDir: null,
       ...(options.stopWaitTimeoutMs === undefined
@@ -4817,11 +4902,11 @@ describe("project-bound rooms and legacy binding", () => {
             templateId: String(bot.id),
             displayName: "Legacy One",
             folderAccess: { kind: "none" },
-            currentThreadId: "thread:legacy-scratch",
+            currentThreadId: redThread,
             threads: [
               {
                 projectId: "project:scratch",
-                threadId: "thread:legacy-scratch",
+                threadId: redThread,
                 bindingKind: "scratch",
                 scratchDir: "/tmp/legacy-scratch",
               },
@@ -4860,11 +4945,11 @@ describe("project-bound rooms and legacy binding", () => {
           assert.isTrue(String(member?.threadId).startsWith("pending:"));
           assert.lengthOf(member?.threads ?? [], 0);
           const scratchRow = yield* sql<{ readonly binding_status: string }>`
-            SELECT binding_status FROM room_instance_threads WHERE thread_id = 'thread:legacy-scratch'
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${redThread}
           `;
           assert.strictEqual(scratchRow[0]?.binding_status, "detached");
           const tombstones = yield* sql<{ readonly thread_id: string }>`
-            SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = 'thread:legacy-scratch'
+            SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${redThread}
           `;
           assert.lengthOf(tombstones, 1);
 
@@ -4958,10 +5043,10 @@ describe("project-bound rooms and legacy binding", () => {
               kind: "subset",
               folders: [{ projectId: docsProject, access: "read-write" }],
             },
-            currentThreadId: "thread:docs-old",
+            currentThreadId: redThread,
             threads: [
               { projectId, threadId: redThread },
-              { projectId: docsProject, threadId: "thread:docs-old" },
+              { projectId: docsProject, threadId: blueThread },
             ],
           });
 
@@ -4981,7 +5066,7 @@ describe("project-bound rooms and legacy binding", () => {
           assert.deepStrictEqual(bound.room.folders, [projectId]);
           assert.strictEqual(bound.room.mountedFolders?.[0]?.access, "read-only");
           const docsRow = yield* sql<{ readonly binding_status: string }>`
-            SELECT binding_status FROM room_instance_threads WHERE thread_id = 'thread:docs-old'
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${blueThread}
           `;
           assert.strictEqual(docsRow[0]?.binding_status, "detached");
           const homeRow = yield* sql<{ readonly binding_status: string }>`
@@ -5092,11 +5177,15 @@ describe("project-bound rooms and legacy binding", () => {
               },
             ],
           });
-          const pending = yield* harness.rooms
-            .bindProject({ roomId: pendingRoom, projectId })
-            .pipe(Effect.flip);
-          assert.strictEqual(errorCode(pending), "conflict");
-          assert.include(pending.message, "queued work");
+          const boundPending = yield* harness.rooms.bindProject({
+            roomId: pendingRoom,
+            projectId,
+          });
+          assert.strictEqual(boundPending.room.projectBinding, "project");
+          const pendingAfterBind = yield* sql<{ readonly pending_json: string }>`
+            SELECT pending_json FROM room_route_state WHERE room_id = ${pendingRoom}
+          `;
+          assert.strictEqual(pendingAfterBind[0]?.pending_json, "[]");
 
           const busyRoom = RoomId.make("room:legacy-busy");
           const bot = yield* harness.rooms.createBot({
@@ -5128,65 +5217,6 @@ describe("project-bound rooms and legacy binding", () => {
           assert.strictEqual(errorCode(busy), "conflict");
           assert.include(busy.message, "active work");
 
-          const stalePendingRoom = RoomId.make("room:legacy-stale-pending");
-          yield* insertLegacyRoom(sql, {
-            roomId: stalePendingRoom,
-            name: "Legacy Stale Pending",
-            hostThreadId: null,
-            paused: false,
-            epoch: 0,
-            folders: [],
-            pending: [
-              {
-                deliveryId: "delivery:pending-old",
-                sequence: 1,
-                sourceKey: "human:1",
-                sourceMessageId: "message:pending-old",
-                targetMemberId: "rmi:legacy-three",
-                kind: "human",
-                text: "queued before stop",
-                author: { kind: "human", name: "You" },
-                runtimeModeCeiling: null,
-                status: "pending",
-                epoch: 0,
-                createdAt: "2026-12-13T00:00:00.000Z",
-              },
-            ],
-          });
-          yield* harness.rooms.stop(stalePendingRoom);
-          const stoppedState = yield* sql<{
-            readonly epoch: number;
-            readonly pending_json: string;
-          }>`
-            SELECT epoch, pending_json FROM room_route_state WHERE room_id = ${stalePendingRoom}
-          `;
-          assert.strictEqual(stoppedState[0]?.epoch, 1);
-          assert.include(stoppedState[0]?.pending_json, "delivery:pending-old");
-          const stalePending = yield* harness.rooms
-            .bindProject({ roomId: stalePendingRoom, projectId })
-            .pipe(Effect.flip);
-          assert.strictEqual(errorCode(stalePending), "conflict");
-          assert.include(stalePending.message, "queued work");
-          assert.strictEqual(
-            (yield* harness.rooms.getRoom(stalePendingRoom)).room.projectBinding,
-            "legacy",
-          );
-          const legacyResume = yield* harness.rooms.resume(stalePendingRoom).pipe(Effect.flip);
-          assert.strictEqual(errorCode(legacyResume), "invalid_request");
-          // Once the stale queue is gone, binding and resuming must not dispatch it into the project.
-          yield* sql`UPDATE room_route_state SET pending_json = '[]' WHERE room_id = ${stalePendingRoom}`;
-          const boundAfterClear = yield* harness.rooms.bindProject({
-            roomId: stalePendingRoom,
-            projectId,
-          });
-          assert.strictEqual(boundAfterClear.room.projectBinding, "project");
-          yield* harness.rooms.resume(stalePendingRoom);
-          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
-          const pendingAfterResume = yield* sql<{ readonly pending_json: string }>`
-            SELECT pending_json FROM room_route_state WHERE room_id = ${stalePendingRoom}
-          `;
-          assert.strictEqual(pendingAfterResume[0]?.pending_json, "[]");
-
           const hostBusyRoom = RoomId.make("room:legacy-host-busy");
           yield* insertLegacyRoom(sql, {
             roomId: hostBusyRoom,
@@ -5217,6 +5247,207 @@ describe("project-bound rooms and legacy binding", () => {
             Effect.flip,
           );
           assert.strictEqual(errorCode(alreadyBound), "conflict");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "clears stale pending on bind and resume plus restart never dispatch it into the project",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const stalePendingRoom = RoomId.make("room:legacy-stale-pending");
+        const pendingEntry = {
+          deliveryId: "delivery:pending-old",
+          sequence: 1,
+          sourceKey: "human:1",
+          sourceMessageId: "message:pending-old",
+          targetMemberId: "rmi:legacy-three",
+          kind: "human",
+          text: "queued before stop",
+          author: { kind: "human", name: "You" },
+          runtimeModeCeiling: null,
+          status: "pending",
+          epoch: 0,
+          createdAt: "2026-12-13T00:00:00.000Z",
+        };
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            yield* insertLegacyRoom(sql, {
+              roomId: stalePendingRoom,
+              name: "Legacy Stale Pending",
+              hostThreadId: null,
+              paused: false,
+              epoch: 0,
+              folders: [],
+              pending: [pendingEntry],
+            });
+            yield* harness.rooms.stop(stalePendingRoom);
+            const stoppedState = yield* sql<{
+              readonly epoch: number;
+              readonly pending_json: string;
+              readonly open_asks_json: string;
+              readonly open_tells_json: string;
+            }>`
+              SELECT epoch, pending_json, open_asks_json, open_tells_json
+              FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(stoppedState[0]?.epoch, 1);
+            assert.include(stoppedState[0]?.pending_json, "delivery:pending-old");
+            const legacyResume = yield* harness.rooms.resume(stalePendingRoom).pipe(Effect.flip);
+            assert.strictEqual(errorCode(legacyResume), "invalid_request");
+            const bound = yield* harness.rooms.bindProject({
+              roomId: stalePendingRoom,
+              projectId,
+            });
+            assert.strictEqual(bound.room.projectBinding, "project");
+            assert.deepStrictEqual(bound.state.pending, []);
+            const cleared = yield* sql<{
+              readonly pending_json: string;
+              readonly open_asks_json: string;
+              readonly open_tells_json: string;
+            }>`
+              SELECT pending_json, open_asks_json, open_tells_json
+              FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(cleared[0]?.pending_json, "[]");
+            assert.strictEqual(cleared[0]?.open_asks_json, "[]");
+            assert.strictEqual(cleared[0]?.open_tells_json, "[]");
+            yield* harness.rooms.resume(stalePendingRoom);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          }),
+        );
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.getRoom(stalePendingRoom);
+            assert.strictEqual(room.room.projectBinding, "project");
+            assert.deepStrictEqual(room.state.pending, []);
+            yield* harness.rooms.resume(stalePendingRoom);
+            yield* harness.rooms.start().pipe(Effect.scoped);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+            const pendingAfterRestart = yield* sql<{ readonly pending_json: string }>`
+              SELECT pending_json FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(pendingAfterRestart[0]?.pending_json, "[]");
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("cancels a paused legacy room's active round on bind and never dispatches it", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const roomId = RoomId.make("room:legacy-active-round");
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Active Round",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const now = "2026-12-13T00:00:00.000Z";
+          yield* sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+              max_turns, turns_used, status, budget_state, stop_reason, route_generation, epoch,
+              lease_owner, lease_expires_at, heartbeat_at, created_at, updated_at
+            ) VALUES (
+              'rnd:legacy-paused', ${roomId}, 1, 'free_form', NULL, 2, 0, 'active', 'active',
+              NULL, 0, 1, 'worker', '2026-12-13T00:02:00.000Z', ${now}, ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_round_turns (
+              turn_id, round_id, room_id, ordinal, role, instance_id, isolation_mode, attempt,
+              attempt_key, fencing_token, status, thread_id, run_id, created_at, updated_at
+            ) VALUES (
+              'turn:legacy-paused', 'rnd:legacy-paused', ${roomId}, 0, 'speaker', 'rmi:legacy-three',
+              NULL, 1, 'rr:rnd:legacy-paused:0:speaker:rmi:legacy-three:1', 0, 'planned', NULL,
+              NULL, ${now}, ${now}
+            )
+          `;
+          const bound = yield* harness.rooms.bindProject({ roomId, projectId });
+          assert.strictEqual(bound.room.projectBinding, "project");
+          const rounds = yield* sql<{
+            readonly status: string;
+            readonly stop_reason: string;
+            readonly route_generation: number;
+          }>`SELECT status, stop_reason, route_generation FROM room_rounds WHERE round_id = 'rnd:legacy-paused'`;
+          assert.strictEqual(rounds[0]?.status, "cancelled");
+          assert.strictEqual(rounds[0]?.stop_reason, "room_bound");
+          assert.isAtLeast(rounds[0]?.route_generation ?? 0, 1);
+          const turns = yield* sql<{
+            readonly status: string;
+            readonly fencing_token: number;
+          }>`SELECT status, fencing_token FROM room_round_turns WHERE round_id = 'rnd:legacy-paused'`;
+          assert.strictEqual(turns[0]?.status, "cancelled");
+          assert.isAtLeast(turns[0]?.fencing_token ?? 0, 1);
+          yield* harness.rooms.resume(roomId);
+          yield* harness.rooms.start().pipe(Effect.scoped);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          const still = yield* sql<{ readonly status: string }>`
+            SELECT status FROM room_rounds WHERE round_id = 'rnd:legacy-paused'
+          `;
+          assert.strictEqual(still[0]?.status, "cancelled");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("reports a missing real host thread as a diagnostic bind error", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-missing-host",
+            name: "Legacy Missing Host",
+            hostThreadId: "thread:missing-host",
+            paused: true,
+            folders: [{ projectId }],
+          });
+          const failed = yield* harness.rooms
+            .bindProject({
+              roomId: RoomId.make("room:legacy-missing-host"),
+              projectId,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(failed), "invalid_request");
+          assert.include(failed.message, "thread:missing-host");
+          assert.include(failed.message, "no longer exists");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("createRoom skips unused modelSelection validation when reusing a real host", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const created = yield* harness.rooms.createRoom({
+            ...roomInput(4),
+            modelSelection: { instanceId: "missing", model: "missing" } as never,
+          });
+          assert.strictEqual(created.room.hostThreadId, hostThread);
+          assert.strictEqual(created.room.projectBinding, "project");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -5275,48 +5506,45 @@ describe("project-bound rooms and legacy binding", () => {
     Effect.gen(function* () {
       const db = tempDatabase();
       const scratchProject = "project:scratch";
-      yield* withHarness(
-        db.file,
-        (harness) =>
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql`
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
               INSERT INTO projection_projects (
                 project_id, title, workspace_root, default_model_selection_json, scripts_json,
                 created_at, updated_at, deleted_at
               ) VALUES (
-                ${scratchProject}, 'No project', '/tmp/scratch', NULL, '[]',
+                ${scratchProject}, 'No project', ${NodePath.join(db.dir, "scratch")}, NULL, '[]',
                 '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
               )
             `;
-            const created = yield* harness.rooms
-              .createRoom({
-                name: "scratch attempt",
-                projectId: scratchProject as never,
-                mountedFolders: [{ projectId: scratchProject as never, access: "read-write" }],
-                replyPolicy: "mentions",
-                handoffLimit: 4,
-              })
-              .pipe(Effect.flip);
-            assert.strictEqual(errorCode(created), "invalid_request");
-            assert.include(created.message, "scratch");
-            yield* insertLegacyRoom(sql, {
-              roomId: "room:legacy-scratch-target",
-              name: "Legacy Scratch Target",
-              hostThreadId: null,
-              paused: true,
-              folders: [],
-            });
-            const bound = yield* harness.rooms
-              .bindProject({
-                roomId: RoomId.make("room:legacy-scratch-target"),
-                projectId: scratchProject as never,
-              })
-              .pipe(Effect.flip);
-            assert.strictEqual(errorCode(bound), "invalid_request");
-            assert.include(bound.message, "scratch");
-          }),
-        { scratchProjectIds: [scratchProject] },
+          const created = yield* harness.rooms
+            .createRoom({
+              name: "scratch attempt",
+              projectId: scratchProject as never,
+              mountedFolders: [{ projectId: scratchProject as never, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(created), "invalid_request");
+          assert.include(created.message, "scratch");
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-scratch-target",
+            name: "Legacy Scratch Target",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const bound = yield* harness.rooms
+            .bindProject({
+              roomId: RoomId.make("room:legacy-scratch-target"),
+              projectId: scratchProject as never,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(bound), "invalid_request");
+          assert.include(bound.message, "scratch");
+        }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

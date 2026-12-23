@@ -8,7 +8,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { ContextHubError } from "../../../contextHub/ContextHubService.ts";
 import type { ContextHubPrincipal } from "../../../contextHub/skillIndex.ts";
 import * as ContextHubModule from "../../../contextHub/ContextHubService.ts";
-import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
+import { resolveLiveRoomPrincipal, tombstonedRoomMessage } from "../../roomAccessGate.ts";
 import { ContextHubToolkit } from "./tools.ts";
 
 const resolveCaller = Effect.fn("contextHub.resolveCaller")(function* (operation: string) {
@@ -24,7 +24,7 @@ const resolveCaller = Effect.fn("contextHub.resolveCaller")(function* (operation
   if (principal.kind === "tombstoned") {
     return yield* new ContextHubError({
       code: "room_member_revoked",
-      message: "The calling room member has been removed.",
+      message: tombstonedRoomMessage(principal),
     });
   }
   if (!principal.roomAccess.allowMcp) {

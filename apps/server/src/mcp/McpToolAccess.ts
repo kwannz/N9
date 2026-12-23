@@ -36,6 +36,7 @@ import {
   checkRoomToolCall,
   filterRoomToolResult,
   resolveLiveRoomPrincipal,
+  tombstonedRoomMessage,
 } from "./roomAccessGate.ts";
 import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -530,7 +531,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (principal.kind === "tombstoned") {
           return yield* new OrchestratorMcpFailure({
             code: "capability_denied",
-            message: "The calling room member has been removed.",
+            message: tombstonedRoomMessage(principal),
           });
         }
         if (principal.kind === "active_room_member") {

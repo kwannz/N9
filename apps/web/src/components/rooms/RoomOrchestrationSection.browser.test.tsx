@@ -59,7 +59,12 @@ describe("RoomOrchestrationSection", () => {
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
-        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+        }}
         members={[red as never]}
         canEdit
       />,
@@ -102,7 +107,12 @@ describe("RoomOrchestrationSection", () => {
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
-        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+        }}
         members={[red as never]}
         canEdit
       />,
@@ -121,6 +131,7 @@ describe("RoomOrchestrationSection", () => {
       id: roomId,
       replyPolicy: "mentions" as const,
       handoffLimit: 8,
+      projectBinding: "project" as const,
       orchestration: {
         mode: "group_engine" as const,
         engineMode: "moderated" as const,
@@ -177,6 +188,7 @@ describe("RoomOrchestrationSection", () => {
           id: roomId,
           replyPolicy: "mentions",
           handoffLimit: 8,
+          projectBinding: "project",
           orchestration: {
             mode: "group_engine",
             engineMode: "moderated",
@@ -214,7 +226,12 @@ describe("RoomOrchestrationSection", () => {
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
-        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+        }}
         members={[red as never]}
         canEdit
       />,
@@ -252,7 +269,12 @@ describe("RoomOrchestrationSection", () => {
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
-        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+        }}
         members={[red as never]}
         canEdit
       />,
@@ -270,7 +292,12 @@ describe("RoomOrchestrationSection", () => {
     await using screen = await render(
       <RoomOrchestrationSection
         environmentId={environmentId}
-        room={{ id: roomId, replyPolicy: "mentions", handoffLimit: 8 }}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+        }}
         members={[red as never]}
         canEdit
       />,
@@ -295,5 +322,28 @@ describe("RoomOrchestrationSection", () => {
         },
       });
     await expect.element(save).toBeDisabled();
+  });
+
+  it("disables orchestration editing and explains binding for a legacy room", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "legacy",
+        }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect.element(page.getByText(/not bound to a project yet/)).toBeVisible();
+    await expect.element(page.getByRole("combobox", { name: "Orchestration mode" })).toBeDisabled();
+    await expect.element(page.getByRole("spinbutton", { name: "Handoff limit" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
   });
 });

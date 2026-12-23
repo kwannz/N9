@@ -539,19 +539,27 @@ export type EvaluatedRoomThreadPolicy =
       readonly isReadOnlyOrZeroFolder: boolean;
     };
 
+export const LEGACY_ROOM_ACCESS_MESSAGE =
+  "This room is not bound to a project yet. Bind it to a project before continuing.";
+
+/** User-facing denial for a tombstoned thread; legacy rooms prompt binding instead of member removal. */
+export function threadAccessTombstoneMessage(
+  threadId: ThreadId,
+  access: {
+    readonly kind?: "tombstoned" | undefined;
+    readonly reason?: "legacy_room" | undefined;
+    readonly instanceId?: RoomMemberInstanceId | undefined;
+  },
+): string {
+  return access.reason === "legacy_room"
+    ? LEGACY_ROOM_ACCESS_MESSAGE
+    : `Thread ${threadId} belongs to removed room member ${access.instanceId}.`;
+}
+
 /**
  * Single authoritative room-thread policy evaluator shared by Orchestrator and RuntimePolicyV2.
  * Guarantees identical ceiling and revoked-folder semantics across dispatch, steering, queuing, and runtime resolution.
  */
-export function threadAccessTombstoneMessage(
-  threadId: ThreadId,
-  access: Extract<ThreadAccessResolution, { readonly kind: "tombstoned" }>,
-): string {
-  return access.reason === "legacy_room"
-    ? `This room is not bound to a project yet. Bind it to a project before continuing.`
-    : `Thread ${threadId} belongs to removed room member ${access.instanceId}.`;
-}
-
 export function evaluateRoomThreadAccessPolicy(input: {
   readonly access: ThreadAccessResolution;
   readonly threadId: ThreadId;

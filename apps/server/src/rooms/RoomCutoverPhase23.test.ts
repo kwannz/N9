@@ -339,7 +339,6 @@ const createLegacyRoomFixture = (input: {
   readonly hostThreadId?: string | null;
   readonly handoffLimit?: number;
   readonly runtimeModeCeiling?: "approval-required" | "auto" | "full-access";
-  readonly projectBinding?: "project" | "legacy";
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -358,7 +357,7 @@ const createLegacyRoomFixture = (input: {
         ${roomId}, ${input.name}, ${input.hostThreadId ?? null}, 'You', 'mentions',
         ${handoffLimit}, ${input.runtimeModeCeiling ?? "approval-required"},
         ${JSON.stringify({ mode: "router", replyPolicy: "mentions", handoffLimit })},
-        0, 0, 0, 0, NULL, ${input.projectBinding ?? "legacy"}, ${now}, ${now}
+        0, 0, 0, 0, NULL, 'legacy', ${now}, ${now}
       )
     `;
     for (const [index, folder] of input.folders.entries()) {
@@ -864,26 +863,24 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
             assert.notStrictEqual(resolvedReadOnlyPolicy.cwd, scratchDir);
             assert.deepStrictEqual(resolvedReadOnlyPolicy.sandboxPolicy, { type: "readOnly" });
 
-            // 2. Multi-folder room (read-only + read-write).
-            const multiRoom = (yield* createLegacyRoomFixture({
-              name: "Multi Folder Room",
-              folders: [
-                { projectId: projA, access: "read-write" },
-                { projectId: projB, access: "read-only" },
-              ],
+            // 2. Bound single-project room access changes.
+            const multiRoom = (yield* rooms.createRoom({
+              name: "Bound Project Room",
+              projectId: projA,
+              mountedFolders: [{ projectId: projA, access: "read-only" }],
+              replyPolicy: "mentions",
               handoffLimit: 4,
               runtimeModeCeiling: "auto",
-              projectBinding: "project",
             })).room;
             assert.strictEqual(multiRoom.isZeroFolder, false);
-            assert.strictEqual(multiRoom.mountedFolders?.length, 2);
+            assert.strictEqual(multiRoom.mountedFolders?.length, 1);
             const updatedFolderRoom = (yield* rooms.setFolderAccess({
               roomId: multiRoom.id,
-              projectId: projB,
+              projectId: projA,
               access: "read-write",
             })).room;
             assert.strictEqual(
-              updatedFolderRoom.mountedFolders?.find((f) => f.projectId === projB)?.access,
+              updatedFolderRoom.mountedFolders?.find((f) => f.projectId === projA)?.access,
               "read-write",
             );
 
@@ -967,7 +964,7 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
 
             // Existing room still readable.
             const stillReadable = (yield* rooms.getRoom(multiRoom.id)).room;
-            assert.strictEqual(stillReadable.name, "Multi Folder Room");
+            assert.strictEqual(stillReadable.name, "Bound Project Room");
 
             // 6. deleteRoom cleans F017 tables cleanly.
             yield* rooms.deleteRoom(zeroRoom1.id);
@@ -2272,15 +2269,13 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
             yield* insertProjectRow(sql, projA, "Repo A", repoA);
             yield* insertProjectRow(sql, projB, "Repo B", repoB);
 
-            const room = (yield* createLegacyRoomFixture({
+            const room = (yield* rooms.createRoom({
               name: "Approval Required Downgrade Room",
-              folders: [
-                { projectId: projA, access: "read-write" },
-                { projectId: projB, access: "read-write" },
-              ],
+              projectId: projA,
+              mountedFolders: [{ projectId: projA, access: "read-write" }],
+              replyPolicy: "mentions",
               handoffLimit: 4,
               runtimeModeCeiling: "approval-required",
-              projectBinding: "project",
             })).room;
 
             const tpl = yield* templates.create({
@@ -3745,21 +3740,20 @@ it.effect(
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
           const members = yield* RoomMemberService.RoomMemberService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const projA = ProjectId.make("proj-r6-legacy");
           const projB = ProjectId.make("proj-r6-legacy-b");
           yield* insertProjectRow(sql, projA, "Repo A", repoA);
           yield* insertProjectRow(sql, projB, "Repo B", repoB);
-          const room = (yield* createLegacyRoomFixture({
+          const room = (yield* rooms.createRoom({
             name: "R6 Legacy Clamp Room",
-            folders: [
-              { projectId: projA, access: "read-write" },
-              { projectId: projB, access: "read-write" },
-            ],
+            projectId: projA,
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
-            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r6-legacy-tpl"),
@@ -3808,7 +3802,7 @@ it.effect(
             type: "thread.create",
             commandId: CommandId.make("cmd-r6-legacy-create-later"),
             threadId: t2,
-            projectId: projB,
+            projectId: projA,
             title: "Later legacy clamp thread",
             modelSelection: MODEL,
             runtimeMode: "full-access",
@@ -3865,13 +3859,10 @@ it.effect(
           // While the member still has the downgraded persisted policy, replaying the legacy
           // receipt without `kind` still applies its clamp to a thread bound after the downgrade.
           yield* sql`
-            INSERT INTO room_instance_threads (
-              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
-              scratch_dir, created_at
-            ) VALUES (
-              ${room.id}, ${inst.instanceId}, ${projB}, 'mounted', 'active', ${t2}, NULL,
-              '2026-01-01T00:00:03.000Z'
-            )
+            UPDATE room_instance_threads
+            SET thread_id = ${t2}
+            WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
+              AND project_id = ${projA}
           `;
           dispatched.length = 0;
           yield* members.updateInstance(legacyInput);
@@ -3887,6 +3878,12 @@ it.effect(
                 command.runtimeMode === "approval-required",
             ),
           );
+          yield* sql`
+            UPDATE room_instance_threads
+            SET thread_id = ${t1}
+            WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
+              AND project_id = ${projA}
+          `;
 
           // After a newer upgrade, replaying that same old command must not lower the member again.
           yield* members.updateInstance({
@@ -4337,7 +4334,7 @@ it.effect(
 );
 
 it.effect(
-  "R8-3: replaying an older mixed folder downgrade still clamps A and ceiling threads",
+  "R8-3: replaying an older folder downgrade still clamps the thread after relaxation and respects a newer upgrade",
   () =>
     Effect.gen(function* () {
       const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-p24-r8-mixed-"));
@@ -4370,21 +4367,20 @@ it.effect(
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
           const members = yield* RoomMemberService.RoomMemberService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const projA = ProjectId.make("proj-r8-mixed");
           const projB = ProjectId.make("proj-r8-mixed-b");
           yield* insertProjectRow(sql, projA, "Repo A", repoA);
           yield* insertProjectRow(sql, projB, "Repo B", repoB);
-          const room = (yield* createLegacyRoomFixture({
+          const room = (yield* rooms.createRoom({
             name: "R8 Mixed Relaxation Room",
-            folders: [
-              { projectId: projA, access: "read-write" },
-              { projectId: projB, access: "read-write" },
-            ],
+            projectId: projA,
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
-            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r8-mixed-tpl"),
@@ -4405,36 +4401,29 @@ it.effect(
             commandId: CommandId.make("cmd-r8-mixed-inst"),
           });
           const tA = ThreadId.make("thread-r8-mixed-a");
-          const tB = ThreadId.make("thread-r8-mixed-b");
-          const tLateB = ThreadId.make("thread-r8-mixed-late-b");
-          for (const threadId of [tA, tB, tLateB]) {
-            yield* orchestrator.dispatch({
-              type: "thread.create",
-              commandId: CommandId.make(`cmd-r8-create-${threadId}`),
-              threadId,
-              projectId: threadId === tB || threadId === tLateB ? projB : projA,
-              title: "R8 mixed thread",
-              modelSelection: MODEL,
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              branch: null,
-              worktreePath: null,
-              createdBy: "user",
-              creationSource: "web",
-            });
-          }
-          const bind = (threadId: ThreadId, projectId: ProjectId) =>
-            sql`
-              INSERT INTO room_instance_threads (
-                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
-                scratch_dir, created_at
-              ) VALUES (
-                ${room.id}, ${inst.instanceId}, ${projectId}, 'mounted', 'active', ${threadId}, NULL,
-                '2026-01-01T00:00:01.000Z'
-              )
-            `;
-          yield* bind(tA, projA);
-          yield* bind(tB, projB);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`cmd-r8-create-${tA}`),
+            threadId: tA,
+            projectId: projA,
+            title: "R8 mixed thread",
+            modelSelection: MODEL,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* sql`
+            INSERT INTO room_instance_threads (
+              room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+              scratch_dir, created_at
+            ) VALUES (
+              ${room.id}, ${inst.instanceId}, ${projA}, 'mounted', 'active', ${tA}, NULL,
+              '2026-01-01T00:00:01.000Z'
+            )
+          `;
           const cmd1 = {
             roomId: room.id,
             instanceId: inst.instanceId,
@@ -4459,21 +4448,9 @@ it.effect(
           yield* members.updateInstance({
             roomId: room.id,
             instanceId: inst.instanceId,
-            folderAccess: {
-              kind: "subset" as const,
-              folders: [
-                { projectId: projA, access: "read-only" as const },
-                { projectId: projB, access: "read-write" as const },
-              ],
-            },
+            folderAccess: { kind: "all_mounted" },
             commandId: CommandId.make("cmd-r8-mixed-cmd2"),
           });
-          yield* sql`
-            UPDATE room_instance_threads
-            SET thread_id = ${tLateB}, binding_status = 'active'
-            WHERE room_id = ${room.id} AND instance_id = ${inst.instanceId}
-              AND project_id = ${projB}
-          `;
           dispatched.length = 0;
           tracker.revoked.length = 0;
           tracker.cleared.length = 0;
@@ -4482,18 +4459,6 @@ it.effect(
           assert.strictEqual(
             (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
             "approval-required",
-          );
-          assert.strictEqual(
-            (yield* orchestrator.getThreadRecords(tLateB, [])).thread.runtimeMode,
-            "approval-required",
-          );
-          assert.isTrue(
-            dispatched.some(
-              (command) =>
-                command.type === "thread.runtime-mode.set" &&
-                command.threadId === tLateB &&
-                command.runtimeMode === "approval-required",
-            ),
           );
           assert.include(tracker.revoked, String(tA));
           yield* members.updateInstance({
@@ -4506,18 +4471,16 @@ it.effect(
             },
             commandId: CommandId.make("cmd-r8-mixed-upgrade"),
           });
-          for (const threadId of [tA, tLateB]) {
-            yield* orchestrator.dispatch({
-              type: "thread.runtime-mode.set",
-              commandId: CommandId.make(`cmd-r8-mixed-raise-${threadId}`),
-              threadId,
-              runtimeMode: "full-access",
-            });
-            assert.strictEqual(
-              (yield* orchestrator.getThreadRecords(threadId, [])).thread.runtimeMode,
-              "full-access",
-            );
-          }
+          yield* orchestrator.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`cmd-r8-mixed-raise-${tA}`),
+            threadId: tA,
+            runtimeMode: "full-access",
+          });
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
+            "full-access",
+          );
           dispatched.length = 0;
           tracker.revoked.length = 0;
           tracker.cleared.length = 0;
@@ -4525,10 +4488,6 @@ it.effect(
           yield* members.updateInstance(cmd1);
           assert.strictEqual(
             (yield* orchestrator.getThreadRecords(tA, [])).thread.runtimeMode,
-            "full-access",
-          );
-          assert.strictEqual(
-            (yield* orchestrator.getThreadRecords(tLateB, [])).thread.runtimeMode,
             "full-access",
           );
           assert.isFalse(
@@ -4575,21 +4534,20 @@ it.effect(
         yield* Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
           const members = yield* RoomMemberService.RoomMemberService;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const projA = ProjectId.make("proj-r9-detached-a");
           const projB = ProjectId.make("proj-r9-detached-b");
           yield* insertProjectRow(sql, projA, "Repo A", repoA);
           yield* insertProjectRow(sql, projB, "Repo B", repoB);
-          const room = (yield* createLegacyRoomFixture({
+          const room = (yield* rooms.createRoom({
             name: "R9 Detached Replay Room",
-            folders: [
-              { projectId: projA, access: "read-write" },
-              { projectId: projB, access: "read-write" },
-            ],
+            projectId: projA,
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
-            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r9-detached-tpl"),
@@ -5148,15 +5106,13 @@ it.effect(
           const projB = ProjectId.make("proj-r6-paths-b");
           yield* insertProjectRow(sql, projA, "Repo A", repoA);
           yield* insertProjectRow(sql, projB, "Repo B", repoB);
-          const room = (yield* createLegacyRoomFixture({
+          const room = (yield* rooms.createRoom({
             name: "R6 Dispatch Paths",
-            folders: [
-              { projectId: projA, access: "read-write" },
-              { projectId: projB, access: "read-write" },
-            ],
+            projectId: projA,
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
-            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r6-paths-tpl"),

@@ -279,8 +279,9 @@ describe("RoomFoldersSection", () => {
     );
     await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
     await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await expect.element(page.getByRole("option", { name: "Home app" })).toBeVisible();
     expect(page.getByRole("option", { name: "No project" }).elements()).toHaveLength(0);
-    await userEvent.keyboard("{Escape}");
+    await userEvent.click(page.getByRole("option", { name: "Home app" }));
     await expect
       .element(page.getByRole("combobox", { name: "Project access" }))
       .toHaveTextContent("Read-only");

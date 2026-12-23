@@ -33,7 +33,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { isRealPathWithinRoot } from "../rooms/access/ThreadAccessPolicyPort.ts";
-import { resolveLiveRoomPrincipal } from "./roomAccessGate.ts";
+import { resolveLiveRoomPrincipal, tombstonedRoomMessage } from "./roomAccessGate.ts";
 import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -546,7 +546,7 @@ const make = Effect.gen(function* () {
       const project = yield* loadProject(scope, projection.thread.projectId);
       const roomPrincipal = yield* resolveLiveRoomPrincipal(callerScope);
       if (roomPrincipal.kind === "tombstoned") {
-        return yield* failure("capability_denied", "The calling room member has been removed.");
+        return yield* failure("capability_denied", tombstonedRoomMessage(roomPrincipal));
       }
       if (roomPrincipal.kind === "active_room_member") {
         const access = roomPrincipal.roomAccess;

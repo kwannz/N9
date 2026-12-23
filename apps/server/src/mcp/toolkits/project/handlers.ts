@@ -55,7 +55,7 @@ import {
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
+import { resolveLiveRoomPrincipal, tombstonedRoomMessage } from "../../roomAccessGate.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -858,7 +858,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       if (roomPrincipal.kind === "tombstoned") {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "The calling room member has been removed.",
+          message: tombstonedRoomMessage(roomPrincipal),
         });
       }
       const projects = yield* access;
@@ -885,7 +885,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       if (roomPrincipal.kind === "tombstoned") {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "The calling room member has been removed.",
+          message: tombstonedRoomMessage(roomPrincipal),
         });
       }
       if (
@@ -976,7 +976,16 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
   n9_project_delete: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-      if (yield* folders.isScratchProject(input.projectId))
+      const isScratch = yield* folders.isScratchProject(input.projectId).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: error.message,
+            }),
+        ),
+      );
+      if (isScratch)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:

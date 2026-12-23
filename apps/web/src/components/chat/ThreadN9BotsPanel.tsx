@@ -10,6 +10,7 @@ import {
 } from "@n9tools/client-runtime/state/rooms";
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
+  roomProjectBinding,
   type RoomId,
   type RoomSummary,
   type ScopedThreadRef,
@@ -89,7 +90,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     readonly threadKey: string;
     readonly value: string;
   }>({ threadKey, value: "" });
-  const [addingMember, setAddingMember] = useState(false);
+  const [addingMemberRoomId, setAddingMemberRoomId] = useState<RoomId | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cardError, setCardError] = useState<string | null>(null);
 
@@ -121,6 +122,8 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       ? null
       : (projectRooms.find((summary) => summary.room.id === selectedRoomId) ?? null);
   const activeRoom = selectedRoom ?? hostRoom;
+  const activeRoomBound = activeRoom !== null && roomProjectBinding(activeRoom.room) === "project";
+  const addingMember = activeRoom !== null && addingMemberRoomId === activeRoom.room.id;
   const roomsResolved = listQuery.data !== null;
   const firstLoadFailed = listQuery.error !== null && !roomsResolved;
   const listLoading = !creating && !roomsResolved && listQuery.error === null;
@@ -275,7 +278,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               value={activeRoom?.room.id ?? ""}
               onValueChange={(value) => {
                 if (typeof value !== "string" || value.length === 0) return;
-                setAddingMember(false);
+                setAddingMemberRoomId(null);
                 rememberPreferredRoom(threadKey, value);
                 updateSelection({ roomId: value as RoomId, creating: false });
               }}
@@ -308,7 +311,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           variant="outline"
           disabled={shell === null || submitting}
           onClick={() => {
-            setAddingMember(false);
+            setAddingMemberRoomId(null);
             updateSelection({ creating: true });
           }}
         >
@@ -534,21 +537,25 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             roomId={activeRoom.room.id}
             compact
             hostPanelRef={threadRef}
-            onAddMember={() => setAddingMember(true)}
+            onAddMember={() => {
+              if (activeRoomBound) setAddingMemberRoomId(activeRoom.room.id);
+            }}
             onDeleted={() => {
-              setAddingMember(false);
+              setAddingMemberRoomId(null);
               // The just-created fallback would otherwise bring the deleted room back.
               setCreatedRoom(null);
               updateSelection({ roomId: null });
             }}
           />
-          <AddMemberDialog
-            key={`add-member:${activeRoom.room.id}`}
-            environmentId={threadRef.environmentId}
-            room={activeRoom}
-            open={addingMember}
-            onOpenChange={setAddingMember}
-          />
+          {activeRoomBound ? (
+            <AddMemberDialog
+              key={`add-member:${activeRoom.room.id}`}
+              environmentId={threadRef.environmentId}
+              room={activeRoom}
+              open={addingMember}
+              onOpenChange={(open) => setAddingMemberRoomId(open ? activeRoom.room.id : null)}
+            />
+          ) : null}
         </>
       )}
     </div>

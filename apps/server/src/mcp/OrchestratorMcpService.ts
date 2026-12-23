@@ -33,6 +33,7 @@ import {
   type OrchestratorMcpScheduledTask,
   type OrchestratorMcpScheduleTaskInput,
   type RoomId,
+  roomProjectBinding,
   type OrchestratorMcpScheduleTaskResult,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
@@ -107,6 +108,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -2936,6 +2938,12 @@ const make = Effect.gen(function* () {
       ) {
         return yield* failure("invalid_request", "You can only schedule into a room you are in.");
       }
+      if (roomProjectBinding(room) !== "project") {
+        return yield* failure(
+          "invalid_request",
+          "This room is not bound to a project yet. Bind it to a project before scheduling a task into it.",
+        );
+      }
       if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
         const resolved = input.projectId ?? parent?.thread.projectId;
         if (resolved !== undefined && (resolved as string) !== "__chat__") {
@@ -3072,6 +3080,24 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        if (existing.roomId !== undefined) {
+          if (Option.isNone(rooms)) {
+            return yield* failure("invalid_request", "Rooms are not available on this server.");
+          }
+          const roomResult = yield* rooms.value.getRoom(existing.roomId).pipe(Effect.result);
+          if (Result.isFailure(roomResult)) {
+            return yield* failure(
+              "invalid_request",
+              `Could not verify the task's room: ${roomResult.failure.message}`,
+            );
+          }
+          if (roomProjectBinding(roomResult.success.room) !== "project") {
+            return yield* failure(
+              "invalid_request",
+              "This room is not bound to a project yet. Bind it to a project before editing its scheduled task.",
+            );
+          }
+        }
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)

@@ -63,6 +63,7 @@ import {
   checkRoomProjectAccess,
   checkRoomTargetThreadWrite,
   resolveLiveRoomPrincipal,
+  tombstonedRoomMessage,
 } from "../../roomAccessGate.ts";
 import { threadNotFound } from "../../threadAccess.ts";
 import {
@@ -531,7 +532,7 @@ const make = Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const principal = yield* resolveLiveRoomPrincipal(scope);
       if (principal.kind === "tombstoned") {
-        return yield* roomDenial("The calling room member has been removed.");
+        return yield* roomDenial(tombstonedRoomMessage(principal));
       }
       if (principal.kind !== "active_room_member") return preferred;
       const access = principal.roomAccess;
@@ -608,7 +609,7 @@ const make = Effect.gen(function* () {
     if (threadId === undefined) return yield* new PullRequestThreadRequiredError();
     const principal = yield* resolveLiveRoomPrincipal(scope);
     if (principal.kind === "tombstoned") {
-      return yield* roomDenial("The calling room member has been removed.");
+      return yield* roomDenial(tombstonedRoomMessage(principal));
     }
     if (principal.kind === "active_room_member") {
       const thread = yield* requireThread(PullRequestForgeError, threadId);
@@ -647,7 +648,7 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.requireMcpCapability("pull-requests");
     const principal = yield* resolveLiveRoomPrincipal(scope);
     if (principal.kind === "tombstoned") {
-      return yield* roomDenial("The calling room member has been removed.");
+      return yield* roomDenial(tombstonedRoomMessage(principal));
     }
     const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;
     if (roomAccess !== undefined && !roomAccess.allowMcp) {
@@ -857,7 +858,7 @@ const make = Effect.gen(function* () {
     const scope = yield* McpInvocationContext.McpInvocationContext;
     const principal = yield* resolveLiveRoomPrincipal(scope);
     if (principal.kind === "tombstoned") {
-      return yield* roomDenial("The calling room member has been removed.");
+      return yield* roomDenial(tombstonedRoomMessage(principal));
     }
     const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;
     if (roomAccess !== undefined && !roomAccess.allowMcp) {

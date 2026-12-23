@@ -101,7 +101,13 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(fail("Could not read the thread's project.")));
     const folder = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
     const scratchRoot = Option.getOrUndefined(yield* managedFolders.scratchRoot);
-    const isScratch = yield* managedFolders.isScratchProject(thread.projectId);
+    const isScratch = yield* managedFolders
+      .isScratchProject(thread.projectId)
+      .pipe(
+        Effect.mapError(
+          fail("Could not check whether the thread's project is the scratch project."),
+        ),
+      );
     // A thread already rooted at its folder is a partial earlier promotion; finish it.
     const alreadyPromoted =
       Option.isSome(project) && project.value.workspaceRoot === folder && !isScratch;
@@ -122,7 +128,14 @@ const make = Effect.gen(function* () {
     const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
     if (isScratch) moveSet.set(thread.id, thread);
     for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
-      if (yield* managedFolders.isScratchProject(candidate.projectId)) {
+      const isScratchCandidate = yield* managedFolders
+        .isScratchProject(candidate.projectId)
+        .pipe(
+          Effect.mapError(
+            fail("Could not check whether a thread's project is the scratch project."),
+          ),
+        );
+      if (isScratchCandidate) {
         moveSet.set(candidate.id, candidate);
       }
     }
@@ -240,7 +253,13 @@ const make = Effect.gen(function* () {
           reason: "The destination project is unavailable.",
         });
       }
-      const isScratch = yield* managedFolders.isScratchProject(projectId);
+      const isScratch = yield* managedFolders
+        .isScratchProject(projectId)
+        .pipe(
+          Effect.mapError(
+            fail("Could not check whether the destination project is the scratch project."),
+          ),
+        );
       const directoryTarget =
         target.type === "directory" || target.type === "project-directory"
           ? {

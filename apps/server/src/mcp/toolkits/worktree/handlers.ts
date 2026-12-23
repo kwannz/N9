@@ -1,6 +1,6 @@
 import { OrchestratorMcpFailure } from "@n9tools/contracts";
 import { isRealPathWithinRoot } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
-import { resolveLiveRoomPrincipal } from "../../roomAccessGate.ts";
+import { resolveLiveRoomPrincipal, tombstonedRoomMessage } from "../../roomAccessGate.ts";
 import * as Option from "effect/Option";
 import * as Project from "../../../project/ProjectService.ts";
 import { readThread, unavailable } from "../../threadAccess.ts";
@@ -35,7 +35,7 @@ const handlers = {
       if (roomPrincipal.kind === "tombstoned") {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
-          message: "The calling room member has been removed.",
+          message: tombstonedRoomMessage(roomPrincipal),
         });
       }
       if (roomPrincipal.kind === "active_room_member") {

@@ -64,9 +64,9 @@ git merge --no-ff vX.Y.Z
 ### 2.4 Room–项目默认绑定（F028，M3/M4）
 
 - F028 迁移新增 `rooms.project_binding`（`project` / `legacy`）并回填 `room_human_utterances.thread_id`；仅单挂载、有真实宿主线程、所有未移除成员授权包含该项目且无 active scratch/异项目成员线程的旧房间归为 `project`，其余保持 `legacy`。
-- 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无待处理工作，幂等 `commandId`）绑定旧版房间。
-- 旧版房间历史保持可读，但新发言、直接成员线程 turn/run、成员增删改与升级、编排/项目访问变更、恢复、定时任务、心跳与状态帖等写路径被拒绝并给出绑定提示（仅 pins/notes 元数据保留可写）；access policy / RuntimePolicyV2 / round / dispatch 均对 legacy 拒绝或跳过；旧合成宿主消息仍显示为不可打开。
-- 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access），旧版房间隐藏 Add member/成员写入口并禁用 composer。
+- 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无活跃 dispatch/成员运行，幂等 `commandId`；旧 pending/openAsks/openTells 与活跃 round 在绑定事务内原子清空/取消并按代际隔离，旧队列不会在恢复或重启后派发）绑定旧版房间。
+- 旧版房间历史保持可读，但新发言、直接成员线程 turn/run、成员增删改与升级、编排/项目访问变更、恢复、定时任务（目标创建/修改被拒或运行跳过）、心跳与状态帖等写路径被拒绝并给出绑定提示（仅 pins/notes 元数据保留可写）；access policy / RuntimePolicyV2 / round / dispatch / MCP 均对 legacy 拒绝或跳过；旧合成宿主消息仍显示为不可打开。Web 与 Mobile/Nitro 房间页均对 legacy 禁用成员移除、Resume、composer/编排编辑并显示绑定提示；定时任务房间选择器过滤 legacy 房间，zero-folder legacy 任务保存不再调用 `ensureScratchProject`。
+- 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；`ManagedProjectFolders.isScratchProject` 在探测或项目读取失败时 fail-closed，RoomService 对 scratch 检测缺失或失败拒绝创建/绑定；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access）。
 - 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不属于成员活动线程集合的 `thread` 路由参数。
 
 ## 3. Fork 迁移账本（F001–F028）

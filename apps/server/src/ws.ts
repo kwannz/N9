@@ -2797,8 +2797,8 @@ export const layerWsRpc = (
             isScratchProject: yield* Effect.suspend(() =>
               managedFolders.isScratchProject(shellProjectId),
             ).pipe(
-              Effect.orElseSucceed(() => false),
-              Effect.catchDefect(() => Effect.succeed(false)),
+              Effect.orElseSucceed(() => true),
+              Effect.catchDefect(() => Effect.succeed(true)),
             ),
             workspaceState: yield* detectWorkspaceState(shellProjectId),
           };
@@ -4018,8 +4018,8 @@ export const layerWsRpc = (
                         const isScratch = yield* Effect.suspend(() =>
                           managedFolders.isScratchProject(input.projectId),
                         ).pipe(
-                          Effect.orElseSucceed(() => false),
-                          Effect.catchDefect(() => Effect.succeed(false)),
+                          Effect.orElseSucceed(() => true),
+                          Effect.catchDefect(() => Effect.succeed(true)),
                         );
                         const explicit = parseProcessCommand(initialMessage.text);
                         const shouldRoute =

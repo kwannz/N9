@@ -22,6 +22,7 @@ import {
   openableMemberThreads,
   primaryMemberThreadId,
   roomThreadOpenableFor,
+  roomWriteState,
   summaryTargetOpenable,
   timelineAuthorOpenable,
   groupWorkLedger,
@@ -820,5 +821,18 @@ describe("room thread guards", () => {
         zeroFolderRoom,
       ),
     ).toBe(true);
+  });
+
+  it("disables composer and member writes for legacy and archived rooms", () => {
+    const bound = { projectBinding: "project" as const, archivedAt: null } as never;
+    const legacy = { projectBinding: "legacy" as const, archivedAt: null } as never;
+    const archived = {
+      projectBinding: "project" as const,
+      archivedAt: "2026-01-01T00:00:00.000Z",
+    } as never;
+    expect(roomWriteState(bound, true)).toEqual({ legacy: false, canChange: true });
+    expect(roomWriteState(bound, false)).toEqual({ legacy: false, canChange: false });
+    expect(roomWriteState(legacy, true)).toEqual({ legacy: true, canChange: false });
+    expect(roomWriteState(archived, true)).toEqual({ legacy: false, canChange: false });
   });
 });

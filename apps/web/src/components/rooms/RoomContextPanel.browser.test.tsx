@@ -411,5 +411,7 @@ it("disables legacy room summary rebuild, member rotation and heartbeat writes",
   await expect.element(screen.getByRole("button", { name: "Rebuild summary" })).toBeDisabled();
   await expect.element(screen.getByRole("button", { name: "Rotate session" })).toBeDisabled();
   await expect.element(screen.getByRole("switch", { name: "red: Heartbeat" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
+  await expect.element(page.getByText(/not bound to a project yet/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
 });

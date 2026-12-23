@@ -476,7 +476,16 @@ const make = Effect.gen(function* () {
     const commandId = input.commandId;
     const [isScratch, receipt, projectOption] = yield* Effect.all(
       [
-        managedFolders.isScratchProject(input.projectId),
+        managedFolders.isScratchProject(input.projectId).pipe(
+          Effect.mapError(
+            (error) =>
+              new TaskFolderError({
+                operation: "plan",
+                detail: "Could not check whether the project is the scratch project.",
+                cause: error,
+              }),
+          ),
+        ),
         commandId === undefined
           ? Effect.succeedNone
           : receipts.getByCommandId(commandId).pipe(Effect.orElseSucceed(() => Option.none())),
@@ -1565,7 +1574,9 @@ const make = Effect.gen(function* () {
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
         request.workspaceStrategy.type === "worktree" &&
-        (yield* managedFolders.isScratchProject(request.projectId))
+        (yield* managedFolders
+          .isScratchProject(request.projectId)
+          .pipe(Effect.mapError(mapError(request, "resolve-project"))))
           ? { ...request, workspaceStrategy: { type: "root" } }
           : request;
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {

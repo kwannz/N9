@@ -21,6 +21,7 @@ import {
   checkRoomProjectAccess,
   checkRoomTargetThreadWrite,
   resolveLiveRoomPrincipal,
+  tombstonedRoomMessage,
 } from "../../roomAccessGate.ts";
 import {
   IssueLinkFailedError,
@@ -161,7 +162,7 @@ const make = Effect.gen(function* () {
     if (principal.kind === "tombstoned") {
       return yield* new OrchestratorMcpFailure({
         code: "capability_denied",
-        message: "The calling room member has been removed.",
+        message: tombstonedRoomMessage(principal),
       });
     }
     const roomAccess = principal.kind === "active_room_member" ? principal.roomAccess : undefined;

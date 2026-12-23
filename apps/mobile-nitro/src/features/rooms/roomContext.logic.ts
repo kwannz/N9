@@ -5,6 +5,7 @@
  */
 import { roomMountedFolders, roomThreadOpenable } from "@n9tools/client-runtime/state/rooms";
 import {
+  roomProjectBinding,
   type OrchestrationProjectShell,
   type ProjectId,
   type Room,
@@ -113,6 +114,18 @@ export function roomFolderRows(
     title: projects.find((project) => project.id === projectId)?.title ?? null,
     access,
   }));
+}
+
+/** Composer, resume, proposal, and member writes require a non-archived bound room and permission. */
+export function roomWriteState(
+  room: Pick<
+    Room,
+    "projectBinding" | "folders" | "hostThreadId" | "hasHostThread" | "isZeroFolder" | "archivedAt"
+  >,
+  canOperate: boolean,
+): { readonly legacy: boolean; readonly canChange: boolean } {
+  const legacy = roomProjectBinding(room) !== "project";
+  return { legacy, canChange: canOperate && room.archivedAt === null && !legacy };
 }
 
 /** The folder a member's current thread works in. */

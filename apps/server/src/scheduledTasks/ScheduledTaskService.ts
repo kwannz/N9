@@ -27,6 +27,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   managedPolicyDeniedMessage,
+  roomProjectBinding,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@n9tools/contracts";
@@ -565,10 +566,17 @@ export const layer = Layer.effect(
     // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" &&
-          ((yield* managedFolders.isScratchProject(projectId)) ||
-            ((strategy.repositories ?? []).length === 0 &&
-              (yield* threadLaunch.isNonGitProject(projectId))))
+        if (strategy.type !== "worktree") return strategy;
+        const isScratch = yield* managedFolders.isScratchProject(projectId).pipe(
+          Effect.mapError((error) =>
+            taskError("Could not check whether the project is the scratch project.", {
+              cause: error,
+            }),
+          ),
+        );
+        return isScratch ||
+          ((strategy.repositories ?? []).length === 0 &&
+            (yield* threadLaunch.isNonGitProject(projectId)))
           ? ({ type: "root" } as const)
           : strategy;
       },
@@ -1234,6 +1242,9 @@ export const layer = Layer.effect(
       }
       const { room } = found.success;
       if (room.archivedAt !== null) return "The room is archived.";
+      if (roomProjectBinding(room) !== "project") {
+        return "The room is not bound to a project yet. Bind it to a project first.";
+      }
       return room.paused ? "The room is stopped." : null;
     });
 
@@ -1929,6 +1940,12 @@ export const layer = Layer.effect(
           taskId,
         });
       }
+      if (changed && roomProjectBinding(room) !== "project") {
+        return yield* taskError(
+          "That room is not bound to a project yet. Bind it to a project before scheduling tasks into it.",
+          { taskId },
+        );
+      }
       return room;
     });
 
@@ -1974,6 +1991,8 @@ export const layer = Layer.effect(
       } else if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
         if (input.projectId !== undefined && (input.projectId as string) !== "__chat__") {
           projectId = input.projectId;
+        } else if (roomProjectBinding(room) !== "project") {
+          projectId = existingTask?.projectId ?? room.projectId;
         } else {
           const ensured = yield* managedFolders.ensureScratchProject.pipe(
             Effect.mapError(

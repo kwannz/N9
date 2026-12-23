@@ -74,6 +74,18 @@ export const scratchFolderRoot = (baseDir: string, path: Path.Path) =>
 
 export type ScratchError = ScratchUnavailableError | ScratchFolderError | ScratchProjectError;
 
+export class ScratchProjectCheckError extends Schema.TaggedError<ScratchProjectCheckError>()(
+  "ScratchProjectCheckError",
+  {
+    projectId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Failed to check whether project ${this.projectId} is the scratch project.`;
+  }
+}
+
 // The spawner checks cwd before spawning, so NotFound from spawn itself means a missing executable.
 const isMissingExecutable = (cause: unknown) =>
   PlatformError.isPlatformError(cause) &&
@@ -117,7 +129,9 @@ export class ManagedProjectFolders extends Context.Service<
     /** Like scratchRoot, but waits out failed Git checks until Git answers. */
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
-    readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    readonly isScratchProject: (
+      projectId: ProjectId,
+    ) => Effect.Effect<boolean, ScratchProjectCheckError>;
     readonly folderForThread: (input: {
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
@@ -294,8 +308,12 @@ const make = Effect.gen(function* () {
     Effect.onInterrupt(() => invalidate),
   );
   // A symlinked scratch folder lets the No project live at either the link or its target.
-  const scratchProjectRoot = (root: string) =>
+  const resolveScratchProjectRoot = (root: string) =>
     fileSystem.realPath(root).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed(root),
+      ),
       Effect.flatMap((target) =>
         target === root
           ? Effect.succeed(root)
@@ -303,8 +321,9 @@ const make = Effect.gen(function* () {
               .getByWorkspaceRoot(target)
               .pipe(Effect.map((project) => (Option.isSome(project) ? target : root))),
       ),
-      Effect.orElseSucceed(() => root),
     );
+  const scratchProjectRoot = (root: string) =>
+    resolveScratchProjectRoot(root).pipe(Effect.orElseSucceed(() => root));
   const rootFromProbe = (probed: Result.Result<string, ScratchUnavailableError>) =>
     Result.isSuccess(probed)
       ? scratchProjectRoot(probed.success).pipe(Effect.asSome)
@@ -365,22 +384,41 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = Effect.fn(
+    "ManagedProjectFolders.isScratchProject",
+  )(function* (projectId) {
+    const probed = yield* scratchProbe;
+    if (Result.isFailure(probed)) {
+      // A base directory inside a Git checkout deliberately disables scratch; any other
+      // failed probe leaves the answer unknown and must fail closed.
+      if (probed.failure.repositoryRoot !== undefined) return false;
+      return yield* new ScratchProjectCheckError({
+        projectId: String(projectId),
+        cause: probed.failure,
+      });
+    }
+    const project = yield* projects
+      .getById(projectId)
+      .pipe(
+        Effect.mapError(
+          (cause) => new ScratchProjectCheckError({ projectId: String(projectId), cause }),
+        ),
+      );
+    if (Option.isNone(project)) return false;
+    const root = yield* resolveScratchProjectRoot(probed.success).pipe(
+      Effect.mapError(
+        (cause) => new ScratchProjectCheckError({ projectId: String(projectId), cause }),
+      ),
+    );
+    return path.resolve(project.value.workspaceRoot) === path.resolve(root);
+  });
+
   const isScratchRoot = (projectId: ProjectId, root: string) =>
     projects.getById(projectId).pipe(
       Effect.map(
         Option.exists((project) => path.resolve(project.workspaceRoot) === path.resolve(root)),
       ),
       Effect.orElseSucceed(() => false),
-    );
-
-  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
-    scratchRoot.pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(false),
-          onSome: (root) => isScratchRoot(projectId, root),
-        }),
-      ),
     );
 
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(

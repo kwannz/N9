@@ -224,6 +224,23 @@ describe("F028 Room project binding migration", () => {
         threadId: "thread:scratch",
       });
       yield* insertRoom(sql, {
+        roomId: "room:foreign-mounted-thread",
+        hostThreadId: "thread:foreign-host",
+      });
+      yield* insertFolder(sql, "room:foreign-mounted-thread", "project:a", 0);
+      yield* insertMember(sql, {
+        roomId: "room:foreign-mounted-thread",
+        instanceId: "rmi:foreign-mounted-thread",
+        folderAccessJson: '{"kind":"all_mounted"}',
+      });
+      yield* insertMemberThread(sql, {
+        roomId: "room:foreign-mounted-thread",
+        instanceId: "rmi:foreign-mounted-thread",
+        projectId: "project:b",
+        bindingKind: "mounted",
+        threadId: "thread:foreign-mounted",
+      });
+      yield* insertRoom(sql, {
         roomId: "room:removed-member-none",
         hostThreadId: "thread:removed-member-none",
       });
@@ -250,6 +267,7 @@ describe("F028 Room project binding migration", () => {
       assert.strictEqual(yield* bindingOf(sql, "room:member-empty-subset"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:member-subset-project"), "project");
       assert.strictEqual(yield* bindingOf(sql, "room:scratch-thread"), "legacy");
+      assert.strictEqual(yield* bindingOf(sql, "room:foreign-mounted-thread"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:removed-member-none"), "project");
 
       const utterances = yield* sql<{
@@ -271,7 +289,7 @@ describe("F028 Room project binding migration", () => {
       const folders = yield* sql<{ readonly room_id: string; readonly project_id: string }>`
         SELECT room_id, project_id FROM room_folders ORDER BY room_id, sort_order
       `;
-      assert.lengthOf(folders, 10);
+      assert.lengthOf(folders, 11);
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
         SELECT migration_id, name FROM fork_sql_migrations ORDER BY migration_id DESC LIMIT 1
       `;
@@ -288,6 +306,7 @@ describe("F028 Room project binding migration", () => {
       assert.strictEqual(yield* bindingOf(sql, "room:member-none"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:member-empty-subset"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:scratch-thread"), "legacy");
+      assert.strictEqual(yield* bindingOf(sql, "room:foreign-mounted-thread"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:zero"), "legacy");
       assert.deepStrictEqual(
         (yield* sql<{ readonly room_id: string; readonly thread_id: string | null }>`

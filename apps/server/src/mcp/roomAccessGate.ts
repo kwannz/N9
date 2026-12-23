@@ -18,9 +18,11 @@ import { isNetworkPath } from "@n9tools/shared/path";
 
 import {
   isRealPathWithinRoot,
+  LEGACY_ROOM_ACCESS_MESSAGE,
   ThreadAccessPolicyPort,
   type ThreadAccessPolicyPortShape,
   type ThreadAccessResolution,
+  threadAccessTombstoneMessage,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementServiceContext.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -36,6 +38,8 @@ export type McpRoomPrincipal =
       readonly kind: "tombstoned";
       readonly roomId?: RoomId | undefined;
       readonly instanceId?: RoomMemberInstanceId | undefined;
+      readonly reason?: "legacy_room" | undefined;
+      readonly message?: string | undefined;
     }
   | { readonly kind: "active_room_member"; readonly roomAccess: McpRoomAccess };
 
@@ -175,10 +179,20 @@ export const resolveRoomPrincipalForThreadWithPort = Effect.fn(
   if (resolution.kind === "tombstoned") {
     const roomId = "roomId" in resolution ? resolution.roomId : undefined;
     const instanceId = "instanceId" in resolution ? resolution.instanceId : undefined;
+    const legacy = (resolution as { readonly reason?: "legacy_room" }).reason === "legacy_room";
     return {
       kind: "tombstoned",
       ...(roomId === undefined ? {} : { roomId }),
       ...(instanceId === undefined ? {} : { instanceId }),
+      ...(legacy ? { reason: "legacy_room" as const } : {}),
+      message:
+        threadId === undefined
+          ? legacy
+            ? LEGACY_ROOM_ACCESS_MESSAGE
+            : "The calling room member has been removed."
+          : legacy
+            ? threadAccessTombstoneMessage(threadId, resolution)
+            : "The calling room member has been removed.",
     } as const;
   }
   return { kind: "active_room_member", roomAccess: toRoomAccess(resolution) } as const;
@@ -200,10 +214,15 @@ export const resolveLiveRoomPrincipal = Effect.fn("mcp.roomAccessGate.resolveLiv
     if (resolution.kind === "tombstoned") {
       const roomId = "roomId" in resolution ? resolution.roomId : undefined;
       const instanceId = "instanceId" in resolution ? resolution.instanceId : undefined;
+      const legacy = (resolution as { readonly reason?: "legacy_room" }).reason === "legacy_room";
       return {
         kind: "tombstoned",
         ...(roomId === undefined ? {} : { roomId }),
         ...(instanceId === undefined ? {} : { instanceId }),
+        ...(legacy ? { reason: "legacy_room" as const } : {}),
+        message: legacy
+          ? threadAccessTombstoneMessage(scope.thread.threadId, resolution)
+          : "The calling room member has been removed.",
       };
     }
     return { kind: "active_room_member", roomAccess: toRoomAccess(resolution) };
@@ -212,6 +231,10 @@ export const resolveLiveRoomPrincipal = Effect.fn("mcp.roomAccessGate.resolveLiv
 
 const roomDenied = (message: string) =>
   new OrchestratorMcpFailure({ code: "capability_denied", message });
+
+export const tombstonedRoomMessage = (
+  principal: Extract<McpRoomPrincipal, { readonly kind: "tombstoned" }>,
+): string => principal.message ?? "The calling room member has been removed.";
 
 const projectAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> =>
   new Set(access.allowedFolders.map((entry) => entry.projectId));
@@ -249,7 +272,11 @@ const checkTargetThread = Effect.fn("mcp.roomAccessGate.checkTargetThread")(func
       .resolveThreadAccess(targetThreadId)
       .pipe(Effect.catchCause(failClosedTombstoned));
     if (resolution.kind === "tombstoned") {
-      return roomDenied("The target thread belongs to a removed room member.");
+      return roomDenied(
+        (resolution as { readonly reason?: "legacy_room" }).reason === "legacy_room"
+          ? threadAccessTombstoneMessage(targetThreadId, resolution)
+          : "The target thread belongs to a removed room member.",
+      );
     }
     if (resolution.kind === "active_room_member") {
       if (resolution.roomId !== access.roomId) {
@@ -285,7 +312,7 @@ export const checkRoomProjectAccess = (
   options?: { readonly write?: boolean },
 ): Effect.Effect<OrchestratorMcpFailure | undefined> => {
   if (principal.kind === "tombstoned") {
-    return Effect.succeed(roomDenied("The calling room member has been removed."));
+    return Effect.succeed(roomDenied(tombstonedRoomMessage(principal)));
   }
   if (principal.kind !== "active_room_member") return Effect.undefined;
   const access = principal.roomAccess;
@@ -315,7 +342,7 @@ export const checkRoomTargetThreadWrite = Effect.fn(
   callerThreadId: ThreadId | undefined,
 ): Effect.fn.Return<OrchestratorMcpFailure | undefined> {
   if (principal.kind === "tombstoned") {
-    return roomDenied("The calling room member has been removed.");
+    return roomDenied(tombstonedRoomMessage(principal));
   }
   if (principal.kind !== "active_room_member") return undefined;
   const access = principal.roomAccess;
@@ -336,6 +363,12 @@ export const checkRoomTargetThreadWrite = Effect.fn(
   const resolution = yield* port
     .resolveThreadAccess(thread.id)
     .pipe(Effect.catchCause(failClosedTombstoned));
+  if (
+    resolution.kind === "tombstoned" &&
+    (resolution as { readonly reason?: "legacy_room" }).reason === "legacy_room"
+  ) {
+    return roomDenied(threadAccessTombstoneMessage(thread.id, resolution));
+  }
   if (resolution.kind !== "active_room_member" || resolution.roomId !== access.roomId) {
     return roomDenied(
       "Room members can only modify their own thread or an active member of the same room.",
@@ -584,7 +617,7 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   callerEnvironmentId?: EnvironmentId | undefined,
 ): Effect.fn.Return<OrchestratorMcpFailure | undefined> {
   if (principal.kind === "tombstoned") {
-    return roomDenied("The calling room member has been removed.");
+    return roomDenied(tombstonedRoomMessage(principal));
   }
   if (principal.kind !== "active_room_member") return undefined;
   const access = principal.roomAccess;

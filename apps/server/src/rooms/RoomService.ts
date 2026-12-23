@@ -688,6 +688,25 @@ const isRoomError = Schema.is(RoomError);
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
 
+const threadRecordCheckError = (threadId: ThreadId) => (cause: unknown) => {
+  const tag =
+    typeof cause === "object" && cause !== null && "_tag" in cause
+      ? (cause as { readonly _tag?: unknown })._tag
+      : undefined;
+  if (tag === "ProjectionStoreThreadNotFoundError") {
+    return new RoomError({
+      code: "invalid_request",
+      message: `The room references thread ${threadId}, which no longer exists. Remove or repair the room before binding it to a project.`,
+    });
+  }
+  const detail =
+    cause instanceof Error ? cause.message : typeof cause === "string" ? cause : String(cause);
+  return new RoomError({
+    code: "internal",
+    message: `The room store could not check active work on thread ${threadId}: ${detail}`,
+  });
+};
+
 /** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */
 const handoffText = (handoff: RoomTellHandoff): string =>
   [
@@ -3758,16 +3777,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (row.archived_at !== null) {
       return yield* fail("invalid_request", "That project is archived. Choose an active project.");
     }
-    if (Option.isSome(maybeManagedFolders)) {
-      const isScratch = yield* maybeManagedFolders.value
-        .isScratchProject(projectId)
-        .pipe(Effect.mapError(toRoomError("check whether a project is the scratch project")));
-      if (isScratch) {
-        return yield* fail(
-          "invalid_request",
-          "That is the scratch project. Choose a real project for this room.",
-        );
-      }
+    if (Option.isNone(maybeManagedFolders)) {
+      return yield* fail(
+        "internal",
+        "ManagedProjectFolders is unavailable; cannot verify that the project is not the scratch project.",
+      );
+    }
+    const isScratch = yield* maybeManagedFolders.value.isScratchProject(projectId).pipe(
+      Effect.mapError(
+        (cause) =>
+          new RoomError({
+            code: "internal",
+            message: `The room store could not check whether project ${projectId} is the scratch project: ${cause.message}`,
+          }),
+      ),
+    );
+    if (isScratch) {
+      return yield* fail(
+        "invalid_request",
+        "That is the scratch project. Choose a real project for this room.",
+      );
     }
   });
 
@@ -4518,22 +4547,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (hostShell.deletedAt !== null) {
         return yield* fail("invalid_request", "The room's host thread is deleted.");
       }
-      if (input.modelSelection !== undefined) {
-        const defaults = yield* newThreadDefaults(projectId);
-        const check = validateRoomModelSelection({
-          selection: input.modelSelection,
-          settings: defaults.settings,
-          providers: defaults.providers,
-          projectId,
-        });
-        if (!check.ok || check.normalizedSelection === null) {
-          const issue = check.issue ?? {
-            code: "default_model_missing",
-            message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
-          };
-          return yield* fail(issue.code, issue.message);
-        }
-      }
       hostTitle = input.hostName ?? hostShell.title;
     }
 
@@ -4683,12 +4696,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (!loaded.state.paused) {
           return yield* fail("conflict", "Stop the room before binding it to a project.");
         }
-        if (loaded.state.pending.length > 0) {
-          return yield* fail(
-            "conflict",
-            "Wait for queued work to finish before binding this room to a project.",
-          );
-        }
         const liveDispatch = yield* sql<{ readonly thread_id: string }>`
           SELECT thread_id FROM room_dispatch_attempts
           WHERE room_id = ${input.roomId} AND live = 1
@@ -4705,11 +4712,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const assertThreadIdle = Effect.fn("RoomService.assertBindThreadIdle")(function* (
           threadId: ThreadId,
         ) {
-          if (isPendingSyntheticThreadId(threadId) || checkedThreads.has(threadId)) return;
+          if (
+            isPendingSyntheticThreadId(threadId) ||
+            isSyntheticRoomHostThreadId(threadId) ||
+            checkedThreads.has(threadId)
+          ) {
+            return;
+          }
           checkedThreads.add(threadId);
           const records = yield* threads
             .getThreadRecords(threadId, ["runs", "runtimeRequests"])
-            .pipe(Effect.mapError(toRoomError("check active room work")));
+            .pipe(Effect.mapError(threadRecordCheckError(threadId)));
           if (
             records.runs.some((run) => busyRunStatuses.has(run.status)) ||
             records.runtimeRequests.some((request) => request.status === "pending")
@@ -4798,19 +4811,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 if (currentRoom.paused === 0) {
                   return yield* fail("conflict", "Stop the room before binding it to a project.");
                 }
-                const pendingRows = yield* sql<{ readonly pending_json: string }>`
-                  SELECT pending_json FROM room_route_state
-                  WHERE room_id = ${input.roomId} LIMIT 1
-                `.pipe(Effect.mapError(toRoomError("read room pending work")));
-                const pending = yield* Effect.sync(() =>
-                  decodeArray(pendingArray, pendingRows[0]?.pending_json ?? "[]"),
-                );
-                if (pending.length > 0) {
-                  return yield* fail(
-                    "conflict",
-                    "Wait for queued work to finish before binding this room to a project.",
-                  );
-                }
                 yield* assertProjectBindable(input.projectId);
                 if (reusedHostThreadId !== null) {
                   const shell = yield* threads
@@ -4853,6 +4853,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
                   VALUES (${input.roomId}, ${input.projectId}, ${access}, ${now}, 0)
                 `.pipe(Effect.mapError(toRoomError("mount the room project")));
+                yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId: input.roomId,
+                  stopReason: "room_bound",
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("cancel legacy room rounds on bind")));
 
                 const activeRows = yield* sql<{
                   readonly instance_id: string;

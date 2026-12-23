@@ -313,6 +313,58 @@ it.effect("leaves threads in other projects alone", () =>
   ),
 );
 
+it.effect("fails closed when the scratch project check cannot read projects or probe Git", () =>
+  Effect.gen(function* () {
+    const unreadableProjectId = ProjectId.make("project:unreadable");
+    yield* withScratch(
+      () =>
+        Effect.gen(function* () {
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const error = yield* scratch.isScratchProject(unreadableProjectId).pipe(Effect.flip);
+          assert.instanceOf(error, ManagedProjectFolders.ScratchProjectCheckError);
+        }),
+      {
+        projects: (real) => ({
+          ...real,
+          getById: (id, options) =>
+            id === unreadableProjectId
+              ? Effect.fail(
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    projectId: id,
+                    cause: "project read failed",
+                  }),
+                )
+              : real.getById(id, options),
+        }),
+      },
+    );
+
+    const failingVcs = Layer.succeed(VcsProcess.VcsProcess, {
+      run: (input) =>
+        Effect.fail(
+          new VcsProcessTimeoutError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            timeoutMs: 5_000,
+          }),
+        ),
+    } as VcsProcess.VcsProcess["Service"]);
+    yield* withScratch(
+      () =>
+        Effect.gen(function* () {
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const error = yield* scratch
+            .isScratchProject(ProjectId.make("project:any"))
+            .pipe(Effect.flip);
+          assert.instanceOf(error, ManagedProjectFolders.ScratchProjectCheckError);
+        }),
+      { vcsProcess: failingVcs },
+    );
+  }),
+);
+
 const GIT_IDENTITY_KEYS = [
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",

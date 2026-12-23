@@ -1,11 +1,12 @@
 // 职责：房间编排配置节：查看并编辑 router / group_engine 策略与 group_engine 参数。
 // 边界：只调用 rooms.updateOrchestration；权限由 permissionAtom 门控。
-import type {
-  EnvironmentId,
-  Room,
-  RoomMemberInstanceId,
-  RoomOrchestrationPolicy,
-  RoomReplyPolicy,
+import {
+  roomProjectBinding,
+  type EnvironmentId,
+  type Room,
+  type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
+  type RoomReplyPolicy,
 } from "@n9tools/contracts";
 import { roomOrchestration, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
@@ -79,7 +80,9 @@ function engineModeLabel(
 
 export function RoomOrchestrationSection(props: {
   readonly environmentId: EnvironmentId;
-  readonly room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration">;
+  readonly room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration"> & {
+    readonly projectBinding?: Room["projectBinding"];
+  };
   readonly members: ReadonlyArray<RoomInstanceMember>;
   readonly canEdit: boolean;
 }) {
@@ -90,7 +93,8 @@ export function RoomOrchestrationSection(props: {
   const canUpdateOrchestration = useAtomValue(
     roomEnvironment.updateOrchestration.permissionAtom(props.environmentId),
   );
-  const canEdit = props.canEdit && canUpdateOrchestration;
+  const legacy = roomProjectBinding(props.room) !== "project";
+  const canEdit = props.canEdit && canUpdateOrchestration && !legacy;
   const saved = draftFromRoom(props.room);
   const key = JSON.stringify(saved);
   const [draftState, setDraftState] = useState<{
@@ -149,6 +153,11 @@ export function RoomOrchestrationSection(props: {
       <h3 className="font-medium text-sm">
         <T>Orchestration</T>
       </h3>
+      {legacy ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          <T>This room is not bound to a project yet. Bind it to a project before continuing.</T>
+        </p>
+      ) : null}
       <Select
         value={draft.mode}
         disabled={!canEdit || busy}

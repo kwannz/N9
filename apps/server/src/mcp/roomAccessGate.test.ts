@@ -24,6 +24,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import {
   checkRoomToolCall,
   filterRoomToolResult,
+  resolveRoomPrincipalForThreadWithPort,
   type McpRoomAccess,
   type McpRoomPrincipal,
 } from "./roomAccessGate.ts";
@@ -37,6 +38,7 @@ const projectOther = ProjectId.make("project:other");
 const callerThread = ThreadId.make("thread:caller");
 const otherRoomThread = ThreadId.make("thread:other-room");
 const tombThread = ThreadId.make("thread:tombstoned");
+const legacyThread = ThreadId.make("thread:legacy");
 
 const makeAccess = (overrides: Partial<McpRoomAccess> = {}): McpRoomAccess => ({
   roomId: roomA,
@@ -75,7 +77,14 @@ const threadPort = {
           }
         : threadId === tombThread
           ? { kind: "tombstoned" as const, roomId: roomA, instanceId: instanceA }
-          : { kind: "unmanaged" as const },
+          : threadId === legacyThread
+            ? {
+                kind: "tombstoned" as const,
+                roomId: roomA,
+                instanceId: instanceA,
+                reason: "legacy_room" as const,
+              }
+            : { kind: "unmanaged" as const },
     ),
 };
 
@@ -308,7 +317,7 @@ describe("MCP room access gate", () => {
           Effect.provideService(ThreadAccessPolicyPort, threadPort),
         ),
       );
-      expectDenied(
+      const tombDenied = expectDenied(
         yield* checkRoomToolCall(
           "n9_thread_read",
           { threadId: tombThread },
@@ -319,6 +328,28 @@ describe("MCP room access gate", () => {
           Effect.provideService(ThreadAccessPolicyPort, threadPort),
         ),
       );
+      assert.include(tombDenied.message, "removed room member");
+      const legacyDenied = expectDenied(
+        yield* checkRoomToolCall(
+          "n9_thread_read",
+          { threadId: legacyThread },
+          active(),
+          callerThread,
+        ).pipe(
+          Effect.provide(Layer.merge(threadsLayer, projectsLayer)),
+          Effect.provideService(ThreadAccessPolicyPort, threadPort),
+        ),
+      );
+      assert.include(legacyDenied.message, "not bound to a project yet");
+      const legacyPrincipal = yield* resolveRoomPrincipalForThreadWithPort(
+        legacyThread,
+        threadPort,
+      );
+      assert.strictEqual(legacyPrincipal.kind, "tombstoned");
+      const legacyPrincipalDenied = expectDenied(
+        yield* checkRoomToolCall("n9_project_list", {}, legacyPrincipal, callerThread),
+      );
+      assert.include(legacyPrincipalDenied.message, "not bound to a project yet");
       expectDenied(
         yield* checkRoomToolCall(
           "n9_thread_list",
