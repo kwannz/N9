@@ -70,6 +70,10 @@ export const CONSERVATIVE_MECHANISMS: ModelMechanisms = {
 interface DefaultModelProfileEntry {
   /** 小写匹配片段；命中即采用，表按数组顺序优先。 */
   readonly matches: ReadonlyArray<string>;
+  /** 要求整个模型名相等；用于单个型号，避免把同前缀的其他型号一起改掉。 */
+  readonly exact?: true;
+  /** `maxOutputTokens` 要写进端点配置；其余画像的值偏保守，写出会调低现有上限。 */
+  readonly declareMaxOutputTokens?: true;
   readonly mechanisms: ModelMechanisms;
 }
 
@@ -107,6 +111,24 @@ export const DEFAULT_MODEL_PROFILES: ReadonlyArray<DefaultModelProfileEntry> = [
     },
   },
   {
+    // Berserk 服务端允许 1,048,576 输入与 393,216 输出 tokens。输出按上限预扣费用，
+    // 32,768 是有意取的折中：再高会让低余额用户更容易遇到 402。
+    matches: ["deepseek-v4.1-flash"],
+    exact: true,
+    declareMaxOutputTokens: true,
+    mechanisms: {
+      parallelToolCalls: true,
+      chunkedWrites: false,
+      recordDeniedRetries: false,
+      classifiedOverflowErrors: true,
+      thinkingRoundTrip: "none",
+      cacheControl: false,
+      contextWindow: 1_048_576,
+      maxOutputTokens: 32_768,
+      reasoning: "effort",
+    },
+  },
+  {
     matches: ["deepseek"],
     mechanisms: {
       parallelToolCalls: true,
@@ -136,12 +158,19 @@ export const DEFAULT_MODEL_PROFILES: ReadonlyArray<DefaultModelProfileEntry> = [
   },
 ];
 
+/** 模型名命中的默认条目；未知模型返回 undefined。 */
+export function defaultProfileEntryForModel(model: string): DefaultModelProfileEntry | undefined {
+  const normalized = model.trim().toLowerCase();
+  return DEFAULT_MODEL_PROFILES.find((candidate) =>
+    candidate.matches.some((match) =>
+      candidate.exact ? normalized === match : normalized.includes(match),
+    ),
+  );
+}
+
 /** 模型族默认画像；未知模型回退到保守机制，且不带准入档位。 */
 export function defaultProfileForModel(model: string): ModelProfile {
-  const normalized = model.trim().toLowerCase();
-  const entry = DEFAULT_MODEL_PROFILES.find((candidate) =>
-    candidate.matches.some((match) => normalized.includes(match)),
-  );
+  const entry = defaultProfileEntryForModel(model);
   return {
     model: model.trim(),
     mechanisms: { ...(entry?.mechanisms ?? CONSERVATIVE_MECHANISMS) },
