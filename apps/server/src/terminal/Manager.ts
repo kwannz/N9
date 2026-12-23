@@ -51,7 +51,7 @@ import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { SpawnExecutableResolution, mergePathEntries } from "@n9tools/shared/shell";
 
-import { acpRegistryManagedBinaryDirectories } from "@n9tools/provider-acp-registry/server";
+import { acpRegistryManagedBinaryDirectories } from "@n9tools/provider-acp-registry/server/AcpRegistrySupport";
 import { getTerminalLabel } from "@n9tools/shared/terminalLabels";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -1101,6 +1101,7 @@ const resolvePosixPsCommand = Effect.fn("terminal.resolvePosixPsCommand")(functi
 const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot")(function* (
   psCommand: string,
   timeout: Duration.Input,
+  pollSemaphore: Semaphore.Semaphore,
 ): Effect.fn.Return<
   TerminalProcessTableSnapshot,
   TerminalSubprocessCheckError,
@@ -1110,6 +1111,7 @@ const posixProcessTableSnapshot = Effect.fn("terminal.posixProcessTableSnapshot"
   const result = yield* processRunner
     .run({
       command: psCommand,
+      pollSemaphore,
       args: ["-eo", "pid=,ppid=,comm="],
       timeout,
       maxOutputBytes: 524_288,
@@ -2200,10 +2202,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   // Share one process table per poll; per-terminal scans can exhaust PIDs on busy hosts.
   // Timed on success and failure so the poll loop can pace the next query.
   const posixPsCommand = platform === "win32" ? undefined : yield* resolvePosixPsCommand();
+  const psSemaphore = yield* Semaphore.make(1);
   const fallbackProcessTableSnapshot = (timeout: Duration.Input) =>
     (posixPsCommand === undefined
       ? windowsProcessTableSnapshot(timeout)
-      : posixProcessTableSnapshot(posixPsCommand, timeout)
+      : posixProcessTableSnapshot(posixPsCommand, timeout, psSemaphore)
     ).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
       Effect.result,

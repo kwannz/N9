@@ -50,6 +50,12 @@ export const N9_EXTENSION_SKILL_MENTION_PATTERN = new RegExp(
 export const N9_EXTENSION_SKILL_TRAILING_PUNCTUATION = new Set(SKILL_TRAILING_PUNCTUATION);
 export const N9_EXTENSION_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
 
+/**
+ * Ends the title of an N9 approval that Full access would not ask for; the adapter removes it.
+ * An extension prompt without it always waits for the person.
+ */
+export const N9_FULL_ACCESS_SKIPS_MARK = " [n9:full-access-skips]";
+
 export type N9ExtensionRuntimeMode =
   | "approval-required"
   | "auto-accept-edits"

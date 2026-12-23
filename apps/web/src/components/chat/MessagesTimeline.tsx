@@ -263,6 +263,8 @@ interface MessagesTimelineProps {
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
   canOperateThread?: boolean;
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
+  stopAskingContext?: TimelineRowSharedState["stopAskingContext"];
+  onStopAskingInThread?: TimelineRowSharedState["onStopAskingInThread"];
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
@@ -589,6 +591,8 @@ function ConversationTimeline({
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
+  stopAskingContext,
+  onStopAskingInThread,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
@@ -1531,6 +1535,8 @@ function ConversationTimeline({
     respondingRequestIds,
     canOperateThread,
     onRespondToApproval,
+    stopAskingContext,
+    onStopAskingInThread,
     citationRequest: readyCitationRequest,
     onReplyToResponse,
     listRef,

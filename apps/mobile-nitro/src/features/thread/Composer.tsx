@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatComposerModelMention } from "@n9tools/client-runtime/composer-model-mentions";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
   isProviderSkillUserInvocable,
   resolveProviderSkillsForCwd,
@@ -732,12 +733,13 @@ export function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
 
-  // A composer that opened before the saved drafts were read takes its own once they are.
+  // A composer that opened before the saved drafts were read takes its own once they are, joined
+  // with what was typed meanwhile; else the next keystroke would overwrite the saved text.
   const draftsReady = useComposerDraftsReady();
   useEffect(() => {
-    if (!draftsReady || draftRef.current !== "") return;
+    if (!draftsReady) return;
     const saved = readComposerDraft(composerKey).text;
-    if (saved !== "") latestReplaceDraft.current(saved);
+    if (saved !== "" && saved !== draftRef.current) latestReplaceDraft.current(saved);
   }, [draftsReady, composerKey]);
   const environmentId = props.threadRef.environmentId;
   const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
@@ -854,7 +856,8 @@ export function Composer(props: {
     config: picks.config,
     idle: controls?.busy !== true && (controls?.queuedCount ?? 0) === 0,
   });
-  const failureText = (cause: Cause.Cause<unknown>) => Cause.pretty(cause).split("\n")[0] ?? null;
+  const failureText = (cause: Cause.Cause<unknown>) =>
+    errorDisplayMessage(Cause.squash(cause), m) ?? Cause.pretty(cause).split("\n")[0] ?? null;
 
   // Attachments upload with their progress in the strip, then leave the draft with the text.
   const send = async (followUp?: ActiveTurnComposerAction) => {
@@ -1024,6 +1027,10 @@ export function Composer(props: {
     }
     if (approvals.length > 0) {
       const declined = await declineForSend(props.threadRef, approvals, text);
+      if (typeof declined === "object") {
+        settle(failureText(declined.cause));
+        return;
+      }
       // Feedback answered the request with the text alone, so the attachments stay for later.
       if (declined === "responded") {
         release();

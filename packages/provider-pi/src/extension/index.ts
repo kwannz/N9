@@ -25,6 +25,7 @@ import {
   N9_PREPARED_COMPACTION_USED_GLOBAL,
   n9ExtensionEnv,
   n9HarnessPermissionsLoaded,
+  N9_FULL_ACCESS_SKIPS_MARK,
 } from "./constants.ts";
 import {
   createN9McpClient,
@@ -365,7 +366,7 @@ export default async function n9McpExtension(pi: ExtensionApi) {
     )
       return;
     const approved = await ctx.ui.confirm(
-      `Allow ${event.toolName}?`,
+      `Allow ${event.toolName}?${N9_FULL_ACCESS_SKIPS_MARK}`,
       n9ToolInputSummary(event.input),
       { signal: ctx.signal },
     );

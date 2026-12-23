@@ -1,15 +1,15 @@
 import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
-} from "@n9tools/provider-acp-registry/server";
+} from "@n9tools/provider-acp-registry/server/driver";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import { CursorDriver, type CursorDriverEnv } from "@n9tools/provider-cursor/server";
 import { FxDriver, type FxDriverEnv } from "@n9tools/provider-fx/server";
-import { OpenCodeDriver, type OpenCodeDriverEnv } from "@n9tools/provider-opencode/server";
-import { MuseDriver, type MuseDriverEnv } from "@n9tools/provider-muse/server";
-import { PiDriver, type PiDriverEnv } from "@n9tools/provider-pi/server";
+import { OpenCodeDriver, type OpenCodeDriverEnv } from "@n9tools/provider-opencode/server/driver";
+import { MuseDriver, type MuseDriverEnv } from "@n9tools/provider-muse/server/driver";
+import { PiDriver, type PiDriverEnv } from "@n9tools/provider-pi/server/driver";
 import { N9HarnessDriver, type N9HarnessDriverEnv } from "@n9tools/provider-n9/server";
 import type {
   AnyProviderDriver,

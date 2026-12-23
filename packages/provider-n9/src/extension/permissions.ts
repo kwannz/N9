@@ -21,7 +21,10 @@ import {
   type PermissionPolicy,
   type PermissionRule,
 } from "@n9tools/harness-core/permissions";
-import { N9_PERMISSIONS_ACTIVE_GLOBAL } from "@n9tools/provider-pi/extension/constants";
+import {
+  N9_FULL_ACCESS_SKIPS_MARK,
+  N9_PERMISSIONS_ACTIVE_GLOBAL,
+} from "@n9tools/provider-pi/extension/constants";
 
 /** Pi 注入扩展共享的模式变量，与 provider-pi 的常量保持一致。 */
 export const N9_HARNESS_PI_RUNTIME_MODE_ENV = "N9_PI_RUNTIME_MODE";
@@ -382,8 +385,7 @@ export function createN9HarnessPermissionEnforcer(
             ? undefined
             : await resolveWriteTargetRealPath(raw, ctx.cwd, options.realpath);
       }
-      const decision = evaluateToolPermission({
-        mode: envValue(options.env, N9_HARNESS_PI_RUNTIME_MODE_ENV),
+      const permissionInput = {
         managedCeiling: envValue(options.env, N9_HARNESS_MANAGED_MAX_MODE_ENV),
         workspaceRoot: root,
         n9HomeDir: n9Home,
@@ -397,6 +399,10 @@ export function createN9HarnessPermissionEnforcer(
         },
         policyUnreadable: policy.unreadable,
         caseInsensitivePaths: options.platform === "darwin" || options.platform === "win32",
+      };
+      const decision = evaluateToolPermission({
+        ...permissionInput,
+        mode: envValue(options.env, N9_HARNESS_PI_RUNTIME_MODE_ENV),
       });
       if (decision.action === "allow") return await revalidatePendingWrite(event);
       if (decision.action === "deny") {
@@ -413,10 +419,13 @@ export function createN9HarnessPermissionEnforcer(
         decision.irreversible === undefined || decision.detail === decision.irreversible.reason
           ? decision.detail
           : `${decision.detail}\n\n${decision.irreversible.reason}`;
+      // 只有完全访问模式本来就不问的操作才带标记；每种模式都要问的操作始终等用户。
+      const fullAccessSkips =
+        evaluateToolPermission({ ...permissionInput, mode: "full-access" }).action === "allow";
       let approved = false;
       try {
         approved = await ctx.ui.confirm(
-          `Allow ${event.toolName}?`,
+          `Allow ${event.toolName}?${fullAccessSkips ? N9_FULL_ACCESS_SKIPS_MARK : ""}`,
           approvalDetail(
             event.input,
             detail,

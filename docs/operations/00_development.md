@@ -44,6 +44,7 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **State and ports:** Linked worktrees default to `<worktree>/.n9/userdata` (outranking `N9_HOME`) and seed on first start from a read-only snapshot of `~/.n9/userdata/statev2.sqlite` when it is at most 500 MiB (`--no-seed` or `N9_DEV_SEED=0` skips; `vp run migrate-dev-db` refreshes manually). Plain clones and the main checkout default to `~/.n9/dev`. Never point a dev server at `~/.n9/userdata`.
 - **Names:** Environment variables are documented as `N9_*`. The `N9CODE_*` spelling still works; when both are set, `N9_*` wins (`@n9tools/shared/n9Env`, applied once at each process entry). Build and CI variables read by release scripts keep `N9CODE_*`. The default home is `~/.n9`. The worktree-local dev directory stays `.n9`. Read actual ports from `[dev-runner]` output (`N9_PORT_OFFSET` / `N9_DEV_INSTANCE` override).
 - **Resource monitor:** First start builds `native/resource-monitor` via Cargo when missing; without Rust, dev starts without process telemetry.
+- **Computer use helper (macOS):** `vp run dev`, `dev:server`, and `dev:desktop` build `native/computer-use-macos` when it is missing or its sources changed. This needs Xcode 16 or later; if the build fails, dev starts without computer use. macOS ties the helper's permissions to its signature, so an ad-hoc signed rebuild loses them. The build signs with your Apple Development certificate when the keychain has one; set `N9CODE_COMPUTER_USE_SIGN_IDENTITY` to use another identity.
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.n9/startup-profiles/<timestamp>`.
 
@@ -95,7 +96,7 @@ sudo pacman -S base-devel libsecret pkgconf imagemagick gtk3 nss alsa-lib mesa
 
 ### macOS DMG prerequisites
 
-Install Xcode Command Line Tools (`xcode-select --install`) and Rust. For cross-arch/universal builds:
+Install Xcode 16 or later and Rust. Packaging builds the computer use helper with Xcode's Swift toolchain and stops if that build fails. For cross-arch/universal builds:
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin

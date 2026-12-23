@@ -205,6 +205,76 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   return { ...item, output: `[truncated]\n${tail}` };
 }
 
+// V8 keeps the whole source string alive behind a slice, so copy what is kept.
+const copyText = (text: string) => Buffer.from(text, "utf16le").toString("utf16le");
+
+/** One unit past the limit, so `limitHeadText` still detects truncation. */
+const keepHead = (text: string) =>
+  text.length <= HANDOFF_SUMMARY_ITEM_CHARS + 1
+    ? text
+    : copyText(text.slice(0, HANDOFF_SUMMARY_ITEM_CHARS + 1));
+
+function keepToolValue(value: unknown): unknown {
+  const text = compactToolValue(value);
+  return text.length <= HANDOFF_SUMMARY_ITEM_CHARS + 1 ? value : keepHead(text);
+}
+
+/**
+ * Drops the item text no handoff renders, so a long history fits in memory. Every item stays:
+ * fork visibility and coverage need identities, including items with no historical message.
+ * `historicalMessage` of the limited item must not change.
+ */
+export function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "command_execution": {
+      const keep = HANDOFF_COMMAND_OUTPUT_CHARS + 1;
+      if (item.output === undefined || item.output.length <= keep) return item;
+      return { ...item, output: copyText(item.output.slice(-keep)) };
+    }
+    case "file_change": {
+      const { diffStr: _diff, oldStr: _old, newStr: _new, ...paths } = item;
+      return paths;
+    }
+    case "dynamic_tool":
+      return {
+        ...item,
+        input: keepToolValue(item.input),
+        ...(item.output === undefined ? {} : { output: keepToolValue(item.output) }),
+      };
+    case "web_search":
+      return item.results === undefined
+        ? item
+        : { ...item, results: item.results.map(({ url }) => (url === undefined ? {} : { url })) };
+    case "file_search": {
+      const { results: _results, ...search } = item;
+      return search;
+    }
+    case "reasoning":
+      return { ...item, text: "" };
+    case "subagent":
+      return {
+        ...item,
+        prompt: keepHead(item.prompt),
+        result: item.result === null ? null : keepHead(item.result),
+        ...(item.progress === undefined ? {} : { progress: keepHead(item.progress) }),
+      };
+    default:
+      return item;
+  }
+}
+
+/**
+ * Compact form for turn-start and provider-switch reads: a tool call keeps its name and item ID, so
+ * many file reads cannot crowd out conversation. The next provider can read the item by ID.
+ */
+export function compactHandoffReference(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "dynamic_tool") return compactHandoffItem(item);
+  const { output: _output, ...tool } = item;
+  return { ...tool, input: null, outputOmitted: true };
+}
+
+const TOOL_REFERENCE_PREFIX = "Tool call: ";
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -237,6 +307,10 @@ export function historicalMessage(
       break;
     case "dynamic_tool": {
       const toolName = item.toolName ?? item.title ?? "tool";
+      if (item.input === null && item.outputOmitted === true) {
+        text = `${TOOL_REFERENCE_PREFIX}${toolName} (arguments and result not included)`;
+        break;
+      }
       const input = limitHeadText(compactToolValue(item.input));
       const output = limitHeadText(compactToolValue(item.output));
       text = [
@@ -246,6 +320,18 @@ export function historicalMessage(
       ].join("\n");
       break;
     }
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs].slice(0, 5).map((ref) => limitHeadText(ref, 300));
+      text = `Web search: ${listed.join(", ") || item.title || "unknown"} (results not included)`;
+      break;
+    }
+    case "file_search":
+      text = `File search: ${limitHeadText(item.pattern || item.title || "unknown", 300)} (results not included)`;
+      break;
     case "subagent": {
       const result = item.result ?? item.progress ?? "";
       text = [
@@ -319,6 +405,12 @@ export function historyCost(
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
+// References carry only a name and an item ID, so they never displace an outcome or conversation.
+const isReference = (message: OrchestrationV2HistoricalMessage) =>
+  message.kind === "web_search" ||
+  message.kind === "file_search" ||
+  (message.kind === "dynamic_tool" && message.text.startsWith(TOOL_REFERENCE_PREFIX));
+
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
   readonly coverage: string;
@@ -335,7 +427,7 @@ export function selectHistory(input: {
   const omittedList = (ids: ReadonlyArray<string>, total: number, wide = false) =>
     ids.length === 0
       ? ""
-      : ` Omitted item IDs, newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} older omitted ${noun(total - ids.length, wide, "item is", "items are")} not listed.` : ""}`;
+      : ` Omitted item IDs, tool and search references first, then newest last: ${ids.join(", ")}.${total > ids.length ? ` ${total - ids.length} other omitted ${noun(total - ids.length, wide, "item is", "items are")} not listed.` : ""}`;
   const maxOmitted = (input.omittedItems ?? 0) + messages.length;
   // Reserve room for the widest IDs so the final list cannot exceed it; cap it at an eighth of the budget.
   const widestIds = [...priorOmittedIds, ...messages.map((message) => message.itemId)]
@@ -375,19 +467,29 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message) && !isReference(message)));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
   }
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (!isReference(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
-  const omittedItemIds = messages
-    .filter((_, index) => !selected.has(index))
+  // The context lists the tail, so references go first here and in the IDs stored for delivery.
+  const omitted = messages.filter((_, index) => !selected.has(index));
+  const omittedReferenceIds = omitted.filter(isReference).map((message) => message.itemId);
+  const omittedOtherIds = omitted
+    .filter((message) => !isReference(message))
     .map((message) => message.itemId);
   const omittedItems = maxOmitted - selected.size;
   return {
     messages: messages.filter((_, index) => selected.has(index)),
-    omittedItemIds,
-    context: contextFor(selected.size, omittedItems, [...priorOmittedIds, ...omittedItemIds]),
+    omittedItemIds: [...omittedReferenceIds, ...omittedOtherIds],
+    context: contextFor(selected.size, omittedItems, [
+      ...omittedReferenceIds,
+      ...priorOmittedIds,
+      ...omittedOtherIds,
+    ]),
     omittedItems,
   };
 }
@@ -400,6 +502,6 @@ export function handoffCoverage(input: {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
-    `Recover an omitted item only when the request needs it, with n9_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
+    `Recover an omitted item only when the request needs it, with n9_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read, except when the request needs a result marked as not included. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");
 }

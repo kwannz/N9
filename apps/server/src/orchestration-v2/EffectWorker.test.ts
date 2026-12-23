@@ -141,6 +141,7 @@ function layerExecutorFor(input: {
         otherWorkingThreads: () => Effect.succeed([]),
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
+        openedRuntimeMode: () => Effect.undefined,
         holdForTurnStart: (_input, effect) => effect,
         clearMcpSession: () => Effect.void,
         subscribePromptSuggestion: () => Stream.empty,

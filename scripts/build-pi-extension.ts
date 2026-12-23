@@ -39,6 +39,7 @@ const INLINE_CONSTANTS: Record<string, ReadonlyArray<string>> = {
   // Permissions only needs the global names; importing the module normally drags the
   // provider-core, markdown and Effect graph into the harness extension.
   "@n9tools/provider-pi/extension/constants": [
+    "N9_FULL_ACCESS_SKIPS_MARK",
     "N9_PERMISSIONS_ACTIVE_GLOBAL",
     "N9_PREPARED_COMPACTION_USED_GLOBAL",
   ],

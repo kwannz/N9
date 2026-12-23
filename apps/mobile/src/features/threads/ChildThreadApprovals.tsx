@@ -7,7 +7,9 @@ import {
 } from "@n9tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
+import { useEnvironmentServerConfig, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { stopAskingInThread, useOffersStopAsking } from "../../state/thread-runtime-mode";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
 import { AppText } from "../../components/ui/AppText";
@@ -19,6 +21,12 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
+  const thread = useThreadShell(entry.thread);
+  const offersStopAsking = useOffersStopAsking(
+    thread,
+    useEnvironmentServerConfig(entry.thread.environmentId),
+    entry.approval,
+  );
   const [responding, setResponding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -31,6 +39,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
       <PendingApprovalCard
         canOperateThread={canRespond}
         approval={entry.approval}
+        runtimeMode={thread?.runtimeMode}
         respondingApprovalId={responding ? entry.approval.requestId : null}
         onRespond={async (requestId, decision) => {
           if (!canRespond || responding) return;
@@ -49,6 +58,17 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
           setResponding(false);
           return result;
         }}
+        onStopAsking={
+          offersStopAsking
+            ? async (requestId) => {
+                if (!canRespond || responding) return;
+                setResponding(true);
+                setError(null);
+                await stopAskingInThread(entry.thread, requestId, respond);
+                setResponding(false);
+              }
+            : null
+        }
       />
       {error !== null ? (
         <AppText

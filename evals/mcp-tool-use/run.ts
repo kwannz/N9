@@ -56,6 +56,7 @@ import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@n9tools/provider-core/server
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
+import { ComputerToolkit } from "../../apps/server/src/mcp/toolkits/computer/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
 import {
@@ -408,6 +409,8 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** True: Labs → Workflows is on and the thread passed C11, so N9 lists n9_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
+    /** True: agent computer use is on, as it is by default in N9, so the computer_* tools are listed. */
+    computer: Schema.optional(Schema.Boolean),
     /** P77: the per-turn permission note N9 appends to a human message that allows workflows. */
     workflowPermission: Schema.optional(
       Schema.Struct({
@@ -565,6 +568,7 @@ const n9SourceTools: ReadonlyArray<Tool.Any> = [
   MessageToolkit,
   RoomToolkit,
   DynamicWorkflowToolkit,
+  ComputerToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const n9InputDecoders = new Map(
@@ -624,6 +628,9 @@ const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedb
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
 // N9 lists the dynamic workflow tool where Labs is on, the provider is known, and N9 Harness passed C11.
 const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
+// N9 lists the desktop app tools unless the user turned agent computer use off. Cases opt in with
+// `setup.computer`, so the others keep running without them.
+const hiddenWithoutComputer = enabledWhen(McpInvocationContext.hiddenWithoutComputer);
 /**
  * `tools` is N9 as shipped. `raw` takes away N9's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -643,6 +650,7 @@ const visibleN9Tools = (options: {
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly dynamicWorkflows?: boolean;
+  readonly computer?: boolean;
   readonly arm?: Arm;
 }) =>
   n9Tools.filter(
@@ -651,24 +659,27 @@ const visibleN9Tools = (options: {
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       (options.dynamicWorkflows === true || !hiddenUnlessDynamicWorkflow.has(tool.name)) &&
+      (options.computer === true || !hiddenWithoutComputer.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
 /**
- * N9's Claude Code options for an eval thread: its system prompt append and its hooks. `device` and
- * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
- * and browser access decide.
+ * N9's Claude Code options for an eval thread: its system prompt append and its hooks. `device`,
+ * `browser` and `computer` say whether the thread holds the `device`, `preview` and `computer`
+ * capabilities, as agent device, browser and computer access decide.
  */
 const claudeQueryOptions = (
   model: Model,
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  computer = false,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
     readonly browserToolsAvailable?: boolean;
+    readonly computerToolsAvailable?: boolean;
   } = {
     modelSelection: { instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER), model },
     nativeThreadId: "mcp-tool-use-eval",
@@ -678,6 +689,7 @@ const claudeQueryOptions = (
     agentFeedback,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    computerToolsAvailable: computer,
   };
   return makeClaudeQueryOptions(input);
 };
@@ -688,8 +700,9 @@ export const n9SystemAppend = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
+  computer = false,
 ) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback, computer);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -700,10 +713,15 @@ export const n9SystemAppend = (
  * The context N9's SubagentStart hooks give a native subagent, which gets none of the append.
  * Empty when N9 registers no such hook.
  */
-export const n9SubagentContext = async (model: Model, device = true, browser = true) => {
-  const hooks = (claudeQueryOptions(model, device, browser).hooks?.SubagentStart ?? []).flatMap(
-    (m) => m.hooks,
-  );
+export const n9SubagentContext = async (
+  model: Model,
+  device = true,
+  browser = true,
+  computer = false,
+) => {
+  const hooks = (
+    claudeQueryOptions(model, device, browser, "off", computer).hooks?.SubagentStart ?? []
+  ).flatMap((m) => m.hooks);
   const input = {
     hook_event_name: "SubagentStart" as const,
     session_id: "mcp-tool-use-eval",
@@ -782,6 +800,8 @@ export const buildBase = (
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     /** True: Labs → Workflows is on and this thread passed C11. */
     readonly dynamicWorkflows?: boolean;
+    /** True: agent computer use is on, so N9 lists the desktop app tools. */
+    readonly computer?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -815,7 +835,13 @@ export const buildBase = (
   const append = options.nativeSubagent
     ? ""
     : forArm(
-        n9SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+        n9SystemAppend(
+          model,
+          options.deviceAccess,
+          options.browserAccess,
+          options.agentFeedback,
+          options.computer,
+        ),
         options.arm,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
@@ -890,6 +916,8 @@ const buildCodexBase = (
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
     /** True: Labs → Workflows is on and this thread passed C11. */
     readonly dynamicWorkflows?: boolean;
+    /** True: agent computer use is on, so N9 lists the desktop app tools. */
+    readonly computer?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -930,7 +958,11 @@ const buildCodexBase = (
       reasoningEffort: effort,
       agentFeedback: options.agentFeedback ?? "off",
     },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    {
+      browser: options.browserAccess ?? true,
+      device: options.deviceAccess ?? true,
+      computer: options.computer ?? false,
+    },
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
@@ -3651,6 +3683,7 @@ const main = Effect.gen(function* () {
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
     dynamicWorkflows = false,
+    computer = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3665,6 +3698,7 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               dynamicWorkflows,
+              computer,
               arm: flags.arm,
             }),
           ),
@@ -3681,25 +3715,27 @@ const main = Effect.gen(function* () {
               browserAccess,
               agentFeedback,
               dynamicWorkflows,
+              computer,
               arm: flags.arm,
             });
             return role === "native-subagent"
               ? Effect.promise(() =>
-                  n9SubagentContext(flags.model, deviceAccess, browserAccess),
+                  n9SubagentContext(flags.model, deviceAccess, browserAccess, computer),
                 ).pipe(Effect.map((subagentContext): Base => ({ ...built, subagentContext })))
               : Effect.succeed(built);
           }),
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}:${setup.computer === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off:false", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, dynamicWorkflows] = key.split(":") as [
+    const [role, device, browser, forge, feedback, dynamicWorkflows, computer] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3715,6 +3751,7 @@ const main = Effect.gen(function* () {
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
         dynamicWorkflows === "true",
+        computer === "true",
       ),
     );
   }

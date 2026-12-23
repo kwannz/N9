@@ -20,6 +20,7 @@ import {
   type OrchestrationV2UserInputQuestion,
   type OrchestrationV2WebSearchResult,
   type ProviderApprovalDecision,
+  type ProviderApprovalFullAccessOverride,
   type ProviderApprovalOption,
   type ProviderInstanceId,
   type ProviderInteractionMode,
@@ -170,6 +171,7 @@ import {
   subagentThreadTitle,
 } from "@n9tools/provider-core/server/subagentProjection";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { AcpProviderCapabilitiesV2 } from "./capabilities.ts";
 
 export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
 
@@ -1045,101 +1047,7 @@ export interface AcpAdapterV2Options {
   };
 }
 
-export const AcpProviderCapabilitiesV2 = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: false,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: false,
-    canRollbackThread: true,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: false,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: false,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: false,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: false,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: false,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    // ACP lacks truncation; rollback starts a fresh agent session and turn start replays the kept history.
-    providerCanRollbackConversation: false,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: false,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "weak",
-    nativeItemIds: "weak",
-    nativeRequestIds: "weak",
-  },
-  runtimePolicy: {
-    enforcement: "client-boundary",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
+export { AcpProviderCapabilitiesV2 };
 
 function canSwitchModelInSession(
   configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption> | null | undefined,
@@ -2991,7 +2899,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         const activeTurn = yield* Ref.make<ActiveAcpTurn | null>(null);
         // Foreground completion releases the turn while its prompt RPC can remain open.
-        const pendingWirePrompts = new Set<object>();
+        const pendingWirePrompts = new Map<object, ActiveAcpTurn>();
         // Keyed by the agent's steer id; an injection can arrive before its send returns.
         const steerInjections = new Map<string, Deferred.Deferred<void>>();
         const steerInjection = (steerId: string) => {
@@ -8489,6 +8397,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           params: EffectAcpSchema.RequestPermissionRequest,
           generation: number,
           transportRequestId: string,
+          fullAccessOverride: ProviderApprovalFullAccessOverride | undefined,
         ) {
           yield* closeTextStreams(context);
           const parsed = parsePermissionRequest(params);
@@ -8573,6 +8482,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             requestId,
             requestKind,
             ...(prompt === undefined ? {} : { prompt }),
+            ...(fullAccessOverride === undefined ? {} : { fullAccessOverride }),
             ...(approvalOptions === undefined ? {} : { options: approvalOptions }),
           };
           yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -8596,15 +8506,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             node,
           });
           yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem,
+          });
+          yield* emitProviderEvent({
             type: "runtime_request.updated",
             driver,
             threadId: context.input.threadId,
             runtimeRequest,
-          });
-          yield* emitProviderEvent({
-            type: "turn_item.updated",
-            driver,
-            turnItem,
           });
           return {
             context,
@@ -9588,14 +9498,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
+                  const policy = context?.input.runtimePolicy ?? latestRuntimePolicy;
+                  const judgedRequest = policyRequest(
+                    params.sessionId === (yield* Ref.get(activeSessionId))
+                      ? context?.tools.get(params.toolCall.toolCallId)
+                      : undefined,
                   );
+                  const disposition = dispositionFor(policy, judgedRequest);
                   if (disposition === "allow") {
                     const optionId = selectAutoApprovedPermissionOption(answerableParams);
                     return {
@@ -9627,6 +9536,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       params,
                       handlerGeneration,
                       transportRequestId,
+                      // Without a one-time choice, "accept" would cancel or save a lasting grant.
+                      dispositionFor({ ...policy, runtimeMode: "full-access" }, judgedRequest) ===
+                        "allow" &&
+                        selectPermissionOptionId(answerableParams, "accept") !== undefined
+                        ? undefined
+                        : "provider_check",
                     ),
                   };
                 }),
@@ -11648,6 +11563,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasN9Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
+            hasComputerTools: mcpSession?.capabilities?.has("computer") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
           } satisfies N9AcpInstructionState;
           const userText =
@@ -11826,7 +11742,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return Effect.acquireUseRelease(
             Effect.sync(() => {
               const pending = {};
-              pendingWirePrompts.add(pending);
+              pendingWirePrompts.set(pending, context);
               return pending;
             }),
             () => prompt(superseded),
@@ -12996,7 +12912,22 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         );
 
         const sessionHasPendingBackgroundWork = Effect.gen(function* () {
-          if (pendingWirePrompts.size > 0) return true;
+          const active = yield* Ref.get(activeTurn);
+          const activeForegroundTurn = active !== null && !active.finalized;
+          // An active non-finalized turn's own prompt is foreground work, not background work;
+          // prompts that outlive their turn (or belong to another turn) still hold the session.
+          for (const owner of pendingWirePrompts.values()) {
+            if (owner !== active || owner.finalized) return true;
+          }
+          // Releasing the session cancels unanswered approvals and questions.
+          if (activeForegroundTurn && (yield* Ref.get(pendingRuntimeRequests)).size > 0)
+            return true;
+          if (
+            active !== null &&
+            [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
+          ) {
+            return true;
+          }
           if (!postSettleContinuationEnabled && !followsAgentWorkState) return false;
           const rootSessionId = yield* Ref.get(activeSessionId);
           if (
@@ -13007,7 +12938,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return true;
           if (
             followsAgentWorkState &&
-            (agentWork?.state === "running" ||
+            ((agentWork?.state === "running" && !activeForegroundTurn) ||
               agentWork?.state === "requires_action" ||
               agentRequests.size > 0)
           )
@@ -13017,13 +12948,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           if (yield* Ref.get(continuationRequested)) return true;
           if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
           if (yield* hasRunningDetachedOutlivingCommands(rootSessionId)) return true;
-          const active = yield* Ref.get(activeTurn);
-          if (
-            active !== null &&
-            [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
-          ) {
-            return true;
-          }
           const carryover = yield* Ref.get(carryoverSubagents);
           if (carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)) {
             return true;
@@ -13335,6 +13259,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
                         cause,
+                        undelivered:
+                          cause._tag === "ProviderAdapterProtocolError" ||
+                          cause._tag === "AcpRequestError",
                       }),
                 ),
               ),

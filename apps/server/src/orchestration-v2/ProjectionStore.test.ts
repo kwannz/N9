@@ -4,6 +4,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestShareId,
   CommandId,
   CheckpointId,
   ContextTransferId,
@@ -1967,6 +1968,75 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
   return threadId;
 });
 
+const guestShareLookupUsesAnIndex = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const create = (id: string, shareId: string | null) => {
+    const threadId = ThreadId.make(id);
+    return store.apply({
+      id: EventId.make(`event:${id}:created`),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id: threadId,
+        projectId: ProjectId.make("project:guest-share-lookup"),
+        title: `Title for ${id}`,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+        guestShare:
+          shareId === null
+            ? null
+            : {
+                id: GuestShareId.make(shareId),
+                host: "guest.example.test",
+                createdAt: DateTime.formatIso(now),
+                expiresAt: DateTime.formatIso(now),
+                guestName: null,
+                messages: [],
+              },
+      },
+    });
+  };
+  yield* create("thread:unshared", null);
+  yield* create("thread:shared", "share-1");
+
+  const traced = traceSqlStatements();
+  assert.strictEqual(
+    yield* store
+      .findGuestShareThreadId(GuestShareId.make("share-1"))
+      .pipe(Effect.withTracer(traced.tracer)),
+    ThreadId.make("thread:shared"),
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 1);
+  const query = queries[0]!.replace("?", "'share-1'");
+  const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+    .map((row) => row.detail)
+    .join("\n");
+  assert.notInclude(plan, "SCAN orchestration_v2_projection_threads");
+  assert.include(plan, "USING INDEX");
+});
+
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -3194,6 +3264,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
         threadPlan.join("\n"),
       );
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.group', json_object('id', 'review', 'name', 'Review'))
+      WHERE thread_id IN (${id("root")}, ${id("archived-child")})`;
+    const group = traceSqlStatements();
+    const grouped = yield* store
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: "review" })
+      .pipe(Effect.withTracer(group.tracer));
+    assert.deepEqual(
+      grouped.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    const plan = yield* queryPlan(
+      group.statements.find((query) => query.includes("AS latest_run_stop_requested")),
+    );
+    assert.isTrue(
+      plan.some(
+        (detail) =>
+          detail.includes("orchestration_v2_projection_threads_active_group_idx") &&
+          detail.includes("<expr>=?"),
+      ),
+      plan.join("\n"),
+    );
     // A fork keeps its deleted source's root, so the deleted root still names the live tree.
     yield* store.apply({
       id: EventId.make("event:family:root-deleted"),
@@ -3306,6 +3398,21 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // A page must not read thread payloads: they are large, and the index holds every field.
+    for (const [projectIds, index] of [
+      [undefined, "orchestration_v2_projection_threads_active_shell_idx"],
+      [[ProjectId.make("project:a")], "orchestration_v2_projection_threads_project_settled_idx"],
+    ] as const) {
+      for (const limit of [0, 25]) {
+        const { statements, tracer } = traceSqlStatements();
+        yield* list(before, limit, projectIds).pipe(Effect.withTracer(tracer));
+        const plan = yield* queryPlan(statements.find((query) => query.includes("WITH older AS")));
+        assert.isTrue(
+          plan.some((detail) => detail.includes(`COVERING INDEX ${index}`)),
+          plan.join("\n"),
+        );
+      }
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3384,6 +3491,23 @@ it.effect("a new settlement of a worktree thread queues its settle script in the
     assert.deepEqual(yield* queued(), [
       { threadId: "thread:settle-script:worktree", settledAt: DateTime.formatIso(at(2)) },
     ]);
+
+    // Moving the settled thread drops its script with the move, so a restart cannot run it there.
+    const move = (worktreePath: string) =>
+      Effect.gen(function* () {
+        const thread = yield* store.getThread(ThreadId.make("thread:settle-script:worktree"));
+        yield* store.apply({
+          id: EventId.make(`event:settle-script:worktree:moved:${worktreePath}`),
+          type: "thread.metadata-updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: { ...thread, worktreePath },
+        });
+      });
+    yield* move("/worktrees/a");
+    assert.lengthOf(yield* queued(), 1);
+    yield* move("/worktrees/x");
+    assert.deepEqual(yield* queued(), []);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4144,6 +4268,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect(
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
+  );
+  it.effect(
+    "resolves a guest share id through an index instead of scanning every thread",
+    () => guestShareLookupUsesAnIndex,
   );
   it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
     Effect.gen(function* () {
@@ -5764,10 +5892,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(candidateQuery);
         const tailQuery = turnFoldStatements.find(([text]) => text.includes("tail_runs AS"));
         assert.isDefined(tailQuery);
-        const foldPlanQuery = turnFoldStatements.find(
-          ([text]) =>
-            text.includes("FROM json_each(?) AS wanted") &&
-            text.includes("AS is_workspace_preparation"),
+        const foldPlanQuery = turnFoldStatements.find(([text]) =>
+          text.includes("FROM json_each(?) AS wanted"),
         );
         assert.isDefined(foldPlanQuery);
         const turnFoldPath = "file:/thread-window-turn-fold-steps?vfs=memdb";
@@ -5799,21 +5925,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
         }
         // The fold plan reads work rows from its index: no item or node row, and no payload.
-        const foldPlan = copy
-          .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
-          .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
-          .map((row) => String(row.detail))
-          .join("\n");
-        assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
-        assert.include(foldPlan, "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx");
-        const foldBytecode = copy
-          .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
-          .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
-        assert.isFalse(
-          foldBytecode.some(
-            (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
-          ),
-        );
+        const assertFoldPlanSkipsPayloads = () => {
+          const foldPlan = copy
+            .prepare(`EXPLAIN QUERY PLAN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>))
+            .map((row) => String(row.detail))
+            .join("\n");
+          assert.include(foldPlan, "orchestration_v2_projection_turn_items_fold_run_idx");
+          assert.include(
+            foldPlan,
+            "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx",
+          );
+          const foldBytecode = copy
+            .prepare(`EXPLAIN ${foldPlanQuery![0]}`)
+            .all(...(foldPlanQuery![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          assert.isFalse(
+            foldBytecode.some(
+              (op) => typeof op.p4 === "string" && (op.p4 === "$.toolName" || op.p4 === "$.input"),
+            ),
+          );
+        };
+        assertFoldPlanSkipsPayloads();
+        // Databases that ran the first version of migration 139 keep its wider index.
+        copy.exec(`
+          DROP INDEX orchestration_v2_projection_turn_items_fold_run_idx;
+          CREATE INDEX orchestration_v2_projection_turn_items_fold_run_idx
+          ON orchestration_v2_projection_turn_items(
+            run_id, ordinal, turn_item_id, thread_id, type, status, node_id, parent_item_id,
+            inline_work_output,
+            CASE WHEN type = 'dynamic_tool' AND json_valid(payload_json) THEN json_extract(payload_json, '$.toolName') END,
+            CASE WHEN type = 'command_execution' AND json_valid(payload_json) THEN json_extract(payload_json, '$.input') = 'Preparing workspace' END
+          )
+          WHERE inline_work_output >= 0
+        `);
+        assertFoldPlanSkipsPayloads();
         const candidateSteps = () => {
           const statement = copy.prepare(query);
           statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));

@@ -1,6 +1,7 @@
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as fc from "fast-check";
 import {
   CheckpointId,
   CheckpointRef,
@@ -21,6 +22,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -45,6 +47,7 @@ import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -70,22 +73,17 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
-const workerStatements = vi.hoisted(
-  (): Array<{ readonly readOnly: boolean; readonly sql: string }> => [],
-);
+const atomicBatches = vi.hoisted((): Array<Set<unknown>> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeWorkerThreads>();
   class RecordedWorker extends actual.Worker {
-    readonly #readOnly: boolean;
-    constructor(...args: ConstructorParameters<typeof actual.Worker>) {
-      super(...args);
-      this.#readOnly = args[1]?.workerData?.readOnly === true;
-    }
     override postMessage(...args: Parameters<NodeWorkerThreads.Worker["postMessage"]>) {
       const [message] = args;
-      if (typeof message === "object" && message !== null && typeof message.sql === "string") {
-        workerStatements.push({ readOnly: this.#readOnly, sql: message.sql });
+      if (message?.atomic === true) {
+        atomicBatches.push(
+          new Set(message.batch.flatMap((statement: { params: unknown[] }) => statement.params)),
+        );
       }
       return super.postMessage(...args);
     }
@@ -296,6 +294,585 @@ function nodeComparisonEvent(thread: OrchestrationV2AppThread, now: DateTime.Utc
     },
   } satisfies OrchestrationV2DomainEvent;
 }
+
+it.effect(
+  "isolates a rejected progress write and skips repeated tool state without touching its thread",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "progress-retry-" });
+      const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+      );
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const threads = ["repeat", "valid", "rejected"].map((id) =>
+          makeThread(ThreadId.make(id), now),
+        );
+        yield* sink.write({
+          events: threads.map((thread) =>
+            threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+          ),
+        });
+        const nodes = threads.map((thread) => nodeComparisonEvent(thread, now));
+        const first = nodes[0]!;
+        yield* sink.write({ events: [first] });
+        const before = yield* sink.latestSequence();
+        const repeat = {
+          ...first,
+          id: EventId.make("repeat"),
+          occurredAt: DateTime.add(now, { minutes: 1 }),
+        };
+        const write = (event: typeof first) =>
+          sink.write({ events: [event], skipUnchangedNode: true });
+        assert.deepEqual(yield* write(repeat), []);
+        const acquired = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const lock = yield* sql
+          .withTransaction(
+            Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(acquired);
+        atomicBatches.length = 0;
+        const writers = yield* Effect.forEach(
+          [nodes[1]!, { ...nodes[2]!, id: first.id }, repeat],
+          (event) => write(event).pipe(Effect.exit, Effect.forkScoped({ startImmediately: true })),
+        );
+        yield* TestClock.adjust(0);
+        // A writer waiting behind the group must see its valid members, even on rollback.
+        const next = yield* sql
+          .withTransaction(projections.isNodeStored(nodes[1]!.payload))
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(lock);
+        const [valid, rejected, skipped] = yield* Effect.forEach(writers, Fiber.join);
+        assert.isTrue(yield* Fiber.join(next));
+        const ids = [nodes[1]!.id, first.id, repeat.id];
+        assert.deepEqual(
+          atomicBatches.map((params) => ids.filter((id) => params.has(id))),
+          [ids, ...ids.map((id) => [id])],
+        );
+        assert.deepEqual(
+          valid,
+          Exit.succeed([{ sequence: before + 1, commandId: null, event: nodes[1]! }]),
+        );
+        assert.isTrue(Exit.isFailure(rejected!));
+        assert.deepEqual(skipped, Exit.succeed([]));
+        assert.equal(yield* sink.latestSequence(), before + 1);
+        assert.isTrue(yield* projections.isNodeStored(nodes[1]!.payload));
+        assert.isFalse(yield* projections.isNodeStored(nodes[2]!.payload));
+        assert.deepEqual((yield* projections.getThread(first.threadId)).updatedAt, now);
+        assert.deepEqual(
+          yield* sql`SELECT last_sequence FROM orchestration_v2_projection_metadata
+        WHERE projection_name = 'thread-projections'`,
+          [{ last_sequence: before + 1 }],
+        );
+      }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+type MixedOp =
+  | {
+      readonly agent: number;
+      readonly kind: "node" | "message" | "tool" | "reasoning" | "usage";
+      readonly key: number;
+      readonly value: number;
+      readonly rejected: boolean;
+    }
+  | {
+      readonly agent: number;
+      readonly kind: "command";
+      readonly key: number;
+      readonly value: number;
+    };
+
+const mixedOps: fc.Arbitrary<ReadonlyArray<MixedOp>> = fc.array(
+  fc.oneof(
+    {
+      weight: 5,
+      arbitrary: fc.record({
+        agent: fc.nat(3),
+        kind: fc.constantFrom(
+          "node" as const,
+          "message" as const,
+          "tool" as const,
+          "reasoning" as const,
+          "usage" as const,
+        ),
+        key: fc.nat(1),
+        value: fc.nat(2),
+        rejected: fc.nat(7).map((n) => n === 0),
+      }),
+    },
+    {
+      weight: 1,
+      arbitrary: fc.record({
+        agent: fc.nat(3),
+        kind: fc.constant("command" as const),
+        key: fc.nat(2),
+        value: fc.nat(2),
+      }),
+    },
+  ),
+  { minLength: 24, maxLength: 48 },
+);
+
+it.effect(
+  "stores any mix of commands, progress, repeats and rejected writes as if written one at a time",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "mixed-writes-" });
+      const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+      const threads = [0, 1, 2, 3].map((id) => makeThread(ThreadId.make(`agent-${id}`), now));
+      const takenId = `created:${threads[0]!.id}`;
+      const seen = {
+        shared: 0,
+        isolated: 0,
+        rejected: 0,
+        skipped: 0,
+        replayed: 0,
+        beforeCommit: 0,
+      };
+
+      const eventOf = (op: Exclude<MixedOp, { kind: "command" }>, index: number) => {
+        const thread = threads[op.agent]!;
+        const at = DateTime.add(now, { seconds: index + 1 });
+        const base = {
+          id: EventId.make(op.rejected ? takenId : `event:${index}`),
+          threadId: thread.id,
+          occurredAt: at,
+        };
+        const name = `${thread.id}:${op.kind}:${op.key}`;
+        const item = {
+          id: TurnItemId.make(name),
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 7,
+          status: (["pending", "running", "completed"] as const)[op.value]!,
+          title: 'it\'s \u2028 "quoted" \\ 工具',
+          startedAt: now,
+          completedAt: null,
+          updatedAt: at,
+        };
+        switch (op.kind) {
+          case "node": {
+            const node = nodeComparisonEvent(thread, now);
+            return {
+              ...node,
+              ...base,
+              payload: {
+                ...node.payload,
+                id: NodeId.make(name),
+                status: (["running", "completed", "failed"] as const)[op.value]!,
+              },
+            } satisfies OrchestrationV2DomainEvent;
+          }
+          case "message":
+            return {
+              ...base,
+              type: "message.updated",
+              payload: {
+                id: MessageId.make(name),
+                threadId: thread.id,
+                runId: null,
+                nodeId: null,
+                createdBy: "agent",
+                creationSource: "provider",
+                role: "assistant",
+                text: `text ${op.value}`,
+                streaming: op.value === 0,
+                attachments: [],
+                createdAt: now,
+                updatedAt: at,
+              },
+            } satisfies OrchestrationV2DomainEvent;
+          case "tool":
+            return {
+              ...base,
+              type: "turn-item.updated",
+              payload: {
+                ...item,
+                type: "dynamic_tool",
+                toolName: "test",
+                input: { value: op.value, ratio: 1.5e-7 },
+                ...(op.value === 2 ? { output: "done" } : {}),
+              },
+            } satisfies OrchestrationV2DomainEvent;
+          case "reasoning":
+            return {
+              ...base,
+              type: "turn-item.updated",
+              payload: { ...item, type: "reasoning", text: "thinking", streaming: op.value === 1 },
+            } satisfies OrchestrationV2DomainEvent;
+          case "usage":
+            return {
+              ...base,
+              type: "provider-turn.updated",
+              payload: {
+                id: ProviderTurnId.make(name),
+                providerThreadId: ProviderThreadId.make(`provider-thread:${thread.id}`),
+                nodeId: NodeId.make(`node:${thread.id}`),
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: op.key + 1,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+                tokenUsage: { usedTokens: index, updatedAt: DateTime.formatIso(at) },
+              },
+            } satisfies OrchestrationV2DomainEvent;
+        }
+      };
+      const commandOf = (op: Extract<MixedOp, { kind: "command" }>, index: number) => {
+        const thread = threads[op.agent]!;
+        const at = DateTime.add(now, { seconds: index + 1 });
+        // Every sender of one command id sends the same command.
+        const commandId = CommandId.make(`command:${thread.id}:${op.key}`);
+        return {
+          commandId,
+          threadId: thread.id,
+          commandType: "thread.metadata.update",
+          acceptedAt: now,
+          effects: [],
+          events: [
+            {
+              id: EventId.make(`event:${index}`),
+              type: "thread.metadata-updated",
+              threadId: thread.id,
+              occurredAt: at,
+              payload: { ...thread, title: `title ${op.value}`, updatedAt: at },
+            },
+          ],
+        } satisfies Parameters<EventSink.EventSinkV2Shape["commitCommand"]>[0];
+      };
+      // Every stored row except the projector's own wall-clock stamp.
+      const stored = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM pragma_table_list
+          WHERE schema = 'main' AND type = 'table' AND name LIKE 'orchestration%' ORDER BY name
+        `;
+        return yield* Effect.forEach(tables, ({ name }) =>
+          sql.unsafe<Record<string, unknown>>(`SELECT * FROM "${name}"`).pipe(
+            Effect.map((rows) => ({
+              name,
+              rows: rows
+                .map((row) =>
+                  JSON.stringify(
+                    name === "orchestration_v2_projection_metadata"
+                      ? { ...row, updated_at: null }
+                      : row,
+                  ),
+                )
+                .toSorted(),
+            })),
+          ),
+        );
+      });
+      const database = <A, E>(
+        name: string,
+        use: Effect.Effect<A, E, EventSink.EventSinkV2 | SqlClient.SqlClient | Scope.Scope>,
+      ) => {
+        const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, name))),
+        );
+        return Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({
+            events: threads.map((thread) =>
+              threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+            ),
+          });
+          return yield* use;
+        }).pipe(
+          Effect.provide(Layer.fresh(EventSink.layer.pipe(Layer.provideMerge(stores)))),
+          Effect.scoped,
+        );
+      };
+
+      for (const [round, ops] of fc.sample(mixedOps, { numRuns: 12, seed: 55130 }).entries()) {
+        const written = yield* database(
+          `mixed-${round}.sqlite`,
+          Effect.gen(function* () {
+            const sink = yield* EventSink.EventSinkV2;
+            const sql = yield* SqlClient.SqlClient;
+            const highWater = yield* sink.latestSequence();
+            const published: Array<{ readonly sequence: number; readonly id: string }> = [];
+            const allPublished = yield* Deferred.make<void>();
+            let expected = Infinity;
+            yield* sink.stream({ afterSequence: highWater }).pipe(
+              Stream.runForEach((event) =>
+                Effect.gen(function* () {
+                  // A reader connection sees only committed rows.
+                  const rows = yield* sql`
+                    SELECT 1 FROM orchestration_events WHERE sequence = ${event.sequence}
+                  `.pipe(NodeSqliteClient.readOnly);
+                  if (rows.length === 0) seen.beforeCommit++;
+                  published.push({ sequence: event.sequence, id: event.event.id });
+                  if (published.length >= expected)
+                    yield* Deferred.succeed(allPublished, undefined);
+                }),
+              ),
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const acquired = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const holder = yield* sql
+              .withTransaction(
+                Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+              )
+              .pipe(Effect.forkScoped({ startImmediately: true }));
+            yield* Deferred.await(acquired);
+            atomicBatches.length = 0;
+            const outcomes: Array<{ readonly index: number; readonly sequence: number }> = [];
+            const run = (op: MixedOp, index: number) =>
+              Effect.gen(function* () {
+                if (op.kind === "command") {
+                  const result = yield* sink.commitCommand(commandOf(op, index));
+                  if (result.committed)
+                    outcomes.push({ index, sequence: result.storedEvents[0]!.sequence });
+                  else seen.replayed++;
+                  return;
+                }
+                const exit = yield* sink
+                  .write({ events: [eventOf(op, index)], skipUnchangedNode: op.kind === "node" })
+                  .pipe(Effect.exit);
+                if (op.rejected) {
+                  // A repeated node state is skipped before its event id can collide.
+                  if (Exit.isFailure(exit)) seen.rejected++;
+                  else assert.deepEqual(exit.value, []);
+                  return;
+                }
+                const events = yield* exit;
+                if (events[0] !== undefined) outcomes.push({ index, sequence: events[0].sequence });
+                else {
+                  assert.equal(op.kind, "node");
+                  seen.skipped++;
+                }
+              });
+            const writers = yield* Effect.forEach(
+              // Each agent waits for its own writes; its commands arrive on their own.
+              [0, 1, 2, 3].flatMap((agent) =>
+                [true, false].map((commands) =>
+                  [...ops.entries()].filter(
+                    ([, op]) => op.agent === agent && (op.kind === "command") === commands,
+                  ),
+                ),
+              ),
+              (own) =>
+                Effect.forEach(own, ([index, op]) => run(op, index), { discard: true }).pipe(
+                  Effect.forkScoped({ startImmediately: true }),
+                ),
+            );
+            yield* TestClock.adjust(0);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(holder);
+            yield* Effect.forEach(writers, Fiber.join, { discard: true });
+            const ids = new Set(ops.map((_, index) => `event:${index}`));
+            for (const params of atomicBatches) {
+              const members = [...ids].filter((id) => params.has(id)).length;
+              if (members + (params.has(takenId) ? 1 : 0) > 1) seen.shared++;
+              if (params.has(takenId) && members === 0) seen.isolated++;
+            }
+            const events = yield* sql<{ readonly sequence: number; readonly id: string }>`
+              SELECT sequence, event_id AS id FROM orchestration_events
+              WHERE sequence > ${highWater} ORDER BY sequence
+            `;
+            expected = events.length;
+            if (published.length < expected) yield* Deferred.await(allPublished);
+            yield* TestClock.adjust(0);
+            assert.deepEqual(published, [...events]);
+            assert.lengthOf(outcomes, events.length);
+            // A node write is skipped exactly when its agent's last stored state was the same.
+            const nodes = new Map<string, number>();
+            const landed = new Set(outcomes.map(({ index }) => index));
+            for (const [index, op] of ops.entries()) {
+              if (op.kind !== "node" || op.rejected) continue;
+              const key = `${op.agent}:${op.key}`;
+              assert.equal(landed.has(index), nodes.get(key) !== op.value);
+              nodes.set(key, op.value);
+            }
+            return {
+              order: outcomes.toSorted((left, right) => left.sequence - right.sequence),
+              tables: yield* stored,
+            };
+          }),
+        );
+        // Every agent's own writes keep the order it sent them in.
+        for (const agent of [0, 1, 2, 3]) {
+          const own = written.order
+            .map(({ index }) => index)
+            .filter((index) => ops[index]!.agent === agent && ops[index]!.kind !== "command");
+          assert.deepEqual(
+            own,
+            own.toSorted((left, right) => left - right),
+          );
+        }
+        const oneAtATime = yield* database(
+          `serial-${round}.sqlite`,
+          Effect.gen(function* () {
+            const sink = yield* EventSink.EventSinkV2;
+            for (const { index } of written.order) {
+              const op = ops[index]!;
+              if (op.kind === "command") yield* sink.commitCommand(commandOf(op, index));
+              // A provider batch of one takes the statement-by-statement path.
+              else yield* sink.withProviderBatch(sink.write({ events: [eventOf(op, index)] }));
+            }
+            return yield* stored;
+          }),
+        );
+        assert.deepEqual(written.tables, oneAtATime);
+      }
+      assert.equal(seen.beforeCommit, 0);
+      for (const witness of ["shared", "isolated", "rejected", "skipped", "replayed"] as const)
+        assert.isAbove(seen[witness], 0, witness);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("stores each thread's overlapping writes in the order they were called", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "call-order-" });
+    const stores = Layer.merge(EventStore.layer, ProjectionStore.layer).pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(dir, "statev2.sqlite"))),
+    );
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const threads = ["target", "other", "busy"].map((id) => makeThread(ThreadId.make(id), now));
+      yield* sink.write({
+        events: threads.map((thread) =>
+          threadCreatedEvent({ id: `created:${thread.id}`, thread, now }),
+        ),
+      });
+      const burst = (length: number) =>
+        Array.from({ length }, () => ({ thread: 2, kind: "progress" as const }));
+      const op = fc.record({
+        thread: fc.integer({ min: 0, max: 1 }),
+        kind: fc.constantFrom("progress" as const, "ordinary" as const, "command" as const),
+      });
+      // One progress group holds 16 writes, so these bursts queue up to three groups.
+      const mixes = fc.sample(
+        fc
+          .array(fc.tuple(fc.integer({ min: 0, max: 40 }), op), { minLength: 2, maxLength: 8 })
+          .map((steps) => steps.flatMap(([before, next]) => [...burst(before), next])),
+        { numRuns: 20, seed: 55130 },
+      );
+      const seen = { overlapped: 0, joined: 0 };
+      for (const kind of ["ordinary", "command"] as const) {
+        mixes.push([...burst(16), { thread: 0, kind: "progress" }, { thread: 0, kind }]);
+        mixes.push([...burst(1), { thread: 0, kind }, { thread: 0, kind: "progress" }]);
+      }
+      for (const [round, ops] of mixes.entries()) {
+        const start = yield* sink.latestSequence();
+        const acquired = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const holder = yield* sql
+          .withTransaction(
+            Deferred.succeed(acquired, undefined).pipe(Effect.andThen(Deferred.await(release))),
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.await(acquired);
+        atomicBatches.length = 0;
+        const writers = yield* Effect.forEach(ops, ({ thread: owner, kind }, index) => {
+          const thread = threads[owner]!;
+          const event = {
+            id: EventId.make(`call:${round}:${index}`),
+            type: "provider-turn.updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`turn:${thread.id}`),
+              providerThreadId: ProviderThreadId.make(`provider-thread:${thread.id}`),
+              nodeId: NodeId.make(`node:${thread.id}`),
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "running",
+              startedAt: now,
+              completedAt: null,
+              tokenUsage: { usedTokens: index, updatedAt: DateTime.formatIso(now) },
+            },
+          } satisfies OrchestrationV2DomainEvent;
+          const write =
+            kind === "command"
+              ? Effect.asVoid(
+                  sink.commitCommand({
+                    commandId: CommandId.make(`call:${round}:${index}`),
+                    threadId: thread.id,
+                    commandType: "run.interrupt",
+                    acceptedAt: now,
+                    effects: [],
+                    events: [event],
+                  }),
+                )
+              : Effect.asVoid(
+                  sink.write({
+                    events:
+                      kind === "progress"
+                        ? [event]
+                        : [
+                            event,
+                            {
+                              ...nodeComparisonEvent(thread, now),
+                              id: EventId.make(`node:${round}:${index}`),
+                            },
+                          ],
+                  }),
+                );
+          return write.pipe(Effect.forkScoped({ startImmediately: true }));
+        });
+        yield* TestClock.adjust(0);
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(holder);
+        yield* Effect.forEach(writers, Fiber.join, { discard: true });
+        for (const [owner, thread] of threads.entries()) {
+          const called = ops.flatMap((op, index) => (op.thread === owner ? [index] : []));
+          const rows = yield* sql<{ readonly id: string }>`
+            SELECT event_id AS id FROM orchestration_events
+            WHERE sequence > ${start} AND stream_id = ${thread.id}
+              AND event_type = 'provider-turn.updated'
+            ORDER BY sequence
+          `;
+          assert.deepEqual(
+            rows.map(({ id }) => id),
+            called.map((index) => `call:${round}:${index}`),
+          );
+          if (called.length === 0) continue;
+          const turns = yield* sql<{ readonly used: number }>`
+            SELECT json_extract(payload_json, '$.tokenUsage.usedTokens') AS used
+            FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${thread.id}
+          `;
+          assert.deepEqual(turns, [{ used: called.at(-1)! }]);
+          if (owner < 2 && new Set(called.map((index) => ops[index]!.kind)).size > 1)
+            seen.overlapped++;
+        }
+        const ids = ops.map((_, index) => `call:${round}:${index}`);
+        if (atomicBatches.some((params) => ids.filter((id) => params.has(id)).length > 1))
+          seen.joined++;
+      }
+      assert.isAbove(seen.overlapped, 0);
+      assert.isAbove(seen.joined, 0);
+    }).pipe(Effect.provide(EventSink.layer.pipe(Layer.provideMerge(stores))));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect("commits other threads' writes ahead of a thread's queued provider snapshots", () =>
   Effect.gen(function* () {
@@ -974,16 +1551,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         occurredAt: now,
         payload,
       });
+      const otherRun = { ...run, id: RunId.make("run:filtered-worker-other"), threadId: other.id };
       const history = yield* sink.write({
         events: [
           threadCreatedEvent({ id: "event:filtered-worker:created", thread, now }),
           threadCreatedEvent({ id: "event:filtered-worker:other", thread: other, now }),
           runEvent("event:filtered-worker:history", run),
-          runEvent("event:filtered-worker:other-history", {
-            ...run,
-            id: RunId.make("run:filtered-worker-other"),
-            threadId: other.id,
-          }),
+          runEvent("event:filtered-worker:other-history", otherRun),
         ],
       });
       const original = yield* sql<{ readonly payload_json: string }>`
@@ -1008,6 +1582,10 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         (yield* pull).map((stored) => stored.sequence),
         [history[2]!.sequence],
       );
+      // Closing a viewer must leave the worker subscribed to the same thread.
+      yield* sink
+        .stream({ threadId: thread.id, afterSequence: history[0]!.sequence, bounded: true })
+        .pipe(Stream.runHead);
       yield* sink.write({
         events: Array.from({ length: LIVE_STREAM_MAX_ITEMS + 1 }, (_, index) => ({
           id: EventId.make(`event:filtered-worker:output:${index}`),
@@ -1020,12 +1598,13 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       const live = yield* sink.write({
         events: [
           runEvent("event:filtered-worker:live:1", { ...run, status: "interrupted" }),
+          runEvent("event:filtered-worker:other-live", { ...otherRun, status: "interrupted" }),
           runEvent("event:filtered-worker:live:2", { ...run, status: "failed" }),
         ],
       });
       assert.deepEqual(
         (yield* pull).map((stored) => stored.sequence),
-        live.map((stored) => stored.sequence),
+        [live[0]!.sequence, live[2]!.sequence],
       );
     }),
   );
@@ -2562,15 +3141,15 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
-  it.effect("starts a provider turn while slow title generations are running", () =>
+  it.effect("keeps both turn slots available while limiting slow title generations", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const commandId = CommandId.make("command:foundation-title-starvation");
       const titleThreads = ["a", "b", "c"].map((suffix) =>
         ThreadId.make(`thread:foundation-title-starvation:${suffix}`),
       );
-      const turnStarted = yield* Deferred.make<void>();
-      const releaseTitles = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<EffectOutbox.OrchestrationEffectRequestV2["type"]>();
+      const release = yield* Deferred.make<void>();
       const layerWorker = EffectWorker.layerWithOptions({
         workerId: "title-starvation-worker",
       }).pipe(
@@ -2581,9 +3160,9 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
               EffectWorker.OrchestrationEffectExecutorV2,
               EffectWorker.OrchestrationEffectExecutorV2.of({
                 execute: (effect) =>
-                  effect.request.type === "thread-title.generate"
-                    ? Deferred.await(releaseTitles)
-                    : Deferred.succeed(turnStarted, undefined).pipe(Effect.asVoid),
+                  Queue.offer(started, effect.request.type).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  ),
               }),
             ),
           ),
@@ -2591,9 +3170,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
 
       yield* Effect.gen(function* () {
-        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
-        yield* Effect.yieldNow;
-        yield* outbox.enqueue([
+        const effects = [
           ...titleThreads.map((threadId, index) => ({
             id: `effect:foundation-title-starvation:${index}-title`,
             commandId,
@@ -2603,34 +3180,159 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
               kind: { type: "regenerate" as const },
             },
           })),
-          {
-            id: "effect:foundation-title-starvation:turn-start",
+          ...titleThreads.slice(0, 2).map((threadId, index) => ({
+            id: `effect:foundation-title-starvation:turn-start:${index}`,
             commandId,
-            threadId: titleThreads[0]!,
+            threadId,
             request: {
-              type: "provider-turn.start",
-              runId: RunId.make("run:foundation-title-starvation"),
+              type: "provider-turn.start" as const,
+              runId: RunId.make(`run:foundation-title-starvation:${index}`),
             },
-          },
+          })),
+        ];
+        yield* EffectWorker.runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.forkScoped);
+        yield* outbox.enqueue(effects);
+        yield* outbox.notifyAvailable(effects.length);
+        assert.deepEqual((yield* Queue.takeN(started, 3)).toSorted(), [
+          "provider-turn.start",
+          "provider-turn.start",
+          "thread-title.generate",
         ]);
-        yield* outbox.notifyAvailable(titleThreads.length + 1);
 
-        const started = yield* Deferred.await(turnStarted).pipe(
-          Effect.timeoutOption(Duration.seconds(1)),
-          Effect.forkScoped,
-        );
-        yield* TestClock.adjust(Duration.seconds(1));
-        assert.isTrue(
-          Option.isSome(yield* Fiber.join(started)),
-          "provider-turn.start was never claimed: thread title generations occupied every effect worker",
-        );
-        assert.isFalse(yield* Deferred.isDone(releaseTitles));
-
-        yield* Deferred.succeed(releaseTitles, undefined);
-        yield* Effect.forEach(titleThreads, (_, index) =>
-          outbox.awaitSettled(`effect:foundation-title-starvation:${index}-title`),
-        );
+        yield* Deferred.succeed(release, undefined);
+        yield* Effect.forEach(effects, (effect) => outbox.awaitSettled(effect.id));
       }).pipe(Effect.provide(layerWorker), Effect.scoped);
+    }),
+  );
+
+  it.effect("a stop still runs while titles hang and turn starts hold all but one slot", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const scenarios = fc.sample(
+        fc.record({
+          concurrency: fc.integer({ min: 2, max: 4 }),
+          ops: fc.array(fc.constantFrom("title", "title", "start", "stop", "finish-title"), {
+            minLength: 6,
+            maxLength: 20,
+          }),
+        }),
+        { numRuns: 40, seed: 54_306 },
+      );
+      const witness = { stopsAtFullTitles: 0, stopsAtFullLoad: 0, titlesHeldBack: 0 };
+
+      for (const [index, { concurrency, ops }] of scenarios.entries()) {
+        const prefix = `title-slots:${index}`;
+        const commandId = CommandId.make(`command:${prefix}`);
+        const executions = new Map<string, number>();
+        const runningTitles = new Map<string, Deferred.Deferred<void>>();
+        const releaseStarts = yield* Deferred.make<void>();
+        const started = yield* Queue.unbounded<string>();
+        let titlesReleased = false;
+        let mostTitles = 0;
+        const layerWorker = EffectWorker.layerWithOptions({ workerId: prefix }).pipe(
+          Layer.provide(
+            Layer.merge(
+              Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
+              Layer.succeed(
+                EffectWorker.OrchestrationEffectExecutorV2,
+                EffectWorker.OrchestrationEffectExecutorV2.of({
+                  execute: Effect.fnUntraced(function* (effect) {
+                    executions.set(effect.id, (executions.get(effect.id) ?? 0) + 1);
+                    if (effect.request.type === "thread-title.generate") {
+                      if (titlesReleased) return;
+                      const release = yield* Deferred.make<void>();
+                      runningTitles.set(effect.id, release);
+                      mostTitles = Math.max(mostTitles, runningTitles.size);
+                      yield* Deferred.await(release);
+                      runningTitles.delete(effect.id);
+                    } else if (effect.request.type === "provider-turn.start") {
+                      yield* Queue.offer(started, effect.id);
+                      yield* Deferred.await(releaseStarts);
+                    }
+                  }),
+                }),
+              ),
+            ),
+          ),
+        );
+        const neverStarved = <A, E, R>(waiting: Effect.Effect<A, E, R>, what: string) =>
+          Effect.raceFirst(
+            waiting,
+            TestClock.withLive(Effect.sleep("5 seconds")).pipe(
+              Effect.andThen(
+                Effect.die(`${what} was starved: concurrency ${concurrency}, ${ops.join(",")}`),
+              ),
+            ),
+          );
+
+        yield* Effect.gen(function* () {
+          yield* EffectWorker.runDaemonWithOptions({ concurrency }).pipe(Effect.forkScoped);
+          const ids: Array<string> = [];
+          const titles: Array<string> = [];
+          let starts = 0;
+          const enqueue = Effect.fnUntraced(function* (
+            kind: string,
+            request: EffectOutbox.OrchestrationEffectRequestV2,
+          ) {
+            const id = `effect:${prefix}:${ids.length}-${kind}`;
+            ids.push(id);
+            const threadId = ThreadId.make(`thread:${prefix}:${ids.length}`);
+            yield* outbox.enqueue([{ id, commandId, threadId, request }]);
+            yield* outbox.notifyAvailable(1);
+            return id;
+          });
+          for (const op of ops) {
+            if (op === "title") {
+              titles.push(
+                yield* enqueue(op, {
+                  type: "thread-title.generate",
+                  kind: { type: "regenerate" },
+                }),
+              );
+            } else if (op === "finish-title") {
+              const running = runningTitles.values().next().value;
+              if (running !== undefined) yield* Deferred.succeed(running, undefined);
+            } else if (op === "start") {
+              // One slot stays free of turn work; titles must not be what takes it.
+              if (starts === concurrency - 1) continue;
+              starts++;
+              yield* enqueue(op, {
+                type: "provider-turn.start",
+                runId: RunId.make(`run:${prefix}:${starts}`),
+              });
+              yield* neverStarved(Queue.take(started), "a turn start");
+            } else {
+              const id = yield* enqueue(op, {
+                type: "provider-turn.interrupt",
+                providerSessionId: ProviderSessionId.make(`session:${prefix}`),
+                providerThreadId: ProviderThreadId.make(`provider-thread:${prefix}`),
+                providerTurnId: ProviderTurnId.make(`provider-turn:${prefix}`),
+              });
+              yield* neverStarved(outbox.awaitSettled(id), "a stop");
+              if (runningTitles.size === concurrency - 1) {
+                witness.stopsAtFullTitles++;
+                if (starts === concurrency - 1) witness.stopsAtFullLoad++;
+                if (titles.some((title) => !executions.has(title))) witness.titlesHeldBack++;
+              }
+            }
+          }
+          titlesReleased = true;
+          yield* Deferred.succeed(releaseStarts, undefined);
+          yield* Effect.forEach([...runningTitles.values()], (release) =>
+            Deferred.succeed(release, undefined),
+          );
+          yield* neverStarved(
+            Effect.forEach(ids, (id) => outbox.awaitSettled(id)),
+            "a released effect",
+          );
+          assert.isAtMost(mostTitles, concurrency - 1);
+          assert.deepEqual(
+            ids.map((id) => executions.get(id)),
+            ids.map(() => 1),
+          );
+        }).pipe(Effect.provide(layerWorker), Effect.scoped);
+      }
+      for (const [name, count] of Object.entries(witness)) assert.isAbove(count, 0, name);
     }),
   );
 

@@ -6,7 +6,12 @@ import * as NodePath from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, ThreadId } from "@n9tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@n9tools/contracts";
 import type { OpenCodeSettings } from "../settings.ts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
@@ -30,6 +35,7 @@ import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderMaintenance from "@n9tools/provider-core/server/maintenanceResolver";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import * as OpenCode2Client from "./v2/OpenCode2ClientService.ts";
 import { OpenCodeDriver, openCodeUpdateFor } from "./driver.ts";
 import {
   OPENCODE_2_RESPONSES,
@@ -56,16 +62,32 @@ const openCode2Runtime = {
   connectToOpenCodeServer: () => reachedServer("connect"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
+const noHttp = HttpClient.make(() => Effect.die("A local binary must not be probed over HTTP"));
+
+// Update checks run a real `npm view`, and a snapshot refresh waits for it.
+const layerHost = TestProviderHost.layer({
+  settings: { ...DEFAULT_SERVER_SETTINGS, enableProviderUpdateChecks: false },
+});
+
 const layer = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  TestProviderHost.layer(),
+  layerHost,
   Layer.succeed(
     ProviderEventLoggers.ProviderEventLoggers,
     ProviderEventLoggers.NoOpProviderEventLoggers,
   ),
   Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, openCode2Runtime),
+  // Warm the lazy client module once so TestClock tests don't advance past timeouts during TS transform.
+  Layer.effectDiscard(
+    OpenCode2Client.makeLazy.pipe(
+      Effect.flatMap((client) =>
+        client.connect({ baseUrl: "http://127.0.0.1:4096", password: "" }),
+      ),
+      Effect.provideService(HttpClient.HttpClient, noHttp),
+    ),
+  ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
@@ -77,8 +99,6 @@ const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, 
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
   }).pipe(Effect.provideService(HttpClient.HttpClient, http));
-
-const noHttp = HttpClient.make(() => Effect.die("A local binary must not be probed over HTTP"));
 
 const openCode2Project = "/work/project-with-config";
 const openCode2Model = (providerID: string, id: string, name: string) => ({
@@ -164,8 +184,11 @@ const makeOpenCode2ProjectInstance = (
 it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
     Effect.gen(function* () {
-      serverStarts.length = 0;
       const instance = yield* create({}, noHttp);
+      // Let the startup status check finish so lazy text-generation loading only records its own start.
+      yield* Effect.yieldNow;
+      yield* instance.snapshot.refresh;
+      serverStarts.length = 0;
       yield* Effect.flip(
         instance.textGeneration.generateThreadTitle({
           cwd: process.cwd(),
@@ -695,7 +718,7 @@ const layerUpdate = Layer.mergeAll(
   IdAllocator.layer,
   McpProviderSessions.layer,
   ProviderLatestVersions.layer,
-  TestProviderHost.layer(),
+  layerHost,
   Layer.succeed(
     ProviderEventLoggers.ProviderEventLoggers,
     ProviderEventLoggers.NoOpProviderEventLoggers,
@@ -728,16 +751,17 @@ const openCode1Runtime = {
       isRunning: Effect.succeed(true),
       exitCode: Effect.never,
     }),
-  createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) => ({
-    provider: {
-      list: () =>
-        directory === openCode1UnreadableProject
-          ? Promise.reject(new Error("provider list failed"))
-          : Promise.resolve({ data: openCode1Providers(directory) }),
-    },
-    app: { agents: () => Promise.resolve({ data: [] }) },
-    command: { list: () => Promise.resolve({ data: [] }) },
-  }),
+  createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) =>
+    Effect.succeed({
+      provider: {
+        list: () =>
+          directory === openCode1UnreadableProject
+            ? Promise.reject(new Error("provider list failed"))
+            : Promise.resolve({ data: openCode1Providers(directory) }),
+      },
+      app: { agents: () => Promise.resolve({ data: [] }) },
+      command: { list: () => Promise.resolve({ data: [] }) },
+    }),
   loadOpenCodeInventory: () =>
     Effect.succeed({ providerList: openCode1Providers("/machine"), agents: [], skills: [] }),
   loadOpenCodeSkills: () => Effect.succeed([]),

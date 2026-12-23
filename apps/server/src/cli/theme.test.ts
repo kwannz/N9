@@ -11,10 +11,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 import { vi } from "vite-plus/test";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 
 vi.mock("node:fs", { spy: true });
@@ -23,7 +22,7 @@ vi.mock("node:fs", { spy: true });
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
 
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(
+  runCliWith(args, { version: "0.0.0" }).pipe(
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,

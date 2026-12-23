@@ -902,7 +902,7 @@ function ModelPickerContent() {
           target.onUpdateRuntimeMode(mode);
           return;
         }
-        setComposerRuntimeMode(target, mode);
+        void setComposerRuntimeMode(target, mode);
       },
     };
   });

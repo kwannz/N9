@@ -3,6 +3,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -185,6 +186,7 @@ import { appAtomRegistry } from "./atom-registry";
 import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
@@ -666,6 +668,41 @@ describe("queued delivery timing", () => {
     finishSlow.resolve(AsyncResult.success({}));
     await allDelivered;
     expect(state.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds a message whose permission mode a running turn blocks until that turn ends", async () => {
+    setOperateGrant("secondary", true);
+    const running = { ...state.thread, runtime: { status: "running", activeRunId: "run" } };
+    appAtomRegistry.set(state.threadShells, [running]);
+    state.runtime.mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("command:runtime-mode"),
+            commandType: "thread.runtime-mode.set",
+            message: "Stop the current turn to change the permission mode.",
+            blockedByActiveTurn: true,
+          }),
+        ),
+      ),
+    );
+    await state.manager.enqueue(message({ runtimeMode: "approval-required" }));
+    await runDrain();
+    const threadError = () => appAtomRegistry.get(threadComposerErrorsAtom)["secondary:thread"];
+    // An unrelated shell update keeps it waiting.
+    appAtomRegistry.set(state.threadShells, [{ ...running }]);
+    expect(remaining()).toHaveLength(1);
+    expect(state.draftText).toBe("Keep this draft separate");
+    expect(threadError()?.message).toContain("Stop the current turn");
+    expect(state.runtime).toHaveBeenCalledOnce();
+    expect(state.start).not.toHaveBeenCalled();
+
+    await deliveryAfter(() => appAtomRegistry.set(state.threadShells, [state.thread]));
+    expect(remaining()).toEqual([]);
+    expect(threadError()).toBeUndefined();
+    expect(state.start).toHaveBeenCalledOnce();
+    // The server keeps no receipt for the refusal, so the same command id is asked again.
+    expect(state.runtime.mock.calls[1]).toEqual(state.runtime.mock.calls[0]);
   });
 
   it("sends at once when its environment reconnects instead of waiting out the backoff", async () => {

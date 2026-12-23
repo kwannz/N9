@@ -89,6 +89,23 @@ export const ProviderApprovalPushHooks = Schema.Struct({
 });
 export type ProviderApprovalPushHooks = typeof ProviderApprovalPushHooks.Type;
 
+const isProviderRequestKind = Schema.is(ProviderRequestKind);
+
+/**
+ * Whether a one-time "accept" answers this request as a full access session would. False for a
+ * question or sign-in, for a prompt raised in every mode, and where no plain accept is offered.
+ */
+export const isApprovalSkippedByFullAccess = (request: {
+  readonly requestKind: string;
+  readonly fullAccessOverride?: ProviderApprovalFullAccessOverride | undefined;
+  readonly pushHooks?: ProviderApprovalPushHooks | undefined;
+  readonly options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+}): boolean =>
+  isProviderRequestKind(request.requestKind) &&
+  request.fullAccessOverride === undefined &&
+  request.pushHooks === undefined &&
+  (request.options === undefined || request.options.some((option) => option.decision === "accept"));
+
 export const ProviderUserInputAnswers = Schema.Record(Schema.String, Schema.Unknown);
 export type ProviderUserInputAnswers = typeof ProviderUserInputAnswers.Type;
 

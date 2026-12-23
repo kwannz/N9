@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
@@ -32,6 +34,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
       }),
     }),
   );
+
+const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/bin/sh" && input.args[2] === "lsof";
+
+const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
+  stdout: "",
+  stderr: "sh: exec: lsof: not found\n",
+  code: ChildProcessSpawner.ExitCode(127),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
 
 const layerNoProc = FileSystem.layerNoop({});
 
@@ -110,6 +126,38 @@ const layerLsofScanner = (input: {
       ),
     ),
   );
+
+effectIt.effect("does no polling work before the first or after the last retention", () => {
+  let policyReads = 0;
+  const layer = layerLsofScanner({
+    pid: () => 1234,
+    fetch: () => Promise.resolve(new Response("not found", { status: 404 })),
+    backgroundPolicy: Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunOpportunisticWork: Effect.sync(() => {
+        policyReads += 1;
+        return true;
+      }),
+    }),
+  });
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    yield* TestClock.adjust(Duration.minutes(1));
+    expect(policyReads).toBe(0);
+    // A second retention checks that polling resumes after a pause.
+    for (let round = 0; round < 2; round += 1) {
+      policyReads = 0;
+      yield* scanner.retain.pipe(
+        Effect.andThen(TestClock.adjust(Duration.seconds(9))),
+        Effect.scoped,
+      );
+      expect(policyReads).toBeGreaterThanOrEqual(2);
+      policyReads = 0;
+      yield* TestClock.adjust(Duration.minutes(1));
+      expect(policyReads).toBe(0);
+    }
+  }).pipe(Effect.provide(layer));
+});
 
 effectIt.effect("projects configured paths independently for simultaneous subscribers", () => {
   const docsUrl = `http://localhost:${LSOF_TEST_PORT}/docs`;
@@ -440,9 +488,9 @@ effectIt.effect.each([
                 : missing.readLink(path),
         }),
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
+          run: () => {
             lsofSpawns += 1;
-            if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+            if (mode === "fd-budget-no-lsof") return lsofNotInstalled;
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -527,8 +575,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
+      isLsofProbe(input)
+        ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
@@ -614,7 +662,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 lsofCalls += 1;
                 return lsofFails
                   ? Effect.fail(
@@ -740,7 +788,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
                         "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
@@ -832,7 +880,7 @@ effectIt.effect.each([
         layerNoProc,
         Layer.succeed(ProcessRunner.ProcessRunner, {
           run: (input) => {
-            if (input.command === "lsof") {
+            if (isLsofProbe(input)) {
               return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
             }
             if (input.args[0] === "-A") {
@@ -994,7 +1042,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     "p4242\ncnode\nn127.0.0.1:43130\n" +
@@ -1047,3 +1095,54 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
+
+effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
+  // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
+  const spawner = ChildProcessSpawner.make(() =>
+    Effect.acquireRelease(
+      Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(1),
+          exitCode: Effect.never,
+          exitStatus: Effect.never,
+          isRunning: Effect.succeed(true),
+          kill: () => Effect.void,
+          unref: Effect.succeed(Effect.void),
+          stdin: Sink.drain,
+          stdout: Stream.empty,
+          stderr: Stream.empty,
+          all: Stream.empty,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+        }),
+      ),
+      () => Effect.never,
+    ),
+  );
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        ProcessRunner.layer.pipe(
+          Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+        ),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    const first = yield* scanner
+      .hasAgentServerForThreads(new Set([ThreadId.make("idle-thread-a")]))
+      .pipe(Effect.forkDetach);
+    const second = yield* scanner
+      .hasAgentServerForThreads(new Set([ThreadId.make("idle-thread-b")]))
+      .pipe(Effect.forkDetach);
+    yield* TestClock.adjust(Duration.minutes(1));
+
+    expect(first.pollUnsafe(), "first check returned").toBeDefined();
+    expect(second.pollUnsafe(), "queued check returned").toBeDefined();
+  }).pipe(Effect.provide(layer));
+});

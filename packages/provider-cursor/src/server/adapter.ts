@@ -22,7 +22,6 @@ import {
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2PlanStep,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -80,110 +79,13 @@ import {
 } from "@n9tools/provider-core/server/subagentProjection";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import { isCursorSdkError } from "./sdk.ts";
+import { CursorProviderCapabilitiesV2 } from "./capabilities.ts";
 export { cursorSdkModelSelection } from "./sdkModel.ts";
+
+export { CursorProviderCapabilitiesV2 };
 
 const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
 export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIVER_KIND);
-
-export const CursorProviderCapabilitiesV2 = {
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: true,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: true,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: true,
-    supportsActiveSteering: true,
-    // A steer can move a foreground subagent to the background. Mailbox wakes
-    // stay queued so a notification does not cut into the live turn.
-    activeSteeringInterruptsTools: true,
-    activeSteeringAcceptsAttachments: false,
-    supportsSteeringByInterruptRestart: true,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: true,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-    supportsBackgroundWait: true,
-  },
-  approvals: {
-    supportsCommandApproval: false,
-    supportsFileReadApproval: false,
-    supportsFileChangeApproval: false,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: false,
-    approvalsCanOriginateFromSubagents: false,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: true,
-    supportsStructuredQuestions: false,
-    planDeltasHaveItemIds: true,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: true,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: true,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: true,
-    providerCanRollbackConversation: true,
-    providerRollbackReturnsSnapshot: true,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "strong",
-    nativeItemIds: "weak",
-    nativeRequestIds: "none",
-  },
-  runtimePolicy: {
-    enforcement: "native",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 export interface CursorRuntimeAgentPolicy {
   readonly autoReview: boolean;
@@ -1144,6 +1046,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           readonly orchestration: boolean;
           readonly device: boolean;
           readonly browser: boolean;
+          readonly computer: boolean;
           readonly backgroundWait: boolean;
           readonly runtime: string | undefined;
         } | null>(null);
@@ -2578,6 +2481,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   orchestration: false,
                   device: false,
                   browser: false,
+                  computer: false,
                   backgroundWait: false,
                   runtime: undefined,
                 });
@@ -2978,10 +2882,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
+          hasComputerTools: boolean,
           delivered: {
             readonly orchestration: boolean;
             readonly device: boolean;
             readonly browser: boolean;
+            readonly computer: boolean;
             readonly backgroundWait: boolean;
             readonly runtime: string | undefined;
           },
@@ -3004,9 +2910,11 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             hasN9Mcp: mcpServers !== undefined,
             hasDeviceTools,
             hasBrowserTools,
+            hasComputerTools,
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
+            computerInstructionsDelivered: delivered.computer,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
@@ -3099,6 +3007,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
                     device: false,
                     browser: false,
+                    computer: false,
                     backgroundWait: false,
                     runtime: undefined,
                   };
@@ -3140,6 +3049,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 mcpServers !== undefined && mcpSession?.capabilities?.has("device") === true;
               const hasBrowserTools =
                 mcpServers !== undefined && mcpSession?.capabilities?.has("preview") === true;
+              const hasComputerTools =
+                mcpServers !== undefined && mcpSession?.capabilities?.has("computer") === true;
               // A replay resends the stopped request as written, N9 instructions included.
               const { message, prompt, runtimeInstructions } =
                 resume === "native"
@@ -3162,6 +3073,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         mcpServers,
                         hasDeviceTools,
                         hasBrowserTools,
+                        hasComputerTools,
                         delivered,
                         dropped?.text,
                       );
@@ -3206,6 +3118,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 mcpServers,
                 hasDeviceTools,
                 hasBrowserTools,
+                hasComputerTools,
                 message,
                 prompt,
                 runtimeInstructions,
@@ -3220,6 +3133,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               mcpServers,
               hasDeviceTools,
               hasBrowserTools,
+              hasComputerTools,
               message,
               prompt,
               runtimeInstructions,
@@ -3260,6 +3174,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 orchestration: !compacted && (delivered.orchestration || mcpServers !== undefined),
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
+                computer: !compacted && hasComputerTools,
                 backgroundWait:
                   !compacted && (delivered.backgroundWait || mcpServers !== undefined),
                 runtime: compacted ? undefined : delivered.runtime,
@@ -3646,6 +3561,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         providerThreadId: turnInput.providerThread.id,
                         providerTurnId: turnInput.providerTurnId,
                         cause,
+                        undelivered: cause._tag === "ProviderAdapterProtocolError",
                       }),
                 ),
               ),
@@ -3817,6 +3733,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     orchestration: false,
                     device: false,
                     browser: false,
+                    computer: false,
                     backgroundWait: false,
                     runtime: undefined,
                   }),

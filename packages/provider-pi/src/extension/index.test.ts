@@ -172,7 +172,7 @@ describe("base extension approval fallback across reloads", () => {
       confirmCalls,
     );
     expect(confirmCalls).toHaveLength(1);
-    expect(confirmCalls[0]!.title).toBe("Allow bash?");
+    expect(confirmCalls[0]!.title).toBe("Allow bash? [n9:full-access-skips]");
     expect(result).toEqual({ block: true, reason: "bash was declined in N9." });
   });
 });

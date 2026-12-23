@@ -633,12 +633,14 @@ describe("Pi tool discovery permissions", () => {
     assert.equal(confirmations.length, 0);
     const result = await toolCall!({ toolName: "mcp__n9-code__preview_snapshot", input: {} }, ctx);
     assert.equal(result?.block, true);
-    assert.deepEqual(confirmations, ["Allow mcp__n9-code__preview_snapshot?"]);
+    assert.deepEqual(confirmations, [
+      "Allow mcp__n9-code__preview_snapshot? [n9:full-access-skips]",
+    ]);
 
     searchPath = "/extensions/custom-search.ts";
     const replaced = await toolCall!({ toolName: "tool_search", input: {} }, ctx);
     assert.equal(replaced?.block, true);
-    assert.equal(confirmations.at(-1), "Allow tool_search?");
+    assert.equal(confirmations.at(-1), "Allow tool_search? [n9:full-access-skips]");
   });
 
   it("gives long inputs that differ past the shown text different confirmation details", async () => {

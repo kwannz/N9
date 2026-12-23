@@ -6792,6 +6792,48 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
   });
 
+  // One stream serves every room, so a room or event that fails is logged and passed over.
+  const logUnlessInterrupted =
+    (message: string, annotations: Record<string, unknown>) =>
+    <E, R>(effect: Effect.Effect<void, E, R>) =>
+      effect.pipe(
+        Effect.catchCauseIf(
+          (cause) => !Cause.hasInterruptsOnly(cause),
+          (cause) => Effect.logWarning(message, { ...annotations, cause }),
+        ),
+      );
+
+  /** The asks and reminders a run was started with; empty for any other kind of run. */
+  const questionsOfRun = Effect.fn("RoomService.questionsOfRun")(function* (
+    roomId: RoomId,
+    threadId: ThreadId,
+    runId: string | null,
+  ) {
+    if (runId === null) return [];
+    const rows = yield* sql<{ readonly message_id: string }>`
+      SELECT i.message_id
+      FROM room_timeline_messages i
+      JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+      WHERE i.room_id = ${roomId} AND i.thread_id = ${threadId} AND i.run_id = ${runId}
+        AND i.role = 'user'
+        AND json_extract(m.payload_json, '$.context.records[0].payload.kind') IN ('ask', 'nudge')
+    `.pipe(Effect.mapError(toRoomError("read a run's questions")));
+    return rows.map((row) => row.message_id);
+  });
+
+  /**
+   * An ask can stay open after its run ended (interrupted, or its answer was skipped), so a run
+   * that carries a question answers that one only. Other runs may answer any open ask.
+   */
+  const runMayAnswer = (
+    roomId: RoomId,
+    questions: ReadonlyArray<string>,
+    ask: RoomRouteState["openAsks"][number],
+  ) =>
+    questions.length === 0 ||
+    questions.includes(ask.askId) ||
+    questions.includes(roomDeliveryId(roomId, `nudge:${ask.askId}`, ask.targetMemberId));
+
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
@@ -6844,11 +6886,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           // Only a delivery that actually reached the member can be answered: an ask or handoff
           // still queued behind a busy run does not treat that run's earlier output as the answer.
           const queued = new Set<string>(loaded.state.pending.map((entry) => entry.deliveryId));
+          const questions = yield* questionsOfRun(roomId, input.threadId, runId);
           const ask = loaded.state.openAsks.find(
             (candidate) =>
               candidate.targetMemberId === memberId &&
               candidate.epoch === loaded.state.epoch &&
-              !queued.has(candidate.askId),
+              !queued.has(candidate.askId) &&
+              runMayAnswer(roomId, questions, candidate),
           );
           if (ask === undefined) {
             // A reply with no open ask still answers the member's oldest delivered handoff (I38).
@@ -6942,7 +6986,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .pipe(Effect.mapError(mapRoundError));
         if (roundResult.handled) continue;
       }
-      yield* observeInRoom(targetRoomId, RoomMemberId.make(row.member_id));
+      yield* observeInRoom(targetRoomId, RoomMemberId.make(row.member_id)).pipe(
+        logUnlessInterrupted("Room could not take in a member's message", { roomId: targetRoomId }),
+      );
     }
   });
 
@@ -6998,10 +7044,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ) {
           continue;
         }
+        const runId = row.run_id ?? message.runId;
+        const questions = yield* questionsOfRun(loaded.room.id, message.threadId, runId);
+        if (!runMayAnswer(loaded.room.id, questions, ask)) continue;
         yield* observeMemberMessage({
           type: "assistant_message",
           threadId: message.threadId,
-          runId: row.run_id ?? message.runId,
+          runId,
           text: message.text,
         });
         break;
@@ -7068,21 +7117,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           }
           return Effect.void;
         }).pipe(
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterruptsOnly(cause),
-            (cause) => {
-              const rawEvent: unknown = event;
-              const eventRecord =
-                typeof rawEvent === "object" && rawEvent !== null
-                  ? (rawEvent as { readonly type?: unknown; readonly threadId?: unknown })
-                  : undefined;
-              return Effect.logWarning("Room event stream handler failed; continuing", {
-                eventType: eventRecord?.type,
-                threadId: eventRecord?.threadId,
-                cause: String(cause),
-              });
-            },
-          ),
+          logUnlessInterrupted("Room event failed", {
+            threadId: event.threadId,
+            type: event.type,
+          }),
         ),
       ),
       Effect.catchCause((cause) =>

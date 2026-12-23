@@ -6,7 +6,6 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -43,7 +42,10 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
-import { N9_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@n9tools/provider-core/server/orchestrationInstructions";
+import {
+  N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+} from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
@@ -104,103 +106,11 @@ import {
 } from "@n9tools/provider-core/server/subagentProjection";
 import { turnScopedSelectionTransition } from "@n9tools/provider-core/server/selectionTransition";
 import { museItemStatus, museToolPresentation } from "./itemPresentation.ts";
+import { MuseProviderCapabilitiesV2 } from "./capabilities.ts";
 
 const MUSE_PROVIDER = ProviderDriverKind.make("muse");
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
-
-const MuseProviderCapabilitiesV2 = {
-  runtimePolicy: { enforcement: "native" },
-  sessions: {
-    supportsMultipleProviderThreadsPerSession: false,
-    supportsModelSwitchInSession: true,
-    supportsProviderSwitchingViaHandoff: true,
-    supportsRuntimeModeSwitchInSession: false,
-    pendingRequestsSurviveRestart: false,
-  },
-  threads: {
-    canCreateEmptyThread: true,
-    canReadThreadSnapshot: true,
-    canRollbackThread: false,
-    canForkThread: false,
-    canForkFromTurn: false,
-    canForkFromSubagentThread: false,
-    exposesNativeThreadId: true,
-  },
-  turns: {
-    exposesNativeTurnId: true,
-    emitsTurnStarted: true,
-    emitsTurnCompleted: true,
-    supportsInterrupt: true,
-    supportsNativeResume: false,
-    supportsActiveSteering: true,
-    supportsSteeringByInterruptRestart: false,
-    supportsQueuedMessages: true,
-    terminalStatusQuality: "strong",
-  },
-  streaming: {
-    streamsAssistantText: true,
-    streamsReasoning: true,
-    streamsToolOutput: true,
-    streamsPlanText: false,
-    emitsMessageCompleted: true,
-  },
-  tools: {
-    exposesToolItemIds: true,
-    emitsToolStarted: true,
-    emitsToolCompleted: true,
-    emitsToolOutput: true,
-    supportsMcpTools: true,
-    supportsDynamicToolCallbacks: false,
-  },
-  approvals: {
-    supportsCommandApproval: true,
-    supportsFileReadApproval: true,
-    supportsFileChangeApproval: true,
-    supportsApplyPatchApproval: false,
-    approvalsHaveNativeRequestIds: true,
-    approvalCallbacksAreLiveOnly: true,
-    approvalsCanOriginateFromSubagents: true,
-  },
-  planning: {
-    emitsPlanUpdated: true,
-    emitsTodoList: true,
-    emitsProposedPlan: false,
-    supportsStructuredQuestions: true,
-    planDeltasHaveItemIds: false,
-  },
-  subagents: {
-    supportsSubagents: true,
-    exposesSubagentThreadIds: false,
-    emitsSubagentLifecycle: true,
-    canWaitForSubagents: false,
-    canCloseSubagents: false,
-    canForkSubagentThread: false,
-  },
-  context: {
-    acceptsSystemContext: false,
-    acceptsDeveloperContext: false,
-    acceptsSyntheticUserContext: true,
-    canGenerateSummaries: false,
-    canConsumeHandoffSummaries: true,
-    supportsDeltaHandoff: true,
-    supportsFullThreadHandoff: true,
-    maxRecommendedHandoffChars: null,
-  },
-  checkpointing: {
-    appCanCheckpointFilesystem: true,
-    supportsNestedCheckpointScopes: false,
-    providerCanRollbackConversation: false,
-    providerRollbackReturnsSnapshot: false,
-    providerCanReadConversationSnapshot: true,
-  },
-  identity: {
-    nativeThreadIds: "strong",
-    nativeTurnIds: "strong",
-    nativeItemIds: "strong",
-    nativeRequestIds: "strong",
-  },
-} satisfies OrchestrationV2ProviderCapabilities;
 
 export interface MuseAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
@@ -360,6 +270,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       let thread: OrchestrationV2ProviderThread | undefined;
       let hasN9Mcp = false;
       let hasBrowserTools = false;
+      let hasComputerTools = false;
       let active: ActiveTurn | undefined;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let latestSubscriptionUsage: MuseSubscriptionUsage | undefined;
@@ -1189,14 +1100,15 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       });
       const showRequest = Effect.fnUntraced(function* (entry: PendingRequest) {
         entry.shown = true;
+        // The request comes last: an automatic answer reads its node and item.
+        yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node: entry.node });
+        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem: entry.item });
         yield* emit({
           type: "runtime_request.updated",
           driver: MUSE_PROVIDER,
           threadId: entry.node.threadId,
           runtimeRequest: entry.request,
         });
-        yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node: entry.node });
-        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem: entry.item });
         yield* updateSession("waiting");
       });
       /**
@@ -1217,11 +1129,28 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         const nativeId =
           native.type === "approval" ? native.value.approvalId : native.value.userInputId;
         if (turn?.settledRequests.has(`${native.type}:${nativeId}`)) return;
-        const previous = [...pending.values()].find(
+        const known = [...pending.values()].find(
           (entry) =>
             entry.native.type === native.type &&
             entry.request.nativeRequestRef?.nativeId === nativeId,
         );
+        // Muse asks a further requirement under the same approval ID. Once the last one is
+        // answered that is a new request; reopening the settled one would look unanswered.
+        let previous = known;
+        if (
+          known?.response !== undefined &&
+          known.native.type === "approval" &&
+          native.type === "approval"
+        ) {
+          // Muse also reports progress on the requirement just answered, before it settles it.
+          if (
+            known.native.value.currentRequirementId.sourceIndex ===
+            native.value.currentRequirementId.sourceIndex
+          )
+            return;
+          yield* resolvePending(known, "resolved");
+          previous = undefined;
+        }
         const providerTurnId = turn?.providerTurn.id ?? null;
         const threadId = turn?.input.threadId ?? thread.appThreadId ?? input.threadId;
         const requestId =
@@ -2045,6 +1974,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               };
           hasN9Mcp = mcpSession !== undefined;
           hasBrowserTools = mcpSession?.capabilities?.has("preview") === true;
+          hasComputerTools = mcpSession?.capabilities?.has("computer") === true;
           session = {
             ...session,
             model: result.session.modelId ?? args.modelSelection.model,
@@ -2230,7 +2160,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
                       }) +
-                      (hasBrowserTools ? `\n${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
+                      (hasBrowserTools ? `\n${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
+                      (hasComputerTools ? `\n${N9_CODE_COMPUTER_TOOL_INSTRUCTIONS}\n` : ""),
                   },
                   ...parts,
                 ],
@@ -2378,7 +2309,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               input: parts,
             }).pipe(Effect.flatMap((value) => decode(MuseTurnStartResult, value)));
             if (result.turnId !== turn.nativeId)
-              return yield* protocolError("Muse steering targeted a different turn");
+              return yield* protocolError("Muse steering targeted a different turn", result);
           },
           (effect, args) =>
             effect.pipe(
@@ -2390,6 +2321,8 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                     providerThreadId: args.providerThread.id,
                     providerTurnId: args.providerTurnId,
                     cause,
+                    // A payload that is not an MSP reply is a failure after the request went out.
+                    undelivered: cause.payload === undefined || cause.payload instanceof MspError,
                   }),
               ),
             ),

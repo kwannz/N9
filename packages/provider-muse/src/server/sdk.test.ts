@@ -87,6 +87,8 @@ describe("Muse SDK host", () => {
         runtimeMode: mode,
         environment: { PATH: "/bin" },
       });
+      fake.startup.resolve(fake.ready);
+      const host = await running;
       expect(vi.mocked(spawnMspConnection).mock.lastCall?.[0]).toMatchObject({
         command: "/custom/muse",
         cwd: "/workspace",
@@ -96,8 +98,6 @@ describe("Muse SDK host", () => {
             : ["serve", "--trust-workspace"],
       });
       expect(museApprovalMode(mode)).toBe(mode === "full-access" ? "allowAll" : "promptUnmatched");
-      fake.startup.resolve(fake.ready);
-      const host = await running;
       fake.shutdown.resolve({ code: 0, signal: null });
       await host.close();
       await host.close();

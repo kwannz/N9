@@ -1,11 +1,16 @@
 import {
+  EventId,
   type ManagedPolicyDocument,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ProjectTrackedFolder,
+  ProviderInstanceId,
   type TaskFolderError,
+  type ThreadId,
 } from "@n9tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -25,6 +30,48 @@ import * as TaskFolderStore from "./TaskFolderStore.ts";
 
 export const taskFoldersTestProjectId = ProjectId.make("project:task-folders");
 
+/** Projects a thread into the store, as creating one does. */
+export const threadCreatedEvent = (
+  id: string,
+  threadId: ThreadId,
+  now: DateTime.Utc,
+  overrides: Partial<OrchestrationV2AppThread>,
+) => {
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  const thread: OrchestrationV2AppThread = {
+    createdBy: "user",
+    creationSource: "web",
+    id: threadId,
+    projectId: taskFoldersTestProjectId,
+    title: "Thread",
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+    ...overrides,
+  };
+  return {
+    id: EventId.make(id),
+    type: "thread.created" as const,
+    threadId,
+    providerInstanceId,
+    occurredAt: now,
+    payload: thread,
+  };
+};
+
 /** What the mocked stores answer with; a test fills it in once its folders exist. */
 export interface TaskFoldersTestState {
   workspaceRoot: string;
@@ -32,6 +79,8 @@ export interface TaskFoldersTestState {
   thread: { worktreePath: string | null; branch: string | null } | null;
   /** Runs after each read of an approval, in the fiber that asked. */
   onApprovalRead?: Effect.Effect<void>;
+  /** Runs once the thread worktree query has returned its snapshot. */
+  onWorktreePathsRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each layout command starts, while it holds the project's turn. */
@@ -94,6 +143,28 @@ export const layerTaskFoldersWithGit = (
     workspaceRoot: state.workspaceRoot,
     trackedFolders: state.trackedFolders,
   });
+  const layerProjectionStore = Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
+      ProjectionStore.ProjectionStoreV2.of({
+        ...store,
+        getThreadWorktreePaths: (options) =>
+          store
+            .getThreadWorktreePaths(options)
+            .pipe(Effect.tap(() => state.onWorktreePathsRead ?? Effect.void)),
+        getThreadShell: () =>
+          Effect.succeed(
+            state.thread === null
+              ? null
+              : ({
+                  projectId: taskFoldersTestProjectId,
+                  deletedAt: null,
+                  ...state.thread,
+                } as OrchestrationV2ThreadShell),
+          ),
+      }),
+    ),
+  ).pipe(Layer.provide(ProjectionStore.layer), Layer.provide(SqlitePersistence.layerMemory));
   return TaskFolders.layer.pipe(
     Layer.provideMerge(
       Layer.effect(
@@ -145,17 +216,7 @@ export const layerTaskFoldersWithGit = (
               workspaceRoot === state.workspaceRoot ? Option.some(project()) : Option.none(),
             ),
         }),
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: () =>
-            Effect.succeed(
-              state.thread === null
-                ? null
-                : ({
-                    projectId: taskFoldersTestProjectId,
-                    ...state.thread,
-                  } as OrchestrationV2ThreadShell),
-            ),
-        }),
+        layerProjectionStore,
         ServerSettings.layerTest(),
         SqlitePersistence.layerMemory,
         Layer.effect(

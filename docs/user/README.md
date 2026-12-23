@@ -69,6 +69,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
 - [Use N9 as your default browser](./default-browser.md) — Opening links and HTML files in N9 on macOS.
 - [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
+- [Computer use](./computer-use.md) — Letting agents read and control desktop apps, macOS permissions, and platform limits.
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
 - [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.

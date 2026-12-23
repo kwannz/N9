@@ -5,10 +5,19 @@
 import * as NodeCrypto from "node:crypto";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { BotId, MessageId, ProviderInstanceId, RoomId, RoomMemberId } from "@n9tools/contracts";
+import {
+  BotId,
+  ComputerUseErrorCode,
+  MessageId,
+  ProviderInstanceId,
+  RoomId,
+  RoomMemberId,
+} from "@n9tools/contracts";
 import { McpProviderSessions } from "@n9tools/provider-core/server/McpProviderSessions";
 import {
   N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+  N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   N9_CODE_DEVICE_TOOL_INSTRUCTIONS,
   N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   N9_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -40,7 +49,7 @@ import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@n9tools/pstack/workerContract";
-import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server";
+import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server/mcpExtensionSource";
 import { buildSummaryRequest, serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
 import {
   renderInstructionSections,
@@ -54,9 +63,12 @@ import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
 import { DynamicWorkflowService } from "../dynamicWorkflows/DynamicWorkflowService.ts";
+import { computerGuide } from "../mcp/toolkits/computer/guide.ts";
+import { computerRecoverySteps } from "../mcp/toolkits/computer/recovery.ts";
 import { DYNAMIC_WORKFLOW_GUIDE } from "../mcp/toolkits/dynamicWorkflow/guide.ts";
 import { DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES } from "../mcp/toolkits/dynamicWorkflow/handlers.ts";
 import { dynamicWorkflowToolVisible } from "../mcp/toolkits/dynamicWorkflow/tools.ts";
+import { ComputerUseService } from "../computerUse/ComputerUseService.ts";
 import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
@@ -321,6 +333,7 @@ const toolHandlerServices = Layer.mergeAll(
   ServerConfig.layerTest("/repo", { prefix: "n9-agent-context-budget-" }),
   Layer.mock(ServerEnvironment)({}),
   Layer.mock(ServerSecretStore)({}),
+  Layer.mock(ComputerUseService)({}),
   Layer.mock(ServerSettingsService)({}),
   Layer.mock(SourceControlRepositoryService)({}),
   Layer.mock(ThreadIssueService)({}),
@@ -332,11 +345,12 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformNodeCrypto.layer)));
 
-// `layerToolSearch` sits outside `layerTools` because ordinary threads never list its tools, but a
-// deferred-proxy session does; merge it here and keep it out of the budget entries by name.
+// Both sit outside `layerTools`, so merge them here. Ordinary threads never list the tool search pair,
+// which stays out of the budget. They do list the computer tools, which have a budget entry of their own.
 export const layerModelVisibleSurface = Layer.mergeAll(
   McpHttpServer.layerTools,
   McpHttpServer.layerToolSearch,
+  McpHttpServer.layerComputerToolkit,
 ).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(NodeServices.layer),
@@ -358,6 +372,7 @@ const claudeSystemAppendText = (
     resume: false,
     cwd: null,
     mcpServers: { "n9-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+    computerToolsAvailable: true,
     ...tools,
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
@@ -367,7 +382,7 @@ const codexAdditionalContextText = (): string =>
   Object.values(
     buildCodexAdditionalContext(
       { model: "gpt-6.1-sol", modelName: "GPT-6.1 Sol", reasoningEffort: "high" },
-      { browser: true, device: true },
+      { browser: true, device: true, computer: true },
     ),
   )
     .map((entry) => entry.value)
@@ -385,10 +400,42 @@ const mcpToolJsonEntry = ({ tool }: McpServerInstance["tools"][number]) => ({
   inputSchema: tool.inputSchema,
 });
 
+const isComputerTool = ({ annotations }: McpServerInstance["tools"][number]) =>
+  Context.getOrUndefined(annotations, McpSchema.EnabledWhen) ===
+  McpInvocationContext.hiddenWithoutComputer;
+
+/** The failure texts the recovery steps branch on, next to a plain one. */
+const COMPUTER_FAILURE_SAMPLES = [
+  "message",
+  "Accessibility permission is missing.",
+  "Screen Recording permission is missing.",
+  "target_elevated",
+  "The input may already have been delivered.",
+  "restoreWindow was requested but the target is still not focused.",
+  "window_not_responding",
+  "Element 4 is covered by a sheet.",
+  "Element 4 is out of view.",
+];
+
+const computerRecoveryText = (): string =>
+  ComputerUseErrorCode.literals
+    .map((code) => {
+      const steps = COMPUTER_FAILURE_SAMPLES.flatMap((message) =>
+        computerRecoverySteps(code, message),
+      );
+      return [code, ...new Set(steps)].join("\n");
+    })
+    .join("\n---\n");
+
+const computerToolListJsonText = (mcp: McpServerInstance): string =>
+  JSON.stringify(mcp.tools.filter(isComputerTool).map(mcpToolJsonEntry));
+
 const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = false): string =>
   JSON.stringify(
     mcp.tools
-      .filter(({ annotations, tool }) => {
+      .filter((entry) => {
+        const { annotations, tool } = entry;
+        if (isComputerTool(entry)) return false;
         // A thread outside deferred mode lists everything except the search/proxy pair.
         if (tool.name === McpToolExposure.TOOL_SEARCH || tool.name === McpToolExposure.TOOL_CALL) {
           return false;
@@ -611,6 +658,8 @@ const orchestrationInstructionsText = (): string =>
     N9_CODE_BROWSER_TOOL_INSTRUCTIONS,
     N9_CODE_DEVICE_TOOL_INSTRUCTIONS,
     N9_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+    N9_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+    N9_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
     n9AcpPromptWithInstructions({
       prompt: "task",
       state: {
@@ -860,6 +909,9 @@ export interface ModelVisibleTexts {
   readonly "codex-additional-context": string;
   readonly "compaction-summary-prompt": string;
   readonly "compaction-summary-serialization": string;
+  readonly "computer-guide": string;
+  readonly "computer-recovery-steps": string;
+  readonly "computer-tool-list-json": string;
   readonly "dynamic-workflow-correction-prompt": string;
   readonly "dynamic-workflow-deep-research-limits": string;
   readonly "dynamic-workflow-deep-research-prompts": string;
@@ -939,6 +991,12 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     // The prompt is only half of it: every role label and elision marker the serialized
     // conversation carries is model-visible too, and none of them appear in the prompt.
     "compaction-summary-serialization": compactionSummarySerializationText(),
+    "computer-guide": [
+      ...(["darwin", "win32", "linux"] as const).map((platform) => computerGuide(platform, true)),
+      computerGuide(undefined, false),
+    ].join("\n---\n"),
+    "computer-recovery-steps": computerRecoveryText(),
+    "computer-tool-list-json": computerToolListJsonText(mcp),
     "dynamic-workflow-correction-prompt": [
       correctionPrompt(""),
       correctionPrompt("missing field: ok"),
@@ -1098,6 +1156,7 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
 export const measureBudgetFromTexts = (texts: ModelVisibleTexts) => ({
   claudeSystemAppendBytes: utf8Bytes(texts["claude-system-append"]),
   codexAdditionalContextBytes: utf8Bytes(texts["codex-additional-context"]),
+  computerToolListJsonBytes: utf8Bytes(texts["computer-tool-list-json"]),
   mcpToolListJsonBytes: utf8Bytes(texts["mcp-tool-list-json"]),
   mcpToolListWithDynamicWorkflowJsonBytes: utf8Bytes(
     texts["mcp-tool-list-with-dynamic-workflow-json"],

@@ -16,6 +16,7 @@ import {
 } from "./index.ts";
 import {
   latestProviderTurnForAttempt,
+  OrchestrationV2Command,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -700,5 +701,30 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("runtime-request.respond stopAsking", () => {
+  const codec = Schema.toCodecJson(OrchestrationV2Command);
+  const respond = {
+    type: "runtime-request.respond",
+    commandId: "command-1",
+    threadId: "thread-1",
+    requestId: "request-1",
+  };
+
+  it("survives the wire with an accept and is rejected with any other answer", () => {
+    const accepted = { ...respond, decision: "accept", stopAsking: true };
+    expect(Schema.encodeSync(codec)(Schema.decodeSync(codec)(accepted))).toEqual(accepted);
+    for (const answer of [
+      { decision: "acceptForSession" },
+      { decision: "acceptAlways" },
+      { decision: "decline" },
+      { decision: "cancel" },
+      { answers: { q: "yes" } },
+    ]) {
+      expect(() => Schema.decodeSync(codec)({ ...respond, ...answer })).not.toThrow();
+      expect(() => Schema.decodeSync(codec)({ ...respond, ...answer, stopAsking: true })).toThrow();
+    }
   });
 });

@@ -15,6 +15,7 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   type ProviderInstanceId,
+  type ProviderRequestKind,
   type ThreadId,
   TurnItemId,
 } from "@n9tools/contracts";
@@ -59,6 +60,7 @@ const providerTurn = (
   turn: StubTurn,
   status: OrchestrationV2ProviderTurn["status"],
   completedAt: DateTime.Utc | null,
+  usedTokens?: number,
 ): Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "provider_turn.updated" }> => ({
   type: "provider_turn.updated",
   driver: turn.driver,
@@ -76,6 +78,9 @@ const providerTurn = (
     status,
     startedAt: turn.startedAt,
     completedAt,
+    ...(usedTokens === undefined
+      ? {}
+      : { tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(turn.startedAt) } }),
   },
 });
 
@@ -173,11 +178,28 @@ const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`)
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
-  turnRunning: (threadId: ThreadId) =>
+  turnRunning: (threadId: ThreadId, usedTokens?: number) =>
     builder(threadId, "turn running", (turn) =>
       Effect.succeed({
-        events: [providerTurn(turn, "running", null)],
+        events: [providerTurn(turn, "running", null, usedTokens)],
         ingested: providerTurnIs(turn, "running"),
+      }),
+    ),
+
+  /** Running snapshots of one turn whose usage climbs from `from`, against a known compaction point. */
+  usageTicks: (threadId: ThreadId, from: number, count: number, autoCompactThreshold: number) =>
+    builder(threadId, `${count} usage ticks from ${from}`, (turn) =>
+      Effect.succeed({
+        events: Array.from({ length: count }, (_, tick) => {
+          const event = providerTurn(turn, "running", null, from + tick);
+          return {
+            ...event,
+            providerTurn: {
+              ...event.providerTurn,
+              tokenUsage: { ...event.providerTurn.tokenUsage!, autoCompactThreshold },
+            },
+          };
+        }),
       }),
     ),
 
@@ -298,9 +320,22 @@ export const ProviderEvents = {
       }),
     ),
 
+  /**
+   * `child` nests the approval under that native child, as an adapter does for its descendants.
+   * `card` also reports the timeline card, ahead of the request, with what the adapter knows of it.
+   */
   approvalRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly supportsFeedback?: boolean },
+    input: {
+      readonly id: string;
+      readonly supportsFeedback?: boolean;
+      readonly child?: ThreadId;
+      readonly kind?: ProviderRequestKind;
+      readonly card?: Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "approval_request" }>,
+        "fullAccessOverride" | "options" | "pushHooks"
+      >;
+    },
   ) =>
     builder(
       threadId,
@@ -314,10 +349,69 @@ export const ProviderEvents = {
             ? {}
             : { supportsFeedback: input.supportsFeedback }),
         };
-        return {
-          events: [runtimeRequest(turn, requestId, "command", capability, yield* DateTime.now)],
-          ingested: runtimeRequestIs(turn, requestId),
-        };
+        const now = yield* DateTime.now;
+        const kind = input.kind ?? "command";
+        const request = runtimeRequest(turn, requestId, kind, capability, now);
+        const ingested = runtimeRequestIs(turn, requestId);
+        if (
+          (input.child === undefined && input.card === undefined) ||
+          request.type !== "runtime_request.updated"
+        ) {
+          return { events: [request], ingested };
+        }
+        const nodeId = NodeId.make(`node:${input.id}`);
+        const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [
+          {
+            type: "node.updated",
+            driver: turn.driver,
+            node: {
+              id: nodeId,
+              threadId: turn.threadId,
+              runId: turn.runId,
+              parentNodeId:
+                input.child === undefined ? turn.rootNodeId : childSubagentId(input.child),
+              rootNodeId: turn.rootNodeId,
+              kind: "approval_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+          },
+        ];
+        if (input.card !== undefined) {
+          events.push({
+            type: "turn_item.updated",
+            driver: turn.driver,
+            turnItem: {
+              id: TurnItemId.make(`item:${input.id}`),
+              threadId: turn.threadId,
+              runId: turn.runId,
+              nodeId,
+              providerThreadId: turn.providerThreadId,
+              providerTurnId: turn.providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: turn.runOrdinal * 100 + 50,
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "approval_request",
+              requestId,
+              requestKind: kind,
+              ...input.card,
+            },
+          });
+        }
+        events.push({ ...request, runtimeRequest: { ...request.runtimeRequest, nodeId } });
+        return { events, ingested };
       }),
     ),
 

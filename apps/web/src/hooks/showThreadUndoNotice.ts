@@ -1,6 +1,7 @@
 // 职责：线程操作的全局撤回条与 4s 宽限期收口，包括延迟删除线程的零副作用撤回。
 // 边界：只管理通知、claim 与单一超时计时器；真正的撤销/提交动作由调用方注入，不发 RPC。
-// 不变量：回执计时由 @n9tools/shared/coyoteUndo 驱动，每个通知组到点提交一次，撤回后永不提交。
+// 不变量：回执计时由 @n9tools/shared/coyoteUndo 驱动，每个通知组到点提交一次，撤回后永不提交；
+//   撤回被拒绝时条目原样放回并重新计时，仍只提交一次。
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   type AtomCommandResult,
@@ -24,9 +25,14 @@ import {
 } from "@n9tools/shared/coyoteUndo";
 import { COYOTE_UNDO_GRACE_MS } from "./useCoyoteUndo";
 
+type UndoResult =
+  | AtomCommandResult<unknown, unknown>
+  | { readonly _tag: "Refused"; readonly message: string };
+
 type UndoOptions = {
   action: "Settled" | "Snoozed" | "Unpinned" | "Archived" | "Discarded" | "Deleted";
-  undo: () => Promise<AtomCommandResult<unknown, unknown>>;
+  /** `Refused` changed nothing: the notice comes back for another try with a new grace period. */
+  undo: () => Promise<UndoResult>;
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
   commit?: () => void;
@@ -248,13 +254,15 @@ function refreshNotice() {
     count: group.length,
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
+      if (current.length === 0) return;
+      // Remove before awaiting to prevent repeated actions restoring a group twice.
       liveUndos = liveUndos.filter((entry) => !group.includes(entry));
-      // Claim before awaiting to prevent repeated actions restoring a group twice.
-      for (const entry of current) entry.claim.finish();
       refreshNotice();
       let undone = 0;
+      const refused: UndoOptions[] = [];
       await Promise.all(
-        current.map(async ({ undo, failureTitle }) => {
+        current.map(async (entry) => {
+          const { undo, failureTitle, claim } = entry;
           const reportFailure = (error: unknown) => {
             toastManager.add(
               stackedThreadToast({
@@ -266,15 +274,28 @@ function refreshNotice() {
           };
           try {
             const result = await undo();
+            if (result._tag === "Refused") {
+              reportFailure(new Error(result.message));
+              refused.push(entry);
+              return;
+            }
+            claim.finish();
             if (result._tag === "Success") undone++;
             else if (!isAtomCommandInterrupted(result)) {
               reportFailure(squashAtomCommandFailure(result));
             }
           } catch (error) {
+            claim.finish();
             reportFailure(error);
           }
         }),
       );
+      if (refused.length > 0) {
+        // The group runs newest first. A claim replaced meanwhile is committed by the refresh.
+        liveUndos.push(...group.filter((entry) => refused.includes(entry)).reverse());
+        refreshNotice();
+        if (liveUndos.length > 0) armExpiry();
+      }
       // Failures already raise a toast, so only what was actually restored is spoken.
       if (undone > 0) {
         announce(m(UNDONE[latest.action]({ count: undone })));

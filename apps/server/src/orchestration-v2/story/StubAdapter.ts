@@ -32,9 +32,12 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapterV2["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+  /** Sessions offer background compaction; the stub never expects it to be called. */
+  readonly prepareCompaction?: true;
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -99,6 +102,8 @@ export const make = (input: {
           providerSessionId: session.providerSessionId,
           model: session.modelSelection.model,
           cwd: session.runtimePolicy.cwd,
+          runtimeMode: session.runtimePolicy.runtimeMode,
+          nativeThreadId: session.initialNativeThreadId,
         });
       }
       const now = yield* DateTime.now;
@@ -178,7 +183,13 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
         events: Stream.fromQueue(events),
+        ...(input.config.hasPendingBackgroundWork === undefined
+          ? {}
+          : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),
         resumeThread: Effect.fn("Story.StubAdapter.resumeThread")(function* ({ providerThread }) {
           if (input.config.scriptResumeThread) {
@@ -210,6 +221,7 @@ export const make = (input: {
             text: turn.message.text,
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
+            runtimeMode: turn.runtimePolicy.runtimeMode,
             providerThreadId: turn.providerThread.id,
             raw: turn,
           });

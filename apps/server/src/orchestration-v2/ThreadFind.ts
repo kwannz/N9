@@ -7,7 +7,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@n9tools/contracts";
-import { searchableMessageSegments, searchablePlanSegments } from "@n9tools/shared/threadFindText";
 import {
   countThreadSearchOccurrences,
   findThreadSearchOccurrences,
@@ -105,10 +104,15 @@ function textKey(
   });
 }
 
-function parseText(key: TextKey): readonly string[] {
+type ThreadFindTextModule = typeof import("@n9tools/shared/threadFindText");
+
+// The Markdown pipeline is a large import graph that most boots never search.
+const loadThreadFindText = Effect.promise(() => import("@n9tools/shared/threadFindText"));
+
+function parseText(threadFindText: ThreadFindTextModule, key: TextKey): readonly string[] {
   return key.role === "plan"
-    ? searchablePlanSegments(key.text, key.cwd, key.theme)
-    : (searchableMessageSegments(
+    ? threadFindText.searchablePlanSegments(key.text, key.cwd, key.theme)
+    : (threadFindText.searchableMessageSegments(
         {
           role: key.role,
           text: key.text,
@@ -327,7 +331,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     });
   });
   const makeTextCache = (capacity: number) =>
-    Cache.make({ capacity, lookup: (key: TextKey) => Effect.sync(() => parseText(key)) });
+    Cache.make({
+      capacity,
+      lookup: (key: TextKey) =>
+        Effect.map(loadThreadFindText, (threadFindText) => parseText(threadFindText, key)),
+    });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.

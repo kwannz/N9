@@ -353,6 +353,7 @@ export interface ThreadDetailScreenProps {
   readonly onReconnectEnvironment: () => void;
   readonly canSwitchThreadProvider: boolean;
   readonly onRespondToApproval: ApprovalResponder;
+  readonly onStopAsking: ((requestId: RuntimeRequestId) => Promise<unknown>) | null;
   readonly onSelectUserInputOption: (
     requestId: RuntimeRequestId,
     question: ThreadUserInputQuestion,
@@ -2054,8 +2055,10 @@ function ThreadDetailBody(
                             <PendingApprovalCard
                               canOperateThread={props.canOperateThread}
                               approval={props.activePendingApproval}
+                              runtimeMode={props.selectedThread.runtimeMode}
                               respondingApprovalId={props.respondingApprovalId}
                               onRespond={props.onRespondToApproval}
+                              onStopAsking={props.onStopAsking}
                             />
                           </Animated.ScrollView>
                         ) : null}

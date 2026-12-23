@@ -105,6 +105,7 @@ interface SendOptions {
   readonly freshContext?: boolean;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly notification?: OrchestrationV2Notification;
+  readonly explicitQueue?: true;
 }
 
 const dispatchMessage = (
@@ -131,6 +132,7 @@ const dispatchMessage = (
   ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
   ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
   ...(options.notification === undefined ? {} : { notification: options.notification }),
+  ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
   dispatchMode,
   createdBy: options.createdBy ?? "user",
   creationSource: options.creationSource ?? "web",
@@ -527,18 +529,23 @@ export const Thread = {
       readonly decision?: ProviderApprovalDecision;
       readonly answers?: ProviderUserInputAnswers;
       readonly feedback?: string;
+      /** "Approve and stop asking in this thread", which only a person's client sends. */
+      readonly stopAsking?: true;
+      readonly createdBy?: "user" | "agent";
+      readonly commandId?: CommandId;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
-    label: `runtime-request.respond (${requestId})`,
+    label: `runtime-request.respond (${requestId}${input.stopAsking ? ", stop asking" : ""})`,
     threadId,
     build: (ctx, tid) =>
       Effect.succeed({
         type: "runtime-request.respond",
-        commandId: ctx.nextCommandId("respond"),
         threadId: tid,
         requestId: RuntimeRequestId.make(requestId),
+        ...(input.stopAsking === undefined ? {} : { createdBy: "user" as const }),
         ...input,
+        commandId: input.commandId ?? ctx.nextCommandId("respond"),
       }),
   }),
 
@@ -552,6 +559,23 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-model"),
         threadId: tid,
         modelSelection,
+      }),
+  }),
+
+  setRuntimeMode: (
+    threadId: ThreadId,
+    runtimeMode: RuntimeMode,
+    commandId?: CommandId,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setRuntimeMode (${runtimeMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.runtime-mode.set",
+        commandId: commandId ?? ctx.nextCommandId("set-runtime-mode"),
+        threadId: tid,
+        runtimeMode,
       }),
   }),
 

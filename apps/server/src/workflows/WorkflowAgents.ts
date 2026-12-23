@@ -22,6 +22,9 @@ export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()
   }
 }
 
+/** Starts the id of every message an agent step sends, which tells its turns from a person's. */
+export const AGENT_TURN_ID_PREFIX = "workflow:";
+
 export interface AgentModel {
   readonly instanceId: string;
   readonly model: string;

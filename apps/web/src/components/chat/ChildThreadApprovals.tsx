@@ -11,6 +11,8 @@ import {
 import { createHitstopGate, type HitstopGate } from "@n9tools/client-runtime/ux/hitstopGate";
 import type { ChildThreadApproval } from "@n9tools/client-runtime/state/thread-requests";
 import {
+  canStopAskingInThread,
+  showsFullAccessOverride,
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@n9tools/client-runtime/state/thread-requests";
@@ -18,6 +20,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 import { ImpactFrame } from "../ImpactFrame";
@@ -27,6 +30,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
+import { stopAskingInThread, useStopAskingContext } from "./stopAskingInThread";
 
 function ChildApproval({
   entry,
@@ -49,9 +53,11 @@ function ChildApproval({
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval list and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const { approval } = entry;
+  const stopAskingContext = useStopAskingContext(entry.thread);
   const respondToApproval = async (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
+    stopAsking?: true,
   ) => {
     if (!canRespond || responding) return;
     const now = performance.now();
@@ -63,14 +69,17 @@ function ChildApproval({
     setImpact((nonce) => nonce + 1);
     const result = await respond({
       environmentId: entry.thread.environmentId,
-      input: { threadId: entry.thread.threadId, requestId, decision },
+      input: {
+        threadId: entry.thread.threadId,
+        requestId,
+        decision,
+        ...(stopAsking && { stopAsking }),
+      },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       hitstop.reset();
       const failure = squashAtomCommandFailure(result);
-      setError(
-        failure instanceof Error ? failure.message : gt`Failed to submit approval decision.`,
-      );
+      setError(thrownErrorMessage(failure, messages) ?? gt`Failed to submit approval decision.`);
     } else if (result._tag === "Success") {
       slotHitstop.noteSlotChange(performance.now());
     }
@@ -103,7 +112,7 @@ function ChildApproval({
         </p>
       ) : null}
       {approval.reason ? <p className="mt-2 text-muted-foreground">{approval.reason}</p> : null}
-      {approval.fullAccessOverride ? (
+      {approval.fullAccessOverride && showsFullAccessOverride(stopAskingContext?.runtimeMode) ? (
         <p className="mt-2 text-muted-foreground">
           {fullAccessOverrideExplanation(approval.fullAccessOverride, messages)}
         </p>
@@ -116,6 +125,17 @@ function ChildApproval({
           disabled={!canRespond}
           options={approval.options}
           onRespondToApproval={respondToApproval}
+          stopAskingThreadTitle={entry.title}
+          onStopAsking={
+            canRespond &&
+            stopAskingContext !== null &&
+            canStopAskingInThread({ ...stopAskingContext, approval })
+              ? (requestId) =>
+                  stopAskingInThread(entry.thread, () =>
+                    respondToApproval(requestId, "accept", true),
+                  )
+              : undefined
+          }
         />
       </div>
       {error !== null ? (

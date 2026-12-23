@@ -1,20 +1,28 @@
-import type {
-  EnvironmentId,
-  ScopedThreadRef,
-  ThreadId,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2RuntimeRequest,
-  OrchestrationV2UserInputQuestion,
-  ProviderApprovalFullAccessOverride,
-  ProviderApprovalOption,
-  ProviderApprovalPushHooks,
-  ProviderApprovalDecision,
-  ProviderRequestKind,
-  RuntimeRequestId,
+import {
+  isApprovalSkippedByFullAccess,
+  isRuntimeModeAbove,
+  type ExecutionEnvironmentCapabilities,
+  type ManagedPolicySummary,
+  type RuntimeMode,
+  type EnvironmentId,
+  type ScopedThreadRef,
+  type ThreadId,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2UserInputQuestion,
+  type ProviderApprovalFullAccessOverride,
+  type ProviderApprovalOption,
+  type ProviderApprovalPushHooks,
+  type ProviderApprovalDecision,
+  type ProviderRequestKind,
+  type RuntimeRequestId,
 } from "@n9tools/contracts";
 import { Atom } from "effect/reactivity";
 import { parseThreadKey, threadKey } from "./entities.ts";
-import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
+import {
+  getProjectionArrayReplacementIndex,
+  replaceProjectionArrayItem,
+} from "./orchestrationV2Projection.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
@@ -52,6 +60,30 @@ export async function declinePendingApprovals(
   return true;
 }
 
+/**
+ * Answers the approvals a send replaces. The text is the first one's decline feedback when it takes
+ * feedback ("responded"); else all are declined and the message follows (whether it may be sent).
+ * The picked mode is saved before any decline, since the server can refuse it while a turn runs:
+ * a refusal resolves its failure and leaves the approvals pending.
+ */
+export async function answerApprovalsForSend<A, E>(input: {
+  readonly approvals: ReadonlyArray<ThreadPendingApproval>;
+  readonly text: string;
+  readonly respond: ApprovalResponder;
+  /** Null when the thread already has the mode. */
+  readonly savePickedMode: () => Promise<AtomCommandResult<A, E> | null>;
+}) {
+  const first = input.approvals[0];
+  if (first?.supportsFeedback) {
+    return (await sendApprovalFeedback(first, input.text, input.respond))
+      ? ("responded" as const)
+      : false;
+  }
+  const saved = await input.savePickedMode();
+  if (saved?._tag === "Failure") return saved;
+  return declinePendingApprovals(input.approvals, input.respond);
+}
+
 export interface ThreadPendingApproval {
   readonly requestId: RuntimeRequestId;
   readonly requestKind: ProviderRequestKind;
@@ -65,6 +97,33 @@ export interface ThreadPendingApproval {
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
+}
+
+/** @public */
+export const STOP_ASKING_IN_THREAD_LABEL = msg("Approve and stop asking in this thread");
+
+/**
+ * Whether to offer "Approve and stop asking in this thread" for a request. `runtimeMode` is the
+ * mode of the thread the request belongs to, which for a subagent's request is the child thread.
+ * @public
+ */
+export function canStopAskingInThread(input: {
+  readonly capabilities: Pick<ExecutionEnvironmentCapabilities, "stopAskingInThread"> | undefined;
+  readonly managedPolicy: ManagedPolicySummary | undefined;
+  readonly runtimeMode: RuntimeMode;
+  /** The provider's modes. None listed means every mode, as in the permissions menu. */
+  readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
+  readonly approval: ThreadPendingApproval;
+}): boolean {
+  const { supportedRuntimeModes } = input;
+  return (
+    (!supportedRuntimeModes?.length || supportedRuntimeModes.includes("full-access")) &&
+    input.capabilities?.stopAskingInThread === true &&
+    input.approval.responseCapability === "live" &&
+    isApprovalSkippedByFullAccess(input.approval) &&
+    isRuntimeModeAbove("full-access", input.runtimeMode) &&
+    !isRuntimeModeAbove("full-access", input.managedPolicy?.limits?.maxRuntimeMode)
+  );
 }
 
 export interface ApprovalTextPart {
@@ -312,6 +371,14 @@ export function pushHooksApprovalRows(
 }
 
 export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
+
+/**
+ * Below full access an override only rules out automatic answers, and asking needs no explanation.
+ * An unknown mode keeps it.
+ * @public
+ */
+export const showsFullAccessOverride = (runtimeMode: RuntimeMode | undefined): boolean =>
+  runtimeMode === undefined || runtimeMode === "full-access";
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
@@ -604,16 +671,29 @@ export function createQuestionHistoryProjector<
     const sameRequests = requests === previousRequests;
     if (rows === previousRows && sameRequests && previousResult) return previousResult;
     if (!sameRequests) byId = new Map(requests.map((request) => [request.id, request]));
-    // Nothing was overlaid and requests are unchanged, so only an exactly replaced row can differ.
+    // Re-project only the replaced row and pass the hint on, so streaming past an answered
+    // question does not rescan the timeline downstream.
     const replacedIndex =
-      sameRequests && previousRows !== undefined && previousResult === previousRows
+      sameRequests && previousRows !== undefined && previousResult !== undefined
         ? getProjectionArrayReplacementIndex(previousRows, rows)
         : undefined;
-    const unchanged =
-      replacedIndex !== undefined && projectRow(rows[replacedIndex]!) === rows[replacedIndex];
+    if (replacedIndex !== undefined) {
+      const row = rows[replacedIndex]!;
+      const nextRow = projectRow(row);
+      const result =
+        nextRow === previousResult![replacedIndex]
+          ? previousResult!
+          : previousResult === previousRows && nextRow === row
+            ? rows
+            : replaceProjectionArrayItem(previousResult!, replacedIndex, nextRow);
+      previousRows = rows;
+      previousRequests = requests;
+      previousResult = result;
+      return result;
+    }
     previousRows = rows;
     previousRequests = requests;
-    previousResult = unchanged ? rows : projectRows(rows);
+    previousResult = projectRows(rows);
     return previousResult;
   };
 }

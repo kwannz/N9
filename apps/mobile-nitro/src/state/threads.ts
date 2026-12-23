@@ -14,11 +14,19 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
   resolveListedAncestorThreadRef,
+  unloadedOlderSettledCount,
 } from "@n9tools/client-runtime/state/threads";
+import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
+import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import {
+  pickRuntimeMode,
+  type RuntimeModePick,
+} from "@n9tools/client-runtime/state/thread-runtime-mode";
 import {
   type ChatAttachment,
   type EnvironmentId,
@@ -32,17 +40,46 @@ import {
 import { restoreAttachmentOnlyBootstrapPrompt } from "@n9tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { m } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
+import { alert } from "../ui/uikit.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
+const olderSettledThreads = createOlderSettledThreadAtoms(
+  connectionAtomRuntime,
+  environmentShell.stateAtom,
+);
+
+/** Threads of these projects the shell left out (older settled threads), for a removal confirm. */
+export function readUnloadedThreadCount(
+  members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): number {
+  return unloadedOlderSettledCount({
+    olderSettled: (environmentId) =>
+      appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
+    scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
+      environmentId,
+      projectIds: members.flatMap((member) =>
+        member.environmentId === environmentId ? [member.id] : [],
+      ),
+    })),
+    threads: threads.filter((thread) =>
+      members.some(
+        (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
+      ),
+    ),
+  });
+}
 
 /**
  * New threads still in the outbox, by scoped key. The server has not created them, and a thread
@@ -279,18 +316,65 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   });
 }
 
-/** Drops the composer's model pick once the thread saved it, so other clients' later changes show. */
-export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
-  updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-    current === undefined || modelSelectionsEqual(current, saved)
-      ? rest
-      : { ...rest, modelSelection: current },
-  );
+/** Drops the composer's picks once the thread saved them, so other clients' later changes show. */
+export function releaseSavedPicks(
+  ref: ThreadRef,
+  saved: { readonly modelSelection?: ModelSelection; readonly runtimeMode?: RuntimeMode },
+) {
+  updateComposerSettings(ref, ({ modelSelection, runtimeMode }) => ({
+    ...(modelSelection === undefined ||
+    (saved.modelSelection !== undefined &&
+      modelSelectionsEqual(modelSelection, saved.modelSelection))
+      ? {}
+      : { modelSelection }),
+    ...(runtimeMode === undefined || runtimeMode === saved.runtimeMode ? {} : { runtimeMode }),
+  }));
 }
 
-/** The permissions the next message runs with; the server records them on the turn. */
-export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
-  updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
+/** The composer's permission pick for a thread. */
+export function composerRuntimeModePick(ref: ThreadRef): RuntimeModePick {
+  return {
+    current: () => appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode,
+    set: (runtimeMode) => updateComposerSettings(ref, (current) => ({ ...current, runtimeMode })),
+    release: (runtimeMode) => releaseSavedPicks(ref, { runtimeMode }),
+  };
+}
+
+export function showThreadCommandFailure(title: string, error: unknown) {
+  alert(m(title), errorDisplayMessage(error, m) ?? m(msg("Try again.")));
+}
+
+/** The permissions the next message runs with; a lower mode reaches a running turn at once. */
+export async function setComposerRuntimeMode(ref: ThreadRef, mode: RuntimeMode) {
+  await pickRuntimeMode({
+    mode,
+    pick: composerRuntimeModePick(ref),
+    thread: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
+    capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
+      ?.environment.capabilities,
+    save: () => saveThreadRuntimeMode(ref, mode),
+    showFailure: (error) =>
+      showThreadCommandFailure(msg("Could not change the permission mode"), error),
+  });
+}
+
+/** Saves a permission mode on the thread, and releases the composer's pick of it. */
+export async function saveThreadRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode) {
+  const result = await runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId, runtimeMode },
+  });
+  if (result._tag === "Success") releaseSavedPicks(ref, { runtimeMode });
+  return result;
+}
+
+/** Saves the composer's permission pick when the thread has another mode; null when it does not. */
+export async function savePickedRuntimeMode(ref: ThreadRef) {
+  const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+  const picked = appAtomRegistry.get(composerSettingsAtom(ref)).runtimeMode;
+  return thread === null || picked === undefined || picked === thread.projection.thread.runtimeMode
+    ? null
+    : saveThreadRuntimeMode(ref, picked);
 }
 
 const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -305,7 +389,7 @@ const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
  * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
  * thread gets the follow-up setting (queue or steer).
  */
-export function sendMessage(
+export async function sendMessage(
   input: ThreadRef & {
     readonly text: string;
     /** Uploaded attachment references, in composer order. */
@@ -324,7 +408,7 @@ export function sendMessage(
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
-  if (thread === null) return Promise.resolve(null);
+  if (thread === null) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
   const modelSelection =
@@ -343,6 +427,10 @@ export function sendMessage(
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
+  // A turn on an existing thread runs with the thread's saved mode, not the turn's.
+  const saved = await savePickedRuntimeMode(input);
+  if (saved?._tag === "Failure") return saved;
+  if (saved === null) releaseSavedPicks(input, { runtimeMode });
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,

@@ -31,8 +31,13 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { m as mNow } from "../i18n/messages.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { n9Platform } from "../platform/native.ts";
-import { discardAttachmentFiles, uploadAttachmentsForSend } from "./composerAttachments.ts";
+import {
+  discardAttachmentFiles,
+  keepAttachmentFiles,
+  uploadAttachmentsForSend,
+} from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
 import { alert } from "../ui/uikit.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -40,17 +45,18 @@ import { environmentSession, sessionHasScope } from "./server.ts";
 import { workspaceConnections } from "./threadList.ts";
 import {
   environmentThreadShells,
-  releaseSavedModelPick,
+  releaseSavedPicks,
   threadEnvironment,
   undeliveredThreadKeysAtom,
 } from "./threads.ts";
 import { gitEnvironment } from "./vcs.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's thread outbox, for new threads only: a new thread is saved here first and sent
  * once its environment is connected, its thread list live and this session may operate it, so a
  * task typed offline starts when the machine is back. apps/mobile keeps one file per message with
- * Expo's file system; the trial keeps one file beside its caches, as it does its preferences.
+ * Expo's file system; the trial keeps one file, outside the caches the system may clear.
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
@@ -218,7 +224,7 @@ function setOutbox(chats: ReadonlyArray<QueuedNewChat>): Promise<void> {
   publishOutbox(chats);
   writes = writes
     .catch(() => undefined)
-    .then(() => n9Platform().writeCacheFile(OUTBOX_FILE, encodeFile({ chats })));
+    .then(() => writeDurableFile(OUTBOX_FILE, encodeFile({ chats })));
   return writes;
 }
 
@@ -288,7 +294,7 @@ function pruneDelivered() {
 function finish(chat: QueuedNewChat) {
   attempts.delete(chat.messageId);
   discardAttachmentFiles(chat.attachments);
-  releaseSavedModelPick(chat, chat.modelSelection);
+  releaseSavedPicks(chat, chat);
   const { environmentId, threadId, messageId, text, createdAt, attachments } = chat;
   appAtomRegistry.set(deliveredChatsAtom, [
     ...appAtomRegistry.get(deliveredChatsAtom),
@@ -466,14 +472,15 @@ function drain(sending: ReadonlyArray<QueuedNewChat>) {
   }
 }
 
-let started: Promise<void> | undefined;
+let started: Promise<boolean> | undefined;
 
-/** Reads the saved outbox and sends whatever can go. Call once at app start. */
-export function startThreadOutbox(): Promise<void> {
-  started ??= n9Platform()
-    .readCacheFile(OUTBOX_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
+/**
+ * Reads the saved outbox and sends whatever can go. Call once at app start. A failed read
+ * resolves false and is retried by the next send, so the saved file is never overwritten unread.
+ */
+export function startThreadOutbox(): Promise<boolean> {
+  started ??= readDurableFile(OUTBOX_FILE).then(
+    (raw) => {
       const saved = raw === undefined ? Option.none() : decodeFile(raw);
       // One unreadable chat drops only itself.
       const chats = Option.isSome(saved) ? saved.value.chats.filter(isQueuedNewChat) : [];
@@ -483,20 +490,33 @@ export function startThreadOutbox(): Promise<void> {
         const restored = chats.filter((chat) => !ids.has(chat.messageId));
         if (restored.length > 0) publishOutbox([...outbox, ...restored]);
       }
+      // Chats saved by an older build, or just before a kill, still have theirs in the cache.
+      void keepAttachmentFiles(chats.flatMap((chat) => chat.attachments));
       appAtomRegistry.subscribe(launchingChatsAtom, drain, { immediate: true });
-    });
+      return true;
+    },
+    () => {
+      started = undefined;
+      return false;
+    },
+  );
   return started;
 }
 
 /**
  * Saves the chat and resolves once it is on disk, as apps/mobile's outbox does: the outbox sends
  * it from there, so the caller never waits on the server. `queued` when its environment is not
- * ready, so it lists as Unsent rather than starting now.
+ * ready, so it lists as Unsent rather than starting now. Null when the saved outbox could not be
+ * read: nothing was queued, so the caller keeps the draft.
  */
-export async function enqueueNewChat(chat: QueuedNewChat): Promise<{ readonly queued: boolean }> {
-  await startThreadOutbox();
+export async function enqueueNewChat(
+  chat: QueuedNewChat,
+): Promise<{ readonly queued: boolean } | null> {
+  if (!(await startThreadOutbox())) return null;
   const queued = !readEnvironmentReady(chat.environmentId);
   await setOutbox([...readOutbox(), chat]);
+  // After the save: the saved chat names its files, so a kill in between leaves none behind.
+  await keepAttachmentFiles(chat.attachments);
   return { queued };
 }
 
@@ -518,7 +538,25 @@ export async function removeQueuedChat(messageId: MessageId): Promise<boolean> {
   const chat = readOutbox().find((entry) => entry.messageId === messageId);
   if (chat === undefined) return true;
   attempts.delete(messageId);
-  await replaceChat(messageId, () => null);
+  try {
+    await replaceChat(messageId, () => null);
+  } catch (error) {
+    // The saved file still holds the chat and would send it on the next start, so keep it listed.
+    if (!readOutbox().some((entry) => entry.messageId === messageId)) {
+      publishOutbox([...readOutbox(), chat]);
+    }
+    throw error;
+  }
   discardAttachmentFiles(chat.attachments);
   return true;
 }
+
+// A removed environment's chats are never sent, even if that machine is paired again.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  // An outbox that could not be read is never written, so its file is not overwritten unread.
+  if (!(await startThreadOutbox())) return;
+  const removed = readOutbox().filter((chat) => chat.environmentId === environmentId);
+  for (const chat of removed) attempts.delete(chat.messageId);
+  await Promise.all(removed.map((chat) => replaceChat(chat.messageId, () => null)));
+  discardAttachmentFiles(removed.flatMap((chat) => chat.attachments));
+});

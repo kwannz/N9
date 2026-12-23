@@ -25,6 +25,7 @@ import {
   ThreadId,
   TurnItemId,
   type ModelSelection,
+  type Project,
   type OrchestrationV2AppThread,
   type OrchestrationV2CheckpointScope,
   type OrchestrationV2ConversationMessage,
@@ -42,7 +43,10 @@ import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as fc from "fast-check";
@@ -70,6 +74,11 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import {
+  withGitCheckoutLease,
+  withTerminalLease,
+  withWorkspaceLease,
+} from "../workspace/workspaceLease.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -313,6 +322,11 @@ interface SteerSpec {
 }
 
 interface StartFixture {
+  /** The project's folder; without one the thread has no project. */
+  readonly projectRoot?: string | undefined;
+  readonly worktreePath?: string | undefined;
+  readonly findTaskFolder?: TaskFolders.TaskFolders["Service"]["find"] | undefined;
+  readonly onSessionOpen?: Effect.Effect<void> | undefined;
   readonly workflowsEnabled?: boolean | undefined;
   readonly keywordEnabled?: boolean | undefined;
   /** 显式 `ultracode` 选项；`options` 优先于便捷的布尔开关。 */
@@ -545,7 +559,7 @@ const makeProjection = (
     userTurnItem({ ...steer, runId: "run:prior", ordinal: 3 }),
   );
   const projection: OrchestrationV2ThreadProjection = {
-    thread: thread(instanceId, options),
+    thread: { ...thread(instanceId, options), worktreePath: fixture.worktreePath ?? null },
     runs: priorRun === undefined ? [currentRun] : [priorRun, currentRun],
     attempts:
       priorRun === undefined
@@ -691,6 +705,7 @@ const testLayer = (control: HarnessControl) => {
             }),
           getInheritedBackgroundTurnItems: () => Effect.succeed([]),
           getTurnStartHistory: () => Effect.succeed([]),
+          sumTurnStartHistory: () => Effect.succeed(0),
           getTurnItem: () => Effect.succeed(null),
         }),
         Layer.mock(EventSink.EventSinkV2)({
@@ -732,20 +747,33 @@ const testLayer = (control: HarnessControl) => {
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          open: () => Effect.succeed(fakeSession(control.fixture)),
+          open: () =>
+            Effect.as(control.fixture.onSessionOpen ?? Effect.void, fakeSession(control.fixture)),
           get: () => Effect.succeedNone,
           isLive: () => Effect.succeed(false),
+          openedRuntimeMode: () => Effect.undefined,
           holdForTurnStart: (_input, effect) => effect,
         }),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
-        Layer.mock(TaskFolders.TaskFolders)({}),
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: control.fixture.findTaskFolder ?? (() => Effect.succeed(null)),
+        }),
         Layer.mock(ThreadWorktreeRestore)({
           pendingSetup: () => Effect.undefined,
           markSetupPending: () => Effect.void,
         }),
-        Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+        Layer.mock(GitWorkflowService.GitWorkflowService)({
+          repositoryRoot: (cwd) => Effect.succeed(cwd),
+        }),
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeedNone,
+          getById: () =>
+            Effect.succeed(
+              control.fixture.projectRoot === undefined
+                ? Option.none()
+                : Option.some({
+                    workspaceRoot: control.fixture.projectRoot,
+                  } as Project),
+            ),
         }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
         Layer.mock(ProviderAuthService.ProviderAuthService)({
@@ -1394,6 +1422,95 @@ describe("provider turn start workflow context", () => {
         ),
       );
     }),
+  );
+});
+
+describe("provider turn start in a shared checkout", () => {
+  it.effect("holds off branch switches in every folder the turn may use", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const projectRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-shared-start-" });
+      // The policy's folder is not the project's, so only a second pass can lease it.
+      const checkouts = [projectRoot, "/tmp/turn-start"];
+      const events: string[] = [];
+      const switches: Array<Fiber.Fiber<unknown>> = [];
+      const onSessionOpen = Effect.gen(function* () {
+        for (const cwd of checkouts) {
+          switches.push(
+            yield* withGitCheckoutLease(
+              cwd,
+              Effect.sync(() => events.push(`switch ${cwd}`)),
+            ).pipe(Effect.forkDetach({ startImmediately: true })),
+          );
+          // Shares the switch's path lookup, so an unblocked switch has run once this returns.
+          yield* withTerminalLease(cwd, Effect.void);
+        }
+        events.push("opened");
+      });
+      yield* runStart({ projectRoot, onSessionOpen, trigger: { text: "hello" } }, ({ captured }) =>
+        Effect.map(Ref.get(captured), (all) => assert.lengthOf(all, 1)),
+      );
+      yield* Effect.forEach(switches, Fiber.join);
+      assert.equal(events[0], "opened");
+      assert.sameMembers(
+        events.slice(1),
+        checkouts.map((cwd) => `switch ${cwd}`),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("provider turn start in a task folder", () => {
+  it.effect("holds off removing the folder and switching any of its repositories", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-task-start-" });
+      const projectPath = `${root}/shop`;
+      const api = `${projectPath}/api`;
+      const web = `${projectPath}/web`;
+      for (const folder of [api, web]) yield* fileSystem.makeDirectory(folder, { recursive: true });
+      // The thread is bound to the project folder, or to one checkout inside it.
+      for (const worktreePath of [projectPath, api]) {
+        let lookups = 0;
+        const findTaskFolder = () =>
+          Effect.sync(() => ({
+            root,
+            projectId,
+            projectRoot: "/projects/shop",
+            anchor: "/projects",
+            projectPath,
+            projectIsWorktree: false,
+            // "web" joins the folder after the start has chosen its leases.
+            repositories: (lookups++ === 0 ? [api] : [api, web]).map((checkout) => ({
+              repositoryPath: checkout,
+              worktreePath: checkout,
+              name: checkout,
+            })),
+          }));
+        const events: string[] = [];
+        const waiting: Array<Fiber.Fiber<unknown>> = [];
+        const record = (event: string) => Effect.sync(() => events.push(event));
+        const onSessionOpen = Effect.gen(function* () {
+          for (const [cwd, blocked] of [
+            [api, withGitCheckoutLease(api, record("switch api"))],
+            [web, withGitCheckoutLease(web, record("switch web"))],
+            [projectPath, withWorkspaceLease(projectPath, record("remove"))],
+          ] as const) {
+            waiting.push(yield* blocked.pipe(Effect.forkDetach({ startImmediately: true })));
+            // The path lookup an unblocked operation would have finished by now.
+            yield* withTerminalLease(`${cwd}/missing`, Effect.void);
+          }
+          events.push("opened");
+        });
+        yield* runStart(
+          { worktreePath, findTaskFolder, onSessionOpen, trigger: { text: "hello" } },
+          ({ captured }) => Effect.map(Ref.get(captured), (all) => assert.lengthOf(all, 1)),
+        );
+        yield* Effect.forEach(waiting, Fiber.join);
+        assert.equal(events[0], "opened", worktreePath);
+        assert.sameMembers(events.slice(1), ["switch api", "switch web", "remove"]);
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

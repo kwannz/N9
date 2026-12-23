@@ -22,6 +22,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as fc from "fast-check";
 import {
+  compactHandoffItem,
+  compactHandoffReference,
   contextUsageForHandoff,
   DEFAULT_HANDOFF_TOKEN_CAP,
   estimateTextTokens,
@@ -208,6 +210,229 @@ describe("handoff budget", () => {
       summary: "Kept key decisions",
     });
     assert.include(compaction?.text ?? "", "Kept key decisions");
+  });
+
+  it("renders the same handoff text from compacted items", () => {
+    const base = {
+      id: TurnItemId.make("item:compacted"),
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    // Lengths cluster on the 2,000 character limits, where a surrogate pair can straddle the cut.
+    const text = fc
+      .tuple(
+        fc.constantFrom("a", "🧪", "x🧪", "\ud83e", "\udde8"),
+        fc.oneof(fc.integer({ min: 0, max: 20 }), fc.integer({ min: 1_990, max: 2_010 })),
+        fc.string({ maxLength: 4 }),
+      )
+      .map(([unit, length, tail]) => unit.repeat(length).slice(0, length) + tail);
+    const toolValue = fc.oneof(
+      text,
+      fc.record({ text }),
+      fc.constantFrom(null, 0, false, undefined),
+    );
+    const item = fc.oneof(
+      text.map((output) => ({
+        ...base,
+        type: "command_execution" as const,
+        input: "vp test",
+        output,
+      })),
+      fc.record({ input: toolValue, output: toolValue }).map((values) => ({
+        ...base,
+        type: "dynamic_tool" as const,
+        toolName: "delegate_task",
+        ...values,
+      })),
+      fc.record({ prompt: text, result: fc.option(text), progress: text }).map((values) => ({
+        ...base,
+        type: "subagent" as const,
+        subagentId: NodeId.make("subagent:compacted"),
+        origin: "app_owned" as const,
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: null,
+        ...values,
+      })),
+      fc.record({ snippet: text, title: text }).map((result) => ({
+        ...base,
+        type: "web_search" as const,
+        results: [{ ...result, url: "https://example.com/docs" }],
+      })),
+      fc.record({ pattern: text, preview: text }).map(({ pattern, preview }) => ({
+        ...base,
+        type: "file_search" as const,
+        pattern,
+        results: [{ fileName: "src/a.ts", preview }],
+      })),
+      text.map((diffStr) => ({
+        ...base,
+        type: "file_change" as const,
+        fileName: "src/a.ts",
+        diffStr,
+      })),
+    );
+    let compacted = 0;
+    fc.assert(
+      fc.property(item, (source) => {
+        const kept = compactHandoffItem(source);
+        assert.deepEqual(
+          historicalMessage(limitCommandOutput(kept)),
+          historicalMessage(limitCommandOutput(source)),
+        );
+        if (JSON.stringify(kept).length < JSON.stringify(source).length) compacted += 1;
+      }),
+      { numRuns: 1_000, seed: 59133 },
+    );
+    assert.isAbove(compacted, 0);
+    const large = compactHandoffItem({
+      ...base,
+      type: "dynamic_tool",
+      toolName: "delegate_task",
+      input: { prompt: "p".repeat(1_000_000) },
+      output: "o".repeat(1_000_000),
+    });
+    assert.isBelow(JSON.stringify(large).length, 6_000);
+  });
+
+  it("keeps the newest real outcome ahead of later tool references", () => {
+    const base = {
+      threadId,
+      runId: RunId.make("run:source"),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    const read = {
+      ...base,
+      id: TurnItemId.make("item:read"),
+      type: "dynamic_tool" as const,
+      toolName: "Read",
+      input: { file_path: "src/a.ts" },
+      output: "z".repeat(1_500),
+    };
+    const search = historicalMessage({
+      ...base,
+      id: TurnItemId.make("item:search"),
+      type: "web_search",
+    })!;
+    assert.equal(search.text, "Web search: unknown (results not included)");
+    const command = historicalMessage({
+      ...base,
+      id: TurnItemId.make("item:command"),
+      type: "command_execution",
+      input: "vp test",
+      output: "ok\n".repeat(330),
+      exitCode: 0,
+    })!;
+    const select = (tool: OrchestrationV2HistoricalMessage) =>
+      selectHistory({
+        messages: [
+          message("item:u1", "user", "Run the tests."),
+          message("item:a0", "assistant", "a".repeat(3_200)),
+          command,
+          tool,
+          search,
+          message("item:a1", "assistant", "Tests pass."),
+        ],
+        coverage: "thread:handoff runs 1-2",
+        budget: 5_000,
+      }).messages.map((entry) => entry.itemId);
+
+    assert.include(select(historicalMessage(compactHandoffReference(read))!), command.itemId);
+    // A tool row that carries its result is itself the newest outcome.
+    const withResult = historicalMessage(compactHandoffItem(read))!;
+    assert.include(withResult.text, read.output);
+    assert.include(select(withResult), read.id);
+  });
+
+  it("never lets tool references displace results or hide the IDs of omitted conversation", () => {
+    const row = (id: string, kind: OrchestrationV2HistoricalMessage["kind"], text: string) => ({
+      ...message(id, "assistant", text),
+      kind,
+    });
+    const reference = fc.constantFrom(
+      row("item:ref", "dynamic_tool", "Tool call: Read (arguments and result not included)"),
+      row("item:ref", "web_search", "Web search: https://example.com (results not included)"),
+      row("item:ref", "file_search", "File search: TODO (results not included)"),
+    );
+    const priorIds = Array.from(
+      { length: 20 },
+      (_, index) => `item:prior-${"p".repeat(20)}${index}`,
+    );
+    let displaceable = 0;
+    fc.assert(
+      fc.property(
+        fc.array(fc.array(reference, { maxLength: 4 }), { minLength: 12, maxLength: 12 }),
+        fc.integer({ min: 200, max: 2_000 }),
+        fc.integer({ min: 6_000, max: 24_000 }),
+        (gaps, outputChars, budget) => {
+          const real = [
+            message("item:u", "user", "Fix the build."),
+            message("item:huge", "assistant", "a".repeat(80_000)),
+            ...Array.from({ length: 9 }, (_, index) =>
+              row(`item:c${index}`, "command_execution", "x".repeat(outputChars)),
+            ),
+            message("item:a", "assistant", "Done."),
+          ];
+          const mixed = real.flatMap((entry, at) => [
+            entry,
+            ...gaps[at]!.map((ref, n) => ({ ...ref, itemId: TurnItemId.make(`item:r${at}-${n}`) })),
+          ]);
+          const added = mixed.length - real.length;
+          // The same ID and counter reservation on both sides leaves the fill order as the only difference.
+          const pick = (messages: typeof mixed, omittedItems: number) =>
+            selectHistory({
+              messages,
+              coverage: "c",
+              omittedItems,
+              omittedItemIds: priorIds,
+              budget,
+            });
+          const alone = pick(real, 10 + added);
+          const together = pick(mixed, 10);
+          const realIds = new Set(real.map((entry) => entry.itemId));
+          assert.deepEqual(
+            together.messages.map((entry) => entry.itemId).filter((id) => realIds.has(id)),
+            alone.messages.map((entry) => entry.itemId),
+          );
+          if (added > 20 && together.omittedItemIds.length > 20) displaceable += 1;
+
+          // Preparation and delivery each select once; the ID must survive both.
+          const prepared = selectHistory({ messages: mixed, coverage: "c", budget });
+          const delivered = selectHistory({
+            messages: prepared.messages,
+            coverage: "c",
+            omittedItems: prepared.omittedItems,
+            omittedItemIds: prepared.omittedItemIds,
+            budget: 6_000,
+          });
+          for (const { context } of [prepared, delivered]) assert.include(context, "item:huge");
+          assert.isAtMost(historyCost(together.messages, together.context), budget);
+        },
+      ),
+      { numRuns: 300, seed: 61588 },
+    );
+    assert.isAbove(displaceable, 0);
   });
 
   it("omits oversized multilingual items whole, preserves original constraints and recent work", () => {

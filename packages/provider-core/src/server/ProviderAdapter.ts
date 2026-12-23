@@ -136,7 +136,7 @@ export const ProviderAdapterV2Event = Schema.Union([
     driver: ProviderDriverKind,
     threadId: Schema.optional(ThreadId),
     providerTurn: OrchestrationV2ProviderTurn,
-    /** Questions the adapter keeps open after this turn ends; the rest of the turn's are dismissed. */
+    /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
@@ -446,6 +446,8 @@ export class ProviderAdapterSteerRunError extends Schema.TaggedError<ProviderAda
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     cause: Schema.optional(Schema.Defect()),
+    /** The agent received no part of the steer. Unset when it may have it, so it is not sent again. */
+    undelivered: Schema.optional(Schema.Boolean),
   },
 ) {
   override get message(): string {
@@ -816,7 +818,9 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly idleTimeoutMs?: number;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /** Manager runtimes broadcast independent subscriptions; adapters may expose only a single-consumer stream. */
-  readonly subscribeEvents?: Effect.Effect<ProviderAdapterV2EventSubscription>;
+  readonly subscribeEvents?: (
+    accept?: (event: ProviderAdapterV2Event) => boolean,
+  ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
@@ -1016,6 +1020,8 @@ export class ProviderAdapterV2 extends Context.Service<
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */
     readonly retired?: Effect.Effect<void>;
+    /** Start importing code in the background without constructing a session or running the CLI. */
+    readonly preload?: Effect.Effect<void>;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error

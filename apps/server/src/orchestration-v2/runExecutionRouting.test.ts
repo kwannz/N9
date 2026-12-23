@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -18,14 +19,17 @@ import {
 } from "@n9tools/contracts";
 import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as fc from "fast-check";
 
 import {
   makeProviderEventRoutingState,
+  makeProviderSnapshotFilter,
   type ProviderEventRouteIdentity,
   type ProviderEventRoutingState,
   routeProviderEvent,
   selectInheritedBackgroundTurnItems,
 } from "./RunExecutionService.ts";
+import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 
 type Event = ProviderAdapter.ProviderAdapterV2Event;
 type WorkflowAgent = NonNullable<OrchestrationV2Subagent["workflow"]>["agents"][number];
@@ -88,6 +92,132 @@ const providerTurn = (input: {
     startedAt: at,
     completedAt: null,
   },
+});
+
+it("checkpoints only counters of an unviewed running turn and flushes the latest before settlement", () => {
+  const usage = makeTurnUsageCheckpoints();
+  const root = identityFor("usage");
+  const first = providerTurn({
+    id: ProviderTurnId.make("turn"),
+    providerThreadId: root.providerThreadId,
+    runAttemptId: root.attemptId,
+    status: "running",
+  });
+  assert(first.type === "provider_turn.updated");
+  const update = (usedTokens: number, model = "original") => ({
+    ...first,
+    providerTurn: {
+      ...first.providerTurn,
+      model,
+      tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(at) },
+    },
+  });
+  assert.isFalse(usage.offer(update(1), 0, false).hold);
+  assert.isTrue(usage.offer(update(2), 1, false).hold);
+  const deadline = usage.dueAt();
+  assert.isTrue(usage.offer(update(3), 2, false).hold);
+  assert.isUndefined(usage.takeDue(deadline - 1));
+  assert.deepEqual(usage.takeDue(deadline), update(3));
+  assert.isFalse(usage.offer(update(4), deadline + 1, true).hold);
+  assert.isFalse(usage.offer(update(5, "changed"), deadline + 2, false).hold);
+  assert.isTrue(usage.offer(update(6, "changed"), deadline + 3, false).hold);
+  assert.deepEqual(
+    usage.offer(
+      { ...first, providerTurn: { ...first.providerTurn, status: "interrupted" } },
+      deadline + 4,
+      false,
+    ).flush,
+    update(6, "changed"),
+  );
+  assert.isUndefined(usage.finish());
+});
+
+it("stores the last usage of every turn, at most one checkpoint interval late", () => {
+  const root = identityFor("usage-property");
+  let held = 0;
+  let inherited = 0;
+  fc.assert(
+    fc.property(
+      fc.array(
+        fc.record({
+          turn: fc.nat(1),
+          wait: fc.integer({ min: 0, max: 6_000 }),
+          viewed: fc.nat(9).map((n) => n === 0),
+          model: fc.nat(9).map((n) => (n === 0 ? "other" : "same")),
+          usage: fc.nat(9).map((n) => n !== 0),
+        }),
+        { minLength: 1, maxLength: 40 },
+      ),
+      fc.boolean(),
+      (steps, settledByTurn) => {
+        const usage = makeTurnUsageCheckpoints();
+        // What the projection would keep: an update without counters inherits the stored ones.
+        const stored = new Map<string, number>();
+        const latest = new Map<string, { readonly tokens: number; readonly at: number }>();
+        const write = (
+          update: { readonly providerTurn: OrchestrationV2ProviderTurn } | undefined,
+        ) => {
+          if (update?.providerTurn.tokenUsage !== undefined)
+            stored.set(update.providerTurn.id, update.providerTurn.tokenUsage.usedTokens);
+        };
+        let now = 0;
+        for (const [index, step] of steps.entries()) {
+          // The run's timer fires at the deadline, before a later event arrives.
+          const next = now + step.wait;
+          while (usage.dueAt() <= next) {
+            const due = usage.dueAt();
+            for (const [turn, report] of latest)
+              if (stored.get(turn) !== report.tokens) assert.isAtMost(due - report.at, 10_000);
+            write(usage.takeDue(due));
+          }
+          now = next;
+          const base = providerTurn({
+            id: ProviderTurnId.make(`turn:${step.turn}`),
+            providerThreadId: root.providerThreadId,
+            runAttemptId: root.attemptId,
+            status: "running",
+          });
+          assert(base.type === "provider_turn.updated");
+          const update = {
+            ...base,
+            providerTurn: {
+              ...base.providerTurn,
+              model: step.model,
+              ...(step.usage
+                ? { tokenUsage: { usedTokens: index + 1, updatedAt: DateTime.formatIso(at) } }
+                : {}),
+            },
+          };
+          if (step.usage) latest.set(update.providerTurn.id, { tokens: index + 1, at: now });
+          const { flush, hold } = usage.offer(update, now, step.viewed);
+          if (flush !== undefined) {
+            write(flush);
+            inherited += 1;
+          }
+          if (hold) held += 1;
+          else write(update);
+        }
+        if (settledByTurn) {
+          const ended = providerTurn({
+            id: ProviderTurnId.make(`turn:${steps.at(-1)!.turn}`),
+            providerThreadId: root.providerThreadId,
+            runAttemptId: root.attemptId,
+            status: "interrupted",
+          });
+          assert(ended.type === "provider_turn.updated");
+          write(usage.offer(ended, now, false).flush);
+        }
+        write(usage.finish());
+        assert.deepEqual(
+          stored,
+          new Map([...latest].map(([turn, { tokens }]) => [turn, tokens] as const)),
+        );
+      },
+    ),
+    { numRuns: 500 },
+  );
+  assert.isAbove(held, 0);
+  assert.isAbove(inherited, 0);
 });
 
 const assistantMessage = (threadId: ThreadId, runId: RunId | null): Event => ({
@@ -263,9 +393,15 @@ describe("RunExecutionService provider event routing", () => {
     const message = assistantMessage(first.threadId, first.runId);
     assert.isTrue(accepts(message, first, firstAfterTurn));
     assert.isFalse(accepts(message, second, secondAfterTurn));
+    const forward = makeProviderSnapshotFilter(second);
+    assert.isTrue(forward(turn));
+    assert.isFalse(forward(message));
+    assert.isTrue(forward(assistantMessage(second.threadId, second.runId)));
     const terminal = rootTerminal(first, firstTurnId);
     assert.isTrue(accepts(terminal, first, firstAfterTurn));
     assert.isFalse(accepts(terminal, second, secondAfterTurn));
+    assert.isTrue(forward(terminal));
+    assert.isFalse(forward(message));
   });
 
   it("routes only enrolled workflow members after the root turn ends", () => {
@@ -407,14 +543,116 @@ describe("RunExecutionService provider event routing", () => {
       runId: nextRun,
       attemptId: RunAttemptId.make("attempt:handoff:2"),
     };
+    const resumedTurn = ProviderTurnId.make("provider-turn:handoff:2");
     const resumingState = makeProviderEventRoutingState({
       identity: resuming,
-      providerTurnId: ProviderTurnId.make("provider-turn:handoff:2"),
+      providerTurnId: resumedTurn,
     });
     assert.isFalse(accepts(assistantMessage(resumed, null), resuming, resumingState));
-    const [takeAccepted, afterTake] = route(shownBy(resumed, nextRun), resuming, resumingState);
+    const take = shownBy(resumed, nextRun);
+    const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    // The pump sees the whole burst before the run processes the handoff.
+    const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);
+    const descendant = ThreadId.make("thread:handoff:descendant");
+    assert.isTrue(forward(assistantMessage(sibling, null)));
+    assert.isFalse(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(take));
+    assert.isTrue(forward(assistantMessage(resumed, null)));
+    assert.isTrue(forward(childCreated(descendant, resumed, root)));
+    assert.isTrue(forward(assistantMessage(descendant, null)));
+    assert.isTrue(forward(rootTerminal(resuming, resumedTurn)));
+    assert.isTrue(forward(assistantMessage(ThreadId.make("thread:other"), null)));
+  });
+
+  it("never drops from the queue an event the ordered router would accept", () => {
+    const own = identityFor("filter:own");
+    const other = identityFor("filter:other");
+    const ownTurn = ProviderTurnId.make("provider-turn:filter:own");
+    const related = ThreadId.make("thread:filter:related");
+    const inheritedRun = RunId.make("run:filter:prior");
+    const inheritedItem = TurnItemId.make("turn-item:filter:inherited");
+    const threads = [
+      own.threadId,
+      other.threadId,
+      related,
+      ...["a", "b", "c"].map((key) => ThreadId.make(`thread:filter:${key}`)),
+    ];
+    const threadArb = fc.constantFrom(...threads);
+    const runArb = fc.constantFrom(own.runId, other.runId, inheritedRun);
+    const statusArb = fc.constantFrom("running" as const, "completed" as const);
+    const eventArb: fc.Arbitrary<Event> = fc.oneof(
+      fc.tuple(threadArb, fc.option(runArb)).map(([id, run]) => assistantMessage(id, run)),
+      fc
+        .tuple(threadArb, threadArb)
+        .map(([child, parent]) => childCreated(child, parent, own.threadId)),
+      fc
+        .tuple(threadArb, runArb, threadArb, fc.option(fc.array(threadArb, { maxLength: 2 })))
+        .map(([threadId, runId, childThreadId, members]) =>
+          subagentUpdated(
+            subagent({
+              threadId,
+              runId,
+              childThreadId,
+              providerThreadId: ProviderThreadId.make(`provider-thread:${childThreadId}`),
+              ...(members === null ? {} : { members }),
+            }),
+          ),
+        ),
+      fc
+        .tuple(
+          fc.constantFrom(inheritedItem, TurnItemId.make("turn-item:filter:new")),
+          threadArb,
+          runArb,
+          statusArb,
+          fc.boolean(),
+        )
+        .map(([id, threadId, runId, status, todo]) =>
+          itemUpdated((todo ? todoItem : subagentItem)({ id, threadId, runId, status })),
+        ),
+      fc.constantFrom(
+        rootTerminal(own, ownTurn),
+        rootTerminal(other, ProviderTurnId.make("provider-turn:filter:other")),
+      ),
+    );
+    let droppedForeign = 0;
+    let keptChild = 0;
+    fc.assert(
+      fc.property(fc.array(eventArb, { maxLength: 30 }), (events) => {
+        const accept = makeProviderSnapshotFilter(own, [related], ownTurn);
+        // The pump judges the whole burst before the run routes any of it.
+        const queued = events.map(accept);
+        let state = makeProviderEventRoutingState({
+          identity: own,
+          providerTurnId: ownTurn,
+          relatedThreadIds: [related],
+          inheritedBackgroundTurnItems: [{ id: inheritedItem, runId: inheritedRun }],
+        });
+        events.forEach((event, index) => {
+          const [accepted, next] = route(event, own, state);
+          if (accepted) assert.isTrue(queued[index], `dropped event ${index}: ${event.type}`);
+          // A dropped event must not have been able to change the routing either.
+          if (!queued[index]) {
+            droppedForeign += 1;
+            assert.strictEqual(next, state);
+          }
+          if (
+            accepted &&
+            event.type === "message.updated" &&
+            event.message.threadId !== own.threadId &&
+            event.message.threadId !== related &&
+            event.message.runId !== own.runId
+          )
+            keptChild += 1;
+          state = next;
+        });
+      }),
+      { numRuns: 500 },
+    );
+    assert.isAbove(droppedForeign, 0);
+    assert.isAbove(keptChild, 0);
   });
 
   it("does not route a superseded attempt through a reused provider thread", () => {

@@ -932,7 +932,7 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
-  /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
+  /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
@@ -3200,6 +3200,7 @@ const OrchestrationV2TurnItemJsonBaseFields = {
   updatedAt: Schema.DateTimeUtcFromString,
 } as const;
 
+// Cached previews need the same omission markers as live items to fetch the full body.
 export const OrchestrationV2TurnItemJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3221,6 +3222,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -3233,6 +3235,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     delivery: Schema.optional(Schema.Literal("async")),
     messageId: MessageId,
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
   }),
@@ -3240,6 +3243,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
     text: Schema.String,
+    textOmitted: DedupedBodyMarker,
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -3319,6 +3323,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
     files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+    filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+    filesOmitted: DedupedBodyMarker,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3424,6 +3430,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
+    promptOmitted: DedupedBodyMarker,
+    resultOmitted: DedupedBodyMarker,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4060,6 +4068,8 @@ export const OrchestrationV2Command = Schema.Union([
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
+    /** The agent may already have the steer: report it on the thread instead of sending it again. */
+    steerOutcomeUnknown: Schema.optional(Schema.Literal(true)),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
@@ -4179,10 +4189,21 @@ export const OrchestrationV2Command = Schema.Union([
     feedback: Schema.optional(Schema.String),
     answers: Schema.optional(ProviderUserInputAnswers),
     attachmentsByQuestionId: Schema.optional(UserInputAttachments),
+    /**
+     * Also sets the thread to full access, in the same commit. Only a person may set it, and only
+     * where the server advertises `stopAskingInThread`: an older one drops it and keeps asking.
+     */
+    stopAsking: Schema.optional(Schema.Literal(true)),
     /** Who answered, stamped by the server. Absent when the responder is unknown. */
     createdBy: Schema.optional(OrchestrationV2Actor),
     creationSource: Schema.optional(OrchestrationV2CreationSource),
-  }),
+  }).pipe(
+    Schema.check(
+      Schema.makeFilter((command) => command.stopAsking !== true || command.decision === "accept", {
+        expected: "stopAsking only with an accept decision",
+      }),
+    ),
+  ),
   Schema.Struct({
     type: Schema.Literal("thread.user-input.dismiss"),
     commandId: CommandId,
@@ -5099,6 +5120,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
+/** `not_allowed` leaves the request waiting; `not_waiting` was answered or withdrawn meanwhile. */
+export const OrchestrationV2StopAskingRefusal = Schema.Literals(["not_allowed", "not_waiting"]);
+export type OrchestrationV2StopAskingRefusal = typeof OrchestrationV2StopAskingRefusal.Type;
+
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
   {
@@ -5106,6 +5131,10 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
     commandType: Schema.String,
     message: Schema.String,
     detail: Schema.optional(Schema.String),
+    /** Nothing was recorded: the same command can succeed once the thread's turn ends. */
+    blockedByActiveTurn: Schema.optional(Schema.Literal(true)),
+    /** Why `stopAsking` was refused. Nothing was recorded. */
+    stopAskingRefused: Schema.optional(OrchestrationV2StopAskingRefusal),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}

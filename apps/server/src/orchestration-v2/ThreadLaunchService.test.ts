@@ -65,6 +65,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import {
@@ -159,6 +160,8 @@ interface HarnessOptions {
     command: Parameters<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>[0],
     dispatch: ThreadManagement.ThreadManagementService["Service"]["dispatch"],
   ) => ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
+  /** Runs before each thread read of the launch service. */
+  readonly beforeThreadRead?: Effect.Effect<void, Orchestrator.OrchestratorProjectionError>;
   readonly isGitRepository?: CheckpointStore.CheckpointStore["Service"]["isGitRepository"];
   readonly projectById?: ProjectService.ProjectService["Service"]["getById"];
 }
@@ -276,6 +279,7 @@ function makeHarness(options: HarnessOptions = {}) {
       }),
   );
   const interceptDispatch = options.dispatch;
+  const beforeThreadRead = options.beforeThreadRead ?? Effect.void;
   const layerLaunchThreads =
     interceptDispatch === undefined
       ? layerThreadManagement
@@ -286,6 +290,8 @@ function makeHarness(options: HarnessOptions = {}) {
             return ThreadManagement.ThreadManagementService.of({
               ...threads,
               dispatch: (command) => interceptDispatch(command, threads.dispatch),
+              getThreadShell: (threadId) =>
+                beforeThreadRead.pipe(Effect.andThen(threads.getThreadShell(threadId))),
             });
           }),
         ).pipe(Layer.provide(layerThreadManagement));
@@ -2251,7 +2257,27 @@ it.effect("creates a strong provider-thread mapping for an imported native sessi
 });
 
 it.effect("shared intake preserves durable attachment bytes after a lost launch result", () => {
-  const harness = makeHarness();
+  // Set once the launch it names has committed: the read that follows then fails.
+  let committed = false;
+  const harness = makeHarness({
+    dispatch: (command, dispatch) =>
+      dispatch(command).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            committed = command.commandId === CommandId.make("intake-unread");
+          }),
+        ),
+      ),
+    beforeThreadRead: Effect.suspend(() =>
+      committed
+        ? Effect.fail(
+            new Orchestrator.OrchestratorProjectionError({
+              threadId: ThreadId.make("intake-unread"),
+            }),
+          )
+        : Effect.void,
+    ),
+  });
   const layerFiles = ServerConfig.layerTest(process.cwd(), { prefix: "n9-message-intake-" }).pipe(
     Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   );
@@ -2483,6 +2509,21 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
       assert.isNotNull(path);
       assert.deepEqual(yield* fs.readFile(path), new Uint8Array([1, 2, 3, 4]));
     }
+
+    const unreadThreadId = ThreadId.make("intake-unread");
+    const unread = yield* ThreadMessageIntake.launchThread({
+      ...input,
+      commandId: CommandId.make("intake-unread"),
+      threadId: unreadThreadId,
+      initialMessage: { ...input.initialMessage, messageId: MessageId.make("intake-unread") },
+    }).pipe(Effect.flip);
+    assert.propertyVal(unread, "operation", "verify-thread");
+    const [unreadMessage] = (yield* threads.getThreadProjection(unreadThreadId)).messages;
+    const unreadPath = resolveAttachmentPath({
+      attachmentsDir: config.attachmentsDir,
+      attachment: unreadMessage!.attachments[0]!,
+    });
+    assert.deepEqual(yield* fs.readFile(unreadPath!), new Uint8Array([1, 2, 3, 4]));
   }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerFiles)));
 });
 
@@ -2893,6 +2934,8 @@ const concurrentTaskFolderUses = [
   "side chat",
   "side chat without a run",
   "independent launch",
+  "a repository added on an existing branch",
+  "a layout command that reuses an existing branch",
 ] as const;
 
 it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (concurrent) => {
@@ -2902,9 +2945,11 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
   const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
+    Layer.tap((context) => approveLayoutCommands.pipe(Effect.provideContext(context))),
     Layer.provide(layerGit),
     Layer.orDie,
   );
+  const layoutReusesBranch = concurrent === "a layout command that reuses an existing branch";
   return Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2918,7 +2963,7 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
       yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-launch-folders-" }),
     );
     const repositories = [path.join(shop, "api"), path.join(shop, "web")];
-    for (const folder of repositories) {
+    const makeRepository = Effect.fnUntraced(function* (folder: string) {
       yield* fileSystem.makeDirectory(folder);
       yield* run(folder, "init", "-b", "main");
       yield* run(folder, "config", "user.email", "launch@example.test");
@@ -2926,12 +2971,36 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
       yield* fileSystem.writeFileString(path.join(folder, "README.md"), "start\n");
       yield* run(folder, "add", ".");
       yield* run(folder, "commit", "-m", "initial");
-    }
+    });
+    // The user's own branch, with a commit that is nowhere else.
+    const commitOnUserBranch = Effect.fnUntraced(function* (folder: string) {
+      yield* run(folder, "checkout", "-q", "-b", "feature/launch");
+      yield* run(folder, "commit", "-q", "--allow-empty", "-m", "unpushed");
+      yield* run(folder, "checkout", "-q", "main");
+    });
+    yield* Effect.forEach(repositories, makeRepository, { discard: true });
     state.workspaceRoot = shop;
-    state.trackedFolders = repositories.map((folder) => ({
-      path: folder,
-      name: path.basename(folder),
-    }));
+    const track = (folders: ReadonlyArray<string>) => {
+      state.trackedFolders = folders.map((folder) => ({
+        path: folder,
+        name: path.basename(folder),
+      }));
+    };
+    let userBranchIn: string | undefined;
+    if (layoutReusesBranch) {
+      userBranchIn = repositories[1]!;
+      yield* commitOnUserBranch(userBranchIn);
+      const add = (name: string, args: string) =>
+        `git -C "$N9_PROJECT_ROOT/${name}" worktree add -q ${args}`;
+      yield* fileSystem.writeFileString(
+        path.join(shop, "n9.json"),
+        JSON.stringify({
+          worktreeLayout: {
+            create: `mkdir -p "$N9_WORKTREE_PROJECT_PATH" && ${add("api", '-b "$N9_WORKTREE_BRANCH" "$N9_WORKTREE_PROJECT_PATH/api"')} && ${add("web", '"$N9_WORKTREE_PROJECT_PATH/web" "$N9_WORKTREE_BRANCH"')}`,
+          },
+        }),
+      );
+    } else track(repositories);
     const entered = yield* Deferred.make<void>();
     const parentId = ThreadId.make("thread:task-folder");
     const harness = makeHarness({
@@ -2951,7 +3020,13 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
           command: "launch:task-folder",
           thread: parentId,
           ...(concurrent === "side chat without a run" ? {} : { message: "Start" }),
-          workspace: { type: "worktree", baseRef: "main", branch: "feature/launch" },
+          workspace: {
+            type: "worktree",
+            baseRef: "main",
+            branch: "feature/launch",
+            // With web not chosen, the name is not moved past the branch it already has.
+            ...(layoutReusesBranch ? { repositories: [{ path: repositories[0]! }] } : {}),
+          },
         }),
       );
       yield* Deferred.await(entered);
@@ -2987,7 +3062,7 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
           ["agent", "pending"],
         ],
       );
-      assert.match(stages[1]?.detail ?? "", /\(2 of 2\)$/);
+      if (!layoutReusesBranch) assert.match(stages[1]?.detail ?? "", /\(2 of 2\)$/);
 
       if (concurrent === "independent launch") {
         const checkoutPath = taskFolder!.repositories[0]!.worktreePath;
@@ -3019,13 +3094,39 @@ it.live.each(concurrentTaskFolderUses)("cancels task folder setup with %s", (con
         Effect.flip,
       );
       assert.equal(refused._tag, "OrchestratorDispatchError");
-      assert.isTrue(yield* tracker.cancel(launched.threadId));
+      if (concurrent === "a repository added on an existing branch") {
+        userBranchIn = path.join(shop, "late");
+        yield* makeRepository(userBranchIn);
+        yield* commitOnUserBranch(userBranchIn);
+        track([...repositories, userBranchIn]);
+        state.thread = { worktreePath: thread.worktreePath, branch: thread.branch };
+        // Holds the add until the cancel is under way, so the cleanup has to wait for it.
+        const adding = yield* Deferred.make<void>();
+        state.onBranchListing = Deferred.succeed(adding, undefined).pipe(
+          Effect.andThen(
+            tracker.stream(launched.threadId).pipe(
+              Stream.filter((snapshot) => snapshot?.phase === "cancelled"),
+              Stream.runHead,
+            ),
+          ),
+          Effect.asVoid,
+        );
+        const add = yield* taskFolders
+          .addRepository({ threadId: launched.threadId, repositoryPath: userBranchIn })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(adding);
+        assert.isTrue(yield* tracker.cancel(launched.threadId));
+        yield* Fiber.join(add);
+      } else assert.isTrue(yield* tracker.cancel(launched.threadId));
 
       assert.isNull((yield* threads.getThreadProjection(launched.threadId)).thread.worktreePath);
       assert.isNull(yield* taskFolders.find(taskFolder!.root));
       assert.isFalse(yield* fileSystem.exists(taskFolder!.root));
-      for (const folder of repositories) {
-        assert.equal(yield* run(folder, "branch", "--list", "feature/launch"), "");
+      for (const folder of new Set([...repositories, ...(userBranchIn ? [userBranchIn] : [])])) {
+        assert.equal(
+          yield* run(folder, "branch", "--list", "feature/launch", "--format=%(subject)"),
+          folder === userBranchIn ? "unpushed" : "",
+        );
         assert.notInclude(yield* run(folder, "worktree", "list", "--porcelain"), taskFolder!.root);
       }
     }).pipe(Effect.provide(harness.layer));

@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { OrchestrationV2ThreadProjection } from "@n9tools/contracts";
+import { type OrchestrationV2ThreadProjection, ProviderInstanceId } from "@n9tools/contracts";
+import * as Quiescence from "@n9tools/shared/Quiescence";
+import * as Effect from "effect/Effect";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
+import { vi } from "vite-plus/test";
 
+import * as McpAppModelContext from "../../../mcpApps/McpAppModelContext.ts";
 import { Provider, Story, Thread } from "../Story.ts";
 
 const errorText = (projection: OrchestrationV2ThreadProjection) =>
@@ -10,6 +14,30 @@ const errorText = (projection: OrchestrationV2ThreadProjection) =>
 /** High-consequence regression guards migrated from RunExecutionService. */
 describe("Regressions: Run Execution", () => {
   const story = Story.make({ name: "run-execution-regressions" });
+
+  it.effect("[#52467] Stop during the app context read releases the agent's browser focus", () =>
+    Effect.gen(function* () {
+      const thread = Thread.ref("stop-during-context");
+      using _context = vi
+        .spyOn(McpAppModelContext, "forProvider")
+        .mockReturnValueOnce(
+          Effect.flatMap(Quiescence.Quiescence, (tracker) => tracker.waiting(Effect.never)),
+        );
+      yield* story(
+        Story.when(Thread.create(thread)),
+        Story.when(Thread.send(thread, "first")),
+        Story.browserFocus(thread, true),
+        Story.when(Thread.stop(thread)),
+        Story.runs(thread, ["interrupted"]),
+        Story.browserFocus(thread, false),
+        Story.when(Thread.send(thread, "follow-up")),
+        Story.turnStarts(thread, /follow-up$/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.runs(thread, ["interrupted", "completed"]),
+        Story.browserFocus(thread, false),
+      );
+    }),
+  );
 
   it.effect("[#25715] Stop wins over a provider start that is still in flight", () => {
     const t1 = Thread.ref("stop-during-start");
@@ -83,12 +111,51 @@ describe("Regressions: Run Execution", () => {
     },
   );
 
+  it.effect.each([
+    { name: "below the trigger", from: 3_000, count: 60, keeps: [3_000] },
+    { name: "across the trigger", from: 64_960, count: 128, keeps: [64_960, 65_000] },
+  ])(
+    "[#58594] background compaction holds unwatched usage ticks $name",
+    ({ from, count, keeps }) => {
+      const t1 = Thread.ref(`bg-compaction-usage-${from}`);
+      const compactingStory = Story.make({
+        name: "bg-compaction-usage",
+        providers: { claude: { driver: "claudeAgent", prepareCompaction: true } },
+        defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+        settings: { backgroundCompactionEnabled: true },
+      });
+      const last = from + count - 1;
+      return compactingStory(
+        Story.runningTurn(t1, "work"),
+        Story.emit(Provider.noWait(Provider.usageTicks(t1, from, count, 100_000))),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed"]),
+        Story.events(t1, (events) => {
+          const stored = events.flatMap((event) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running" &&
+            event.payload.tokenUsage
+              ? [event.payload.tokenUsage.usedTokens]
+              : [],
+          );
+          // The first snapshot and the exact crossing stay immediate; the rest coalesce.
+          assert.deepStrictEqual(stored, [...keeps, last]);
+        }),
+        Story.projection(t1, (p) => {
+          assert.equal(p.providerTurns.at(-1)?.tokenUsage?.usedTokens, last);
+        }),
+      );
+    },
+  );
+
   it.effect(
     "[#37290] fails the run and ends its running command when the provider process exits",
     () => {
       const t1 = Thread.ref("process-exit");
       return story(
         Story.runningTurn(t1, "run the tests"),
+        Story.emit(Provider.turnRunning(t1, 100)),
+        Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
         Story.emit(Provider.commandItem(t1, { id: "cmd:tests", command: "vp test" })),
         Story.emit(Provider.streamFailed(t1, { cause: "provider process exited" })),
         // The dead process cannot take the interrupt either.
@@ -102,6 +169,8 @@ describe("Regressions: Run Execution", () => {
             ),
           );
           assert.notEqual(p.turnItems.find((item) => item.id === "cmd:tests")?.status, "running");
+          assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+          assert.equal(p.providerTurns[0]?.status, "running");
         }),
       );
     },
@@ -111,11 +180,15 @@ describe("Regressions: Run Execution", () => {
     const t1 = Thread.ref("stream-eof");
     return story(
       Story.runningTurn(t1, "work"),
+      Story.emit(Provider.turnRunning(t1, 100)),
+      Story.emit(Provider.noWait(Provider.turnRunning(t1, 125))),
       Story.emit(Provider.streamEnded(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
+        assert.equal(p.providerTurns[0]?.tokenUsage?.usedTokens, 125);
+        assert.equal(p.providerTurns[0]?.status, "interrupted");
         assert.isTrue(
           p.providerThreads.every((providerThread) => providerThread.status === "idle"),
         );

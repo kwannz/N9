@@ -35,6 +35,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentFetch, isPinned } from "../platform/e2ee.ts";
 import { randomUUID, n9Platform } from "../platform/native.ts";
@@ -355,11 +356,26 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
-/** Deletes the attachments' cached copies. */
+/**
+ * Keeps the files of a message saved to send later where the system never clears them. A file that
+ * could not be kept still sends from the cache.
+ */
+export async function keepAttachmentFiles(
+  attachments: ReadonlyArray<DraftAttachment>,
+): Promise<void> {
+  await Promise.allSettled(
+    attachments.map((attachment) => n9Platform().keepCacheFile(attachment.path)),
+  );
+}
+
+/** Deletes the attachments' files, cached and kept. */
 export function discardAttachmentFiles(attachments: ReadonlyArray<DraftAttachment>): void {
   for (const attachment of attachments) {
     void n9Platform()
       .removeCacheFiles(attachment.path)
+      .catch(() => undefined);
+    void n9Platform()
+      .removeDataFile(attachment.path)
       .catch(() => undefined);
     if (attachment.thumbnailPath !== "") {
       void n9Platform()
@@ -384,6 +400,13 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
 }
+
+// A removed environment's draft attachments and their files go with it.
+clearWhenEnvironmentRemoved((environmentId) => {
+  for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
+    if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
+  }
+});
 
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
 export function restoreDraftAttachments(

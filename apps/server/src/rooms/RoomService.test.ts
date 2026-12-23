@@ -25,6 +25,7 @@ import {
   type RuntimeMode,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -179,6 +180,7 @@ const withHarness = <A, E>(
       readonly forgotten: Array<string>;
     };
     readonly activeSubagents?: ReadonlyArray<string>;
+    readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
@@ -346,6 +348,7 @@ const withHarness = <A, E>(
           }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
       streamDomainEventsFrom: () => Stream.empty,
+      ...options.threads,
     };
     const threads = Layer.succeed(
       ThreadManagementService.ThreadManagementService,
@@ -1949,6 +1952,239 @@ it.effect("routes an answer only to the room that owns the run", () =>
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
   }),
+);
+
+const runEnded = (threadId: ThreadId) =>
+  ({ type: "run.updated", threadId, payload: { id: "run:ended", status: "completed" } }) as never;
+
+it.effect("keeps relaying after one event fails and one room fails", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    let events: Stream.Stream<never> = Stream.empty;
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId, red, blue } = yield* seed(harness.rooms, 10);
+          yield* insertProject(sql, projectId, "Rooms");
+          const second = yield* harness.rooms.createRoom({
+            projectId,
+            name: "second",
+            replyPolicy: "all",
+            handoffLimit: 10,
+          });
+          const withRed = yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: red.id,
+          });
+          const secondRed = withRed.members.find((m) => m.botId === red.id)!;
+          const withBlue = yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: blue.id,
+          });
+          const secondBlue = withBlue.members.find((m) => m.botId === blue.id)!;
+          const broken = roomId;
+          const healthy = second.room.id;
+          yield* Ref.set(harness.busy, new Set([blueThread, secondBlue.threadId]));
+          const askedBroken = yield* harness.rooms.ask({
+            room: broken,
+            target: "blue",
+            question: "broken room question",
+            threadId: redThread,
+          });
+          assert.strictEqual(askedBroken.status, "queued");
+          const askedHealthy = yield* harness.rooms.ask({
+            room: healthy,
+            target: "blue",
+            question: "healthy room question",
+            threadId: secondRed.threadId,
+          });
+          assert.strictEqual(askedHealthy.status, "queued");
+          const settled = yield* Deferred.make<void>();
+          events = Stream.fromEffect(
+            // The first event cannot even read which rooms its thread is in.
+            sql`ALTER TABLE rooms RENAME TO rooms_unreadable`.pipe(Effect.as(runEnded(redThread))),
+          ).pipe(
+            Stream.concat(
+              Stream.fromEffect(
+                Effect.gen(function* () {
+                  yield* sql`ALTER TABLE rooms_unreadable RENAME TO rooms`;
+                  yield* sql`
+                    CREATE TRIGGER broken_room BEFORE INSERT ON room_route_state
+                    WHEN NEW.room_id = ${sql.literal(`'${broken}'`)}
+                    BEGIN SELECT RAISE(ABORT, 'broken room'); END
+                  `;
+                  yield* Ref.set(harness.busy, new Set());
+                  return runEnded(blueThread);
+                }),
+              ),
+            ),
+            Stream.concat(Stream.fromEffect(Effect.sync(() => runEnded(secondBlue.threadId)))),
+            Stream.orDie,
+            Stream.ensuring(Deferred.succeed(settled, undefined)),
+          );
+          yield* Effect.scoped(harness.rooms.start().pipe(Effect.andThen(Deferred.await(settled))));
+          const texts = (yield* Ref.get(harness.dispatched)).map((message) => message.text);
+          assert.isTrue(texts.some((text) => text.includes("healthy room question")));
+          assert.lengthOf((yield* harness.rooms.getRoom(broken)).state.pending, 1);
+          assert.lengthOf((yield* harness.rooms.getRoom(healthy)).state.pending, 0);
+        }),
+      { threads: { streamDomainEventsFrom: () => events } },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect.each(["ask", "nudge"] as const)(
+  "after a skipped answer, a run started by an %s answers only its own question",
+  (kind) =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const { roomId } = yield* seed(harness.rooms, 10);
+            const green = yield* harness.rooms.createBot({
+              name: "green",
+              persona: "planner",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            const withGreen = yield* harness.rooms.addMember({ roomId, botId: green.id });
+            const greenThread = withGreen.members.find((m) => m.botId === green.id)!.threadId;
+            const openAsks = harness.rooms
+              .getRoom(roomId)
+              .pipe(Effect.map((room) => room.state.openAsks));
+            const answersTo = (threadId: ThreadId) =>
+              Ref.get(harness.dispatched).pipe(
+                Effect.map((sent) =>
+                  sent.filter((m) => m.threadId === threadId).map((m) => m.text),
+                ),
+              );
+            const createdAt = "2100-01-01T00:00:00.000Z";
+            const projectQuestion = (id: string, runId: string, markerKind: string) =>
+              insertMarkedUserProjection(sql, {
+                id,
+                threadId: blueThread,
+                runId,
+                text: "question",
+                context: {
+                  version: 1,
+                  records: [{ kind: "n9-room", payload: { roomId, kind: markerKind } }],
+                },
+                createdAt,
+              });
+            const say = (runId: string, text: string) =>
+              harness.rooms.observeMemberMessage({
+                type: "assistant_message",
+                threadId: blueThread,
+                runId,
+                text,
+              });
+
+            yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "Q-RED",
+              threadId: redThread,
+            });
+            yield* Ref.set(harness.busy, new Set([blueThread]));
+            yield* harness.rooms.ask({
+              room: "daily",
+              target: "blue",
+              question: "Q-GREEN",
+              threadId: greenThread,
+            });
+            const [redAsk, greenAsk] = yield* openAsks;
+            const redRun = `run:${redAsk!.askId}`;
+            yield* projectQuestion(redAsk!.askId, redRun, "ask");
+
+            yield* insertAssistantProjection(sql, {
+              id: "room:red-answer",
+              threadId: blueThread,
+              runId: redRun,
+              text: "ANSWER-FOR-RED",
+              createdAt,
+            });
+            yield* sql`ALTER TABLE room_route_state RENAME TO room_route_state_unreadable`;
+            yield* say(redRun, "ANSWER-FOR-RED");
+            yield* sql`ALTER TABLE room_route_state_unreadable RENAME TO room_route_state`;
+
+            yield* Ref.set(harness.busy, new Set());
+            yield* harness.rooms.observeMemberMessage({
+              type: "run_terminal",
+              threadId: blueThread,
+              runId: redRun,
+            });
+            yield* projectQuestion(greenAsk!.askId, `run:${greenAsk!.askId}`, "ask");
+            let greenRun = `run:${greenAsk!.askId}`;
+            if (kind === "nudge") {
+              const nudgeId = roomDeliveryId(
+                roomId,
+                `nudge:${greenAsk!.askId}`,
+                greenAsk!.targetMemberId,
+              );
+              greenRun = "run:nudge";
+              yield* projectQuestion(nudgeId, greenRun, "nudge");
+              yield* insertTimelineRow(sql, {
+                roomId,
+                messageId: nudgeId,
+                threadId: blueThread,
+                runId: greenRun,
+                role: "user",
+                eventSequence: 2,
+                createdAt,
+              });
+              yield* insertRunOwner(sql, { threadId: blueThread, runId: greenRun, roomId });
+            }
+            yield* say(greenRun, "ANSWER-FOR-GREEN");
+            // The question is closed now; more output from its run must not close the other one.
+            yield* say(greenRun, "MORE-FOR-GREEN");
+
+            assert.deepStrictEqual(
+              (yield* openAsks).map((ask) => ask.askId),
+              [redAsk!.askId],
+            );
+            assert.lengthOf(yield* answersTo(redThread), 0);
+            const toGreen = yield* answersTo(greenThread);
+            assert.lengthOf(toGreen, 1);
+            assert.include(toGreen[0], "ANSWER-FOR-GREEN");
+
+            // A restart finds the skipped answer behind the newer one that belongs to green.
+            for (const [messageId, runId, eventSequence] of [
+              ["room:red-answer", redRun, 3],
+              ["room:z-green-answer", greenRun, 4],
+            ] as const) {
+              yield* insertTimelineRow(sql, {
+                roomId,
+                messageId,
+                threadId: blueThread,
+                runId,
+                role: "assistant",
+                eventSequence,
+                createdAt,
+              });
+            }
+            yield* insertAssistantProjection(sql, {
+              id: "room:z-green-answer",
+              threadId: blueThread,
+              runId: greenRun,
+              text: "ANSWER-FOR-GREEN",
+              createdAt: "2100-01-01T00:00:01.000Z",
+            });
+            yield* Effect.scoped(harness.rooms.start());
+            assert.lengthOf(yield* openAsks, 0);
+            const toRed = yield* answersTo(redThread);
+            assert.lengthOf(toRed, 1);
+            assert.include(toRed[0], "ANSWER-FOR-RED");
+          }),
+        { emitDispatchEvents: true },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
 );
 
 it.effect("drops an assistant reply when the legacy fallback names two rooms", () =>

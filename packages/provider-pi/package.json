@@ -19,6 +19,22 @@
       "types": "./src/extension/constants.ts",
       "import": "./src/extension/constants.ts"
     },
+    "./server/adapter": {
+      "types": "./src/server/adapter.ts",
+      "import": "./src/server/adapter.ts"
+    },
+    "./server/capabilities": {
+      "types": "./src/server/capabilities.ts",
+      "import": "./src/server/capabilities.ts"
+    },
+    "./server/driver": {
+      "types": "./src/server/driver.ts",
+      "import": "./src/server/driver.ts"
+    },
+    "./server/mcpExtensionSource": {
+      "types": "./src/server/mcpExtensionSource.ts",
+      "import": "./src/server/mcpExtensionSource.ts"
+    },
     "./server/usage": {
       "types": "./src/server/usage.ts",
       "import": "./src/server/usage.ts"

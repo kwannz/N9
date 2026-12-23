@@ -6,7 +6,11 @@ import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
 
-const state = vi.hoisted(() => ({ respond: vi.fn(), approvalsAtom: null as unknown }));
+const state = vi.hoisted(() => ({
+  respond: vi.fn(),
+  approvalsAtom: null as unknown,
+  stopAskingContext: null as unknown,
+}));
 
 vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.respond }));
@@ -14,10 +18,15 @@ vi.mock("../../state/threads", () => ({
   childThreadApprovalsAtom: () => state.approvalsAtom,
   threadEnvironment: { respondToApproval: {} },
 }));
+vi.mock("./stopAskingInThread", () => ({
+  useStopAskingContext: () => state.stopAskingContext,
+  stopAskingInThread: (_thread: unknown, respond: () => Promise<unknown>) => respond(),
+}));
 
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 
 function setup() {
+  state.stopAskingContext = null;
   state.respond.mockReset();
   state.respond
     .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Child environment offline"))))
@@ -49,6 +58,30 @@ it("shows a failed decision and clears the error when the user retries", async (
   await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
   await screen.getByRole("button", { name: "Approve", exact: true }).click();
   await expect.element(screen.getByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps the card and shows why when a child thread may not stop asking", async () => {
+  const thread = setup();
+  state.stopAskingContext = {
+    capabilities: { stopAskingInThread: true },
+    managedPolicy: undefined,
+    runtimeMode: "approval-required",
+  };
+  await using screen = await render(<ChildThreadApprovals threadRef={thread} />);
+  const stopAsking = screen.getByRole("button", { name: "Approve and stop asking in this thread" });
+  await expect.element(stopAsking).toHaveAccessibleDescription(/Compile task switches to Full/);
+  await stopAsking.click();
+  expect(state.respond).toHaveBeenCalledWith({
+    environmentId: thread.environmentId,
+    input: {
+      threadId: thread.threadId,
+      requestId: "approval",
+      decision: "accept",
+      stopAsking: true,
+    },
+  });
+  await expect.element(screen.getByRole("alert")).toHaveTextContent("Child environment offline");
+  await expect.element(stopAsking).toBeEnabled();
 });
 
 it("blocks rapid repeat approvals, plays one impact frame per decision, and guards the next row after collapse", async () => {

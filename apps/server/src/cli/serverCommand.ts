@@ -1,15 +1,21 @@
+// 职责：实现 n9 的根命令、start 与 serve：解析配置、启动服务器，并把不兼容的数据库转成专用退出码。
+// 边界：由 binCli.ts 按需加载；server.ts 与数据库维护模块只在真正启动时才 import。
+// 不变量：本文件不能叫 server.ts，否则会多打出一个 dist/server-*.mjs，而 scripts/lib/server-compile-cache.ts 只接受一个。
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as Migrator from "effect/sql/Migrator";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
-import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
@@ -21,6 +27,30 @@ import {
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 
+class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseError>()(
+  "IncompatibleDatabaseError",
+  { cause: Schema.Defect() },
+) {
+  override readonly [Runtime.errorExitCode] = SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE;
+  override get message() {
+    return "This build cannot use the database's migration history.";
+  }
+}
+
+/** Turns a refused migration history into the exit code that stops the desktop's restart loop. */
+export const refuseIncompatibleDatabase = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+  Effect.catchCause(run, (cause): Effect.Effect<never, E | IncompatibleDatabaseError> => {
+    const error = Cause.squash(cause);
+    const refused =
+      error instanceof Migrator.MigrationError
+        ? error.kind === "BadState"
+        : // ForkMigrations.ts reports a mismatched fork ledger as a defect, known only by its message.
+          error instanceof Error && error.message.startsWith("分支迁移账本");
+    return refused
+      ? Effect.fail(new IncompatibleDatabaseError({ cause: error }))
+      : Effect.failCause(cause);
+  });
+
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
   flags: CliServerFlags,
@@ -31,7 +61,9 @@ const runServerCommand = Effect.fnUntraced(function* (
   },
 ) {
   // Before config resolution, which claims a port and creates directories.
-  const { runServer } = yield* Effect.promise(() => import("../server.ts"));
+  const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
+    Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
+  );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
   const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
@@ -47,7 +79,7 @@ const runServerCommand = Effect.fnUntraced(function* (
     ),
   );
   if (config.mode !== "desktop" || config.desktopBootstrapToken === undefined) return yield* run;
-  return yield* stopOnLauncherLoss(run);
+  return yield* refuseIncompatibleDatabase(stopOnLauncherLoss(run));
 });
 
 export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {

@@ -1,9 +1,13 @@
+import type { OptimisticProjectFile } from "@n9tools/client-runtime/state/projects";
 import {
   AuthFilesystemReadScope,
   EnvironmentId,
   type AuthSessionState,
+  ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@n9tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -92,7 +96,13 @@ vi.mock("~/state/projects", () => ({
 vi.mock("~/state/queries", () => ({
   useProjectPathSearch: vi.fn(),
 }));
-import { useProjectEntriesQuery, useProjectFileQuery } from "./projectFilesQueryState";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  confirmProjectFileQueryData,
+  setProjectFileQueryData,
+  useProjectEntriesQuery,
+  useProjectFileQuery,
+} from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -137,6 +147,125 @@ describe("project query refresh", () => {
       expect(entries.isPending).toBe(false);
     } finally {
       registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("drops cached contents once a refreshed read finds the file gone", () => {
+    const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
+      AsyncResult.success(file("cached contents")),
+    ).pipe(Atom.keepAlive);
+    const optimistic = Atom.make<OptimisticProjectFile | null>(null).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(optimistic);
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data).not.toBeNull();
+
+      // An agent renamed the file; the next read after its turn fails to resolve the path.
+      const previous = registry.get(read);
+      registry.set(
+        read,
+        AsyncResult.fail(
+          new ProjectReadFileError({
+            cwd: "/repo",
+            relativePath: "src/preview.ts",
+            failure: "operation_failed",
+            operation: "realpath-target",
+            operationPath: "/repo/src/preview.ts",
+          }),
+          { previousSuccess: AsyncResult.isSuccess(previous) ? Option.some(previous) : undefined },
+        ),
+      );
+
+      const query = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+      expect(query.error).not.toBeNull();
+      // Keeping the old contents leaves the editor live, and its autosave recreates the file.
+      expect(query.data).toBeNull();
+      expect(query.isFile).toBe(false);
+
+      // A confirmed saved overlay kept for a closed preview must not mask the same error.
+      registry.set(optimistic, {
+        saved: true,
+        confirmingQuery: read,
+        data: file("saved contents"),
+      });
+      const savedQuery = useProjectFileQuery(environmentId, "/repo", "src/preview.ts");
+      expect(savedQuery.error).not.toBeNull();
+      expect(savedQuery.data).toBeNull();
+      expect(savedQuery.isFile).toBe(false);
+
+      // An unsaved draft stays visible so the user does not lose edits.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: false,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
+        "unsaved draft",
+      );
+
+      // An open attachment can have the name of a file whose draft waits for a decision.
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: [],
+        changedOnDisk: true,
+      });
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("keeps the editor open when a save recreates a deleted file, until a later read fails", () => {
+    const path = "src/preview.ts";
+    const fail = () =>
+      Effect.fail(
+        new ProjectReadFileError({
+          cwd: "/repo",
+          relativePath: path,
+          failure: "operation_failed",
+        }),
+      );
+    let answer: Effect.Effect<ProjectReadFileResult, ProjectReadFileError> = fail();
+    const read = Atom.make(Effect.suspend(() => answer)).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(
+      Atom.make<OptimisticProjectFile | null>(null).pipe(Atom.keepAlive),
+    );
+    atomHooks.registry = appAtomRegistry;
+    const reread = (next: typeof answer) => {
+      answer = next;
+      appAtomRegistry.refresh(read);
+      return useProjectFileQuery(environmentId, "/repo", path);
+    };
+    const closed = { data: null, error: expect.any(String), isFile: false };
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", path)).toMatchObject(closed);
+
+      // While the reread runs, the query repeats the error from before the save.
+      answer = Effect.never;
+      setProjectFileQueryData(environmentId, "/repo", path, "mine", "read");
+      expect(confirmProjectFileQueryData(environmentId, "/repo", path, "mine")).toBe(true);
+      expect(useProjectFileQuery(environmentId, "/repo", path)).toMatchObject({
+        data: { contents: "mine" },
+        error: null,
+        readError: null,
+        isPending: true,
+        isFile: true,
+      });
+
+      // Deleted again: the editor closes, and must not come back during the next reread.
+      expect(reread(fail())).toMatchObject({ ...closed, isPending: false });
+      expect(reread(Effect.never)).toMatchObject({ ...closed, isPending: true });
+    } finally {
       atomHooks.registry = null;
     }
   });

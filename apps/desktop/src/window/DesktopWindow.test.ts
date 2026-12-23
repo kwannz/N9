@@ -41,6 +41,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as ElectronMenu from "../electron/ElectronMenu.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -232,6 +233,7 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 );
 
 function layerTest(input: {
+  readonly powerListeners?: Map<string, () => void>;
   readonly window: Electron.BrowserWindow;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
@@ -347,6 +349,12 @@ function layerTest(input: {
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
+        Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor)({
+          onSimpleEvent: (eventName, listener) =>
+            Effect.sync(() => {
+              input.powerListeners?.set(eventName, listener);
+            }),
+        }),
         Layer.succeed(ElectronMenu.ElectronMenu, {
           pasteAndMatchStyle: Effect.void,
           setApplicationMenu: () => Effect.void,
@@ -449,6 +457,36 @@ describe("DesktopWindow", () => {
       }),
     );
   });
+
+  it.effect("tells only an open renderer that the system woke, without creating a window", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const powerListeners = new Map<string, () => void>();
+      const revealed: Array<unknown> = [];
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+        powerListeners,
+        onReveal: (window) => revealed.push(window),
+      });
+      yield* Effect.gen(function* () {
+        yield* DesktopWindow.DesktopWindow;
+        const resume = powerListeners.get("resume")!;
+        resume();
+        yield* Effect.yieldNow;
+        assert.equal(yield* Ref.get(createCount), 0);
+
+        yield* Ref.set(mainWindow, Option.some(fakeWindow.window));
+        resume();
+        yield* Effect.yieldNow;
+        assert.deepEqual(fakeWindow.send.mock.calls, [["desktop:system-resume", undefined]]);
+        assert.deepEqual(revealed, []);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
   it.effect(
     "opens and reopens the window without backend readiness when local execution is disabled",

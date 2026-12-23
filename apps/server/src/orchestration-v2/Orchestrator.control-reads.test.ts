@@ -349,6 +349,20 @@ it.effect(
         { requestId: RuntimeRequestId.make("other"), decision: "decline" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "accept" as const, feedback },
         { requestId: RuntimeRequestId.make("child"), decision: "decline" as const, feedback: "  " },
+        // Only a person may stop a thread from asking.
+        ...([undefined, "agent", "system"] as const).map((createdBy) => ({
+          requestId: RuntimeRequestId.make("other"),
+          decision: "accept" as const,
+          stopAsking: true as const,
+          ...(createdBy === undefined ? {} : { createdBy }),
+        })),
+        // A server caller skips the wire schema, which refuses this too.
+        {
+          requestId: RuntimeRequestId.make("other"),
+          decision: "acceptAlways" as const,
+          stopAsking: true as const,
+          createdBy: "user" as const,
+        },
       ].entries()) {
         const rejectedId = CommandId.make(`invalid-feedback:${index}`);
         const rejected = yield* orchestrator
@@ -2867,6 +2881,103 @@ it.effect("a message waits for the worktree a launch is still preparing", () =>
   }).pipe(Effect.provide(Layer.mergeAll(layerTest, WorktreeSetupTracker.layer))),
 );
 
+it.effect("queues a send behind a run whose instance was removed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:removed-instance");
+    const providerThreadId = ProviderThreadId.make("provider-thread:removed-instance");
+    const removed = ProviderInstanceId.make("removedSeat");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-removed-instance"),
+      threadId,
+      projectId: ProjectId.make("project:removed-instance"),
+      title: "Removed instance",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("removed-instance:provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    for (const [ordinal, status, selection] of [
+      [1, "running", modelSelection],
+      [2, "queued", { instanceId: removed, model: modelSelection.model }],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`removed-instance:run:${ordinal}`),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RunId.make(`run:removed-instance:${ordinal}`),
+          threadId,
+          ordinal,
+          providerInstanceId: selection.instanceId,
+          modelSelection: selection,
+          providerThreadId,
+          userMessageId: MessageId.make(`message:removed-instance:${ordinal}`),
+          rootNodeId: NodeId.make(`node:removed-instance:${ordinal}`),
+          activeAttemptId: RunAttemptId.make(`attempt:removed-instance:${ordinal}`),
+          status,
+          queuePosition: status === "queued" ? 1 : null,
+          requestedAt: now,
+          startedAt: status === "running" ? now : null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    }
+
+    const messageId = MessageId.make("message:removed-instance:send");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send-removed-instance"),
+      threadId,
+      messageId,
+      text: "Report back",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      explicitQueue: true,
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    const sent = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (run) => run.userMessageId === messageId,
+    );
+    assert.equal(sent?.status, "queued");
+    assert.equal(sent?.modelSelection.instanceId, instanceId);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("refuses a live question answer keyed by an unknown question id", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3218,22 +3329,26 @@ it.effect("deletes a thread without reading its finished runs' history", () =>
 );
 
 it.effect(
-  "a running turn on a thread with no projection, such as a nested subagent's, logs nothing",
+  "checks steering once per running attempt and tolerates nested subagents without projections",
   () => {
     const warnings: Array<unknown> = [];
     const quiescence = Quiescence.makeController();
     const markerThreadId = ThreadId.make("thread:no-projection-marker");
-    const markerRead = Deferred.makeUnsafe<void>();
+    const endThreadId = ThreadId.make("thread:after-usage");
+    const endRead = Deferred.makeUnsafe<void>();
+    let markerReads = 0;
     const layer = makeTestLayer((store) => ({
       ...store,
       getThreadRecords: (threadId, fields, filter) =>
-        store
-          .getThreadRecords(threadId, fields, filter)
-          .pipe(
-            Effect.ensuring(
-              threadId === markerThreadId ? Deferred.succeed(markerRead, undefined) : Effect.void,
-            ),
+        store.getThreadRecords(threadId, fields, filter).pipe(
+          Effect.ensuring(
+            threadId === endThreadId
+              ? Deferred.succeed(endRead, undefined)
+              : Effect.sync(() => {
+                  if (threadId === markerThreadId) markerReads++;
+                }),
           ),
+        ),
     })).pipe(
       Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
       Layer.provideMerge(
@@ -3265,31 +3380,76 @@ it.effect(
         createdBy: "user",
         creationSource: "web",
       });
-      const runningTurn = (threadId: ThreadId, name: string): OrchestrationV2DomainEvent => ({
-        id: EventId.make(`event:no-projection:${name}`),
-        type: "provider-turn.updated",
-        threadId,
-        occurredAt: now,
-        payload: {
-          id: ProviderTurnId.make(`provider-turn:no-projection:${name}`),
-          providerThreadId: ProviderThreadId.make(`provider-thread:no-projection:${name}`),
-          nodeId: NodeId.make(`node:no-projection:${name}`),
-          runAttemptId: RunAttemptId.make(`attempt:no-projection:${name}`),
-          nativeTurnRef: { driver: adapter.driver, nativeId: `native:${name}`, strength: "strong" },
-          ordinal: 1,
-          status: "running",
-          startedAt: now,
-          completedAt: null,
-        },
-      });
+      const runningTurn = (threadId: ThreadId, name: string) =>
+        ({
+          id: EventId.make(`event:no-projection:${name}`),
+          type: "provider-turn.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: ProviderTurnId.make(`provider-turn:no-projection:${name}`),
+            providerThreadId: ProviderThreadId.make(`provider-thread:no-projection:${name}`),
+            nodeId: NodeId.make(`node:no-projection:${name}`),
+            runAttemptId: RunAttemptId.make(`attempt:no-projection:${name}`),
+            nativeTurnRef: {
+              driver: adapter.driver,
+              nativeId: `native:${name}`,
+              strength: "strong",
+            },
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
       // Provider-run subagents started by another subagent get no thread projection.
       yield* eventSink.write({
         events: [runningTurn(ThreadId.make("thread:subagent:nested"), "nested")],
       });
-      // The marker's reaction is queued after the nested one's, so idle means both finished.
-      yield* eventSink.write({ events: [runningTurn(markerThreadId, "marker")] });
-      yield* Deferred.await(markerRead);
+      // A running turn checks for parked messages once. Repeated usage does not
+      // need another queue read, but a different attempt on the same thread does.
+      const marker = runningTurn(markerThreadId, "marker");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make("event:no-projection:run"),
+            type: "run.created",
+            threadId: markerThreadId,
+            occurredAt: now,
+            payload: {
+              id: RunId.make("run:marker"),
+              threadId: markerThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: marker.payload.providerThreadId,
+              userMessageId: MessageId.make("message:marker"),
+              rootNodeId: marker.payload.nodeId,
+              activeAttemptId: marker.payload.runAttemptId,
+              status: "running",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          marker,
+          {
+            ...marker,
+            id: EventId.make("event:usage"),
+            payload: {
+              ...marker.payload,
+              tokenUsage: { usedTokens: 123, maxTokens: 1000, updatedAt: DateTime.formatIso(now) },
+            },
+          },
+          runningTurn(markerThreadId, "replacement"),
+          runningTurn(endThreadId, "end"),
+        ],
+      });
+      yield* Deferred.await(endRead);
       yield* quiescence.awaitIdle;
+      assert.equal(markerReads, 2);
       assert.deepEqual(warnings, []);
     }).pipe(Effect.provide(layer));
   },

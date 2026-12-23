@@ -1694,13 +1694,15 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
             };
           });
-        // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
+        // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. The first diff
+        // finds nothing newly staged, so no ls-files lists the ignored paths. diff-tree
         // lists where it differs from HEAD, cat-file checks its blobs survived gc, and the
         // second diff-tree checks no .gitattributes changed under it.
         const snapshot = [
           "rev-parse",
           "log",
           "config",
+          "diff",
           "diff-tree",
           "cat-file",
           "add",
@@ -1740,6 +1742,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             "log",
           ].toSorted(),
         );
+        // When Git cannot compare the index, the checkpoint is still saved, tracked ignored files or not.
+        yield* thread.write(`${root}/.git/info/exclude`, "README.md\n");
+        yield* thread.git(root, "config", "diff.algorithm", "unknown");
+        const failed = yield* capture(5, Effect.void);
+        assert.includeMembers(failed.commands, ["ls-files", "update-ref"]);
       }),
     ),
   );
@@ -1895,6 +1902,51 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         assert.deepEqual(
           turnDiff.repositories?.map((repository) => repository.relativePath),
           ["vendor/lib"],
+        );
+      }),
+    ),
+  );
+
+  // regression: #55490 git rejects an exclude pathspec inside a submodule, so every capture failed.
+  it.effect("checkpoints a project whose submodule has its own submodule", () =>
+    withTrackedRepositories("capture-nested-submodules", (thread) =>
+      Effect.gen(function* () {
+        const { root } = thread;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const sources = yield* fileSystem.makeTempDirectoryScoped({ prefix: "nested-sources-" });
+        const allowFile = ["-c", "protocol.file.allow=always"];
+        yield* thread.initRepository(`${sources}/b`);
+        yield* thread.initRepository(`${sources}/a`);
+        yield* thread.git(
+          `${sources}/a`,
+          ...allowFile,
+          "submodule",
+          "add",
+          `${sources}/b`,
+          "sub-b",
+        );
+        yield* thread.git(`${sources}/a`, "commit", "-m", "add sub-b");
+        yield* thread.initRepository(root);
+        yield* thread.git(root, ...allowFile, "submodule", "add", `${sources}/a`, "sub-a");
+        yield* thread.git(root, ...allowFile, "submodule", "update", "--init", "--recursive");
+        yield* thread.git(root, "commit", "-m", "add sub-a");
+        yield* Ref.set(thread.folders, [
+          { name: "sub-a", path: `${root}/sub-a`, isGitRepository: true },
+          { name: "sub-b", path: `${root}/sub-a/sub-b`, isGitRepository: true },
+        ]);
+
+        const recorded = yield* thread.turn(1, thread.write(`${root}/README.md`, "# project\n"));
+
+        assert.deepEqual(
+          recorded.flatMap((entry) =>
+            entry.type === "checkpoint" && entry.label === "root"
+              ? [{ ordinal: entry.ordinal, status: entry.status, files: entry.files }]
+              : [],
+          ),
+          [
+            { ordinal: 0, status: "ready", files: [] },
+            { ordinal: 1, status: "ready", files: ["README.md"] },
+          ],
         );
       }),
     ),

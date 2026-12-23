@@ -8,6 +8,7 @@ import type {
   ProviderInstanceId,
   ProviderReplayTranscript,
   ResponseStreamingMode,
+  RuntimeMode,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -213,6 +214,8 @@ export interface ProviderReplayLayerOptions {
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape;
   readonly managedPolicy?: ManagedPolicyDocument;
+  /** The modes the provider offers; without it a thread runs in every mode. */
+  readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly worktreeSetup?: {
     readonly pending: ThreadWorktreeRestore["Service"]["pendingSetup"];
     readonly run: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
@@ -309,7 +312,10 @@ export function layerWithRegistry<Error>(
       return {
         resolve: (input) =>
           Effect.succeed({
-            runtimeMode: input.thread.runtimeMode,
+            runtimeMode: RuntimePolicy.providerRuntimeMode(
+              input.thread.runtimeMode,
+              options.supportedRuntimeModes,
+            ),
             interactionMode: input.thread.interactionMode,
             cwd: input.thread.worktreePath ?? workspace,
           }),

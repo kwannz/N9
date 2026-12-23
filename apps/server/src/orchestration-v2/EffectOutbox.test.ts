@@ -218,7 +218,92 @@ it.effect("firstSteer uses the partial messageId index and ignores malformed JSO
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 
-it.effect("pruneSettled ignores malformed recovery run payloads", () =>
+it.effect("listUndeliveredSteers finds this build's lost steers and tells which were cut off", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:undelivered-steers");
+    const steer = (id: string, message = id, tracked = true) => ({
+      ...effectRequest(id, {
+        type: "provider-turn.steer" as const,
+        providerSessionId: ProviderSessionId.make("session:undelivered-steers"),
+        providerThreadId: ProviderThreadId.make("provider-thread:undelivered-steers"),
+        providerTurnId: ProviderTurnId.make("provider-turn:undelivered-steers"),
+        messageId: MessageId.make(message),
+        ...(tracked ? { resendIfUndelivered: true as const } : {}),
+      }),
+      threadId,
+    });
+    const workerId = "steer-worker";
+    yield* outbox.enqueue([
+      steer("steer:sent"),
+      steer("steer:superseded", "message:twice"),
+      steer("steer:cut-off"),
+      steer("steer:older-build", "steer:older-build", false),
+      steer("steer:maybe-arrived"),
+      steer("steer:undecodable"),
+      steer("steer:never-claimed"),
+    ]);
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox
+      SET payload_json = json_set(payload_json, '$.steerFollowUpAfterRunOrdinal', 'later')
+      WHERE effect_id = 'steer:undecodable'
+    `;
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.succeed({ effectId: "steer:sent", workerId });
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.fail({ effectId: "steer:superseded", workerId, error: "refused" });
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'running', lease_owner = ${workerId}
+      WHERE effect_id = 'steer:maybe-arrived'
+    `;
+    const refused = { effectId: "steer:maybe-arrived", workerId, error: "refused", delayMs: 0 };
+    yield* outbox.retry({ ...refused, error: "transport closed", outcomeUnknown: true });
+    // A later attempt's refusal does not undo what an earlier one may have done.
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'running', lease_owner = ${workerId}
+      WHERE effect_id = 'steer:maybe-arrived'
+    `;
+    yield* outbox.fail(refused);
+    yield* sql`
+      UPDATE orchestration_v2_effect_outbox SET status = 'failed'
+      WHERE effect_id = 'steer:undecodable'
+    `;
+    yield* outbox.claimNext({ workerId });
+    yield* outbox.reconcileAfterProcessLoss;
+    yield* outbox.enqueue([steer("steer:repeat", "message:twice")]);
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const undelivered = yield* outbox.listUndeliveredSteers(threadId).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      undelivered.map(({ id, leaseOwner, request }) => [
+        id,
+        leaseOwner,
+        request.type === "provider-turn.steer" && request.outcomeUnknown === true,
+      ]),
+      [
+        ["steer:cut-off", workerId, false],
+        ["steer:maybe-arrived", null, true],
+        ["steer:never-claimed", null, false],
+      ],
+    );
+    const [query, params] = statements[0]!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.notInclude(plan, "SCAN");
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect("pruneSettled seeks old rows by index and ignores malformed recovery payloads", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const sql = yield* SqlClient.SqlClient;
@@ -238,10 +323,31 @@ it.effect("pruneSettled ignores malformed recovery run payloads", () =>
         attempt_count, available_at, lease_owner, created_at, updated_at, completed_at
       ) VALUES (
         'effect:prune-corrupt', 'command:prune-corrupt', ${threadId}, 'provider-runtime.continue',
-        '{}', 'succeeded', 0, ${now}, NULL, ${now}, ${now}, '2020-01-01T00:00:00.000Z'
+        '{}', 'succeeded', 0, ${now}, NULL, ${now}, ${now}, '1960-01-01T00:00:00.000Z'
       )
     `;
-    assert.isAtLeast(yield* outbox.pruneSettled, 0);
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    yield* outbox.pruneSettled.pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.lengthOf(
+      yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id = 'effect:prune-corrupt'`,
+      0,
+    );
+    const [query, params] = statements[0]!;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+      params,
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(
+      plan,
+      "orchestration_v2_effect_outbox_prune_settled_idx (status=? AND completed_at<?)",
+    );
   }).pipe(Effect.provide(makeOutboxLayer())),
 );
 

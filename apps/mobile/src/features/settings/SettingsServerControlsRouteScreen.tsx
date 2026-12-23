@@ -25,6 +25,7 @@ import {
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
+import { ComputerUseStatusRows } from "./components/ComputerUseStatusRows";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "./components/SettingsSection";
@@ -44,6 +45,7 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { supportsComputerUse } from "@n9tools/client-runtime/state/server";
 import { supportsSharedSettingsSync } from "@n9tools/client-runtime/state/shared-settings";
 import { managedTelemetryDenial } from "@n9tools/client-runtime/contract-labels";
 
@@ -216,6 +218,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const reference = displayTargets[0] ?? null;
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
+  const computerUseTargets = displayTargets.filter((target) =>
+    supportsComputerUse(target.environment.serverConfig),
+  );
+  const computerUseUnsupported = hasConnectedSelection && computerUseTargets.length === 0;
   // `uniform` folds a real null into "mixed"; nullable keys need the distinction.
   const isMixed = (key: keyof ServerSettings) =>
     reference === null ||
@@ -410,6 +416,37 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableAgentBrowserAccess")}
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
+                </SettingsSection>
+                <SettingsSection title={gt`Computer use`}>
+                  <SettingsSwitchRow
+                    icon="desktopcomputer"
+                    label={gt`Agent computer use`}
+                    subtitle={managedSubtitle(
+                      "enableAgentComputerUse",
+                      projectSelected
+                        ? gt`Environment-wide setting. Select All projects to change it.`
+                        : computerUseUnsupported
+                          ? gt`This environment does not support this setting. Update N9 on it.`
+                          : gt`Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.`,
+                    )}
+                    value={
+                      computerUseUnsupported
+                        ? false
+                        : uniformMobileSetting(computerUseTargets, "enableAgentComputerUse")
+                    }
+                    disabled={computerUseUnsupported || disabledFor("enableAgentComputerUse")}
+                    onValueChange={(value) => write({ enableAgentComputerUse: value })}
+                  />
+                  {projectSelected
+                    ? null
+                    : computerUseTargets
+                        .filter((target) => target.settings.enableAgentComputerUse)
+                        .map((target) => (
+                          <ComputerUseStatusRows
+                            key={target.environment.environmentId}
+                            environment={target.environment}
+                          />
+                        ))}
                 </SettingsSection>
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
               </>

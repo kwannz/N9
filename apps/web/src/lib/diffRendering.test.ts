@@ -1,4 +1,4 @@
-import { hydratePartialDiff } from "@pierre/diffs";
+import { hydratePartialDiff, parseDiffFromFile } from "@pierre/diffs";
 import { describe, expect, it } from "vite-plus/test";
 import type { MessageResolver } from "../i18n/messages";
 import { resolveDiffReviewPosition } from "../reviewCommentContext";
@@ -119,6 +119,51 @@ describe("getRenderablePatch", () => {
     expect(filtered?.kind).toBe("files");
     if (filtered?.kind !== "files") return;
     expect(getDiffLineStat(filtered.files)).toEqual({ additions, deletions });
+  });
+
+  it("hides whitespace with the rows a diff of the whole stripped text gives", () => {
+    // Guards the rows only: diffing the whole text also passes, but freezes on a rewritten file.
+    let seed = 7;
+    const random = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit;
+    let mixed = 0;
+    for (let round = 0; round < 200; round += 1) {
+      const before = Array.from(
+        { length: 1 + random(14) },
+        () => " ".repeat(random(3)) + "line" + random(9),
+      );
+      const after = before.flatMap((line) => {
+        const edit = random(8);
+        if (edit === 0) return [];
+        if (edit === 1) return [`new${random(5)}`];
+        if (edit === 2) return [line, `  added${random(4)}`];
+        return [edit === 3 ? `  ${line}` : line];
+      });
+      if (after.length === 0) after.push("end");
+      const patch = [
+        "diff --git a/example.ts b/example.ts",
+        "--- a/example.ts",
+        "+++ b/example.ts",
+        `@@ -1,${before.length} +1,${after.length} @@`,
+        ...before.map((line) => `-${line}`),
+        ...after.map((line) => `+${line}`),
+        "",
+      ].join("\n");
+      const hidden = getRenderablePatch(patch, `random-${round}`, { ignoreWhitespace: true });
+      if (hidden?.kind !== "files") throw new Error("expected files");
+      const stripped = (lines: string[]) => lines.map((line) => `${line.trim()}\n`).join("");
+      const whole = parseDiffFromFile(
+        { name: "example.ts", contents: stripped(before) },
+        { name: "example.ts", contents: stripped(after) },
+        { context: Infinity },
+      ).hunks[0];
+      if (whole && whole.hunkContent.length > 1) mixed += 1;
+      expect(hidden.files[0]!.hunks[0]!.hunkContent, patch).toEqual(
+        whole?.hunkContent ?? [
+          { type: "context", lines: after.length, additionLineIndex: 0, deletionLineIndex: 0 },
+        ],
+      );
+    }
+    expect(mixed).toBeGreaterThan(100);
   });
 
   it("keeps a pure insertion where git placed it when hiding whitespace", () => {

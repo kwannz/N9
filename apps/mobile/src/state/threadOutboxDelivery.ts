@@ -1,7 +1,7 @@
 import { sourceControlClients } from "@n9tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@n9tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
-import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { errorDisplayMessage, wasBlockedByActiveTurn } from "@n9tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
 import {
   type EnvironmentProject,
@@ -24,6 +24,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   type EnvironmentId,
+  type RunId,
 } from "@n9tools/contracts";
 import { buildTemporaryWorktreeBranchName } from "@n9tools/shared/git";
 import * as Cause from "effect/Cause";
@@ -818,6 +819,12 @@ export function createThreadOutboxDelivery(): {
     { readonly message: QueuedThreadMessage; readonly unsubscribe: () => void }
   >();
 
+  // Messages whose new permission mode the running turn blocks, until that run or the message changes.
+  const waitingForRun = new Map<
+    MessageId,
+    { readonly message: QueuedThreadMessage; readonly runId: RunId }
+  >();
+
   const retryNotBefore = (messageId: MessageId): number => retries.get(messageId)?.notBefore ?? 0;
 
   const scheduleRetry = (messageId: MessageId): void => {
@@ -916,6 +923,21 @@ export function createThreadOutboxDelivery(): {
       if (AsyncResult.isFailure(runtimeResult)) {
         if (!hasAccess()) return;
         const failure = reportCommandFailure(queuedMessage, runtimeResult, "settings-sync");
+        if (failure !== null && wasBlockedByActiveTurn(Cause.squash(runtimeResult.cause))) {
+          setThreadComposerError(
+            scopedThreadKey(queuedMessage.environmentId, queuedMessage.threadId),
+            failure.message,
+            queuedMessage.messageId,
+          );
+          const runId = findThread(
+            appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
+            queuedMessage,
+          )?.runtime?.activeRunId;
+          // The shell can lag the server; without a run to wait for, ask again after a backoff.
+          if (runId == null) return yield* retryDelivery;
+          waitingForRun.set(queuedMessage.messageId, { message: queuedMessage, runId });
+          return;
+        }
         if (failure?.action === "restore") {
           return yield* restoreQueuedMessage(queuedMessage, failure.message);
         }
@@ -1315,6 +1337,14 @@ export function createThreadOutboxDelivery(): {
       return { _tag: "Wait" };
     }
 
+    const waiting = waitingForRun.get(messageId);
+    if (waiting) {
+      if (waiting.message === nextQueuedMessage && thread?.runtime?.activeRunId === waiting.runId) {
+        return { _tag: "Wait" };
+      }
+      waitingForRun.delete(messageId);
+    }
+
     const creation = nextQueuedMessage.creation;
     const environment = connectedEnvironments.find(
       (candidate) => candidate.environmentId === nextQueuedMessage.environmentId,
@@ -1568,6 +1598,11 @@ export function createThreadOutboxDelivery(): {
     const queuedMessageIds = new Set(queued.map((message) => message.messageId));
     for (const messageId of acknowledgedExistingThreadMessageIds) {
       if (!queuedMessageIds.has(messageId)) acknowledgedExistingThreadMessageIds.delete(messageId);
+    }
+    for (const [messageId, { message }] of waitingForRun) {
+      if (queuedMessageIds.has(messageId)) continue;
+      waitingForRun.delete(messageId);
+      clearThreadComposerError(scopedThreadKey(message.environmentId, message.threadId), messageId);
     }
     for (const messageId of launchedCreations.keys()) {
       if (!queuedMessageIds.has(messageId)) launchedCreations.delete(messageId);

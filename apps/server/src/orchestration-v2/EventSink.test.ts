@@ -23,12 +23,17 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -478,7 +483,7 @@ it.effect("drops a turn-end cancellation of a question answered after the termin
       events: question({ request: "resolved", node: "completed", item: "completed" }),
     });
     const stored = yield* sink.write({
-      guardPendingUserInputCancellations: true,
+      guardPendingRequestCancellations: true,
       events: staleCancellation,
     });
     assert.deepEqual(stored, []);
@@ -809,4 +814,110 @@ it.effect("does not publish events whose outermost SQL transaction rolled back",
       assert.equal(yield* sink.latestSequence({ threadId }), 0);
     }).pipe(Effect.provide(layerTracked));
   }),
+);
+
+// ∀ order of viewers opening, viewers closing and mixed-thread commits, a viewer sees every event
+// of its own thread once and in order, and nothing of another thread.
+it.effect("delivers each thread's events once to exactly its own open viewers", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    let runs = 0;
+    let survivedSiblingClose = 0;
+    const thread = fc.integer({ min: 0, max: 2 });
+    const steps = fc.array(
+      fc.oneof(
+        fc.record({ kind: fc.constant("open" as const), thread }),
+        fc.record({ kind: fc.constant("close" as const), viewer: fc.nat(5) }),
+        fc.record({
+          kind: fc.constant("write" as const),
+          threads: fc.array(thread, { minLength: 1, maxLength: 6 }),
+        }),
+      ),
+      { minLength: 1, maxLength: 12 },
+    );
+    type Steps = typeof steps extends fc.Arbitrary<infer T> ? T : never;
+
+    const check = Effect.fnUntraced(function* (plan: Steps) {
+      const sink = yield* EventSink.EventSinkV2;
+      const run = runs++;
+      const threadIds = [0, 1, 2].map((index) => ThreadId.make(`viewers-${run}-${index}`));
+      const history = yield* sink.write({
+        events: threadIds.map((threadId) => ({
+          id: EventId.make(`${threadId}:created`),
+          type: "thread.created" as const,
+          threadId,
+          occurredAt: now,
+          payload: trackedThread(threadId, now),
+        })),
+      });
+      const expected = history.map((stored) => [stored.sequence]);
+      const viewers: Array<{
+        readonly thread: number;
+        readonly received: Queue.Queue<number>;
+        readonly fiber: Fiber.Fiber<unknown, unknown>;
+        siblingClosed: boolean;
+      }> = [];
+      let written = 0;
+      for (const step of plan) {
+        if (step.kind === "open") {
+          const received = yield* Queue.unbounded<number>();
+          const fiber = yield* sink.stream({ threadId: threadIds[step.thread]! }).pipe(
+            Stream.runForEach((stored) => Queue.offer(received, stored.sequence)),
+            Effect.forkScoped,
+          );
+          // The replay starts after the live subscription, so later writes reach it live.
+          assert.equal(yield* Queue.peek(received), expected[step.thread]![0]);
+          viewers.push({ thread: step.thread, received, fiber, siblingClosed: false });
+        } else if (step.kind === "close") {
+          const [closed] = viewers.splice(step.viewer, 1);
+          if (closed === undefined) continue;
+          yield* Fiber.interrupt(closed.fiber);
+          for (const viewer of viewers) {
+            if (viewer.thread === closed.thread) viewer.siblingClosed = true;
+          }
+        } else {
+          const stored = yield* sink.write({
+            events: step.threads.map((index) => ({
+              id: EventId.make(`viewers-${run}:write:${written++}`),
+              type: "thread.metadata-updated" as const,
+              threadId: threadIds[index]!,
+              occurredAt: now,
+              payload: trackedThread(threadIds[index]!, now),
+            })),
+          });
+          step.threads.forEach((index, at) => expected[index]!.push(stored[at]!.sequence));
+          survivedSiblingClose += viewers.filter(
+            (viewer) => viewer.siblingClosed && step.threads.includes(viewer.thread),
+          ).length;
+        }
+      }
+      for (const viewer of viewers) {
+        const wanted = expected[viewer.thread]!;
+        assert.deepEqual(
+          yield* Queue.takeN(viewer.received, wanted.length).pipe(
+            Effect.timeoutOrElse({
+              duration: "2 seconds",
+              orElse: () => Queue.takeAll(viewer.received),
+            }),
+            TestClock.withLive,
+          ),
+          wanted,
+          JSON.stringify(plan),
+        );
+        assert.equal(yield* Queue.size(viewer.received), 0);
+      }
+    }, Effect.scoped);
+
+    const plans: ReadonlyArray<Steps> = [
+      [
+        { kind: "open", thread: 0 },
+        { kind: "open", thread: 0 },
+        { kind: "close", viewer: 0 },
+        { kind: "write", threads: [1, 0, 2, 0] },
+      ],
+      ...fc.sample(steps, { seed: 54287, numRuns: 40 }),
+    ];
+    yield* Effect.forEach(plans, check, { discard: true });
+    assert.isAbove(survivedSiblingClose, 0);
+  }).pipe(Effect.provide(layer)),
 );

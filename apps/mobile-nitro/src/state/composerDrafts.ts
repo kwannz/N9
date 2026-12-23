@@ -8,15 +8,17 @@ import { collectComposerContextReferences } from "@n9tools/shared/composerContex
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { n9Platform } from "../platform/native.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 
 /**
  * apps/mobile's composer drafts: each composer's unsent text and the context records its mention
- * chips name, kept as a file beside the environment caches so a draft survives leaving the thread
- * and relaunching. Attachments stay in `composerAttachments.ts`.
+ * chips name, kept as a file outside the environment caches so a draft survives leaving the thread,
+ * relaunching and the system clearing caches. Attachments stay in `composerAttachments.ts`.
  */
 const DRAFTS_FILE = "composer-drafts.json";
+const UNREADABLE_DRAFTS_FILE = "composer-drafts.unreadable.json";
 const SAVE_DELAY_MS = 300;
 
 export interface ComposerDraft {
@@ -45,58 +47,95 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-function load() {
-  loading ??= n9Platform()
-    .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const saved: Record<string, ComposerDraft> = {};
-      if (document?._tag === "Some") {
-        for (const [key, draft] of Object.entries(document.value.drafts)) {
-          saved[key] = { text: draft.text, records: draft.context?.records ?? [] };
-        }
+async function readSavedDrafts(): Promise<Record<string, ComposerDraft>> {
+  const raw = await readDurableFile(DRAFTS_FILE);
+  if (raw === undefined) return {};
+  const document = decodeDocument(raw);
+  if (document._tag === "None") {
+    // The next save replaces the file, so what this build cannot decode is copied aside first.
+    const kept = (await readDurableFile(UNREADABLE_DRAFTS_FILE)) ?? "";
+    if (!kept.includes(raw)) await writeDurableFile(UNREADABLE_DRAFTS_FILE, `${kept}${raw}\n`);
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(document.value.drafts).map(([key, draft]) => [
+      key,
+      { text: draft.text, records: draft.context?.records ?? [] },
+    ]),
+  );
+}
+
+const joinTexts = (ahead: string, behind: string) =>
+  ahead === "" || ahead === behind ? behind : behind === "" ? ahead : `${ahead}\n\n${behind}`;
+
+/** `preferred` wins a shared id and the limit, past which the drafts file could not be saved. */
+const joinRecords = (
+  preferred: ReadonlyArray<ComposerContextRecord>,
+  others: ReadonlyArray<ComposerContextRecord>,
+) =>
+  [
+    ...preferred,
+    ...others.filter((record) => !preferred.some((kept) => kept.contextId === record.contextId)),
+  ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+
+/** Rejects when the file could not be read; the next call reads it again. */
+function load(): Promise<void> {
+  loading ??= readSavedDrafts().then(
+    (saved) => {
+      // An edit made before the file was read never saw the saved draft, so both are kept.
+      const drafts = { ...saved };
+      for (const [key, current] of Object.entries(appAtomRegistry.get(state).drafts)) {
+        const before = saved[key] ?? EMPTY_DRAFT;
+        drafts[key] = {
+          text: joinTexts(before.text, current.text),
+          records: joinRecords(current.records, before.records),
+        };
       }
-      // Edits made before the file was read win over what it holds.
-      const current = appAtomRegistry.get(state).drafts;
-      appAtomRegistry.set(state, { drafts: { ...saved, ...current }, ready: true });
-    });
+      appAtomRegistry.set(state, { drafts, ready: true });
+    },
+    (error: unknown) => {
+      loading = undefined;
+      throw error;
+    },
+  );
   return loading;
+}
+
+function save(): Promise<void> {
+  clearTimeout(timer);
+  // Only after a successful read, so a save never drops drafts the file holds.
+  const saved = writes.then(load).then(() => {
+    const drafts = Object.fromEntries(
+      Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
+        draft.text.trim() === "" && draft.records.length === 0
+          ? []
+          : [
+              [
+                key,
+                {
+                  text: draft.text,
+                  ...(draft.records.length > 0
+                    ? { context: { version: 1 as const, records: draft.records } }
+                    : {}),
+                },
+              ] as const,
+            ],
+      ),
+    );
+    return writeDurableFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
+  });
+  writes = saved.catch(() => undefined);
+  return saved;
 }
 
 function scheduleSave() {
   clearTimeout(timer);
-  timer = setTimeout(() => {
-    // After the read, so a save never drops drafts the file holds.
-    writes = writes
-      .then(load)
-      .then(() => {
-        const drafts = Object.fromEntries(
-          Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-            draft.text.trim() === "" && draft.records.length === 0
-              ? []
-              : [
-                  [
-                    key,
-                    {
-                      text: draft.text,
-                      ...(draft.records.length > 0
-                        ? { context: { version: 1 as const, records: draft.records } }
-                        : {}),
-                    },
-                  ] as const,
-                ],
-          ),
-        );
-        return n9Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
-      })
-      // A failed write leaves the draft in memory; the next edit writes again.
-      .catch(() => undefined);
-  }, SAVE_DELAY_MS);
+  // A failed read or write leaves the draft in memory; the next edit writes again.
+  timer = setTimeout(() => void save().catch(() => undefined), SAVE_DELAY_MS);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
-  void load();
+  void load().catch(() => undefined);
   const current = appAtomRegistry.get(state);
   appAtomRegistry.set(state, {
     ...current,
@@ -109,14 +148,14 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
-/** Resolves once the saved drafts file has been read into memory. */
+/** Resolves once the saved drafts file has been read into memory; rejects when it could not be. */
 export function waitForComposerDraftsLoaded(): Promise<void> {
   return load();
 }
 
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
-  void load();
+  void load().catch(() => undefined);
   return useAtomValue(state, (value) => value.ready);
 }
 
@@ -159,6 +198,18 @@ export function clearComposerDraft(key: string): void {
   update(key, () => EMPTY_DRAFT);
 }
 
+// A removed environment's drafts go with it, its threads' and their queued edits'.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  const removed = Object.keys(appAtomRegistry.get(state).drafts).filter((key) =>
+    key.startsWith(`${environmentId}:`),
+  );
+  if (removed.length === 0) return;
+  for (const key of removed) clearComposerDraft(key);
+  // Not left to the timer: a restart does not repeat this cleanup.
+  await save();
+});
+
 /** Puts a failed send's text and records back ahead of any text and records added since. */
 export function restoreComposerDraft(
   key: string,
@@ -166,18 +217,8 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => ({
-    text:
-      text === "" || draft.text === text
-        ? draft.text
-        : draft.text === ""
-          ? text
-          : `${text}\n\n${draft.text}`,
-    records: [
-      ...records,
-      ...draft.records.filter(
-        (record) => !records.some((restored) => restored.contextId === record.contextId),
-      ),
-    ],
+    text: joinTexts(text, draft.text),
+    records: joinRecords(records, draft.records),
   }));
 }
 

@@ -244,6 +244,7 @@ export const make = Effect.gen(function* () {
       linkedThreadRefreshes: true,
       issueLinkedThreads: true,
       issueTrackerAccounts: true,
+      stopAskingInThread: true,
       sideChats: true,
       vcsBranchStatus: true,
       inlineMessageContext: true,
@@ -329,6 +330,7 @@ export const make = Effect.gen(function* () {
       shellOlderSettled: true,
       htmlPreviewTheme: true,
       agentFeedback: true,
+      computerUse: true,
       wsAckWindow: MAX_SOCKET_ACK_WINDOW,
     },
   };

@@ -34,6 +34,7 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 import { isRealPathWithinRoot } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { resolveLiveRoomPrincipal } from "./roomAccessGate.ts";
+import { dispatchFailure, unavailable } from "./threadAccess.ts";
 
 export class WorktreeMcpService extends Context.Service<
   WorktreeMcpService,
@@ -269,6 +270,7 @@ const make = Effect.gen(function* () {
     let startedFromOrigin = false;
     // Set when a repository the project only contains could not get its worktree.
     let leftOutDetail: string | undefined;
+    let createdBranchIn: ReadonlySet<string> | undefined;
     if (startFromOrigin && projectIsRepository) {
       const resolvedRemoteBase = yield* gitWorkflow
         .fetchWorktreeBaseCommit({ cwd: projectCwd, refName: baseRef })
@@ -326,6 +328,11 @@ const make = Effect.gen(function* () {
                         leftOutDetail = TaskFolders.leftOutRepositoriesDetail(
                           created.skippedRepositories,
                         );
+                        // A layout command may have checked out a branch the user already had.
+                        createdBranchIn = new Set([
+                          created.taskFolder.projectRoot,
+                          ...created.taskFolder.repositories.map((entry) => entry.repositoryPath),
+                        ]).difference(created.existingBranchIn ?? new Set<string>());
                         return {
                           path: created.taskFolder.projectPath,
                           refName: created.branch,
@@ -370,6 +377,7 @@ const make = Effect.gen(function* () {
                   forget: true,
                   projectCommands: projectCommandsNow,
                   deleteBranch: worktree.refName,
+                  deleteBranchIn: createdBranchIn,
                 }),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
@@ -404,16 +412,21 @@ const make = Effect.gen(function* () {
                   }),
             })
             .pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause as Cause.Cause<never>)
-                  : Effect.fail(
-                      failure(
-                        "operation_failed",
-                        `Unable to re-point the thread at the worktree: ${errorMessage(Cause.squash(cause))}`,
-                      ),
-                    ),
-              ),
+              Effect.catchCause((cause) => {
+                if (Cause.hasInterruptsOnly(cause)) {
+                  return Effect.failCause(cause as Cause.Cause<never>);
+                }
+                const error = Cause.findErrorOption(cause);
+                const reason = Option.isSome(error)
+                  ? dispatchFailure(error.value).message
+                  : unavailable().message;
+                return Effect.fail(
+                  failure(
+                    "operation_failed",
+                    `Unable to re-point the thread at the worktree: ${reason}`,
+                  ),
+                );
+              }),
             );
         }).pipe(
           // Do not remove on interruption alone; the thread binding may already have committed.

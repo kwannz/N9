@@ -34,6 +34,7 @@ jobs:
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
+      computer_use: ${{ steps.detect.outputs.computer_use }}
     steps:
       # Only the package manifests the script reads to build the dependency graph.
       # Depth 2 brings the base commit the change is diffed against.
@@ -686,6 +687,38 @@ jobs:
       - name: Lint mobile native sources
         run: vp run lint:mobile
 
+  # Without this job a broken helper first fails while packaging a release.
+  computer_use:
+    name: Computer Use (${{ matrix.name }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.computer_use != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            runner: macos-26
+            run: swift test --package-path native/computer-use-macos
+          - name: Linux
+            runner: ubuntu-24.04
+            # The distribution's Python, because PyGObject is a system package.
+            run: |
+              sudo apt-get update
+              sudo apt-get install --yes --no-install-recommends python3-gi gir1.2-atspi-2.0 at-spi2-core
+              /usr/bin/python3 -B -m unittest discover -s native/computer-use-linux -p '*_test.py'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /native/
+          sparse-checkout-cone-mode: false
+
+      - name: Test
+        run: ${{ matrix.run }}
+
   release_smoke:
     permissions:
       contents: read
@@ -731,6 +764,7 @@ jobs:
         test_server,
         rust,
         mobile_native_static_analysis,
+        computer_use,
         release_smoke,
       ]
     runs-on: ubuntu-24.04

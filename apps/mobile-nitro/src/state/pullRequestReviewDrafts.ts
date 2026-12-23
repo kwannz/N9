@@ -1,23 +1,24 @@
 import {
   EMPTY_REVIEW_DRAFT,
+  isReviewDraftOfEnvironment,
   pullRequestReviewKey,
-  ReviewDraftDocument,
+  restoreReviewDrafts,
   type ReviewDraft,
 } from "@n9tools/client-runtime/pull-request-review-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
+import { useEffect } from "react";
 
+import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.ts";
 import { m as mNow } from "../i18n/messages.ts";
-import { n9Platform } from "../platform/native.ts";
+import { readDurableFile, writeDurableFile } from "../platform/durableFiles.ts";
 import { appAtomRegistry } from "./registry.ts";
 
-/** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
+/** apps/mobile's usePullRequestReviewDraft store, kept as a file the system does not clear. */
 const DRAFTS_FILE = "pull-request-drafts.json";
+const UNREADABLE_DRAFTS_FILE = "pull-request-drafts.unreadable.json";
 const SAVE_DELAY_MS = 200;
-
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ReviewDraft>>;
@@ -34,14 +35,24 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 
 function load() {
-  loading ??= n9Platform()
-    .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
-    .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const drafts = document?._tag === "Some" ? document.value.drafts : {};
+  loading ??= restoreReviewDrafts({
+    readDrafts: () => readDurableFile(DRAFTS_FILE),
+    readUnreadable: () => readDurableFile(UNREADABLE_DRAFTS_FILE),
+    writeUnreadable: (contents) => writeDurableFile(UNREADABLE_DRAFTS_FILE, contents),
+  })
+    .then(({ drafts, unreadable }) => {
       saved = drafts;
-      appAtomRegistry.set(state, { drafts, ready: true, error: null });
+      const error = unreadable
+        ? mNow(msg("Saved review drafts could not be read. A copy was kept on this device."))
+        : null;
+      appAtomRegistry.set(state, { drafts, ready: true, error });
+    })
+    .catch(() => {
+      loading = undefined;
+      appAtomRegistry.set(state, {
+        ...appAtomRegistry.get(state),
+        error: mNow(msg("Could not restore review drafts. Reopen this screen to retry.")),
+      });
     });
   return loading;
 }
@@ -60,7 +71,7 @@ function flush(): Promise<boolean> {
       ),
     );
     try {
-      await n9Platform().writeCacheFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
+      await writeDurableFile(DRAFTS_FILE, JSON.stringify({ version: 1, drafts }));
       saved = current.drafts;
       if (appAtomRegistry.get(state).error !== null)
         appAtomRegistry.set(state, { ...appAtomRegistry.get(state), error: null });
@@ -76,9 +87,25 @@ function flush(): Promise<boolean> {
   return writes;
 }
 
+// A removed environment's unsent reviews go with it.
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await load();
+  const current = appAtomRegistry.get(state);
+  const kept = Object.entries(current.drafts).filter(
+    ([key]) => !isReviewDraftOfEnvironment(key, environmentId),
+  );
+  // A file that could not be read has no drafts here and is not overwritten unread.
+  if (!current.ready || kept.length === Object.keys(current.drafts).length) return;
+  appAtomRegistry.set(state, { ...current, drafts: Object.fromEntries(kept) });
+  await flush();
+});
+
 /** The pull request's unsent summary, comment and line comments, saved across launches. */
 export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
-  void load();
+  // Retry the file read on reopen, never on the render that reports a failed read.
+  useEffect(() => {
+    void load();
+  }, []);
   const snapshot = useAtomValue(state);
   const key = pullRequestReviewKey(params);
   const update = (transform: (current: ReviewDraft) => ReviewDraft) => {

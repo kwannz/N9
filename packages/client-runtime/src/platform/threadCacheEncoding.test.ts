@@ -1,10 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
   ThreadId,
   TurnItemId,
+  OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
 } from "@n9tools/contracts";
+import * as Arbitrary from "effect/Arbitrary";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,14 +26,25 @@ import {
   makeStoredThreadSnapshotEncoder,
 } from "./threadCacheEncoding.ts";
 
+const decodeWireTurnItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2TurnItem));
+// Fields the schema cannot generate: patterned ids, and tool bodies typed as unknown.
+const WIRE_SAMPLES = {
+  attachments: [
+    { type: "image", id: "image-1", name: "a.png", mimeType: "image/png", sizeBytes: 1 },
+  ],
+  context: { version: 1, records: [] },
+  input: "input",
+  output: "output",
+  questionAnswer: { requestId: "request", answers: { q: "Yes" }, attachmentsByQuestionId: {} },
+} as const;
 const environmentId = EnvironmentId.make("environment-thread-cache");
 const otherThreadId = ThreadId.make("thread-parent");
 const encodeOriginal = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
 
-const notice = (index: number, threadId = v2ThreadId) => ({
-  id: TurnItemId.make(`notice-${threadId}-${index}`),
+const itemBase = (index: number, threadId = v2ThreadId) => ({
+  id: TurnItemId.make(`item-${threadId}-${index}`),
   threadId,
   runId: null,
   nodeId: null,
@@ -41,14 +58,24 @@ const notice = (index: number, threadId = v2ThreadId) => ({
   startedAt: DateTime.add(v2Now, { seconds: index }),
   completedAt: index % 3 === 0 ? null : v2Now,
   updatedAt: v2Now,
+});
+
+const notice = (index: number, threadId = v2ThreadId) => ({
+  ...itemBase(index, threadId),
   type: "system_notice" as const,
   message: `Notice ${index}`,
 });
 
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
-function projectionWith(count: number): OrchestrationV2ThreadProjection {
+function projectionWith(
+  noticeCount: number,
+  ...previews: OrchestrationV2TurnItem[]
+): OrchestrationV2ThreadProjection {
   const inherited = Array.from({ length: 5 }, (_, index) => notice(index, otherThreadId));
-  const turnItems = Array.from({ length: count }, (_, index) => notice(index));
+  const turnItems = [
+    ...previews,
+    ...Array.from({ length: noticeCount }, (_, index) => notice(index + previews.length)),
+  ];
   return {
     ...v2Projection,
     turnItems,
@@ -112,14 +139,85 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("round-trips the compact format", () =>
+  it.effect("keeps the markers for fetching full details in both cache formats", () =>
     Effect.gen(function* () {
-      const projection = projectionWith(40);
-      const encoded = yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(
-        stored(projection),
+      const projection = projectionWith(
+        40,
+        { ...itemBase(0), type: "reasoning", text: "Preview", textOmitted: true, streaming: false },
+        {
+          ...itemBase(1),
+          type: "checkpoint",
+          checkpointId: CheckpointId.make("checkpoint"),
+          scopeId: CheckpointScopeId.make("scope"),
+          files: [],
+          filesTotal: { count: 3, additions: 7, deletions: 1 },
+          filesOmitted: true,
+        },
+        {
+          ...itemBase(2),
+          type: "subagent",
+          subagentId: NodeId.make("child"),
+          origin: "app_owned",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          childThreadId: null,
+          prompt: "",
+          promptOmitted: true,
+          result: "Preview",
+          resultOmitted: true,
+        },
       );
-      const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
-      expect(decoded.snapshot.projection).toEqual(projection);
+      for (const format of ["full", "compact"] as const) {
+        const encoded = yield* makeStoredThreadSnapshotEncoder({ format })(stored(projection));
+        const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
+        expect(decoded.snapshot.projection).toEqual(projection);
+      }
+    }),
+  );
+
+  // A field present only on the live item disappears from the cache. Each member's own schema
+  // generates the items, so a new type or field is covered without editing this test.
+  it.effect("keeps every field of every turn item type through the cache", () =>
+    Effect.gen(function* () {
+      for (const member of OrchestrationV2TurnItem.members) {
+        const fields: Record<string, Schema.Top> = member.fields;
+        const samples = Object.fromEntries(
+          Object.entries(WIRE_SAMPLES).filter(([key]) => key in fields),
+        );
+        const generated = Schema.Struct(
+          Object.fromEntries(Object.entries(fields).filter(([key]) => !(key in samples))),
+        ) as unknown as Schema.Codec<Record<string, unknown>>;
+        const encodeGenerated = Schema.encodeEffect(Schema.toCodecJson(generated));
+        const seen = new Set<string>();
+        const result = yield* Arbitrary.checkEffect(
+          Arbitrary.schema(generated),
+          Effect.fnUntraced(function* (sent) {
+            // The client decodes live items from the wire, which also trims some text.
+            const item = yield* decodeWireTurnItem({
+              ...(JSON.parse(JSON.stringify(yield* encodeGenerated(sent))) as object),
+              ...samples,
+              threadId: v2ThreadId,
+            });
+            for (const key of Object.keys(item)) seen.add(key);
+            const projection = projectionWith(0, item);
+            for (const format of ["full", "compact"] as const) {
+              const encoded = yield* makeStoredThreadSnapshotEncoder({ format })(
+                stored(projection),
+              );
+              const decoded = yield* decodeStoredThreadSnapshot(Option.getOrThrow(encoded));
+              expect(decoded.snapshot.projection.turnItems).toEqual([item]);
+              expect(decoded.snapshot.projection.visibleTurnItems.at(-1)?.item).toEqual(item);
+            }
+            return true;
+          }),
+          // `size` also caps the property count, so a smaller one never adds an optional field.
+          { runs: 15, size: 60, seed: 54242 },
+        );
+        const type = member.fields.type.literal;
+        expect(Arbitrary.formatCheckFailure(result), type).toBeUndefined();
+        // Witness: some item carried each field, so no field passed by being absent.
+        expect([...seen].sort(), type).toEqual(Object.keys(fields).sort());
+      }
     }),
   );
 

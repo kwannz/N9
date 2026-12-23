@@ -15,7 +15,10 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  getProjectionArrayReplacementIndex,
+} from "./orchestrationV2Projection.ts";
 import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import {
   createQuestionHistoryProjector,
@@ -23,6 +26,8 @@ import {
   type PendingThreadRequests,
   derivePendingThreadRequests,
   approvalTextParts,
+  answerApprovalsForSend,
+  canStopAskingInThread,
   declinePendingApprovals,
   sendApprovalFeedback,
   makeThreadRequestsResolvedAnnouncer,
@@ -90,6 +95,48 @@ describe("declining approvals before sending", () => {
     expect(respond).not.toHaveBeenCalled();
   });
 
+  const refused = AsyncResult.failure(Cause.fail("busy"));
+  const modeSaves = [
+    { mode: "unchanged", saved: null },
+    { mode: "saved", saved: AsyncResult.success(undefined) },
+    { mode: "refused", saved: refused },
+  ];
+  it.each(
+    modeSaves.flatMap((save) =>
+      [false, true].flatMap((supportsFeedback) =>
+        [1, 2].map((count) => ({ ...save, supportsFeedback, count })),
+      ),
+    ),
+  )(
+    "answers approvals only when the message can follow: mode $mode, feedback $supportsFeedback, $count pending",
+    async ({ saved, supportsFeedback, count }) => {
+      const calls: string[] = [];
+      const approvals = [approval, second]
+        .slice(0, count)
+        .map((entry) => ({ ...entry, supportsFeedback }));
+      const result = await answerApprovalsForSend({
+        approvals,
+        text: "do this instead",
+        respond: async (id) => {
+          calls.push(id);
+          return AsyncResult.success(undefined);
+        },
+        savePickedMode: async () => {
+          calls.push("mode");
+          return saved;
+        },
+      });
+      const ids = approvals.map((entry) => entry.requestId);
+      if (supportsFeedback) {
+        expect([result, calls]).toEqual(["responded", ids.slice(0, 1)]);
+      } else if (saved === refused) {
+        expect([result, calls]).toEqual([refused, ["mode"]]);
+      } else {
+        expect([result, calls]).toEqual([true, ["mode", ...ids]]);
+      }
+    },
+  );
+
   it("sends feedback only to the displayed request, leaving other approvals pending", async () => {
     const respond = vi.fn<ApprovalResponder>(async () => AsyncResult.success(undefined));
     const pending = derivePendingThreadRequests({
@@ -111,6 +158,94 @@ describe("declining approvals before sending", () => {
       true,
     );
     expect(respond.mock.calls).toEqual([[approval.requestId, "decline", "Safer please."]]);
+  });
+});
+
+describe("offering to stop asking in a thread", () => {
+  const approval: ThreadPendingApproval = {
+    requestId,
+    requestKind: "command",
+    createdAt: "2026-10-19T00:00:00Z",
+    responseCapability: "live",
+  };
+  const offered: Parameters<typeof canStopAskingInThread>[0] = {
+    capabilities: { stopAskingInThread: true },
+    managedPolicy: undefined,
+    runtimeMode: "approval-required",
+    supportedRuntimeModes: undefined,
+    approval,
+  };
+  const withApproval = (fields: Partial<ThreadPendingApproval>) => ({
+    ...offered,
+    approval: { ...approval, ...fields },
+  });
+  const option = (decision: "accept" | "acceptForSession" | "decline") => ({
+    decision,
+    label: decision,
+  });
+
+  it.each([
+    ["a live approval below full access", offered, true],
+    ["auto mode", { ...offered, runtimeMode: "auto" as const }, true],
+    ["full access", { ...offered, runtimeMode: "full-access" as const }, false],
+    [
+      "a provider without full access",
+      { ...offered, supportedRuntimeModes: ["approval-required" as const] },
+      false,
+    ],
+    ["an older server", { ...offered, capabilities: {} }, false],
+    ["an environment not loaded yet", { ...offered, capabilities: undefined }, false],
+    [
+      "a managed cap below full access",
+      {
+        ...offered,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: "auto" as const },
+        },
+      },
+      false,
+    ],
+    [
+      "a managed cap at full access",
+      {
+        ...offered,
+        managedPolicy: {
+          organization: "Example Corp",
+          lockedSettings: [],
+          limits: { maxRuntimeMode: "full-access" as const },
+        },
+      },
+      true,
+    ],
+    [
+      "a request with no live session",
+      withApproval({ responseCapability: "not_resumable" }),
+      false,
+    ],
+    [
+      "a prompt raised in every mode",
+      withApproval({ fullAccessOverride: "provider_check" }),
+      false,
+    ],
+    [
+      "a push hooks approval",
+      withApproval({ pushHooks: { branch: "main", files: [], commands: [] } }),
+      false,
+    ],
+    [
+      "options with a plain accept",
+      withApproval({ options: [option("accept"), option("decline")] }),
+      true,
+    ],
+    [
+      "options without one",
+      withApproval({ options: [option("acceptForSession"), option("decline")] }),
+      false,
+    ],
+  ])("decides for %s", (_case, input, expected) => {
+    expect(canStopAskingInThread(input)).toBe(expected);
   });
 });
 
@@ -390,6 +525,7 @@ describe("question history through exact row replacements", () => {
     const whileOverlaid = step(updated(current, assistantItem(2, "Hello there")));
     expect(whileOverlaid[0]).toBe(answered[0]);
     expect(whileOverlaid[3]).toBe(answered[3]);
+    expect(getProjectionArrayReplacementIndex(answered, whileOverlaid)).toBe(2);
 
     const changedAnswer = step({
       ...current,
