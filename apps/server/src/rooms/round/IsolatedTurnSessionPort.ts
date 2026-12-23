@@ -846,7 +846,7 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
         const subscription =
           sessionRuntime.subscribeEvents === undefined
             ? { events: sessionRuntime.events, close: Effect.void }
-            : yield* sessionRuntime.subscribeEvents;
+            : yield* sessionRuntime.subscribeEvents();
         yield* Effect.addFinalizer(() => subscription.close.pipe(Effect.ignore));
 
         const providerThread = yield* sessionRuntime

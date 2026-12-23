@@ -321,7 +321,7 @@ describe("F023/F024 dispatch schema", () => {
         const executed = yield* runForkMigrations();
         assert.deepEqual(
           executed.map(([, name]) => name),
-          ["F024_RoomDispatchUpgrade", "F025_RoomDispatchLiveNormalize"],
+          ["F024_RoomDispatchUpgrade", "F025_RoomDispatchLiveNormalize", "F026_BotLifecycle"],
         );
         const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(room_dispatch_attempts)
@@ -541,7 +541,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           forkLedger.map((row) => Number(row.migration_id)),
-          [24, 25],
+          [24, 25, 26],
         );
         assert.deepEqual(yield* capture, fresh);
         const rows = yield* sql<{ readonly dispatch_id: string; readonly live: number }>`
@@ -578,7 +578,7 @@ describe("F023/F024 dispatch schema", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD - 1 });
         const entriesBeforeF025 = forkMigrations.filter(
-          ([name]) => name !== "F025_RoomDispatchLiveNormalize",
+          ([name]) => name !== "F025_RoomDispatchLiveNormalize" && name !== "F026_BotLifecycle",
         );
         assert.deepEqual(
           entriesBeforeF025.map(([name]) => name),
@@ -667,7 +667,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           ledgerAfter.map((row) => Number(row.migration_id)),
-          [24, 25],
+          [24, 25, 26],
         );
         const normalized = yield* readLives;
         yield* F025_RoomDispatchLiveNormalize;
