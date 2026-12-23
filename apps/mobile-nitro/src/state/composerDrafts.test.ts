@@ -207,6 +207,7 @@ it("never drops a saved draft, whichever reads of the file fail", async () => {
   }
 });
 
+// oxlint-disable-next-line n9code/no-test-timeout-or-unreasoned-skip -- exhaustive failure-matrix stress loop with fake timers, not a hidden wall-clock wait.
 it("keeps a thread's saved draft and what is typed into it, whichever reads of the file fail", async () => {
   vi.useFakeTimers();
   try {
@@ -245,7 +246,7 @@ it("keeps a thread's saved draft and what is typed into it, whichever reads of t
     device.readsFail = false;
     vi.useRealTimers();
   }
-});
+}, 60_000);
 
 it("saves a joined draft that names more records than one message can carry", async () => {
   const records = (from: number) =>

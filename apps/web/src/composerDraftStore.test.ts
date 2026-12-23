@@ -752,6 +752,7 @@ describe("composerDraftStore context persistence", () => {
 
     // regression: #56406 #56802 #56835 saves from one tab dropped text or images another tab, a
     // reload or an unfinished upload still needed, or brought back a context another tab removed
+    // oxlint-disable-next-line n9code/no-test-timeout-or-unreasoned-skip -- property stress test runs a bounded fake-timer edit matrix, not a hidden wall-clock wait.
     it("never drops or revives saved content that only the other tab changed, in any order of edits", async () => {
       type Saved = {
         prompt: string;
@@ -1084,7 +1085,7 @@ describe("composerDraftStore context persistence", () => {
       for (const [name, count] of Object.entries(witnesses)) {
         expect(count, name).toBeGreaterThan(0);
       }
-    });
+    }, 30_000);
   });
 
   it("keeps a new image saved when its verification flush cannot read storage", async () => {

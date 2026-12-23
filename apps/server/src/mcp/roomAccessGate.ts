@@ -22,7 +22,7 @@ import {
   type ThreadAccessPolicyPortShape,
   type ThreadAccessResolution,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
-import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementServiceContext.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { filePathCandidatesFor, findLocalImages } from "../htmlRender/localImageReferences.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -220,7 +220,7 @@ const threadAllowedIds = (access: McpRoomAccess): ReadonlySet<ProjectId> =>
   new Set(access.allowedFolders.map((entry) => entry.projectId));
 
 const getShell = Effect.fn("mcp.roomAccessGate.getShell")(function* (threadId: ThreadId) {
-  const threads = yield* Effect.serviceOption(ThreadManagementService.ThreadManagementService);
+  const threads = yield* Effect.serviceOption(ThreadManagementService);
   if (Option.isNone(threads)) return { available: false as const, shell: null };
   const shell = yield* threads.value
     .getThreadShell(threadId)

@@ -56,7 +56,6 @@ import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2Pend
 import { latestUnheldRun, runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
 import { AgentScope } from "@n9tools/shared/AgentScope";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -68,6 +67,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { ThreadManagementService } from "./ThreadManagementServiceContext.ts";
+export { ThreadManagementService };
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { activeRunBySubagent, stopPersistedRunBySubagent } from "../dynamicWorkflows/runStore.ts";
@@ -608,11 +609,6 @@ export interface ThreadManagementServiceShape {
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
   readonly streamDomainEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamDomainEventsFrom"];
 }
-
-export class ThreadManagementService extends Context.Service<
-  ThreadManagementService,
-  ThreadManagementServiceShape
->()("n9/orchestration-v2/ThreadManagementService") {}
 
 export const ACTIVE_RUN_STATUSES = [
   "preparing",
