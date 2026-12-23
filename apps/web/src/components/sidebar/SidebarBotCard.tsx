@@ -9,11 +9,16 @@ import { T, useGT, Var } from "gt-react";
 import { BugIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
+import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
+import {
+  resolveSidebarStageBackdropVariant,
+  useEnvironmentStageLabel,
+} from "../SidebarStageBackdrop";
 import {
   buildGithubDiagnosticsIssueUrl,
   installRecentRuntimeErrorCapture,
@@ -52,6 +57,7 @@ export function SidebarBotCardView(props: {
   readonly buildReportUrl?: () => string;
   readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
   readonly loadError?: string | null;
+  readonly onBackdrop?: boolean;
 }) {
   const gt = useGT();
   const [isReporting, setIsReporting] = useState(false);
@@ -124,32 +130,68 @@ export function SidebarBotCardView(props: {
   };
 
   if (props.cards.length === 0) {
+    const onBackdrop = props.onBackdrop === true;
     return (
       <div
         data-testid="sidebar-bot-card-empty"
-        className="relative z-10 mx-2 flex flex-col gap-1 rounded-lg p-2 ring-1 ring-foreground/[0.08] ring-inset group-data-[collapsible=icon]:hidden"
+        className={cn(
+          "relative z-10 mx-2 flex flex-col gap-1 rounded-lg p-2 ring-1 ring-inset group-data-[collapsible=icon]:hidden",
+          onBackdrop
+            ? "bg-black/35 text-white ring-white/20 backdrop-blur-xs"
+            : "ring-foreground/[0.08]",
+        )}
       >
         <div className="flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-muted-foreground text-sm">
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-sm",
+              onBackdrop ? "font-medium text-white" : "text-muted-foreground",
+            )}
+          >
             {props.loadError ? <T>Could not load bots</T> : <T>No bots yet</T>}
           </span>
-          <Button type="button" size="sm" variant="ghost" onClick={props.onOpenAll}>
-            <PlusIcon />
-            <T>Add bot</T>
-          </Button>
+          {onBackdrop ? (
+            <button
+              type="button"
+              onClick={props.onOpenAll}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 font-medium text-white text-sm outline-hidden ring-white/70 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-inset [&_svg]:size-3.5 [&_svg]:shrink-0"
+            >
+              <PlusIcon />
+              <T>Add bot</T>
+            </button>
+          ) : (
+            <Button type="button" size="sm" variant="ghost" onClick={props.onOpenAll}>
+              <PlusIcon />
+              <T>Add bot</T>
+            </Button>
+          )}
         </div>
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={isReporting}
-          data-testid="sidebar-report-github-button"
-          onClick={handleUploadReport}
-        >
-          <BugIcon />
-          {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
-          <ExternalLinkIcon />
-        </Button>
+        {onBackdrop ? (
+          <button
+            type="button"
+            disabled={isReporting}
+            data-testid="sidebar-report-github-button"
+            onClick={handleUploadReport}
+            className="inline-flex h-6 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 font-medium text-white text-xs outline-hidden ring-white/70 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-3.5 [&_svg]:shrink-0"
+          >
+            <BugIcon />
+            {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
+            <ExternalLinkIcon />
+          </button>
+        ) : (
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={isReporting}
+            data-testid="sidebar-report-github-button"
+            onClick={handleUploadReport}
+          >
+            <BugIcon />
+            {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
+            <ExternalLinkIcon />
+          </Button>
+        )}
       </div>
     );
   }
@@ -234,10 +276,12 @@ function ConnectedSidebarBotCard({
   environmentId,
   serverVersion,
   serverPlatform,
+  onBackdrop,
 }: {
   environmentId: EnvironmentId;
   serverVersion: string | null;
   serverPlatform: string | null;
+  onBackdrop: boolean;
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -283,6 +327,7 @@ function ConnectedSidebarBotCard({
     <SidebarBotCardView
       cards={cards}
       loadError={loadError}
+      onBackdrop={onBackdrop}
       buildReportUrl={() =>
         buildGithubDiagnosticsIssueUrl({
           source: "sidebar-bot-card",
@@ -308,7 +353,12 @@ function ConnectedSidebarBotCard({
 export const SidebarBotCard = memo(function SidebarBotCard() {
   const labsEnabled = useRoomsLabsEnabled();
   const primaryEnvironment = usePrimaryEnvironment();
+  const stageLabel = useEnvironmentStageLabel();
+  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   if (!labsEnabled || primaryEnvironment === null) return null;
+  const onBackdrop =
+    environmentIdentificationMode === "artwork" ||
+    resolveSidebarStageBackdropVariant(stageLabel, environmentIdentificationMode) !== null;
   const serverInfo = primaryEnvironment.serverConfig?.environment;
   const serverPlatform = serverInfo
     ? `${serverInfo.platform.os}/${serverInfo.platform.arch}`
@@ -318,6 +368,7 @@ export const SidebarBotCard = memo(function SidebarBotCard() {
       environmentId={primaryEnvironment.environmentId}
       serverVersion={serverInfo?.serverVersion ?? null}
       serverPlatform={serverPlatform}
+      onBackdrop={onBackdrop}
     />
   );
 });
