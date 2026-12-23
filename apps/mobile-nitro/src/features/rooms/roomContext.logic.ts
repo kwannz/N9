@@ -116,6 +116,11 @@ export function roomFolderRows(
   }));
 }
 
+/** Pins and notes stay editable for legacy rooms unless archived; permission is checked separately. */
+export function roomMetadataWritable(room: Pick<Room, "archivedAt">, canOperate: boolean): boolean {
+  return canOperate && room.archivedAt === null;
+}
+
 /** Composer, resume, proposal, and member writes require a non-archived bound room and permission. */
 export function roomWriteState(
   room: Pick<

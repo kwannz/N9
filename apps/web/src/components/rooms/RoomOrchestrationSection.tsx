@@ -78,11 +78,20 @@ function engineModeLabel(
   return resolve(msg("Free form"));
 }
 
+type RoomOrchestrationTarget = Pick<
+  Room,
+  "id" | "replyPolicy" | "handoffLimit" | "orchestration"
+> & {
+  readonly projectBinding?: Room["projectBinding"] | undefined;
+  readonly folders?: Room["folders"] | undefined;
+  readonly hostThreadId?: Room["hostThreadId"] | null | undefined;
+  readonly hasHostThread?: Room["hasHostThread"] | undefined;
+  readonly isZeroFolder?: Room["isZeroFolder"] | undefined;
+};
+
 export function RoomOrchestrationSection(props: {
   readonly environmentId: EnvironmentId;
-  readonly room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration"> & {
-    readonly projectBinding?: Room["projectBinding"];
-  };
+  readonly room: RoomOrchestrationTarget;
   readonly members: ReadonlyArray<RoomInstanceMember>;
   readonly canEdit: boolean;
 }) {

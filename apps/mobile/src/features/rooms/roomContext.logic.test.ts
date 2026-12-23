@@ -21,6 +21,7 @@ import {
   filterSummaryUnits,
   openableMemberThreads,
   primaryMemberThreadId,
+  roomMetadataWritable,
   roomThreadOpenableFor,
   roomWriteState,
   summaryTargetOpenable,
@@ -834,5 +835,8 @@ describe("room thread guards", () => {
     expect(roomWriteState(bound, false)).toEqual({ legacy: false, canChange: false });
     expect(roomWriteState(legacy, true)).toEqual({ legacy: true, canChange: false });
     expect(roomWriteState(archived, true)).toEqual({ legacy: false, canChange: false });
+    expect(roomMetadataWritable(legacy, true)).toBe(true);
+    expect(roomMetadataWritable(archived, true)).toBe(false);
+    expect(roomMetadataWritable(legacy, false)).toBe(false);
   });
 });

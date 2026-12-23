@@ -3080,18 +3080,14 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
-        if (existing.roomId !== undefined) {
-          if (Option.isNone(rooms)) {
-            return yield* failure("invalid_request", "Rooms are not available on this server.");
-          }
+        // Only a readable legacy room blocks edits; deleted or unreadable rooms leave the task's
+        // unchanged target alone, matching ScheduledTaskService.requireRoomTarget.
+        if (existing.roomId !== undefined && Option.isSome(rooms)) {
           const roomResult = yield* rooms.value.getRoom(existing.roomId).pipe(Effect.result);
-          if (Result.isFailure(roomResult)) {
-            return yield* failure(
-              "invalid_request",
-              `Could not verify the task's room: ${roomResult.failure.message}`,
-            );
-          }
-          if (roomProjectBinding(roomResult.success.room) !== "project") {
+          if (
+            Result.isSuccess(roomResult) &&
+            roomProjectBinding(roomResult.success.room) !== "project"
+          ) {
             return yield* failure(
               "invalid_request",
               "This room is not bound to a project yet. Bind it to a project before editing its scheduled task.",

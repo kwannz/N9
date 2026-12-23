@@ -388,15 +388,6 @@ const make = Effect.gen(function* () {
     "ManagedProjectFolders.isScratchProject",
   )(function* (projectId) {
     const probed = yield* scratchProbe;
-    if (Result.isFailure(probed)) {
-      // A base directory inside a Git checkout deliberately disables scratch; any other
-      // failed probe leaves the answer unknown and must fail closed.
-      if (probed.failure.repositoryRoot !== undefined) return false;
-      return yield* new ScratchProjectCheckError({
-        projectId: String(projectId),
-        cause: probed.failure,
-      });
-    }
     const project = yield* projects
       .getById(projectId)
       .pipe(
@@ -404,6 +395,20 @@ const make = Effect.gen(function* () {
           (cause) => new ScratchProjectCheckError({ projectId: String(projectId), cause }),
         ),
       );
+    if (Result.isFailure(probed)) {
+      // A base directory inside a Git checkout deliberately disables scratch; still reject an
+      // existing scratch row by its configured root path. Any other failed probe is unknown
+      // and must fail closed.
+      if (probed.failure.repositoryRoot !== undefined) {
+        if (Option.isNone(project)) return false;
+        const scratchRootPath = path.resolve(scratchFolderRoot(config.baseDir, path));
+        return path.resolve(project.value.workspaceRoot) === scratchRootPath;
+      }
+      return yield* new ScratchProjectCheckError({
+        projectId: String(projectId),
+        cause: probed.failure,
+      });
+    }
     if (Option.isNone(project)) return false;
     const root = yield* resolveScratchProjectRoot(probed.success).pipe(
       Effect.mapError(

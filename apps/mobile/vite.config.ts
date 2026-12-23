@@ -5,6 +5,7 @@ import "vite-plus/test/config";
 
 const reactTests = [
   "src/features/rooms/NewRoomForm.test.tsx",
+  "src/features/rooms/RoomContextReadOnly.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",

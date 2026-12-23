@@ -1,7 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId } from "@n9tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  RoomError,
+  RoomId,
+  type RoomSummary,
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -21,6 +28,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Git from "../vcs/GitVcsDriver.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as Mcp from "./OrchestratorMcpService.ts";
+import * as RoomService from "../rooms/RoomService.ts";
 
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
@@ -89,3 +97,107 @@ it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
     expect(result._tag).toBe("Failure");
   }).pipe(Effect.provide(layer)),
 );
+
+const roomId = RoomId.make("room:test");
+const projectId = ProjectId.make("project");
+
+const roomSummary = (binding: "project" | "legacy") =>
+  ({
+    room: {
+      id: roomId,
+      projectId,
+      archivedAt: null,
+      projectBinding: binding,
+      isZeroFolder: false,
+      folders: [projectId],
+      hostThreadId: "thread:host",
+      hasHostThread: true,
+      replyPolicy: "mentions",
+      handoffLimit: 4,
+    },
+    members: [],
+    state: {},
+  }) as never;
+
+it.effect("MCP schedule rejects legacy rooms and update accepts a deleted existing room", () => {
+  let current: Effect.Effect<RoomSummary, RoomError> = Effect.succeed(roomSummary("project"));
+  const testLayer = Schedules.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        dependencies,
+        Layer.succeed(RoomService.RoomService, {
+          getRoom: () => current,
+        } as never),
+      ),
+    ),
+  );
+  return Effect.gen(function* () {
+    const schedules = yield* Schedules.ScheduledTaskService;
+    const { task } = yield* schedules.upsert({
+      title: "Room review",
+      prompt: "Review",
+      projectId,
+      roomId,
+      schedule: { type: "interval", everyMs: 60_000 },
+      enabled: true,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    });
+
+    current = Effect.succeed(roomSummary("legacy"));
+    const legacyUpdate = yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.updateScheduledTask(client, { scheduledTaskId: task.id, enabled: false }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.result,
+    );
+    expect(legacyUpdate._tag).toBe("Failure");
+    if (legacyUpdate._tag === "Failure") {
+      expect(legacyUpdate.failure.code).toBe("invalid_request");
+      expect(legacyUpdate.failure.message).toContain("not bound to a project");
+    }
+
+    current = Effect.fail(
+      new RoomError({ code: "not_found", message: "The room no longer exists." }),
+    );
+    const deletedSchedule = yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.scheduleTask(client, {
+          roomId,
+          prompt: "Review",
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.result,
+    );
+    expect(deletedSchedule._tag).toBe("Failure");
+    const deletedUpdate = yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.updateScheduledTask(client, { scheduledTaskId: task.id, enabled: false }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.result,
+    );
+    expect(deletedUpdate._tag).toBe("Success");
+    if (deletedUpdate._tag === "Success") {
+      expect(deletedUpdate.success.enabled).toBe(false);
+    }
+
+    current = Effect.fail(new RoomError({ code: "internal", message: "projection read failed." }));
+    const unreadableUpdate = yield* Mcp.OrchestratorMcpService.pipe(
+      Effect.flatMap((mcp) =>
+        mcp.updateScheduledTask(client, { scheduledTaskId: task.id, title: "Renamed review" }),
+      ),
+      Effect.provide(Mcp.layer),
+      Effect.result,
+    );
+    expect(unreadableUpdate._tag).toBe("Success");
+    if (unreadableUpdate._tag === "Success") {
+      expect(unreadableUpdate.success.title).toBe("Renamed review");
+    }
+  }).pipe(Effect.provide(testLayer));
+});

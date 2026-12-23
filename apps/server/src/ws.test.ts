@@ -5735,7 +5735,10 @@ it.effect(
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -5992,6 +5995,7 @@ it.effect(
             Layer.mock(DirectEndpoints.DirectEndpoints)({}),
             Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
               namedProjectsRoot: "/unused",
+              isScratchProject: () => Effect.succeed(false),
             }),
             Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
             Layer.mock(ServerEnvironment.ServerEnvironment)({}),

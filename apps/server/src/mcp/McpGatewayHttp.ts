@@ -26,7 +26,7 @@ import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
-import { resolveRoomPrincipalForThreadWithPort } from "./roomAccessGate.ts";
+import { resolveRoomPrincipalForThreadWithPort, tombstonedRoomMessage } from "./roomAccessGate.ts";
 import {
   ThreadAccessPolicyPort,
   type ThreadAccessPolicyPortShape,
@@ -97,9 +97,17 @@ const roomAccessDenial = Effect.fn("McpGatewayHttp.roomAccessDenial")(function* 
   policyPort: ThreadAccessPolicyPortShape | undefined,
 ) {
   const principal = yield* resolveRoomPrincipalForThreadWithPort(threadId, policyPort);
-  if (principal.kind === "tombstoned") return "room_member_revoked" as const;
+  if (principal.kind === "tombstoned") {
+    return {
+      reason: "room_member_revoked" as const,
+      message: tombstonedRoomMessage(principal),
+    };
+  }
   if (principal.kind === "active_room_member" && !principal.roomAccess.allowMcp) {
-    return "room_mcp_disabled" as const;
+    return {
+      reason: "room_mcp_disabled" as const,
+      message: "This room member is not allowed to use N9 MCP tools.",
+    };
   }
   return undefined;
 });
@@ -156,18 +164,14 @@ const makeHandler = Effect.gen(function* () {
         return Effect.isEffect(effect) ? effect : Effect.undefined;
       }).pipe(Effect.catchCause(() => Effect.undefined));
       if (revokedThreadId !== undefined) {
-        const reason = yield* roomAccessDenial(revokedThreadId, threadAccessPolicy);
-        if (reason !== undefined) {
+        const denial = yield* roomAccessDenial(revokedThreadId, threadAccessPolicy);
+        if (denial !== undefined) {
           yield* Effect.logWarning("mcp-gateway.refused", {
             threadId: revokedThreadId,
             server: name,
-            reason,
+            reason: denial.reason,
           });
-          return refuse(
-            403,
-            "room_access_denied",
-            "This room member's MCP access is no longer available.",
-          );
+          return refuse(403, "room_access_denied", denial.message);
         }
       }
       yield* Effect.logWarning("mcp-gateway.refused", { server: name, reason: "credential" });
@@ -190,13 +194,9 @@ const makeHandler = Effect.gen(function* () {
       yield* Effect.logWarning("mcp-gateway.refused", {
         threadId: scope.thread.threadId,
         server: name,
-        reason: denial,
+        reason: denial.reason,
       });
-      return refuse(
-        403,
-        "room_access_denied",
-        "This room member's MCP access is no longer available.",
-      );
+      return refuse(403, "room_access_denied", denial.message);
     }
     const route = yield* gateway.upstream(scope, name);
     const allowed =

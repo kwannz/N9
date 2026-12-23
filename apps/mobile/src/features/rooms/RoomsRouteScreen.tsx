@@ -61,6 +61,7 @@ import {
   openableMemberThreads,
   primaryMemberThreadId,
   roomFolderRows,
+  roomMetadataWritable,
   roomThreadOpenableFor,
   roomWriteState,
   timelineAuthorOpenable,
@@ -874,7 +875,7 @@ function RoomTimelineScreen(props: {
           members={members}
           items={items}
           onOpenThread={openThread}
-          canEdit={canChange && canEditPins}
+          canEdit={roomMetadataWritable(room, canOperate) && canEditPins}
           onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
           pendingRemovedPinIds={pendingRemovePinIds}
           room={room}

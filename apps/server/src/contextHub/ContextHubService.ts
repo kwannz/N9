@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
+import { LEGACY_ROOM_ACCESS_MESSAGE } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { storeLargeTextPointer, type LargeTextPointerSaved } from "./largeTextPointer.ts";
 import {
   getSkillRow,
@@ -338,6 +339,7 @@ interface MemberAuthRow {
   readonly orchestration_json: string;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
+  readonly project_binding: string;
 }
 
 const parseJsonOrDefault = <A>(
@@ -1271,7 +1273,7 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const authRows = yield* sql<MemberAuthRow>`
               SELECT rmi.status, rmi.baseline_json, rmi.overrides_json, rmi.capabilities_json,
-                     r.orchestration_json, r.runtime_mode_ceiling, r.archived_at
+                     r.orchestration_json, r.runtime_mode_ceiling, r.archived_at, r.project_binding
               FROM room_member_instances rmi
               JOIN rooms r ON r.room_id = rmi.room_id
               WHERE rmi.room_id = ${principal.roomId}
@@ -1280,9 +1282,20 @@ const make = Effect.gen(function* () {
             `;
             const auth = authRows[0];
             if (auth === undefined || auth.status !== "active" || auth.archived_at !== null) {
+              let projectBinding = auth?.project_binding;
+              if (projectBinding === undefined) {
+                const roomRows = yield* sql<{ readonly project_binding: string }>`
+                  SELECT project_binding FROM rooms
+                  WHERE room_id = ${principal.roomId}
+                  LIMIT 1
+                `;
+                projectBinding = roomRows[0]?.project_binding;
+              }
               return yield* hubError(
                 "room_member_revoked",
-                "The calling room member has been removed.",
+                projectBinding !== undefined && projectBinding !== "project"
+                  ? LEGACY_ROOM_ACCESS_MESSAGE
+                  : "The calling room member has been removed.",
               );
             }
             const baseline = parseJsonOrDefault<BotTemplateSpec | undefined>(

@@ -18,7 +18,6 @@ import { isNetworkPath } from "@n9tools/shared/path";
 
 import {
   isRealPathWithinRoot,
-  LEGACY_ROOM_ACCESS_MESSAGE,
   ThreadAccessPolicyPort,
   type ThreadAccessPolicyPortShape,
   type ThreadAccessResolution,
@@ -185,14 +184,9 @@ export const resolveRoomPrincipalForThreadWithPort = Effect.fn(
       ...(roomId === undefined ? {} : { roomId }),
       ...(instanceId === undefined ? {} : { instanceId }),
       ...(legacy ? { reason: "legacy_room" as const } : {}),
-      message:
-        threadId === undefined
-          ? legacy
-            ? LEGACY_ROOM_ACCESS_MESSAGE
-            : "The calling room member has been removed."
-          : legacy
-            ? threadAccessTombstoneMessage(threadId, resolution)
-            : "The calling room member has been removed.",
+      message: legacy
+        ? threadAccessTombstoneMessage(threadId, resolution)
+        : "The calling room member has been removed.",
     } as const;
   }
   return { kind: "active_room_member", roomAccess: toRoomAccess(resolution) } as const;

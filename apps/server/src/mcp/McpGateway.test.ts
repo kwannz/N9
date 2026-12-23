@@ -800,6 +800,15 @@ it.live("refuses room members that are tombstoned or have MCP disabled with 403"
       instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
     } as ThreadAccessResolution;
     assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 403);
+    resolution = {
+      kind: "tombstoned",
+      roomId: RoomId.make("room:gateway-test"),
+      instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
+      reason: "legacy_room",
+    } as ThreadAccessResolution;
+    const legacyDenied = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    assert.strictEqual(legacyDenied.status, 403);
+    assert.include(yield* Effect.promise(() => legacyDenied.text()), "Bind it to a project");
     const token = "session-revoked";
     revokedHints.set(token, threadA);
     resolution = {

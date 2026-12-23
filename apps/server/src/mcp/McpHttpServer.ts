@@ -144,7 +144,7 @@ import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
-import { resolveRoomPrincipalForThreadWithPort } from "./roomAccessGate.ts";
+import { resolveRoomPrincipalForThreadWithPort, tombstonedRoomMessage } from "./roomAccessGate.ts";
 import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { routineSpan } from "@n9tools/shared/observability";
 
@@ -524,7 +524,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       if (revokedThreadId !== undefined) {
         const revokedPrincipal = yield* resolveRoomPrincipal(revokedThreadId);
         if (revokedPrincipal.kind === "tombstoned") {
-          return forbiddenRoomAccess("This room member's access has been revoked.");
+          return forbiddenRoomAccess(tombstonedRoomMessage(revokedPrincipal));
         }
         if (
           revokedPrincipal.kind === "active_room_member" &&
@@ -560,7 +560,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? ({ kind: "unmanaged" } as const)
         : yield* resolveRoomPrincipal(limited.thread.threadId);
     if (roomPrincipal.kind === "tombstoned") {
-      return forbiddenRoomAccess("This room member's access has been revoked.");
+      return forbiddenRoomAccess(tombstonedRoomMessage(roomPrincipal));
     }
     if (roomPrincipal.kind === "active_room_member" && !roomPrincipal.roomAccess.allowMcp) {
       return forbiddenRoomAccess("This room member is not allowed to use N9 MCP tools.");

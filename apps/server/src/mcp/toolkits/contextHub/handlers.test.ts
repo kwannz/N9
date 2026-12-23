@@ -156,11 +156,11 @@ const seedRoomWithMember = Effect.fn("contextHub.test.seed")(function* (
     INSERT OR IGNORE INTO rooms (
       room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
       runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
-      paused, archived_at, created_at, updated_at
+      paused, archived_at, project_binding, created_at, updated_at
     ) VALUES (
       ${input.roomId}, ${input.roomId}, 'User', NULL, 'mentions', 8,
       'full-access', '{"mode":"group_engine","engineMode":"moderated","moderatorInstanceId":"rmi:ctx-mod","maxTurnsPerRound":3}',
-      0, 0, 0, 0, NULL, ${ts}, ${ts}
+      0, 0, 0, 0, NULL, 'project', ${ts}, ${ts}
     )
   `;
   yield* sql`
@@ -342,6 +342,31 @@ describe("ContextHubToolkit ACL", () => {
         );
         assert.isTrue(unmanaged.isError === true);
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("uses binding guidance when a legacy room member fails auth", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const service = yield* ContextHubService.ContextHubService;
+      yield* seedRoomWithMember(sql, {
+        roomId: roomA,
+        instanceId: instanceA,
+        threadId: threadA,
+      });
+      yield* sql`UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${roomA}`;
+      yield* sql`
+          UPDATE room_member_instances SET status = 'removed'
+          WHERE instance_id = ${instanceA}
+        `;
+      const failed = yield* service
+        .ctxSsotPatch(
+          { roomId: roomA, instanceId: instanceA },
+          { scope: "main", expected_version: 0, goal: "body" },
+        )
+        .pipe(Effect.flip);
+      assert.strictEqual(failed.code, "room_member_revoked");
+      assert.include(failed.message, "Bind it to a project");
+    }).pipe(Effect.provide(layerTest)),
   );
 });
 

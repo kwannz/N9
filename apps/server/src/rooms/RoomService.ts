@@ -688,22 +688,57 @@ const isRoomError = Schema.is(RoomError);
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
 
+const errorTag = (cause: unknown): string | undefined =>
+  typeof cause === "object" && cause !== null && "_tag" in cause
+    ? String((cause as { readonly _tag?: unknown })._tag)
+    : undefined;
+
+const causeMessage = (cause: unknown): string => {
+  if (cause instanceof Error) return cause.message;
+  if (typeof cause === "string") return cause;
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    const message = (cause as { readonly message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return String(cause);
+};
+
+const nestedCause = (cause: unknown): unknown => {
+  if (typeof cause !== "object" || cause === null || !("cause" in cause)) return undefined;
+  const nested = (cause as { readonly cause?: unknown }).cause;
+  return nested === cause ? undefined : nested;
+};
+
+const findThreadNotFound = (cause: unknown, depth = 0): string | null => {
+  if (depth > 8) return null;
+  if (errorTag(cause) === "ProjectionStoreThreadNotFoundError") {
+    return causeMessage(cause);
+  }
+  const nested = nestedCause(cause);
+  return nested === undefined ? null : findThreadNotFound(nested, depth + 1);
+};
+
+const formatCauseChain = (cause: unknown, depth = 0): string => {
+  if (depth > 8) return "";
+  const message = causeMessage(cause).trim();
+  const nested = nestedCause(cause);
+  const nestedText = nested === undefined ? "" : formatCauseChain(nested, depth + 1);
+  if (nestedText.length === 0) return message;
+  return message.length === 0 ? nestedText : `${message} (${nestedText})`;
+};
+
 const threadRecordCheckError = (threadId: ThreadId) => (cause: unknown) => {
-  const tag =
-    typeof cause === "object" && cause !== null && "_tag" in cause
-      ? (cause as { readonly _tag?: unknown })._tag
-      : undefined;
-  if (tag === "ProjectionStoreThreadNotFoundError") {
+  const missingReason = findThreadNotFound(cause);
+  if (missingReason !== null) {
     return new RoomError({
       code: "invalid_request",
-      message: `The room references thread ${threadId}, which no longer exists. Remove or repair the room before binding it to a project.`,
+      message: `The room references thread ${threadId}, which no longer exists (${missingReason}). Delete the room or repair the missing thread before binding this legacy room to a project.`,
     });
   }
-  const detail =
-    cause instanceof Error ? cause.message : typeof cause === "string" ? cause : String(cause);
+  const detail = formatCauseChain(cause);
   return new RoomError({
     code: "internal",
-    message: `The room store could not check active work on thread ${threadId}: ${detail}`,
+    message: `The room store could not check active work on thread ${threadId}: ${detail.length > 0 ? detail : String(cause)}`,
   });
 };
 
@@ -3783,15 +3818,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         "ManagedProjectFolders is unavailable; cannot verify that the project is not the scratch project.",
       );
     }
-    const isScratch = yield* maybeManagedFolders.value.isScratchProject(projectId).pipe(
-      Effect.mapError(
-        (cause) =>
-          new RoomError({
-            code: "internal",
-            message: `The room store could not check whether project ${projectId} is the scratch project: ${cause.message}`,
-          }),
-      ),
-    );
+    const isScratch = yield* maybeManagedFolders.value
+      .isScratchProject(projectId)
+      .pipe(
+        Effect.mapError((cause) => new RoomError({ code: "internal", message: cause.message })),
+      );
     if (isScratch) {
       return yield* fail(
         "invalid_request",
@@ -4738,6 +4769,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             yield* assertThreadIdle(threadId);
           }
         }
+        // Removed members' leftover active threads are not in loaded.members; check them too.
+        const activeRoomThreads = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_instance_threads
+          WHERE room_id = ${input.roomId} AND binding_status = 'active'
+        `.pipe(Effect.mapError(toRoomError("read legacy room threads")));
+        for (const row of activeRoomThreads) {
+          yield* assertThreadIdle(ThreadId.make(row.thread_id));
+        }
         if (loaded.room.hasHostThread === true && !isSyntheticRoomHostThreadId(oldHostThreadId)) {
           yield* assertThreadIdle(oldHostThreadId);
         }
@@ -4777,8 +4816,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             : utterance,
         );
         const now = yield* nowIso;
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
 
-        yield* sql
+        const { replayed, postCommit: persistedPostCommit } = yield* sql
           .withTransaction(
             executeWithRoomReceiptDetailed({
               sql,
@@ -4786,6 +4828,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               scopeId: "rooms",
               action: "rooms.bindProject",
               requestPayload,
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
+              }),
               run: Effect.gen(function* () {
                 const roomStateRows = yield* sql<{
                   readonly project_binding: string;
@@ -4853,11 +4901,34 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
                   VALUES (${input.roomId}, ${input.projectId}, ${access}, ${now}, 0)
                 `.pipe(Effect.mapError(toRoomError("mount the room project")));
-                yield* cancelRoomRoundsInTransaction(sql, {
+                const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
                   roomId: input.roomId,
                   stopReason: "room_bound",
                   nowIso: now,
                 }).pipe(Effect.mapError(toRoomError("cancel legacy room rounds on bind")));
+                cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                const routeGenerationRows = yield* sql<{
+                  readonly epoch: number;
+                  readonly route_generation: number;
+                }>`
+                  SELECT epoch, route_generation FROM rooms
+                  WHERE room_id = ${input.roomId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("read the room's route generation")));
+                committedRouteGeneration =
+                  routeGenerationRows[0]?.route_generation ??
+                  (loaded.room.routeGeneration ?? 0) + 1;
+                const fenceThreadIds = [...new Set(cancelledRounds.affectedThreadIds)].filter(
+                  (tid) => !isPendingSyntheticThreadId(tid),
+                );
+                if (fenceThreadIds.length > 0) {
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    routeGenerationRows[0]?.epoch ?? loaded.state.epoch,
+                    committedRouteGeneration,
+                    fenceThreadIds,
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room bound to project");
+                }
 
                 const activeRows = yield* sql<{
                   readonly instance_id: string;
@@ -4980,6 +5051,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   }),
             ),
           );
+        const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        const shouldStopIsolated = replayed
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        if (fencesToExecute.length > 0 || shouldStopIsolated) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room bound to project", {
+            stopIsolatedSessions: shouldStopIsolated,
+          });
+        }
         return yield* getRoom(input.roomId);
       }),
     );
