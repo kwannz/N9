@@ -1,8 +1,9 @@
 // 职责：房间成员会话页（/rooms/$roomId?env=...&member=...）：合并成员工作状态头、线程 transcript 与直接对话 composer。
 // 边界：复用现有 ChatView 线程渲染与普通用户 turn 通道；不写入房间公共时间线，不请求 pending 线程。
-import type { EnvironmentId, RoomId, RoomSummary } from "@n9tools/contracts";
+import type { EnvironmentId, ProjectId, RoomId, RoomMember, RoomSummary } from "@n9tools/contracts";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
+  isPendingRoomThreadId,
   roomMemberSessionState,
   roomMountedFolders,
   type RoomMemberWorkStatus,
@@ -19,6 +20,7 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import ChatView from "../ChatView";
 import { Button } from "../ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
 
@@ -46,6 +48,7 @@ export function MemberSessionView(props: {
   readonly roomId: RoomId;
   readonly memberId: string;
   readonly initialSummary?: RoomSummary | undefined;
+  readonly threadId?: string | null | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -125,13 +128,56 @@ export function MemberSessionView(props: {
   }
 
   const session = roomMemberSessionState(member, snapshot);
-  const statusLabel = workStatusLabel(session.status, gt);
   const mounts = roomMountedFolders(room);
-  const folderId = mounts.length === 0 ? null : roomMemberCurrentFolder(member, room);
-  const folderLabel =
-    folderId === null
+  const labelForProject = (projectId: ProjectId): string =>
+    mounts.length === 0
       ? m(msg("No folder"))
-      : (snapshot?.projects.find((project) => project.id === folderId)?.title ?? folderId);
+      : (snapshot?.projects.find((project) => project.id === projectId)?.title ?? projectId);
+  const requestedThreadId = props.threadId ?? null;
+  const threadOptions: Array<{
+    readonly threadId: RoomMember["threadId"];
+    readonly label: string;
+  }> = [];
+  const seenThreadIds = new Set<string>();
+  const addThreadOption = (threadId: RoomMember["threadId"], projectId: ProjectId) => {
+    if (isPendingRoomThreadId(threadId) || seenThreadIds.has(threadId)) return;
+    seenThreadIds.add(threadId);
+    threadOptions.push({ threadId, label: labelForProject(projectId) });
+  };
+  for (const thread of member.threads ?? []) addThreadOption(thread.threadId, thread.projectId);
+  addThreadOption(
+    member.threadId,
+    mounts.length === 0 ? room.projectId : roomMemberCurrentFolder(member, room),
+  );
+  if (
+    requestedThreadId !== null &&
+    !isPendingRoomThreadId(requestedThreadId) &&
+    !seenThreadIds.has(requestedThreadId)
+  ) {
+    const snapshotThread =
+      snapshot?.threads.find((thread) => thread.id === requestedThreadId) ??
+      snapshot?.archivedThreads.find((thread) => thread.id === requestedThreadId);
+    addThreadOption(
+      requestedThreadId as RoomMember["threadId"],
+      snapshotThread?.projectId ??
+        (mounts.length === 0 ? room.projectId : roomMemberCurrentFolder(member, room)),
+    );
+  }
+  const activeThreadId =
+    requestedThreadId !== null &&
+    threadOptions.some((option) => option.threadId === requestedThreadId)
+      ? (requestedThreadId as RoomMember["threadId"])
+      : session.threadId;
+  const activeSession =
+    activeThreadId === null || activeThreadId === session.threadId
+      ? session
+      : roomMemberSessionState({ ...member, threadId: activeThreadId }, snapshot);
+  const activeThreadState = activeSession.threadState;
+  const activeFolderLabel =
+    threadOptions.find((option) => option.threadId === activeThreadId)?.label ??
+    (mounts.length === 0
+      ? m(msg("No folder"))
+      : labelForProject(roomMemberCurrentFolder(member, room)));
   const templateHead =
     member.templateId === undefined
       ? undefined
@@ -143,13 +189,15 @@ export function MemberSessionView(props: {
     member.pinnedVersion !== undefined &&
     templateHead !== undefined &&
     templateHead > member.pinnedVersion;
+  const statusLabel = workStatusLabel(activeSession.status, gt);
+  const pendingApprovalCount = activeSession.pendingApprovalCount;
   const threadRef =
-    session.threadId === null ? null : scopeThreadRef(props.environmentId, session.threadId);
+    activeThreadId === null ? null : scopeThreadRef(props.environmentId, activeThreadId);
   const openFullThread = () => {
-    if (session.threadId === null) return;
+    if (activeThreadId === null) return;
     void navigate({
       to: "/$environmentId/$threadId",
-      params: { environmentId: props.environmentId, threadId: session.threadId },
+      params: { environmentId: props.environmentId, threadId: activeThreadId },
     });
   };
   const panel: SideChatParentPanel | null =
@@ -193,11 +241,11 @@ export function MemberSessionView(props: {
               role="status"
               className={cn(
                 "shrink-0 rounded-full px-1.5 py-0.5 text-3xs",
-                session.status === "needs_attention"
+                activeSession.status === "needs_attention"
                   ? "bg-warning/15 text-warning-foreground"
-                  : session.status === "failed"
+                  : activeSession.status === "failed"
                     ? "bg-destructive/15 text-destructive"
-                    : session.status === "completed"
+                    : activeSession.status === "completed"
                       ? "bg-success/10 text-success-foreground"
                       : "bg-muted text-muted-foreground",
               )}
@@ -205,14 +253,54 @@ export function MemberSessionView(props: {
               {statusLabel}
             </span>
           </span>
-          {session.threadId === null ? null : (
+          {threadOptions.length > 1 ? (
+            <Select
+              value={activeThreadId ?? ""}
+              onValueChange={(value) => {
+                if (typeof value !== "string" || value === activeThreadId) return;
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: { env: props.environmentId, member: props.memberId, thread: value },
+                  replace: true,
+                });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-auto max-w-48" aria-label={m(msg("Folder"))}>
+                <SelectValue>{activeFolderLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {threadOptions.map((option) => (
+                  <SelectItem key={option.threadId} value={option.threadId}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          ) : null}
+          {pendingApprovalCount > 0 && activeThreadId !== null ? (
             <Button
               size="compact"
               variant="outline"
               render={
                 <Link
                   to="/$environmentId/$threadId"
-                  params={{ environmentId: props.environmentId, threadId: session.threadId }}
+                  params={{ environmentId: props.environmentId, threadId: activeThreadId }}
+                />
+              }
+            >
+              <span>{m(msg("Approval needed"))}</span>
+              <span className="tabular-nums">{pendingApprovalCount}</span>
+            </Button>
+          ) : null}
+          {activeThreadId === null ? null : (
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId: props.environmentId, threadId: activeThreadId }}
                 />
               }
             >
@@ -235,17 +323,17 @@ export function MemberSessionView(props: {
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>
-            {session.threadState === null
+            {activeThreadState === null
               ? m(msg("No run yet"))
-              : m(msg`Latest run: ${{ status: session.threadState.status }}`)}
+              : m(msg`Latest run: ${{ status: activeThreadState.status }}`)}
           </span>
-          {session.threadState?.lastError === null ||
-          session.threadState?.lastError === undefined ? null : (
+          {activeThreadState?.lastError === null ||
+          activeThreadState?.lastError === undefined ? null : (
             <span role="alert" className="max-w-64 truncate text-destructive">
-              {session.threadState.lastError}
+              {activeThreadState.lastError}
             </span>
           )}
-          <span>{folderLabel}</span>
+          <span>{activeFolderLabel}</span>
           {member.pinnedVersion === undefined ? null : (
             <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
               {`v${member.pinnedVersion}`}
@@ -258,7 +346,7 @@ export function MemberSessionView(props: {
           ) : null}
         </div>
       </div>
-      {session.threadId === null ? (
+      {activeThreadId === null ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
           <p className="max-w-sm text-muted-foreground text-sm">
             <T>
@@ -294,7 +382,7 @@ export function MemberSessionView(props: {
             <ComposerHandleContext value={null}>
               <ChatView
                 environmentId={props.environmentId}
-                threadId={session.threadId}
+                threadId={activeThreadId}
                 routeKind="server"
                 embedded={panel ?? undefined}
                 composerDisabledReason={disabledReason}

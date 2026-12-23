@@ -528,17 +528,12 @@ export function roomEmptyMentionNoticeVisible(
 export interface RoomHomeFolderInput {
   readonly projectId: ProjectId;
   readonly hostThreadId?: Room["hostThreadId"] | null;
+  readonly hasHostThread?: Room["hasHostThread"];
 }
 
 /** Whether removing a folder is forbidden because it is the room's host-bound home folder. */
 export function roomHomeFolderLocked(room: RoomHomeFolderInput, projectId: ProjectId): boolean {
-  const hostThreadId = room.hostThreadId;
-  return (
-    projectId === room.projectId &&
-    hostThreadId !== undefined &&
-    hostThreadId !== null &&
-    !isSyntheticRoomHostThreadId(hostThreadId)
-  );
+  return projectId === room.projectId && roomHasRealHostThread(room);
 }
 
 /** Current room orchestration policy, defaulting to router semantics for older servers. */
@@ -651,6 +646,8 @@ export interface RoomMemberThreadState {
   readonly visibleItemCount: number;
   /** A runtime request or an actionable plan: the room row's affordances can change. */
   readonly needsAttention: boolean;
+  /** A runtime approval request is waiting for a person. */
+  readonly pendingApproval: boolean;
   /** The thread's latest provider error, when one was recorded. */
   readonly lastError: string | null;
 }
@@ -688,6 +685,7 @@ const memberThreadState = (
     itemCount: thread.itemCount,
     visibleItemCount: thread.visibleItemCount,
     needsAttention: thread.pendingRuntimeRequest !== null || thread.hasActionableProposedPlan,
+    pendingApproval: thread.pendingRuntimeRequest != null,
     lastError: thread.lastError ?? null,
   };
 };
@@ -734,6 +732,8 @@ export interface RoomMemberSessionState {
   readonly threadState: RoomMemberThreadState | null;
   readonly lastActivityAt: string | null;
   readonly nextHeartbeatAt: string | null;
+  /** Pending runtime approvals on the member session thread. */
+  readonly pendingApprovalCount: number;
 }
 
 /** Derives a member's session state from the shell snapshot, falling back to server health. */
@@ -746,25 +746,28 @@ export function roomMemberSessionState(
     threadId === null ? null : roomMemberThreadState(snapshot, { ...member, threadId });
   const health = member.health;
   const status: RoomMemberWorkStatus =
-    threadState?.needsAttention === true || health === "waiting"
-      ? "needs_attention"
-      : threadState?.active === true || health === "working"
-        ? "working"
-        : health === "stalled"
-          ? "stalled"
-          : threadState?.status === "failed" || health === "crashed"
-            ? "failed"
-            : threadState?.status === "completed"
-              ? "completed"
-              : threadId === null
-                ? "not_started"
-                : "idle";
+    health === "stalled"
+      ? "stalled"
+      : health === "crashed"
+        ? "failed"
+        : threadState?.needsAttention === true || health === "waiting"
+          ? "needs_attention"
+          : threadState?.active === true || health === "working"
+            ? "working"
+            : threadState?.status === "failed"
+              ? "failed"
+              : threadState?.status === "completed"
+                ? "completed"
+                : threadId === null
+                  ? "not_started"
+                  : "idle";
   return {
     status,
     threadId,
     threadState,
     lastActivityAt: member.lastActivityAt ?? null,
     nextHeartbeatAt: member.nextHeartbeatAt ?? null,
+    pendingApprovalCount: threadState?.pendingApproval === true ? 1 : 0,
   };
 }
 

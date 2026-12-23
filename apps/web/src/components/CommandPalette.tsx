@@ -148,7 +148,7 @@ import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
 import { openBotCreateDialog } from "./rooms/botCreateDialogStore";
-import { botEnvironment } from "./rooms/roomAtoms";
+import { botEnvironment, botTemplateEnvironment } from "./rooms/roomAtoms";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -626,6 +626,9 @@ function OpenCommandPaletteDialog(props: {
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const roomsLabsEnabled = useRoomsLabsEnabled();
   const canCreateBot = useAtomValue(botEnvironment.create.permissionAtom(primaryEnvironmentId));
+  const canCreateTemplate = useAtomValue(
+    botTemplateEnvironment.create.permissionAtom(primaryEnvironmentId),
+  );
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2588,9 +2591,9 @@ function OpenCommandPaletteDialog(props: {
       searchTerms: ["new bot template", "new template", "bot template", "templates", "bots"],
       title: gt`New bot template`,
       icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
-      disabled: primaryEnvironmentId === null || !canCreateBot,
+      disabled: primaryEnvironmentId === null || !canCreateTemplate,
       run: async () => {
-        if (primaryEnvironmentId !== null && canCreateBot) {
+        if (primaryEnvironmentId !== null && canCreateTemplate) {
           await navigate({
             to: "/bot-templates",
             search: { env: primaryEnvironmentId, new: "1" },

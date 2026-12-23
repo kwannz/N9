@@ -424,7 +424,11 @@ describe("RoomView permissions", () => {
       expect(navigate).toHaveBeenCalledWith({
         to: "/rooms/$roomId",
         params: { roomId },
-        search: { env: environmentId, member: RoomMemberId.make("rmi:red") },
+        search: {
+          env: environmentId,
+          member: RoomMemberId.make("rmi:red"),
+          thread: ThreadId.make("thread:red"),
+        },
       }),
     );
   });

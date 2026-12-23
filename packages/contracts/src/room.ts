@@ -98,7 +98,10 @@ export const Room = Schema.Struct({
    * Older servers omit it; read it through `roomFolderIds`.
    */
   folders: Schema.Array(ProjectId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  /** The human thread the room speaks through, kept as its canonical human member. */
+  /**
+   * The human thread the room speaks through, kept as its canonical human member.
+   * Zero-folder rooms synthesize `room-host:<roomId>` here instead of a real thread.
+   */
   hostThreadId: ThreadId,
   replyPolicy: RoomReplyPolicy,
   handoffLimit: NonNegativeInt,
@@ -119,7 +122,7 @@ export const Room = Schema.Struct({
   metadataVersion: Schema.optional(NonNegativeInt),
   /** True when the room has zero mounted project folders (chat-only room). */
   isZeroFolder: Schema.optional(Schema.Boolean),
-  /** True when the room has a real host thread; zero-folder rooms have none. */
+  /** True when the host thread is backed by a real thread; zero-folder rooms have none. */
   hasHostThread: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -128,10 +131,7 @@ export type Room = typeof Room.Type;
 
 const SYNTHETIC_HOST_THREAD_PREFIX = "room-host:";
 
-/**
- * Whether a thread id belongs to a real host thread. Older servers synthesize
- * `room-host:<roomId>` for zero-folder rooms, which is not backed by any projection.
- */
+/** Whether a thread id is the synthetic placeholder older servers use for zero-folder rooms. */
 export function isSyntheticRoomHostThreadId(threadId: string | null | undefined): boolean {
   return typeof threadId === "string" && threadId.startsWith(SYNTHETIC_HOST_THREAD_PREFIX);
 }

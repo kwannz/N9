@@ -23,6 +23,7 @@ import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BotConversationView } from "./BotConversationView";
 import { BotCreateDialog } from "./BotCreateDialog";
 import { botEnvironment, botTemplateEnvironment } from "./roomAtoms";
+import { useRoomsLabsEnabled } from "./roomLabs";
 
 export interface BotsSearch {
   readonly env?: string | undefined;
@@ -35,6 +36,7 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
   const params = useParams({ strict: false });
   const routeBotId = props.botId ?? (typeof params.botId === "string" ? params.botId : undefined);
   const [creatingBot, setCreatingBot] = useState(false);
+  const labsEnabled = useRoomsLabsEnabled();
 
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -67,6 +69,24 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
       : (connected.find((environment) => environment.environmentId === environmentId)?.label ??
         environmentId);
 
+  if (!labsEnabled) {
+    return (
+      <SidebarInset {...workspaceAreaProps("rooms", 1)} className="h-dvh">
+        <WorkspacePageHeader electron={isElectron} className="border-b" />
+        <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
+          <h1 className="font-semibold text-xl">
+            <T>N9 Bots are off</T>
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            <T>Turn on N9 Bots in Labs to open N9 Bots from the command palette.</T>
+          </p>
+          <Button render={<Link to="/settings/labs" />}>
+            <T>Open Labs</T>
+          </Button>
+        </div>
+      </SidebarInset>
+    );
+  }
   return (
     <SidebarInset
       {...workspaceAreaProps("rooms", 1)}
@@ -118,7 +138,17 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
             size="compact"
             variant="outline"
             disabled={environmentId === null || !canCreateTemplate}
-            render={<Link to="/bot-templates" search={{ env: environmentId ?? undefined }} />}
+            render={
+              <Link
+                to="/bot-templates"
+                search={{ env: environmentId ?? undefined }}
+                aria-disabled={environmentId === null || !canCreateTemplate || undefined}
+                tabIndex={environmentId === null || !canCreateTemplate ? -1 : undefined}
+                onClick={(event) => {
+                  if (environmentId === null || !canCreateTemplate) event.preventDefault();
+                }}
+              />
+            }
           >
             <LayoutTemplateIcon />
             <T>Bot templates</T>

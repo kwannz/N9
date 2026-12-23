@@ -25,6 +25,7 @@ import {
   type RoomMember,
   type RoomOpenTell,
   type RoomPendingDelivery,
+  type RoomSummary,
   type RoomTimelineItem,
   type RuntimeMode,
   type ServerProvider,
@@ -3765,6 +3766,81 @@ it.effect(
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
+);
+
+it.effect("derives listRooms member health from runs, approvals and activity", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T01:00:00.000Z"));
+        const { roomId } = yield* seed(harness.rooms, 8, "mentions");
+        const sql = yield* SqlClient.SqlClient;
+        const createdAt = "2026-12-23T00:00:00.000Z";
+        const oldActivity = "2000-01-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) VALUES (
+            'run:health:red', ${redThread}, 1, 'claudeAgent', 'running', ${createdAt}, '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) VALUES (
+            'run:health:blue', ${blueThread}, 1, 'claudeAgent', 'failed', ${createdAt}, '{}'
+          )
+        `;
+        const memberOf = (summary: RoomSummary, threadId: ThreadId) =>
+          summary.members.find((member) => member.threadId === threadId)!;
+
+        const working = yield* harness.rooms.listRooms();
+        const workingRoom = working.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(workingRoom, redThread).health, "working");
+        assert.isNull(memberOf(workingRoom, redThread).lastActivityAt);
+        assert.strictEqual(memberOf(workingRoom, blueThread).health, "crashed");
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests (
+            runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+          ) VALUES (
+            'request:health:red', ${redThread}, 'node:health:red', 'approval', 'pending',
+            ${createdAt}, '{}'
+          )
+        `;
+        const waiting = yield* harness.rooms.listRooms();
+        const waitingRoom = waiting.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(waitingRoom, redThread).health, "waiting");
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests
+          SET status = 'completed'
+          WHERE runtime_request_id = 'request:health:red'
+        `;
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+            actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            'event:health:activity', 'thread', ${redThread}, 1, 'message.updated', ${oldActivity},
+            'server', '{}', '{}', 1
+          )
+        `;
+        const stalled = yield* harness.rooms.listRooms();
+        const stalledRoom = stalled.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(stalledRoom, redThread).health, "stalled");
+        assert.isNotNull(memberOf(stalledRoom, redThread).lastActivityAt);
+
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${blueThread}`;
+        const idle = yield* harness.rooms.listRooms();
+        const idleRoom = idle.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(idleRoom, blueThread).health, "idle");
+        assert.isNull(memberOf(idleRoom, blueThread).lastActivityAt);
+      }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
 );
 
 it.effect(

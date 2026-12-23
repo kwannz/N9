@@ -154,6 +154,16 @@ describe("room member session state", () => {
     expect(roomMemberSessionState(sessionMember(), null).status).toBe("idle");
   });
 
+  it("lets stalled and crashed health win over a live active thread", () => {
+    const live = snapshot([thread("thread-0", { status: "running", activeRunId: "run-1" })]);
+    expect(roomMemberSessionState(sessionMember({ health: "stalled" }), live).status).toBe(
+      "stalled",
+    );
+    expect(roomMemberSessionState(sessionMember({ health: "crashed" }), live).status).toBe(
+      "failed",
+    );
+  });
+
   it("counts attention and failed bot members only", () => {
     const human: RoomMember = {
       ...sessionMember({ memberId: "human:room" }),
@@ -993,6 +1003,12 @@ describe("phase 2 folder and orchestration helpers", () => {
     expect(roomHomeFolderLocked(room, home)).toBe(true);
     expect(roomHomeFolderLocked(room, api)).toBe(false);
     expect(roomHomeFolderLocked({ projectId: home, hostThreadId: null }, home)).toBe(false);
+    expect(
+      roomHomeFolderLocked(
+        { projectId: home, hostThreadId: "thread:host" as never, hasHostThread: false },
+        home,
+      ),
+    ).toBe(false);
     expect(isPendingRoomThreadId("pending:rmi:1")).toBe(true);
     expect(isPendingRoomThreadId("thread:1")).toBe(false);
   });

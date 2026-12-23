@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   links: [] as Array<unknown>,
   canCreateBot: true,
   canCreateTemplate: true,
+  labsEnabled: true,
   botsQuery: {
     data: { bots: [] } as unknown,
     error: null as string | null,
@@ -36,16 +37,27 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
       params,
       search,
       onClick,
+      ...rest
     }: {
       readonly children?: unknown;
       readonly to?: unknown;
       readonly params?: unknown;
       readonly search?: unknown;
-      readonly onClick?: (event: unknown) => void;
+      readonly onClick?: (event: { readonly preventDefault: () => void }) => void;
+      readonly [key: string]: unknown;
     }) => {
       state.links.push({ to, params, search });
       return (
-        <a href="#" onClick={(event) => onClick?.(event)}>
+        <a
+          href="#"
+          {...rest}
+          onClick={(event) => {
+            let prevented = false;
+            onClick?.({ preventDefault: () => (prevented = true) });
+            if (!prevented) state.navigations.push({ to, params, search });
+            event.preventDefault();
+          }}
+        >
           {children as never}
         </a>
       );
@@ -142,12 +154,21 @@ vi.mock(
     }) as never,
 );
 
+vi.mock(
+  import("./roomLabs"),
+  () =>
+    ({
+      useRoomsLabsEnabled: () => state.labsEnabled,
+    }) as never,
+);
+
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { BotsPage, BotContentPage } from "./BotsPage";
 
 describe("BotsPage navigation", () => {
   it("lists active Bots and routes creation to the new Bot session", async () => {
+    state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = {};
     state.links = [];
@@ -165,8 +186,7 @@ describe("BotsPage navigation", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<BotsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<BotsPage />);
     expect(page.getByRole("link", { name: /Scout/ })).toBeVisible();
     expect(page.getByText("Gone")).not.toBeInTheDocument();
     expect(state.links).toContainEqual({
@@ -177,6 +197,7 @@ describe("BotsPage navigation", () => {
   });
 
   it("renders the selected Bot conversation route", async () => {
+    state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = { botId: "bot:scout" };
     state.links = [];
@@ -189,14 +210,14 @@ describe("BotsPage navigation", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<BotContentPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<BotContentPage />);
     await expect.element(page.getByTestId("bot-conversation")).toHaveTextContent("bot:scout");
   });
 });
 
 describe("BotsPage actions", () => {
   it("creates a Bot from the header dialog and opens its session", async () => {
+    state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = {};
     state.links = [];
@@ -204,8 +225,7 @@ describe("BotsPage actions", () => {
     state.canCreateBot = true;
     state.canCreateTemplate = true;
     state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
-    await using screen = await render(<BotsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<BotsPage />);
     await userEvent.click(page.getByRole("button", { name: "New Bot" }));
     await userEvent.click(page.getByRole("button", { name: "bot-create-submit" }));
     expect(state.navigations).toEqual([
@@ -214,6 +234,7 @@ describe("BotsPage actions", () => {
   });
 
   it("disables the header actions without permission", async () => {
+    state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = {};
     state.links = [];
@@ -221,13 +242,30 @@ describe("BotsPage actions", () => {
     state.canCreateBot = false;
     state.canCreateTemplate = false;
     state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
-    await using screen = await render(<BotsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<BotsPage />);
     await expect.element(page.getByRole("button", { name: "New Bot" })).toBeDisabled();
-    await expect.element(page.getByText("Bot templates")).toBeVisible();
+    const templates = page.getByText("Bot templates");
+    expect(templates.element().closest('[aria-disabled="true"]')).not.toBeNull();
+    await act(() => {
+      (templates.element() as HTMLElement).click();
+    });
+    expect(state.navigations).toEqual([]);
+  });
+
+  it("shows the Labs off state when Rooms is disabled", async () => {
+    state.labsEnabled = false;
+    state.search = { env: "env:two" };
+    state.params = {};
+    state.links = [];
+    state.navigations = [];
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
+    await using _screen = await render(<BotsPage />);
+    await expect.element(page.getByRole("heading", { name: "N9 Bots are off" })).toBeVisible();
+    expect(page.getByRole("button", { name: "New Bot" }).elements()).toHaveLength(0);
   });
 
   it("switches environment back to the Bots index", async () => {
+    state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = {};
     state.links = [];
@@ -235,8 +273,7 @@ describe("BotsPage actions", () => {
     state.canCreateBot = true;
     state.canCreateTemplate = true;
     state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
-    await using screen = await render(<BotsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<BotsPage />);
     await userEvent.click(page.getByRole("combobox", { name: "Environment" }));
     await userEvent.click(page.getByRole("option", { name: "One" }));
     expect(state.navigations).toEqual([

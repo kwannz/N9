@@ -20,6 +20,7 @@ const entities = vi.hoisted(() => ({
 }));
 const palette = vi.hoisted(() => ({
   canCreateBot: false,
+  canCreateTemplate: false,
   primaryEnvironmentId: null as EnvironmentId | null,
 }));
 vi.mock("../state/environments", async (original) => {
@@ -39,6 +40,13 @@ vi.mock("./rooms/roomAtoms", async (original) => {
       create: {
         ...actual.botEnvironment.create,
         permissionAtom: () => Atom.make(palette.canCreateBot),
+      },
+    },
+    botTemplateEnvironment: {
+      ...actual.botTemplateEnvironment,
+      create: {
+        ...actual.botTemplateEnvironment.create,
+        permissionAtom: () => Atom.make(palette.canCreateTemplate),
       },
     },
   } as never;
@@ -84,6 +92,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.activeThread = state.activeThread;
   entities.handleNewThread.mockClear();
   palette.canCreateBot = false;
+  palette.canCreateTemplate = false;
   palette.primaryEnvironmentId = null;
   closeBotCreateDialog();
 }
@@ -240,6 +249,7 @@ describe("CommandPalette open intents", () => {
     setup();
     palette.primaryEnvironmentId = EnvironmentId.make("env:primary");
     palette.canCreateBot = true;
+    palette.canCreateTemplate = true;
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "new bot" });
@@ -250,6 +260,30 @@ describe("CommandPalette open intents", () => {
 
     openCommandPalette({ query: "new bot template" });
     await expect.element(page.getByRole("option", { name: /New bot template/ })).toBeVisible();
+  });
+
+  it("gates New bot template on the template create permission", async () => {
+    setup();
+    palette.primaryEnvironmentId = EnvironmentId.make("env:primary");
+    palette.canCreateBot = true;
+    palette.canCreateTemplate = false;
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "new bot template" });
+    expect(page.getByRole("option", { name: /New bot template/ }).elements()).toHaveLength(0);
+
+    palette.canCreateTemplate = true;
+    await screen.unmount();
+    await using second = await render(<CommandPalette>{null}</CommandPalette>);
+    const navigate = vi.spyOn(second.router!, "navigate").mockResolvedValue(undefined);
+    openCommandPalette({ query: "new bot template" });
+    await expect.element(page.getByRole("option", { name: /New bot template/ })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: /New bot template/ }));
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/bot-templates",
+        search: { env: EnvironmentId.make("env:primary"), new: "1" },
+      }),
+    );
   });
 
   it("gates New Bot on the primary environment's create permission", async () => {
@@ -273,16 +307,5 @@ describe("CommandPalette open intents", () => {
       environmentId: "env:primary",
     });
     closeBotCreateDialog();
-
-    const navigate = vi.spyOn(_second.router!, "navigate").mockResolvedValue(undefined);
-    openCommandPalette({ query: "new bot template" });
-    await expect.element(page.getByRole("option", { name: /New bot template/ })).toBeVisible();
-    await userEvent.click(page.getByRole("option", { name: /New bot template/ }));
-    await vi.waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({
-        to: "/bot-templates",
-        search: { env: EnvironmentId.make("env:primary"), new: "1" },
-      }),
-    );
   });
 });

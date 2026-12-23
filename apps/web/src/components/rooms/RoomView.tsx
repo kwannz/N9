@@ -463,7 +463,11 @@ export function RoomView(props: {
       void navigate({
         to: "/rooms/$roomId",
         params: { roomId: props.roomId },
-        search: { env: props.environmentId, member: member.memberId },
+        search: {
+          env: props.environmentId,
+          member: member.memberId,
+          thread: threadId,
+        },
       });
       return;
     }

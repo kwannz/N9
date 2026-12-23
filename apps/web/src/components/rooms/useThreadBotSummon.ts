@@ -38,6 +38,13 @@ export function useThreadBotSummon(
       const mention = /^@(\S*)/u.exec(text.trimStart());
       // Path mentions (`@src/a.ts`) never name a bot, so they skip the bot list fetch.
       if (mention === null || (mention[1] ?? "").includes("/")) return null;
+      const rooms = await fetchRooms({
+        environmentId: threadRef.environmentId,
+        input: {},
+      });
+      if (rooms._tag === "Success" && isBotMemberThread(rooms.value.rooms, threadRef.threadId)) {
+        return null;
+      }
       const instantiated = await fetchInstantiatedBots({
         environmentId: threadRef.environmentId,
         input: {},
@@ -50,16 +57,7 @@ export function useThreadBotSummon(
         input: {},
       });
       if (legacy._tag !== "Success") return null;
-      const legacyMatch = leadingBotSummon(text, legacy.value.bots);
-      if (legacyMatch === null) return null;
-      const rooms = await fetchRooms({
-        environmentId: threadRef.environmentId,
-        input: {},
-      });
-      if (rooms._tag === "Success" && isBotMemberThread(rooms.value.rooms, threadRef.threadId)) {
-        return null;
-      }
-      return legacyMatch;
+      return leadingBotSummon(text, legacy.value.bots);
     },
     summon: async (text) => {
       const result = await summonCommand({

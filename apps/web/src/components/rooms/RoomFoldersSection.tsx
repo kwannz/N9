@@ -21,6 +21,7 @@ export function RoomFoldersSection(props: {
   readonly environmentId: EnvironmentId;
   readonly room: Pick<Room, "id" | "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
     readonly hostThreadId?: Room["hostThreadId"] | null;
+    readonly hasHostThread?: Room["hasHostThread"];
   };
   readonly canEdit?: boolean;
 }) {

@@ -49,6 +49,8 @@ export interface RoomsSearch {
   readonly env?: string | undefined;
   readonly room?: string | undefined;
   readonly member?: string | undefined;
+  /** Thread (folder thread) the member session should open first. */
+  readonly thread?: string | undefined;
   /** Member whose settings editor the room page should focus. */
   readonly memberSettings?: string | undefined;
   /** Set to open the new-room dialog, e.g. from the command palette. */
@@ -283,23 +285,22 @@ function RoomsSidebar(props: {
     }
     return stored;
   });
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- expands the room selected by the route when navigation changes
+  const selectionKey = `${props.selectedRoomId ?? ""}:${props.selectedMemberId ?? ""}`;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- expands the route-selected room and re-expands on same-room member selection
   useEffect(() => {
     const roomId = props.selectedRoomId;
-    if (roomId === undefined) return;
+    if (roomId === undefined || selectionKey.length === 0) return;
     // oxlint-disable-next-line react/set-state-in-effect -- route selection opens that room's member list
     setExpanded((current) => {
       if (current.has(roomId)) return current;
       return new Set([...current, roomId]);
     });
-  }, [props.selectedRoomId]);
+  }, [props.selectedRoomId, selectionKey]);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- persists the expanded room set for this environment in localStorage
   useEffect(() => {
     writeExpandedRooms(props.environmentId, expanded);
   }, [props.environmentId, expanded]);
-  const showArchived =
-    props.archivedOpen ||
-    props.archivedRooms.some((summary) => summary.room.id === props.selectedRoomId);
+  const showArchived = props.archivedOpen;
   const toggleRoom = (roomId: string) =>
     setExpanded((current) => {
       const next = new Set(current);
@@ -412,7 +413,10 @@ function ConnectedRooms(props: {
   const [creatingRoomState, setCreatingRoomState] = useState(false);
   const creatingRoom = creatingRoomState || props.search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
-  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archivedOverride, setArchivedOverride] = useState<{
+    readonly roomId: string | null;
+    readonly open: boolean;
+  } | null>(null);
   const listQuery = useEnvironmentQuery(
     roomEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
@@ -441,6 +445,12 @@ function ConnectedRooms(props: {
       : (roomInstanceMembers(selectedRoom.members).find(
           (member) => member.memberId === memberSettingsId,
         ) ?? null);
+  const selectedArchivedRoomId =
+    selectedRoom?.room.archivedAt != null ? selectedRoom.room.id : null;
+  const showArchived =
+    archivedOverride !== null && archivedOverride.roomId === selectedArchivedRoomId
+      ? archivedOverride.open
+      : selectedArchivedRoomId !== null;
   const addingMemberRoom =
     addingMemberTo === null
       ? null
@@ -457,8 +467,12 @@ function ConnectedRooms(props: {
     listPending: listQuery.isPending,
     canCreateRoom,
     canAddMember,
-    archivedOpen,
-    onToggleArchived: () => setArchivedOpen((open) => !open),
+    archivedOpen: showArchived,
+    onToggleArchived: () =>
+      setArchivedOverride({
+        roomId: selectedArchivedRoomId,
+        open: !showArchived,
+      }),
     onCreateRoom: () => setCreatingRoomState(true),
     onAddMember: (roomId: string) => setAddingMemberTo(roomId),
     onNavigate: () => props.setSidebarOpen(false),
@@ -548,6 +562,7 @@ function ConnectedRooms(props: {
           roomId={selectedRoom.room.id}
           memberId={selectedMember.memberId}
           initialSummary={selectedRoom}
+          threadId={props.search.thread ?? null}
         />
       )
     ) : (

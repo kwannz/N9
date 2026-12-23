@@ -15,7 +15,7 @@ There are two ways to start a room.
 
 The **Rooms** page lists only your rooms. Each room row has its own chevron to expand or collapse its bot members (the human host is not listed). The room selected by the route expands automatically, and the expanded set is remembered per environment in local storage. On narrow windows the room list opens as an overlay drawer and closes after you pick a room or member.
 
-Select a member to open that member's session page. Its header shows the member's work status, latest run status and error, pending approvals, current folder, and template version; **Open full thread** leads to the regular thread page for deeper controls. Standalone Bots live on the separate **Bots** page (`/bots`), not in the room list.
+Select a member to open that member's session page. Its header shows the member's work status, latest run status and error, an explicit pending-approval count entry, current folder, and template version; **Open full thread** leads to the regular thread page for deeper controls. Link to a specific message thread with the `thread` query parameter (for example `/rooms/<roomId>?env=<id>&member=<memberId>&thread=<threadId>`), or switch between the member's folder threads from the header when more than one exists. Standalone Bots live on the separate **Bots** page (`/bots`), not in the room list.
 
 ## Folders
 

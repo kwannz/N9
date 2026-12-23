@@ -17,6 +17,7 @@ export const Route = createFileRoute("/_chat/rooms")({
     env: readParam(raw.env),
     room: readParam(raw.room),
     member: readParam(raw.member),
+    thread: readParam(raw.thread),
     memberSettings: readParam(raw.memberSettings),
     new: readParam(raw.new),
     project: readParam(raw.project),

@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
+  searchListeners: new Set<() => void>(),
   navigations: [] as Array<unknown>,
   search: {} as Record<string, string | undefined>,
   params: {} as Record<string, string | undefined>,
@@ -29,8 +30,14 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+function setRoomsSearch(next: Record<string, string | undefined>) {
+  state.search = next;
+  for (const listener of state.searchListeners) listener();
+}
+
 vi.mock(import("@tanstack/react-router"), async (original) => {
   const actual = await original<typeof import("@tanstack/react-router")>();
+  const React = await import("react");
   return {
     ...actual,
     useNavigate:
@@ -39,7 +46,15 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
         state.navigations.push(options);
         return Promise.resolve();
       },
-    useSearch: () => state.search,
+    useSearch: () =>
+      React.useSyncExternalStore(
+        (onChange) => {
+          state.searchListeners.add(onChange);
+          return () => state.searchListeners.delete(onChange);
+        },
+        () => state.search,
+        () => state.search,
+      ),
     useParams: () => state.params,
     Link: ({
       children,
@@ -147,8 +162,13 @@ vi.mock(
   import("./MemberSessionView"),
   () =>
     ({
-      MemberSessionView: (props: { readonly memberId: string }) => (
-        <div data-testid="member-session">{props.memberId}</div>
+      MemberSessionView: (props: {
+        readonly memberId: string;
+        readonly threadId?: string | null | undefined;
+      }) => (
+        <div data-testid="member-session" data-thread={props.threadId ?? ""}>
+          {props.memberId}
+        </div>
       ),
     }) as never,
 );
@@ -289,7 +309,6 @@ describe("RoomsPage", () => {
     state.snapshot = { projects: [], threads: [], archivedThreads: [] };
     state.roomsQuery = { data: { rooms: [] }, error: null, isPending: false, refresh: () => {} };
     await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
     expect(page.getByRole("button", { name: "Create Bot" }).elements()).toHaveLength(0);
     expect(state.links.some((entry) => (entry as { to?: unknown }).to === "/bot-templates")).toBe(
       false,
@@ -326,7 +345,6 @@ describe("RoomsPage", () => {
       refresh: () => {},
     };
     await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
     const aside = screen.container.querySelector('aside[aria-label="Rooms"]');
     expect(aside).not.toBeNull();
     expect(screen.container.querySelector('button[aria-label="Expand Beta"]')).not.toBeNull();
@@ -367,7 +385,6 @@ describe("RoomsPage", () => {
       refresh: () => {},
     };
     await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
     await userEvent.click(page.getByRole("button", { name: "Expand Empty" }));
     await expect.element(page.getByText("No members yet.")).toBeVisible();
     expect(screen.container.querySelector('[aria-label="1 need attention"]')).not.toBeNull();
@@ -392,11 +409,10 @@ describe("RoomsPage", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
-    expect(page.getByRole("button", { name: /Archived/ })).toBeVisible();
+    await using _screen = await render(<RoomsPage />);
+    expect(page.getByRole("button", { name: /^Archived/ })).toBeVisible();
     expect(page.getByText("Archived Room")).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: /Archived/ }));
+    await userEvent.click(page.getByRole("button", { name: /^Archived/ }));
     await expect.element(page.getByText("Archived Room")).toBeVisible();
   });
 
@@ -406,7 +422,7 @@ describe("RoomsPage", () => {
     const roomA = makeSummary(RoomId.make("room:a"), "Alpha", {
       members: [makeHuman(RoomId.make("room:a")), makeMember(RoomId.make("room:a"), "Scout")],
     });
-    state.search = { env: environmentId, member: "rmi:scout" };
+    state.search = { env: environmentId, member: "rmi:scout", thread: "thread:scout" };
     state.params = { roomId: "room:a" };
     state.navigations = [];
     state.links = [];
@@ -416,9 +432,11 @@ describe("RoomsPage", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     await expect.element(page.getByTestId("member-session")).toHaveTextContent("rmi:scout");
+    await expect
+      .element(page.getByTestId("member-session"))
+      .toHaveAttribute("data-thread", "thread:scout");
   });
 
   it("shows the missing member state without a draft page", async () => {
@@ -437,8 +455,7 @@ describe("RoomsPage", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     expect(page.getByText("That member is not in this room.")).toBeVisible();
     expect(page.getByTestId("member-session").elements()).toHaveLength(0);
   });
@@ -459,8 +476,7 @@ describe("RoomsPage", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     await expect
       .element(page.getByTestId("room-view"))
       .toHaveAttribute("data-context-member", "rmi:scout");
@@ -472,8 +488,7 @@ describe("RoomsPage", () => {
     state.params = { roomId: "room:one" };
     state.snapshot = { projects: [], threads: [], archivedThreads: [] };
     state.roomsQuery = { data: null, error: null, isPending: true, refresh: () => {} };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     await expect.element(page.getByRole("status")).toHaveTextContent("Loading N9 Bots rooms…");
   });
 
@@ -490,8 +505,7 @@ describe("RoomsPage", () => {
       isPending: false,
       refresh: state.refresh,
     };
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     await expect.element(page.getByRole("button", { name: "Retry" })).toBeVisible();
     expect(page.getByText("Room request failed").elements().length).toBeGreaterThanOrEqual(1);
     await userEvent.click(page.getByRole("button", { name: "Retry" }));
@@ -506,8 +520,7 @@ describe("RoomsPage", () => {
     state.snapshot = { projects: [], threads: [], archivedThreads: [] };
     state.roomsQuery = { data: { rooms: [] }, error: null, isPending: false, refresh: () => {} };
     state.navigations = [];
-    await using screen = await render(<RoomsPage />);
-    expect(screen).toBeDefined();
+    await using _screen = await render(<RoomsPage />);
     await userEvent.click(page.getByRole("combobox", { name: "Environment" }));
     await userEvent.click(page.getByRole("option", { name: "One" }));
     expect(state.navigations).toEqual([
@@ -586,5 +599,62 @@ describe("RoomsPage", () => {
       expect(screen.container.querySelector("[data-rooms-sidebar-overlay]")).toBeNull();
     });
     await page.viewport(previous.width, previous.height);
+  });
+
+  it("auto-expands an archived selected room and toggles the Archived header", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const archivedRoomId = RoomId.make("room:archived");
+    const roomArchived = makeSummary(archivedRoomId, "Archived Room", {
+      archivedAt: "2026-01-02T00:00:00.000Z",
+      members: [makeHuman(archivedRoomId), makeMember(archivedRoomId, "Scout")],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:archived" };
+    state.navigations = [];
+    state.links = [];
+    state.roomsQuery = {
+      data: { rooms: [roomArchived] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    expect(page.getByText("Archived Room")).toBeVisible();
+    const archivedHeader = page.getByRole("button", { name: /^Archived/ });
+    await expect.element(archivedHeader).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(archivedHeader);
+    expect(page.getByText("Archived Room")).not.toBeInTheDocument();
+    await userEvent.click(archivedHeader);
+    await expect.element(page.getByText("Archived Room")).toBeVisible();
+  });
+
+  it("re-expands the current room when another member of that room is selected", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const roomId = RoomId.make("room:a");
+    const room = makeSummary(roomId, "Alpha", {
+      members: [
+        makeHuman(roomId),
+        makeMember(roomId, "Scout"),
+        makeMember(roomId, "Quill", { memberId: "rmi:quill" }),
+      ],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:a" };
+    state.navigations = [];
+    state.links = [];
+    state.roomsQuery = {
+      data: { rooms: [room] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    await expect.element(page.getByText("Scout")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Collapse Alpha" }));
+    expect(page.getByText("Scout")).not.toBeInTheDocument();
+    setRoomsSearch({ env: environmentId, member: "rmi:quill" });
+    await expect.element(page.getByText("Quill")).toBeVisible();
   });
 });

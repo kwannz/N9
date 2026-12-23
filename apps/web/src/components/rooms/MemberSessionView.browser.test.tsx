@@ -13,10 +13,11 @@ import {
   type RoomSummary,
 } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   links: [] as Array<unknown>,
+  navigations: [] as Array<unknown>,
   snapshot: null as unknown,
   summary: null as unknown,
   templates: [] as ReadonlyArray<unknown>,
@@ -26,6 +27,12 @@ vi.mock(import("@tanstack/react-router"), async (original) => {
   const actual = await original<typeof import("@tanstack/react-router")>();
   return {
     ...actual,
+    useNavigate:
+      () =>
+      (options: unknown): Promise<void> => {
+        state.navigations.push(options);
+        return Promise.resolve();
+      },
     Link: ({
       children,
       to,
@@ -109,31 +116,6 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(
-  import("../../state/query"),
-  () =>
-    ({
-      useEnvironmentQuery: (atom: { readonly __key?: string } | null) => {
-        if (atom?.__key === "get") {
-          return {
-            data: state.summary,
-            error: null,
-            isPending: state.summary === null,
-            refresh: () => {},
-          };
-        }
-        if (atom?.__key === "templates") {
-          return {
-            data: { templates: state.templates },
-            error: null,
-            isPending: false,
-            refresh: () => {},
-          };
-        }
-        return null;
-      },
-    }) as never,
-);
 import "~/index.css";
 import { render } from "../../../test/render";
 import { MemberSessionView } from "./MemberSessionView";
@@ -225,10 +207,9 @@ describe("MemberSessionView", () => {
       archivedThreads: [],
     };
     state.templates = [{ templateId: "tpl:reviewer", headVersion: 2, status: "active" }];
-    await using screen = await render(
+    await using _screen = await render(
       <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
     );
-    expect(screen).toBeDefined();
     expect(page.getByRole("status")).toHaveTextContent("Working");
     expect(page.getByText("Latest run: running")).toBeVisible();
     expect(page.getByText("game")).toBeVisible();
@@ -239,6 +220,80 @@ describe("MemberSessionView", () => {
       params: { environmentId, threadId: ThreadId.make("thread:scout") },
       search: undefined,
     });
+  });
+
+  it("opens the requested member thread and switches folders", async () => {
+    state.links = [];
+    state.navigations = [];
+    const projectA = ProjectId.make("project:a");
+    const projectB = ProjectId.make("project:b");
+    state.summary = makeSummary({
+      members: [
+        makeMember({
+          threadId: ThreadId.make("thread:a"),
+          threads: [
+            { projectId: projectA, threadId: ThreadId.make("thread:a") },
+            { projectId: projectB, threadId: ThreadId.make("thread:b") },
+          ],
+        }),
+      ],
+    });
+    state.snapshot = {
+      projects: [
+        { id: projectA, title: "alpha" },
+        { id: projectB, title: "beta" },
+      ],
+      threads: [
+        { id: ThreadId.make("thread:a"), status: "idle" },
+        { id: ThreadId.make("thread:b"), status: "idle" },
+      ],
+      archivedThreads: [],
+    };
+    await using _screen = await render(
+      <MemberSessionView
+        environmentId={environmentId}
+        roomId={roomId}
+        memberId={memberId}
+        threadId="thread:b"
+      />,
+    );
+    await expect.element(page.getByTestId("chat-view")).toHaveAttribute("data-thread", "thread:b");
+    await userEvent.click(page.getByRole("combobox", { name: "Folder" }));
+    await userEvent.click(page.getByRole("option", { name: "alpha" }));
+    expect(state.navigations).toContainEqual({
+      to: "/rooms/$roomId",
+      params: { roomId },
+      search: { env: environmentId, member: memberId, thread: ThreadId.make("thread:a") },
+      replace: true,
+    });
+  });
+
+  it("shows pending approval count and entry", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "waiting",
+          activeRunId: null,
+          itemCount: 1,
+          visibleItemCount: 1,
+          pendingRuntimeRequest: { id: "request:1", kind: "approval" },
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    await using _screen = await render(
+      <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+    );
+    const approval = page.getByRole("link", { name: /Approval needed/ });
+    await expect.element(approval).toBeVisible();
+    expect(approval.element().textContent).toContain("1");
   });
 });
 
