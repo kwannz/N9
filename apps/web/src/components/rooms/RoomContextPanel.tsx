@@ -8,6 +8,7 @@ import {
   roomInstanceMembers,
   isPendingRoomThreadId,
   roomThreadOpenable,
+  type RoomInstanceMember,
 } from "@n9tools/client-runtime/state/rooms";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
@@ -83,6 +84,9 @@ export function RoomContextPanel(props: {
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
   readonly onOpenThread: (threadId: string) => void;
+  readonly onOpenMemberSession?: ((memberId: string) => void) | undefined;
+  readonly onRemoveMember?: ((member: RoomInstanceMember) => void) | undefined;
+  readonly focusMemberId?: string | null | undefined;
 }) {
   const m = useMessages();
   const rebuildSummary = useAtomCommand(roomContextEnvironment.rebuildSummary, {
@@ -147,6 +151,18 @@ export function RoomContextPanel(props: {
       }
     };
   }, [closePanel, ownerWindow, props.compact, props.fallbackFocusRef]);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the member editor that the member session's settings action requested
+  useEffect(() => {
+    if (props.focusMemberId === undefined || props.focusMemberId === null) return;
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const target = [...panel.querySelectorAll<HTMLElement>("[data-member-editor-id]")].find(
+      (element) => element.dataset.memberEditorId === props.focusMemberId,
+    );
+    if (target === undefined) return;
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  }, [props.focusMemberId]);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
     input: { roomId: props.roomId },
@@ -322,7 +338,9 @@ export function RoomContextPanel(props: {
           botMembers.map((member) => (
             <div
               key={member.memberId}
-              className="flex flex-col gap-2 rounded-md border border-border/60 p-2"
+              data-member-editor-id={member.memberId}
+              tabIndex={-1}
+              className="flex flex-col gap-2 rounded-md border border-border/60 p-2 outline-none"
             >
               <MemberInstanceEditor
                 environmentId={props.environmentId}
@@ -335,6 +353,16 @@ export function RoomContextPanel(props: {
                     : (templateById.get(member.templateId) ?? null)
                 }
                 canEdit={props.canEdit}
+                onOpenMemberSession={
+                  props.onOpenMemberSession === undefined
+                    ? undefined
+                    : () => props.onOpenMemberSession?.(member.memberId)
+                }
+                onRemove={
+                  props.onRemoveMember === undefined
+                    ? undefined
+                    : () => props.onRemoveMember?.(member)
+                }
               />
               <RoomHeartbeatEditor
                 environmentId={props.environmentId}

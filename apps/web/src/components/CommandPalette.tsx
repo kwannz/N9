@@ -2582,6 +2582,22 @@ function OpenCommandPaletteDialog(props: {
         await navigate({ to: "/bot-templates" });
       },
     });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-bot-template",
+      searchTerms: ["new bot template", "new template", "bot template", "templates", "bots"],
+      title: gt`New bot template`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      disabled: primaryEnvironmentId === null || !canCreateBot,
+      run: async () => {
+        if (primaryEnvironmentId !== null && canCreateBot) {
+          await navigate({
+            to: "/bot-templates",
+            search: { env: primaryEnvironmentId, new: "1" },
+          });
+        }
+      },
+    });
   }
 
   actionItems.push({

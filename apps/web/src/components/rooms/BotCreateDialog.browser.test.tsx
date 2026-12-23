@@ -370,8 +370,9 @@ describe("BotCreateDialog", () => {
         },
       });
     expect(navigate).toHaveBeenCalledWith({
-      to: "/rooms",
-      search: { env: environmentId, bot: createdBot.botId },
+      to: "/bots/$botId",
+      params: { botId: createdBot.botId },
+      search: { env: environmentId },
     });
   });
 

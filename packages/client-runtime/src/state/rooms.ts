@@ -651,6 +651,8 @@ export interface RoomMemberThreadState {
   readonly visibleItemCount: number;
   /** A runtime request or an actionable plan: the room row's affordances can change. */
   readonly needsAttention: boolean;
+  /** The thread's latest provider error, when one was recorded. */
+  readonly lastError: string | null;
 }
 
 const LIVE_ROOM_THREAD_STATUSES: ReadonlySet<string> = new Set([
@@ -686,6 +688,7 @@ const memberThreadState = (
     itemCount: thread.itemCount,
     visibleItemCount: thread.visibleItemCount,
     needsAttention: thread.pendingRuntimeRequest !== null || thread.hasActionableProposedPlan,
+    lastError: thread.lastError ?? null,
   };
 };
 
@@ -699,6 +702,83 @@ export function roomMemberThreadState(
     snapshot.threads.find((candidate) => candidate.id === member.threadId) ??
     snapshot.archivedThreads.find((candidate) => candidate.id === member.threadId);
   return thread === undefined ? null : memberThreadState(thread, member);
+}
+
+/**
+ * The thread a member session opens, or null when the member has not started work yet
+ * (`pending:*` synthetic ids and members without a current thread).
+ */
+export function roomMemberSessionThreadId(
+  member: Pick<RoomMember, "threadId"> & { readonly threads?: RoomMember["threads"] },
+): RoomMember["threadId"] | null {
+  if (!isPendingRoomThreadId(member.threadId)) return member.threadId;
+  for (const thread of member.threads ?? []) {
+    if (!isPendingRoomThreadId(thread.threadId)) return thread.threadId;
+  }
+  return null;
+}
+
+/** The member navigation status shown beside a room member entry. */
+export type RoomMemberWorkStatus =
+  | "not_started"
+  | "needs_attention"
+  | "working"
+  | "stalled"
+  | "failed"
+  | "completed"
+  | "idle";
+
+export interface RoomMemberSessionState {
+  readonly status: RoomMemberWorkStatus;
+  readonly threadId: RoomMember["threadId"] | null;
+  readonly threadState: RoomMemberThreadState | null;
+  readonly lastActivityAt: string | null;
+  readonly nextHeartbeatAt: string | null;
+}
+
+/** Derives a member's session state from the shell snapshot, falling back to server health. */
+export function roomMemberSessionState(
+  member: RoomMember,
+  snapshot: RoomSnapshot | null | undefined,
+): RoomMemberSessionState {
+  const threadId = roomMemberSessionThreadId(member);
+  const threadState =
+    threadId === null ? null : roomMemberThreadState(snapshot, { ...member, threadId });
+  const health = member.health;
+  const status: RoomMemberWorkStatus =
+    threadState?.needsAttention === true || health === "waiting"
+      ? "needs_attention"
+      : threadState?.active === true || health === "working"
+        ? "working"
+        : health === "stalled"
+          ? "stalled"
+          : threadState?.status === "failed" || health === "crashed"
+            ? "failed"
+            : threadState?.status === "completed"
+              ? "completed"
+              : threadId === null
+                ? "not_started"
+                : "idle";
+  return {
+    status,
+    threadId,
+    threadState,
+    lastActivityAt: member.lastActivityAt ?? null,
+    nextHeartbeatAt: member.nextHeartbeatAt ?? null,
+  };
+}
+
+/** The number of active bot members whose session needs a person. */
+export function roomAttentionMemberCount(
+  members: ReadonlyArray<RoomMember>,
+  snapshot: RoomSnapshot | null | undefined,
+): number {
+  let count = 0;
+  for (const member of roomInstanceMembers(members)) {
+    const state = roomMemberSessionState(member, snapshot);
+    if (state.status === "needs_attention" || state.status === "failed") count += 1;
+  }
+  return count;
 }
 
 /**

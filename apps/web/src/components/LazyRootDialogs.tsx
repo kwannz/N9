@@ -64,8 +64,9 @@ export function BotCreateDialogHost() {
           onCreated={(bot) => {
             clearBotCreateDialog(request);
             void navigate({
-              to: "/rooms",
-              search: { env: request.environmentId, bot: bot.botId },
+              to: "/bots/$botId",
+              params: { botId: bot.botId },
+              search: { env: request.environmentId },
             });
           }}
         />

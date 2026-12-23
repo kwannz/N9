@@ -22,6 +22,7 @@ import {
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
   type RoomError,
+  type RoomMember,
   type RoomOpenTell,
   type RoomPendingDelivery,
   type RoomTimelineItem,
@@ -3731,18 +3732,30 @@ it.effect(
               const listed = yield* harness.rooms.listRooms();
               assert.isAtMost(
                 harness.sqlCalls(),
-                sample.rooms.length === 0 ? 1 : 5,
+                sample.rooms.length === 0 ? 1 : 6,
                 `case ${caseIndex}: batch query count`,
               );
               assert.strictEqual(yield* Ref.get(harness.shellReads), 0, `case ${caseIndex}`);
               assert.lengthOf(listed, sample.rooms.length);
+              const withoutDerivedStatus = (members: ReadonlyArray<RoomMember>) =>
+                members.map(
+                  ({
+                    health: _health,
+                    lastActivityAt: _activity,
+                    nextHeartbeatAt: _next,
+                    ...member
+                  }) => member,
+                );
               for (const [listedIndex, summary] of listed.entries()) {
                 const expectedRoomIndex = sample.rooms.length - 1 - listedIndex;
                 assert.strictEqual(summary.room.id, RoomId.make(`room:${expectedRoomIndex}`));
+                for (const member of summary.members) {
+                  if (member.kind === "bot") assert.isDefined(member.health);
+                }
                 const single = yield* harness.rooms.getRoom(RoomId.make(summary.room.id));
                 assert.deepStrictEqual(
-                  summary,
-                  single,
+                  { ...summary, members: withoutDerivedStatus(summary.members) },
+                  { ...single, members: withoutDerivedStatus(single.members) },
                   `case ${caseIndex} room ${expectedRoomIndex}`,
                 );
               }

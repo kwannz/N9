@@ -214,9 +214,9 @@ export const RoomMember = Schema.Struct({
   name: TrimmedNonEmptyString,
   joinedAt: IsoDateTime,
   heartbeat: Schema.optional(RoomMemberHeartbeat),
-  /** Timeline reads only, like health: the next slot the heartbeat would fire in. */
+  /** Derived per read; room lists and timelines include it, mutation results omit it. */
   nextHeartbeatAt: Schema.optional(IsoDateTime),
-  /** Timeline reads only; room lists and mutation results omit it. */
+  /** Derived per read, on room lists and timelines; mutation results omit it. */
   health: Schema.optional(RoomMemberHealth),
   lastActivityAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Phase 2 isolated member instance metadata (optional during pre-UI cutover). */

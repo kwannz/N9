@@ -20,6 +20,9 @@ import {
   partitionArchivedRooms,
   roomInstanceMembers,
   roomMemberThreadState,
+  roomMemberSessionState,
+  roomMemberSessionThreadId,
+  roomAttentionMemberCount,
   roomHomeFolderLocked,
   roomMountedFolders,
   roomOrchestration,
@@ -46,6 +49,7 @@ type ThreadOverrides = {
   readonly visibleItemCount?: number;
   readonly pendingRuntimeRequest?: boolean;
   readonly hasActionableProposedPlan?: boolean;
+  readonly lastError?: string | null;
 };
 
 const thread = (id: string, overrides: ThreadOverrides = {}): ThreadShell =>
@@ -57,6 +61,7 @@ const thread = (id: string, overrides: ThreadOverrides = {}): ThreadShell =>
     visibleItemCount: overrides.visibleItemCount ?? 0,
     pendingRuntimeRequest: overrides.pendingRuntimeRequest === true ? { id: "request-1" } : null,
     hasActionableProposedPlan: overrides.hasActionableProposedPlan === true,
+    lastError: overrides.lastError ?? null,
   }) as unknown as ThreadShell;
 
 const snapshot = (
@@ -78,6 +83,95 @@ const member = (index: number): RoomMember =>
     threads: [],
     joinedAt: "2026-01-01T00:00:00.000Z",
   }) as unknown as RoomMember;
+
+describe("room member session state", () => {
+  const sessionMember = (overrides: Record<string, unknown> = {}): RoomMember =>
+    ({
+      roomId: "room-1",
+      memberId: "rmi:member-0",
+      instanceId: "rmi:member-0",
+      kind: "bot",
+      botId: "bot-0",
+      threadId: "thread-0",
+      name: "member 0",
+      threads: [],
+      joinedAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    }) as unknown as RoomMember;
+
+  it("shows members without a real thread as not started", () => {
+    const pending = sessionMember({ threadId: "pending:rmi:member-0" });
+    expect(roomMemberSessionThreadId(pending)).toBeNull();
+    expect(roomMemberSessionState(pending, snapshot([])).status).toBe("not_started");
+    expect(
+      roomMemberSessionThreadId(
+        sessionMember({
+          threadId: "pending:rmi:member-0",
+          threads: [{ projectId: "project-a", threadId: "thread-real" }],
+        }),
+      ),
+    ).toBe("thread-real");
+  });
+
+  it("derives attention, working, stalled, failed, completed and idle", () => {
+    const attention = sessionMember({ threadId: "thread-0" });
+    expect(
+      roomMemberSessionState(
+        attention,
+        snapshot([thread("thread-0", { pendingRuntimeRequest: true })]),
+      ).status,
+    ).toBe("needs_attention");
+
+    const working = sessionMember({ threadId: "thread-0" });
+    expect(
+      roomMemberSessionState(working, snapshot([thread("thread-0", { status: "running" })])).status,
+    ).toBe("working");
+
+    const stalled = sessionMember({ threadId: "thread-0", health: "stalled" });
+    expect(roomMemberSessionState(stalled, null).status).toBe("stalled");
+
+    const failed = sessionMember({
+      threadId: "thread-0",
+      health: "crashed",
+    });
+    expect(roomMemberSessionState(failed, null).threadState).toBeNull();
+    expect(
+      roomMemberSessionState(
+        failed,
+        snapshot([thread("thread-0", { status: "failed", lastError: "boom" })]),
+      ).status,
+    ).toBe("failed");
+
+    const completed = sessionMember({
+      threadId: "thread-0",
+      threads: [{ projectId: "project-a", threadId: "thread-0" }],
+    });
+    expect(
+      roomMemberSessionState(completed, snapshot([thread("thread-0", { status: "completed" })]))
+        .status,
+    ).toBe("completed");
+
+    expect(roomMemberSessionState(sessionMember(), null).status).toBe("idle");
+  });
+
+  it("counts attention and failed bot members only", () => {
+    const human: RoomMember = {
+      ...sessionMember({ memberId: "human:room" }),
+      kind: "human",
+    } as RoomMember;
+    expect(
+      roomAttentionMemberCount(
+        [
+          human,
+          sessionMember({ memberId: "rmi:a", health: "waiting" }),
+          sessionMember({ memberId: "rmi:b", health: "crashed" }),
+          sessionMember({ memberId: "rmi:c", health: "idle" }),
+        ],
+        null,
+      ),
+    ).toBe(2);
+  });
+});
 
 describe("room member thread state", () => {
   it("reads activity and counts from the live thread, then the archived one", () => {

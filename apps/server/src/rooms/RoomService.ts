@@ -4823,6 +4823,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (existing === undefined) membersByRoom.set(row.room_id, [member]);
       else existing.push(member);
     }
+    const botMembers = roomRows.flatMap((row) => membersByRoom.get(row.room_id) ?? []);
+    const statusMembers = yield* attachMemberStatus(botMembers);
+    const statusByRoomMember = new Map(
+      statusMembers.map((member) => [`${member.roomId}\u0000${member.memberId}`, member]),
+    );
     return roomRows.map((row) => {
       const room = roomOfRow(row, foldersByRoom.get(row.room_id) ?? []);
       const routeRow = routeRowOfListRow(row);
@@ -4833,7 +4838,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const humanMember = humanMemberOfRoom(row, room);
       return summaryOf({
         room,
-        members: [humanMember, ...(membersByRoom.get(row.room_id) ?? [])],
+        members: [
+          humanMember,
+          ...(membersByRoom.get(row.room_id) ?? []).map(
+            (member) =>
+              statusByRoomMember.get(`${member.roomId}\u0000${member.memberId}`) ?? member,
+          ),
+        ],
         routeMembers: [],
         state,
       });
@@ -6123,16 +6134,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies RoomTimeline;
   });
 
-  /** Health, last activity and next heartbeat, derived per read for the open room only. */
-  const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
-    loaded: LoadedRoom,
+  /**
+   * Health, last activity and next heartbeat for bot members. Both the timeline of one open room
+   * and the whole room list share this batch pass so list reads never issue per-member queries.
+   */
+  const attachMemberStatus = Effect.fn("RoomService.attachMemberStatus")(function* (
+    members: ReadonlyArray<RoomMember>,
   ) {
     const nowUtc = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(nowUtc);
-    const threadIds = loaded.members
-      .filter((member) => member.kind === "bot")
-      .flatMap(memberThreadIds);
-    if (threadIds.length === 0) return loaded.members;
+    const botMembers = members.filter((member) => member.kind === "bot");
+    const threadIds = botMembers.flatMap(memberThreadIds);
+    if (threadIds.length === 0) return members;
     const runs = yield* sql<{
       readonly thread_id: string;
       readonly status: string;
@@ -6163,7 +6176,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const runByThread = new Map(runs.map((run) => [run.thread_id, run]));
     const activityByThread = new Map(activity.map((row) => [row.stream_id, row.occurred_at]));
     const now = serverLocal(nowUtc);
-    return loaded.members.map((member): RoomMember => {
+    return members.map((member): RoomMember => {
       if (member.kind !== "bot") return member;
       const memberThreads = memberThreadIds(member);
       const memberRuns = memberThreads.flatMap((threadId) => {
@@ -6185,7 +6198,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const lastActivity =
         lastActivityAt === null ? null : Option.getOrNull(DateTime.make(lastActivityAt));
       const lastActivityMs = lastActivity === null ? null : DateTime.toEpochMillis(lastActivity);
-      // A run waiting on a person or in a queue is not expected to show provider activity.
       const stallable =
         busyRun !== undefined && busyRun.status !== "waiting" && busyRun.status !== "queued";
       const next = member.heartbeat === undefined ? null : nextHeartbeatAt(member.heartbeat, now);
@@ -6202,6 +6214,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ...(next === null ? {} : { nextHeartbeatAt: DateTime.formatIso(next) }),
       };
     });
+  });
+
+  /** Health, last activity and next heartbeat, derived per read. */
+  const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
+    loaded: LoadedRoom,
+  ) {
+    return yield* attachMemberStatus(loaded.members);
   });
 
   const updateMemberHeartbeat = (input: RoomUpdateMemberHeartbeatInput) =>

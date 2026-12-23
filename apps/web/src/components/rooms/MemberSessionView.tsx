@@ -1,0 +1,308 @@
+// 职责：房间成员会话页（/rooms/$roomId?env=...&member=...）：合并成员工作状态头、线程 transcript 与直接对话 composer。
+// 边界：复用现有 ChatView 线程渲染与普通用户 turn 通道；不写入房间公共时间线，不请求 pending 线程。
+import type { EnvironmentId, RoomId, RoomSummary } from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import {
+  roomMemberSessionState,
+  roomMountedFolders,
+  type RoomMemberWorkStatus,
+} from "@n9tools/client-runtime/state/rooms";
+import { useAtomValue } from "@effect/atom-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { msg, T, useGT, useMessages } from "gt-react";
+
+import { ComposerHandleContext } from "../../composerHandleContext";
+import { cn } from "../../lib/utils";
+import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
+import { BackgroundThreadContext } from "../chat/backgroundThread";
+import ChatView from "../ChatView";
+import { Button } from "../ui/button";
+import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
+import { roomMemberCurrentFolder } from "./roomContext.logic";
+
+function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "not_started":
+      return gt`Not started`;
+    case "needs_attention":
+      return gt`Needs attention`;
+    case "working":
+      return gt`Working`;
+    case "stalled":
+      return gt`Stalled`;
+    case "failed":
+      return gt`Failed`;
+    case "completed":
+      return gt`Completed`;
+    case "idle":
+      return gt`Idle`;
+  }
+}
+
+export function MemberSessionView(props: {
+  readonly environmentId: EnvironmentId;
+  readonly roomId: RoomId;
+  readonly memberId: string;
+  readonly initialSummary?: RoomSummary | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
+  const summaryQuery = useEnvironmentQuery(
+    roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
+  );
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
+
+  const summary = summaryQuery.data ?? props.initialSummary ?? null;
+  const listSummary = props.initialSummary ?? null;
+  const room = summary?.room ?? null;
+  const member =
+    (summaryQuery.data?.members ?? listSummary?.members ?? [])
+      .map((candidate) => {
+        const listed = listSummary?.members.find((entry) => entry.memberId === candidate.memberId);
+        if (listed === undefined) return candidate;
+        return {
+          ...candidate,
+          ...(candidate.health === undefined && listed.health !== undefined
+            ? { health: listed.health }
+            : {}),
+          ...(candidate.lastActivityAt === undefined && listed.lastActivityAt !== undefined
+            ? { lastActivityAt: listed.lastActivityAt }
+            : {}),
+          ...(candidate.nextHeartbeatAt === undefined && listed.nextHeartbeatAt !== undefined
+            ? { nextHeartbeatAt: listed.nextHeartbeatAt }
+            : {}),
+        };
+      })
+      .find((candidate) => candidate.kind === "bot" && candidate.memberId === props.memberId) ??
+    null;
+
+  if (summaryQuery.error !== null && summary === null) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        <p role="alert" className="max-w-sm text-destructive text-sm">
+          {summaryQuery.error}
+        </p>
+        <Button size="compact" variant="outline" onClick={() => summaryQuery.refresh()}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    );
+  }
+  if (summary === null) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+        <T>Loading the room…</T>
+      </div>
+    );
+  }
+  if (room === null || member === null) {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        <p className="font-medium">
+          <T>That member is not in this room.</T>
+        </p>
+        <Button
+          size="compact"
+          variant="outline"
+          render={
+            <Link
+              to="/rooms/$roomId"
+              params={{ roomId: props.roomId }}
+              search={{ env: props.environmentId }}
+            />
+          }
+        >
+          <T>Back to room</T>
+        </Button>
+      </div>
+    );
+  }
+
+  const session = roomMemberSessionState(member, snapshot);
+  const statusLabel = workStatusLabel(session.status, gt);
+  const mounts = roomMountedFolders(room);
+  const folderId = mounts.length === 0 ? null : roomMemberCurrentFolder(member, room);
+  const folderLabel =
+    folderId === null
+      ? m(msg("No folder"))
+      : (snapshot?.projects.find((project) => project.id === folderId)?.title ?? folderId);
+  const templateHead =
+    member.templateId === undefined
+      ? undefined
+      : templatesQuery.data?.templates.find(
+          (template) => template.templateId === member.templateId && template.status === "active",
+        )?.headVersion;
+  const updateAvailable =
+    (member.sourceBotId ?? null) === null &&
+    member.pinnedVersion !== undefined &&
+    templateHead !== undefined &&
+    templateHead > member.pinnedVersion;
+  const threadRef =
+    session.threadId === null ? null : scopeThreadRef(props.environmentId, session.threadId);
+  const openFullThread = () => {
+    if (session.threadId === null) return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: props.environmentId, threadId: session.threadId },
+    });
+  };
+  const panel: SideChatParentPanel | null =
+    threadRef === null
+      ? null
+      : {
+          hostRef: threadRef,
+          openToolDiff: openFullThread,
+          runShellCommand: openFullThread,
+        };
+  const disabledReason =
+    room.archivedAt !== null
+      ? gt`This room is archived. Direct messages are disabled.`
+      : summary.state.paused
+        ? gt`This room is stopped. Resume it to send direct messages.`
+        : null;
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-col gap-2 border-b border-border/60 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="compact"
+            variant="ghost"
+            render={
+              <Link
+                to="/rooms/$roomId"
+                params={{ roomId: props.roomId }}
+                search={{ env: props.environmentId }}
+              />
+            }
+          >
+            <T>Back to room</T>
+          </Button>
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 font-semibold text-primary text-xs">
+              {member.name.slice(0, 1).toUpperCase()}
+            </span>
+            <h1 className="min-w-0 flex-1 truncate font-semibold text-lg">{member.name}</h1>
+            <span
+              role="status"
+              className={cn(
+                "shrink-0 rounded-full px-1.5 py-0.5 text-3xs",
+                session.status === "needs_attention"
+                  ? "bg-warning/15 text-warning-foreground"
+                  : session.status === "failed"
+                    ? "bg-destructive/15 text-destructive"
+                    : session.status === "completed"
+                      ? "bg-success/10 text-success-foreground"
+                      : "bg-muted text-muted-foreground",
+              )}
+            >
+              {statusLabel}
+            </span>
+          </span>
+          {session.threadId === null ? null : (
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/$environmentId/$threadId"
+                  params={{ environmentId: props.environmentId, threadId: session.threadId }}
+                />
+              }
+            >
+              <T>Open full thread</T>
+            </Button>
+          )}
+          <Button
+            size="compact"
+            variant="outline"
+            render={
+              <Link
+                to="/rooms/$roomId"
+                params={{ roomId: props.roomId }}
+                search={{ env: props.environmentId, memberSettings: props.memberId }}
+              />
+            }
+          >
+            <T>Member settings</T>
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span>
+            {session.threadState === null
+              ? m(msg("No run yet"))
+              : m(msg`Latest run: ${{ status: session.threadState.status }}`)}
+          </span>
+          {session.threadState?.lastError === null ||
+          session.threadState?.lastError === undefined ? null : (
+            <span role="alert" className="max-w-64 truncate text-destructive">
+              {session.threadState.lastError}
+            </span>
+          )}
+          <span>{folderLabel}</span>
+          {member.pinnedVersion === undefined ? null : (
+            <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+              {`v${member.pinnedVersion}`}
+            </span>
+          )}
+          {updateAvailable ? (
+            <span className="rounded-full bg-info/10 px-1.5 py-0.5 text-3xs text-info-foreground">
+              <T>Update available</T>
+            </span>
+          ) : null}
+        </div>
+      </div>
+      {session.threadId === null ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+          <p className="max-w-sm text-muted-foreground text-sm">
+            <T>
+              This member has not started work yet. Go back to the room and @mention it (or
+              @everyone) to start its first session.
+            </T>
+          </p>
+          <Button
+            size="compact"
+            variant="outline"
+            render={
+              <Link
+                to="/rooms/$roomId"
+                params={{ roomId: props.roomId }}
+                search={{ env: props.environmentId }}
+              />
+            }
+          >
+            <T>Back to room</T>
+          </Button>
+        </div>
+      ) : (
+        <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {disabledReason === null ? null : (
+            <p
+              role="status"
+              className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground"
+            >
+              {disabledReason}
+            </p>
+          )}
+          <BackgroundThreadContext value>
+            <ComposerHandleContext value={null}>
+              <ChatView
+                environmentId={props.environmentId}
+                threadId={session.threadId}
+                routeKind="server"
+                embedded={panel ?? undefined}
+                composerDisabledReason={disabledReason}
+              />
+            </ComposerHandleContext>
+          </BackgroundThreadContext>
+        </div>
+      )}
+    </div>
+  );
+}

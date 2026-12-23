@@ -307,6 +307,7 @@ describe("RoomView permissions", () => {
         roomId={roomId}
         onAddMember={() => {}}
         onDeleted={() => {}}
+        compact
       />,
     );
     expect(screen).toBeDefined();
@@ -391,6 +392,7 @@ describe("RoomView permissions", () => {
         roomId={roomId}
         onAddMember={() => {}}
         onDeleted={() => {}}
+        compact
       />,
     );
     expect(screen).toBeDefined();
@@ -409,11 +411,22 @@ describe("RoomView permissions", () => {
         roomId={roomId}
         onAddMember={() => {}}
         onDeleted={() => {}}
+        compact
       />,
     );
     expect(screen).toBeDefined();
     expect(page.getByRole("button", { name: "Open member thread" }).elements()).not.toHaveLength(0);
-    expect(page.getByRole("button", { name: "Open thread" }).elements()).not.toHaveLength(0);
+    const openThread = page.getByRole("button", { name: "Open thread" });
+    expect(openThread.elements()).not.toHaveLength(0);
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    await userEvent.click(openThread);
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/rooms/$roomId",
+        params: { roomId },
+        search: { env: environmentId, member: RoomMemberId.make("rmi:red") },
+      }),
+    );
   });
 
   it("reads router metadata from roomOrchestration", async () => {
@@ -466,6 +479,7 @@ describe("RoomView permissions", () => {
         roomId={roomId}
         onAddMember={() => {}}
         onDeleted={() => {}}
+        compact
       />,
     );
     expect(screen).toBeDefined();
@@ -568,9 +582,7 @@ describe("RoomView permissions", () => {
     const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
     expect(title.getBoundingClientRect().width).toBeGreaterThan(40);
-    const list = screen.container.querySelector<HTMLElement>('ul[aria-label="Room members"]')!;
-    expect(list.getBoundingClientRect().height).toBeLessThan(60);
-    expect(getComputedStyle(list).flexWrap).toBe("nowrap");
+    expect(screen.container.querySelector('ul[aria-label="Room members"]')).toBeNull();
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     expect(widthBefore).toBeGreaterThan(400);
@@ -625,9 +637,7 @@ describe("RoomView permissions", () => {
     expect(screen).toBeDefined();
     const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
-    const list = screen.container.querySelector<HTMLElement>('ul[aria-label="Room members"]')!;
-    expect(list.getBoundingClientRect().height).toBeLessThan(60);
-    expect(getComputedStyle(list).flexWrap).toBe("nowrap");
+    expect(screen.container.querySelector('ul[aria-label="Room members"]')).toBeNull();
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     await userEvent.click(page.getByRole("button", { name: "Context" }));

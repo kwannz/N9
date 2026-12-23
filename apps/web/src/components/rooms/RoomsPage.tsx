@@ -1,14 +1,26 @@
 // 职责：房间模块的列表页（/rooms）与房间内容窗口（/rooms/$roomId）；?room= 旧链接在路由层重定向到内容窗口。
-// 边界：环境由 `env` 查询参数钉住；房间列表数据来自 client-runtime 的 rooms state；Bot 创建不打开房间。
+// 边界：环境由 `env` 查询参数钉住；房间列表数据来自 client-runtime 的 rooms state；左栏只保留房间与成员会话导航。
 import {
   EnvironmentId,
   ProjectId,
   type EnvironmentId as EnvironmentIdType,
+  type OrchestrationV2ShellSnapshot,
+  type RoomId,
+  type RoomSummary,
 } from "@n9tools/contracts";
+import {
+  partitionArchivedRooms,
+  roomAttentionMemberCount,
+  roomInstanceMembers,
+  roomMemberSessionState,
+  type RoomInstanceMember,
+  type RoomMemberWorkStatus,
+} from "@n9tools/client-runtime/state/rooms";
+import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
-import { LayoutTemplateIcon } from "lucide-react";
-import { useState } from "react";
+import { T, useGT, useMessages, msg } from "gt-react";
+import { ChevronRightIcon, PanelLeftIcon, PlusIcon } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
 import { ROOMS_SIDEBAR_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
@@ -20,27 +32,595 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
+import { environmentSnapshotAtom } from "../../state/shell";
+import { AddMemberDialog } from "./AddMemberDialog";
+import { CreateRoomDialog } from "./CreateRoomDialog";
+import { MemberSessionView } from "./MemberSessionView";
+import { RoomView } from "./RoomView";
+import { roomEnvironment } from "./roomAtoms";
+import { useRoomsLabsEnabled } from "./roomLabs";
+import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
+import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { AddMemberDialog } from "./AddMemberDialog";
-import { BotConversationView } from "./BotConversationView";
-import { CreateRoomDialog } from "./CreateRoomDialog";
-import { RoomView } from "./RoomView";
-import { botEnvironment, roomEnvironment } from "./roomAtoms";
-import { useRoomsLabsEnabled } from "./roomLabs";
-import { partitionArchivedRooms } from "@n9tools/client-runtime/state/rooms";
-import { Button } from "../ui/button";
 
 export interface RoomsSearch {
   readonly env?: string | undefined;
   readonly room?: string | undefined;
-  readonly bot?: string | undefined;
+  readonly member?: string | undefined;
+  /** Member whose settings editor the room page should focus. */
+  readonly memberSettings?: string | undefined;
   /** Set to open the new-room dialog, e.g. from the command palette. */
   readonly new?: string | undefined;
   /** The home folder the new-room dialog offers first. */
   readonly project?: string | undefined;
+}
+
+const EXPANDED_ROOMS_STORAGE_PREFIX = "n9:rooms:expanded:v1:";
+
+function readExpandedRooms(environmentId: string): ReadonlySet<string> {
+  try {
+    const raw = window.localStorage.getItem(`${EXPANDED_ROOMS_STORAGE_PREFIX}${environmentId}`);
+    if (raw === null) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return new Set(
+      Array.isArray(parsed)
+        ? parsed.filter((value): value is string => typeof value === "string")
+        : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function writeExpandedRooms(environmentId: string, rooms: ReadonlySet<string>): void {
+  try {
+    window.localStorage.setItem(
+      `${EXPANDED_ROOMS_STORAGE_PREFIX}${environmentId}`,
+      JSON.stringify([...rooms]),
+    );
+  } catch {}
+}
+
+function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
+  switch (status) {
+    case "not_started":
+      return gt`Not started`;
+    case "needs_attention":
+      return gt`Needs attention`;
+    case "working":
+      return gt`Working`;
+    case "stalled":
+      return gt`Stalled`;
+    case "failed":
+      return gt`Failed`;
+    case "completed":
+      return gt`Completed`;
+    case "idle":
+      return gt`Idle`;
+  }
+}
+
+const STATUS_DOT: Record<RoomMemberWorkStatus, string> = {
+  not_started: "bg-muted-foreground/40",
+  needs_attention: "bg-warning",
+  working: "bg-info",
+  stalled: "bg-warning",
+  failed: "bg-destructive",
+  completed: "bg-success",
+  idle: "bg-muted-foreground/40",
+};
+
+function MemberNavItem(props: {
+  readonly environmentId: EnvironmentIdType;
+  readonly roomId: RoomId;
+  readonly member: RoomInstanceMember;
+  readonly selected: boolean;
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly onNavigate?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const state = roomMemberSessionState(props.member, props.snapshot);
+  const label = workStatusLabel(state.status, gt);
+  return (
+    <Link
+      to="/rooms/$roomId"
+      params={{ roomId: props.roomId }}
+      search={{ env: props.environmentId, member: props.member.memberId }}
+      onClick={props.onNavigate}
+      data-selected={props.selected ? "true" : undefined}
+      className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-start hover:bg-accent data-[selected=true]:bg-accent"
+    >
+      <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 font-medium text-3xs text-primary">
+        {props.member.name.slice(0, 1).toUpperCase()}
+      </span>
+      <span className="min-w-0 flex-1 truncate text-sm">{props.member.name}</span>
+      <span
+        role="img"
+        aria-label={label}
+        className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[state.status])}
+      />
+      <span className="shrink-0 text-3xs text-muted-foreground">{label}</span>
+    </Link>
+  );
+}
+
+function RoomNavItem(props: {
+  readonly environmentId: EnvironmentIdType;
+  readonly summary: RoomSummary;
+  readonly selectedRoomId: string | undefined;
+  readonly selectedMemberId: string | null;
+  readonly expanded: boolean;
+  readonly onToggle: (roomId: string) => void;
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly canAddMember: boolean;
+  readonly onAddMember: (roomId: string) => void;
+  readonly onNavigate?: (() => void) | undefined;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { summary } = props;
+  const botMembers = roomInstanceMembers(summary.members);
+  const attention = roomAttentionMemberCount(summary.members, props.snapshot);
+  const rowSelected = summary.room.id === props.selectedRoomId;
+  const membersId = `room-members-${summary.room.id}`;
+  return (
+    <div className="flex flex-col">
+      <div
+        className={cn(
+          "flex items-start gap-0.5 rounded-md px-1 py-1 hover:bg-accent",
+          rowSelected && "bg-accent/60",
+        )}
+        data-selected={rowSelected ? "true" : undefined}
+      >
+        <button
+          type="button"
+          aria-expanded={props.expanded}
+          aria-controls={membersId}
+          aria-label={
+            props.expanded
+              ? gt`Collapse ${{ name: summary.room.name }}`
+              : gt`Expand ${{ name: summary.room.name }}`
+          }
+          className="mt-0.5 shrink-0 cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+          onClick={() => props.onToggle(summary.room.id)}
+        >
+          <ChevronRightIcon className={cn("size-3.5", props.expanded && "rotate-90")} aria-hidden />
+        </button>
+        <Link
+          to="/rooms/$roomId"
+          params={{ roomId: summary.room.id }}
+          search={{ env: props.environmentId }}
+          onClick={props.onNavigate}
+          className="flex min-w-0 flex-1 cursor-pointer flex-col gap-0.5 px-2 py-1.5 text-start hover:bg-accent"
+        >
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium text-sm">{summary.room.name}</span>
+            {summary.room.archivedAt === null && summary.state.paused ? (
+              <span className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground">
+                <T>Stopped</T>
+              </span>
+            ) : null}
+          </span>
+          <span className="truncate text-muted-foreground text-xs">
+            {botMembers.length} ·{" "}
+            {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
+          </span>
+        </Link>
+        {attention > 0 ? (
+          <span
+            className="mt-1 shrink-0 rounded-full bg-warning/15 px-1.5 text-3xs text-warning-foreground tabular-nums"
+            aria-label={m(msg`${{ count: attention }} need attention`)}
+          >
+            {attention}
+          </span>
+        ) : null}
+      </div>
+      {props.expanded ? (
+        <div
+          id={membersId}
+          className="ms-4 flex flex-col gap-0.5 border-s border-border/60 ps-1.5 pb-1"
+        >
+          {botMembers.length === 0 ? (
+            <div className="flex items-center justify-between gap-1 px-2 py-1 text-muted-foreground text-xs">
+              <span>
+                <T>No members yet.</T>
+              </span>
+              {props.canAddMember && summary.room.archivedAt === null ? (
+                <button
+                  type="button"
+                  className="cursor-pointer text-primary hover:underline"
+                  onClick={() => props.onAddMember(summary.room.id)}
+                >
+                  <T>Add member</T>
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            botMembers.map((member) => (
+              <MemberNavItem
+                key={member.memberId}
+                environmentId={props.environmentId}
+                roomId={summary.room.id}
+                member={member}
+                selected={rowSelected && props.selectedMemberId === member.memberId}
+                snapshot={props.snapshot}
+                onNavigate={props.onNavigate}
+              />
+            ))
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function RoomsSidebar(props: {
+  readonly environmentId: EnvironmentIdType;
+  readonly rooms: ReadonlyArray<RoomSummary>;
+  readonly activeRooms: ReadonlyArray<RoomSummary>;
+  readonly archivedRooms: ReadonlyArray<RoomSummary>;
+  readonly selectedRoomId: string | undefined;
+  readonly selectedMemberId: string | null;
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly listError: string | null;
+  readonly listPending: boolean;
+  readonly canCreateRoom: boolean;
+  readonly canAddMember: boolean;
+  readonly archivedOpen: boolean;
+  readonly onToggleArchived: () => void;
+  readonly onCreateRoom: () => void;
+  readonly onAddMember: (roomId: string) => void;
+  readonly onNavigate?: (() => void) | undefined;
+  readonly wide: boolean;
+}) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => {
+    const stored = readExpandedRooms(props.environmentId);
+    if (props.selectedRoomId !== undefined && !stored.has(props.selectedRoomId)) {
+      return new Set([...stored, props.selectedRoomId]);
+    }
+    return stored;
+  });
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- expands the room selected by the route when navigation changes
+  useEffect(() => {
+    const roomId = props.selectedRoomId;
+    if (roomId === undefined) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- route selection opens that room's member list
+    setExpanded((current) => {
+      if (current.has(roomId)) return current;
+      return new Set([...current, roomId]);
+    });
+  }, [props.selectedRoomId]);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- persists the expanded room set for this environment in localStorage
+  useEffect(() => {
+    writeExpandedRooms(props.environmentId, expanded);
+  }, [props.environmentId, expanded]);
+  const showArchived =
+    props.archivedOpen ||
+    props.archivedRooms.some((summary) => summary.room.id === props.selectedRoomId);
+  const toggleRoom = (roomId: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(roomId)) next.delete(roomId);
+      else next.add(roomId);
+      return next;
+    });
+  return (
+    <aside
+      aria-label={gt`Rooms`}
+      className={cn(
+        "flex min-h-0 shrink-0 flex-col border-e border-border/60 bg-background",
+        props.wide ? "w-64" : "h-full w-64 max-w-[85%] shadow-2xl",
+      )}
+    >
+      <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">
+        <span className="min-w-0 flex-1 truncate whitespace-nowrap font-medium text-sm">
+          <T>Rooms</T>
+        </span>
+        <Button
+          type="button"
+          size="compact"
+          variant="outline"
+          disabled={!props.canCreateRoom}
+          onClick={props.onCreateRoom}
+        >
+          <PlusIcon aria-hidden />
+          <T>New room</T>
+        </Button>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+        {props.listError !== null ? (
+          <p role="alert" className="p-2 text-destructive text-sm">
+            {props.listError}
+          </p>
+        ) : props.listPending ? (
+          <p className="p-2 text-muted-foreground text-sm">
+            <T>Loading N9 Bots rooms…</T>
+          </p>
+        ) : props.rooms.length === 0 ? (
+          <p className="p-2 text-muted-foreground text-sm">
+            <T>No rooms yet.</T>
+          </p>
+        ) : (
+          <>
+            {props.activeRooms.map((summary) => (
+              <RoomNavItem
+                key={summary.room.id}
+                environmentId={props.environmentId}
+                summary={summary}
+                selectedRoomId={props.selectedRoomId}
+                selectedMemberId={props.selectedMemberId}
+                expanded={expanded.has(summary.room.id)}
+                onToggle={toggleRoom}
+                snapshot={props.snapshot}
+                canAddMember={props.canAddMember}
+                onAddMember={props.onAddMember}
+                onNavigate={props.onNavigate}
+              />
+            ))}
+            {props.archivedRooms.length === 0 ? null : (
+              <div className="mt-2 flex flex-col gap-1">
+                <CollapsibleSectionHeader
+                  variant="panel"
+                  expanded={showArchived}
+                  accessory={
+                    <span className="text-muted-foreground tabular-nums">
+                      {props.archivedRooms.length}
+                    </span>
+                  }
+                  onClick={props.onToggleArchived}
+                >
+                  <T context="list section of archived rooms">Archived</T>
+                </CollapsibleSectionHeader>
+                {showArchived
+                  ? props.archivedRooms.map((summary) => (
+                      <RoomNavItem
+                        key={summary.room.id}
+                        environmentId={props.environmentId}
+                        summary={summary}
+                        selectedRoomId={props.selectedRoomId}
+                        selectedMemberId={props.selectedMemberId}
+                        expanded={expanded.has(summary.room.id)}
+                        onToggle={toggleRoom}
+                        snapshot={props.snapshot}
+                        canAddMember={props.canAddMember}
+                        onAddMember={props.onAddMember}
+                        onNavigate={props.onNavigate}
+                      />
+                    ))
+                  : null}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}
+
+function ConnectedRooms(props: {
+  readonly environmentId: EnvironmentIdType;
+  readonly search: RoomsSearch;
+  readonly routeRoomId: string | undefined;
+  readonly sidebarCompact: boolean;
+  readonly sidebarOpen: boolean;
+  readonly setSidebarOpen: (open: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const [creatingRoomState, setCreatingRoomState] = useState(false);
+  const creatingRoom = creatingRoomState || props.search.new !== undefined;
+  const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const listQuery = useEnvironmentQuery(
+    roomEnvironment.list({ environmentId: props.environmentId, input: {} }),
+  );
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const canCreateRoom = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
+  const canAddMember = useAtomValue(
+    roomEnvironment.instantiateMember.permissionAtom(props.environmentId),
+  );
+  const rooms = listQuery.data?.rooms ?? [];
+  const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
+  const selectedRoom =
+    props.routeRoomId === undefined
+      ? null
+      : (rooms.find((summary) => summary.room.id === props.routeRoomId) ?? null);
+  const selectedMemberId = props.search.member ?? null;
+  const selectedMember =
+    selectedRoom === null || selectedMemberId === null
+      ? null
+      : (roomInstanceMembers(selectedRoom.members).find(
+          (member) => member.memberId === selectedMemberId,
+        ) ?? null);
+  const memberSettingsId = props.search.memberSettings ?? null;
+  const memberSettingsMember =
+    selectedRoom === null || memberSettingsId === null
+      ? null
+      : (roomInstanceMembers(selectedRoom.members).find(
+          (member) => member.memberId === memberSettingsId,
+        ) ?? null);
+  const addingMemberRoom =
+    addingMemberTo === null
+      ? null
+      : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
+  const sidebarProps = {
+    environmentId: props.environmentId,
+    rooms,
+    activeRooms,
+    archivedRooms,
+    selectedRoomId: props.routeRoomId,
+    selectedMemberId,
+    snapshot,
+    listError: listQuery.error,
+    listPending: listQuery.isPending,
+    canCreateRoom,
+    canAddMember,
+    archivedOpen,
+    onToggleArchived: () => setArchivedOpen((open) => !open),
+    onCreateRoom: () => setCreatingRoomState(true),
+    onAddMember: (roomId: string) => setAddingMemberTo(roomId),
+    onNavigate: () => props.setSidebarOpen(false),
+  };
+  const main =
+    listQuery.error !== null ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        <p role="alert" className="text-destructive text-sm">
+          {listQuery.error}
+        </p>
+        <Button size="compact" variant="outline" onClick={() => listQuery.refresh()}>
+          <T>Retry</T>
+        </Button>
+      </div>
+    ) : listQuery.isPending ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        <p role="status" className="text-muted-foreground text-sm">
+          <T>Loading N9 Bots rooms…</T>
+        </p>
+      </div>
+    ) : props.routeRoomId !== undefined && selectedRoom === null ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        <p className="font-medium">
+          <T>That N9 Bots room is not available.</T>
+        </p>
+        <p className="max-w-sm text-muted-foreground text-sm">
+          <T>Pick another room from the list or create a new one.</T>
+        </p>
+      </div>
+    ) : selectedRoom === null ? (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+        {rooms.length === 0 ? (
+          <>
+            <p className="font-medium">
+              <T>No N9 Bots rooms yet.</T>
+            </p>
+            <p className="max-w-sm text-muted-foreground text-sm">
+              <T>Or create one and invite N9 Bots to work together.</T>
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="font-medium">
+              <T>Pick an N9 Bots room</T>
+            </p>
+            <p className="max-w-sm text-muted-foreground text-sm">
+              <T>Or create one and invite N9 Bots to work together.</T>
+            </p>
+          </>
+        )}
+      </div>
+    ) : memberSettingsId !== null && memberSettingsMember !== null && selectedMemberId === null ? (
+      <RoomView
+        key={`${selectedRoom.room.id}:settings:${memberSettingsId}`}
+        environmentId={props.environmentId}
+        roomId={selectedRoom.room.id}
+        onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
+        onDeleted={() =>
+          void navigate({ to: "/rooms", search: { env: props.environmentId }, replace: true })
+        }
+        openContextForMemberId={memberSettingsId}
+      />
+    ) : selectedMemberId !== null ? (
+      selectedMember === null ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+          <p className="font-medium">
+            <T>That member is not in this room.</T>
+          </p>
+          <Button
+            size="compact"
+            variant="outline"
+            render={
+              <Link
+                to="/rooms/$roomId"
+                params={{ roomId: selectedRoom.room.id }}
+                search={{ env: props.environmentId }}
+              />
+            }
+          >
+            <T>Back to room</T>
+          </Button>
+        </div>
+      ) : (
+        <MemberSessionView
+          key={`${props.environmentId}:${selectedRoom.room.id}:${selectedMember.memberId}`}
+          environmentId={props.environmentId}
+          roomId={selectedRoom.room.id}
+          memberId={selectedMember.memberId}
+          initialSummary={selectedRoom}
+        />
+      )
+    ) : (
+      <RoomView
+        key={selectedRoom.room.id}
+        environmentId={props.environmentId}
+        roomId={selectedRoom.room.id}
+        onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
+        onDeleted={() =>
+          void navigate({ to: "/rooms", search: { env: props.environmentId }, replace: true })
+        }
+      />
+    );
+  return (
+    <div className="relative flex min-h-0 min-w-0 flex-1">
+      {props.sidebarCompact ? null : <RoomsSidebar {...sidebarProps} wide />}
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col">{main}</main>
+      {props.sidebarCompact && props.sidebarOpen ? (
+        <div
+          data-rooms-sidebar-overlay=""
+          className="absolute inset-0 z-30 flex bg-background/40"
+          onClick={() => props.setSidebarOpen(false)}
+        >
+          <div
+            className="flex h-full min-w-0 max-w-[85%] shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <RoomsSidebar {...sidebarProps} wide={false} />
+          </div>
+        </div>
+      ) : null}
+      <CreateRoomDialog
+        environmentId={props.environmentId}
+        open={creatingRoom}
+        defaultProjectId={
+          props.search.project === undefined ? null : ProjectId.make(props.search.project)
+        }
+        onOpenChange={(open) => {
+          setCreatingRoomState(open);
+          if (!open && props.search.new !== undefined) {
+            if (props.routeRoomId !== undefined) {
+              void navigate({
+                to: "/rooms/$roomId",
+                params: { roomId: props.routeRoomId },
+                search: { env: props.environmentId },
+              });
+            } else {
+              void navigate({ to: "/rooms", search: { env: props.environmentId } });
+            }
+          }
+        }}
+        onCreated={(roomId) => {
+          setCreatingRoomState(false);
+          void navigate({
+            to: "/rooms/$roomId",
+            params: { roomId },
+            search: { env: props.environmentId },
+          });
+        }}
+      />
+      {addingMemberRoom === null ? null : (
+        <AddMemberDialog
+          key={`add-member:${props.environmentId}:${addingMemberRoom.room.id}`}
+          environmentId={props.environmentId}
+          room={addingMemberRoom}
+          open={addingMemberTo !== null}
+          onOpenChange={(open) => {
+            if (!open) setAddingMemberTo(null);
+          }}
+        />
+      )}
+    </div>
+  );
 }
 
 function RoomsSurface(props: { readonly roomId?: string | undefined }) {
@@ -54,11 +634,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
     ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
   );
-  const [creatingRoomState, setCreatingRoom] = useState(false);
-  const creatingRoom = creatingRoomState || search.new !== undefined;
-  const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -75,62 +651,6 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
           ?.environmentId ??
         connected[0]?.environmentId ??
         null);
-
-  const listQuery = useEnvironmentQuery(
-    environmentId === null ? null : roomEnvironment.list({ environmentId, input: {} }),
-  );
-  const botsQuery = useEnvironmentQuery(
-    environmentId === null ? null : botEnvironment.list({ environmentId, input: {} }),
-  );
-  const rooms = listQuery.data?.rooms ?? [];
-  const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
-  const selectedBotId = search.bot ?? null;
-  const selectedRoom =
-    routeRoomId === undefined
-      ? null
-      : (rooms.find((summary) => summary.room.id === routeRoomId) ?? null);
-  const showArchived = archivedOpen || selectedRoom?.room.archivedAt != null;
-  const activeBots = (botsQuery.data?.bots ?? []).filter((bot) => bot.status === "active");
-  const botRow = (bot: (typeof activeBots)[number]) => (
-    <Link
-      key={bot.botId}
-      to="/rooms"
-      search={{ env: environmentId ?? undefined, bot: bot.botId }}
-      className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
-      data-selected={bot.botId === selectedBotId ? "true" : undefined}
-    >
-      <span className="truncate font-medium text-sm">{bot.name}</span>
-    </Link>
-  );
-  const roomRow = (summary: (typeof rooms)[number]) => (
-    <Link
-      key={summary.room.id}
-      to="/rooms/$roomId"
-      params={{ roomId: summary.room.id }}
-      search={{ env: environmentId ?? undefined }}
-      className="flex cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-accent data-[selected=true]:bg-accent"
-      data-selected={summary.room.id === routeRoomId ? "true" : undefined}
-    >
-      <span className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-medium text-sm">{summary.room.name}</span>
-        {summary.room.archivedAt === null && summary.state.paused ? (
-          <span className="shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground">
-            <T>Stopped</T>
-          </span>
-        ) : null}
-      </span>
-      <span className="truncate text-muted-foreground text-xs">
-        {summary.members.length} ·{" "}
-        {summary.room.replyPolicy === "mentions" ? <T>mentions</T> : <T>all</T>}
-      </span>
-    </Link>
-  );
-  const addingMemberRoom =
-    addingMemberTo === null
-      ? null
-      : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
-  const goList = () =>
-    void navigate({ to: "/rooms", search: { env: environmentId ?? undefined }, replace: true });
   const environmentLabel =
     environmentId === null
       ? null
@@ -155,14 +675,25 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
       </SidebarInset>
     );
   }
-
   return (
     <SidebarInset
       {...workspaceAreaProps("rooms", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
+          {sidebarCompact && environmentId !== null ? (
+            <Button
+              type="button"
+              size="compact"
+              variant="ghost"
+              aria-label={gt`Rooms`}
+              aria-expanded={sidebarOpen}
+              onClick={() => setSidebarOpen((open) => !open)}
+            >
+              <PanelLeftIcon aria-hidden />
+            </Button>
+          ) : null}
           <h1 className="min-w-0 flex-1 truncate font-semibold">
             <T>N9 Bots</T>
           </h1>
@@ -171,10 +702,9 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
               value={environmentId}
               onValueChange={(value) => {
                 if (typeof value === "string") {
-                  const next = EnvironmentId.make(value);
                   void navigate({
                     to: "/rooms",
-                    search: { env: next },
+                    search: { env: EnvironmentId.make(value) },
                     replace: true,
                   });
                 }
@@ -195,209 +725,48 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             <span className="truncate text-muted-foreground text-xs">{environmentLabel}</span>
           )}
         </WorkspacePageHeader>
-        <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1">
-          <aside
-            aria-label={gt`N9 Bots`}
-            className={cn(
-              "flex min-h-0 shrink-0 flex-col border-e border-border/60",
-              sidebarCompact ? "w-52" : "w-64",
-            )}
-          >
-            <div className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">
-              <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
-                <T>N9 Bots</T>
-              </span>
-              <div className="flex flex-wrap items-center gap-1">
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={environmentId === null}
-                  title={gt`Create room`}
-                  onClick={() => setCreatingRoom(true)}
-                >
-                  <T>Create room</T>
-                </Button>
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={environmentId === null}
-                  title={gt`Bot templates`}
-                  render={<Link to="/bot-templates" search={{ env: environmentId ?? undefined }} />}
-                >
-                  <LayoutTemplateIcon />
-                  <T>Bot templates</T>
-                </Button>
+        {environmentId === null ? (
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <aside
+              aria-label={gt`Rooms`}
+              className="flex min-h-0 w-64 shrink-0 flex-col border-e border-border/60"
+            >
+              <div className="border-b border-border/60 px-3 py-2 font-medium text-sm">
+                <T>Rooms</T>
               </div>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
-              {activeBots.length === 0 ? null : (
-                <div className="mb-2 flex flex-col gap-1 border-b border-border/60 pb-2">
-                  <span className="px-2 font-medium text-muted-foreground text-xs">
-                    <T>Bots</T>
-                  </span>
-                  {activeBots.map(botRow)}
-                </div>
-              )}
-              {environmentId === null ? (
-                <p className="p-2 text-muted-foreground text-sm">
-                  {asked === null ? (
-                    <T>Connect an environment to use N9 Bots.</T>
-                  ) : (
-                    <T>This environment is not connected.</T>
-                  )}
-                </p>
-              ) : listQuery.error !== null ? (
-                <p role="alert" className="p-2 text-destructive text-sm">
-                  {listQuery.error}
-                </p>
-              ) : rooms.length === 0 ? (
-                <p className="p-2 text-muted-foreground text-sm">
-                  {listQuery.isPending ? (
-                    <T>Loading N9 Bots rooms…</T>
-                  ) : (
-                    <T>No N9 Bots rooms yet.</T>
-                  )}
-                </p>
-              ) : (
-                <>
-                  {activeRooms.map(roomRow)}
-                  {archivedRooms.length === 0 ? null : (
-                    <div className="mt-2 flex flex-col gap-1">
-                      <CollapsibleSectionHeader
-                        variant="panel"
-                        expanded={showArchived}
-                        accessory={
-                          <span className="text-muted-foreground tabular-nums">
-                            {archivedRooms.length}
-                          </span>
-                        }
-                        onClick={() => setArchivedOpen(!showArchived)}
-                      >
-                        <T context="list section of archived rooms">Archived</T>
-                      </CollapsibleSectionHeader>
-                      {showArchived ? archivedRooms.map(roomRow) : null}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </aside>
-          {environmentId !== null && selectedBotId !== null ? (
-            <BotConversationView
-              key={`${environmentId}:${selectedBotId}`}
-              environmentId={environmentId}
-              botId={selectedBotId}
-            />
-          ) : routeRoomId !== undefined && selectedRoom !== null && environmentId !== null ? (
-            <RoomView
-              key={selectedRoom.room.id}
-              environmentId={environmentId}
-              roomId={selectedRoom.room.id}
-              onAddMember={() => setAddingMemberTo(selectedRoom.room.id)}
-              onDeleted={() => goList()}
-            />
-          ) : (
+              <p className="p-2 text-muted-foreground text-sm">
+                {asked === null ? (
+                  <T>Connect an environment to use N9 Bots.</T>
+                ) : (
+                  <T>This environment is not connected.</T>
+                )}
+              </p>
+            </aside>
             <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-              {environmentId === null ? (
-                <>
-                  <p className="font-medium">
-                    {asked === null ? (
-                      <T>Connect an environment to use N9 Bots.</T>
-                    ) : (
-                      <T>This environment is not connected.</T>
-                    )}
-                  </p>
-                  <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Connect an environment in Settings to start using N9 Bots.</T>
-                  </p>
-                </>
-              ) : listQuery.error !== null ? (
-                <>
-                  <p role="alert" className="text-destructive text-sm">
-                    {listQuery.error}
-                  </p>
-                  <Button size="compact" variant="outline" onClick={() => listQuery.refresh()}>
-                    <T>Retry</T>
-                  </Button>
-                </>
-              ) : listQuery.isPending ? (
-                <p role="status" className="text-muted-foreground text-sm">
-                  <T>Loading N9 Bots rooms…</T>
-                </p>
-              ) : routeRoomId !== undefined ? (
-                <>
-                  <p className="font-medium">
-                    <T>That N9 Bots room is not available.</T>
-                  </p>
-                  <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Pick another room from the list or create a new one.</T>
-                  </p>
-                </>
-              ) : rooms.length === 0 ? (
-                <>
-                  <p className="font-medium">
-                    <T>No N9 Bots rooms yet.</T>
-                  </p>
-                  <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Or create one and invite N9 Bots to work together.</T>
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="font-medium">
-                    <T>Pick an N9 Bots room</T>
-                  </p>
-                  <p className="max-w-sm text-muted-foreground text-sm">
-                    <T>Or create one and invite N9 Bots to work together.</T>
-                  </p>
-                </>
-              )}
+              <p className="font-medium">
+                {asked === null ? (
+                  <T>Connect an environment to use N9 Bots.</T>
+                ) : (
+                  <T>This environment is not connected.</T>
+                )}
+              </p>
+              <p className="max-w-sm text-muted-foreground text-sm">
+                <T>Connect an environment in Settings to start using N9 Bots.</T>
+              </p>
             </div>
-          )}
-        </div>
-      </div>
-      {environmentId === null ? null : (
-        <>
-          <CreateRoomDialog
+          </div>
+        ) : (
+          <ConnectedRooms
+            key={environmentId}
             environmentId={environmentId}
-            open={creatingRoom}
-            defaultProjectId={search.project === undefined ? null : ProjectId.make(search.project)}
-            onOpenChange={(open) => {
-              setCreatingRoom(open);
-              if (!open && search.new !== undefined) {
-                if (routeRoomId !== undefined) {
-                  void navigate({
-                    to: "/rooms/$roomId",
-                    params: { roomId: routeRoomId },
-                    search: { env: environmentId },
-                  });
-                } else {
-                  void navigate({ to: "/rooms", search: { env: environmentId } });
-                }
-              }
-            }}
-            onCreated={(roomId) => {
-              setCreatingRoom(false);
-              void navigate({
-                to: "/rooms/$roomId",
-                params: { roomId },
-                search: { env: environmentId },
-              });
-            }}
+            search={search}
+            routeRoomId={routeRoomId}
+            sidebarCompact={sidebarCompact}
+            sidebarOpen={sidebarOpen}
+            setSidebarOpen={setSidebarOpen}
           />
-          {addingMemberRoom === null ? null : (
-            <AddMemberDialog
-              key={`add-member:${environmentId}:${addingMemberRoom.room.id}`}
-              environmentId={environmentId}
-              room={addingMemberRoom}
-              open={addingMemberTo !== null}
-              onOpenChange={(open) => {
-                if (!open) setAddingMemberTo(null);
-              }}
-            />
-          )}
-        </>
-      )}
+        )}
+      </div>
     </SidebarInset>
   );
 }

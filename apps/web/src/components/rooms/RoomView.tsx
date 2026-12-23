@@ -18,6 +18,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
   mergeRoomTimelineIncrement,
+  roomMemberThreadIds,
   roomMemberThreadState,
   roomMountedFolders,
   roomOrchestration,
@@ -25,6 +26,7 @@ import {
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
+  type RoomInstanceMember,
   type RoomMemberThreadState,
 } from "@n9tools/client-runtime/state/rooms";
 import type { AsyncResult } from "effect/reactivity";
@@ -148,6 +150,8 @@ export function RoomView(props: {
   readonly onDeleted: () => void;
   readonly compact?: boolean;
   readonly hostPanelRef?: ScopedThreadRef;
+  /** Opens the context panel focused on this member's settings editor. */
+  readonly openContextForMemberId?: string | null | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -195,7 +199,10 @@ export function RoomView(props: {
   );
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(
+    () => props.openContextForMemberId !== undefined && props.openContextForMemberId !== null,
+  );
+  const showMemberRoster = props.compact === true;
   const contextPanelId = useId();
   const roomHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [highlight, setHighlight] = useState<{
@@ -446,6 +453,18 @@ export function RoomView(props: {
     if (!threadCanOpen(threadId)) return;
     if (props.hostPanelRef !== undefined) {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId as ThreadId);
+      return;
+    }
+    const member = visibleMembers.find(
+      (candidate) =>
+        candidate.kind === "bot" && roomMemberThreadIds(candidate).includes(threadId as ThreadId),
+    );
+    if (member !== undefined) {
+      void navigate({
+        to: "/rooms/$roomId",
+        params: { roomId: props.roomId },
+        search: { env: props.environmentId, member: member.memberId },
+      });
       return;
     }
     void navigate({
@@ -750,71 +769,75 @@ export function RoomView(props: {
             )}
           </span>
         </div>
-        <ul
-          aria-label={gt`Room members`}
-          className={
-            props.compact
-              ? "flex min-w-0 flex-nowrap gap-1 overflow-x-auto pb-0.5"
-              : "flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto pb-0.5"
-          }
-        >
-          {visibleMembers.map((member) => {
-            const folderThreads = member.threads
-              .filter((thread) => threadCanOpen(thread.threadId))
-              .map((thread) => ({
-                threadId: thread.threadId,
-                folder: folderName(thread.projectId),
-              }));
-            const primaryThreadId = threadCanOpen(member.threadId)
-              ? member.threadId
-              : (folderThreads[0]?.threadId ?? null);
-            const instanceId = member.instanceId;
-            return (
-              <li key={member.memberId} className="shrink-0">
-                <MemberChip
-                  member={member}
-                  pinnedVersion={member.pinnedVersion}
-                  updateAvailable={
-                    (member.sourceBotId ?? null) === null &&
-                    member.templateId !== undefined &&
-                    member.pinnedVersion !== undefined &&
-                    (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
-                  }
-                  currentFolder={
-                    folderCount > 1 && member.kind === "bot"
-                      ? folderName(roomMemberCurrentFolder(member, room))
-                      : null
-                  }
-                  folderThreads={folderThreads}
-                  onOpenFolderThread={openThread}
-                  threadTitle={primaryThreadId === null ? null : threadTitle(primaryThreadId)}
-                  threadState={roomMemberThreadState(snapshot, member)}
-                  currentHost={
-                    props.compact === true &&
-                    props.hostPanelRef !== undefined &&
-                    member.threadId === props.hostPanelRef.threadId
-                  }
-                  onOpenThread={primaryThreadId === null ? null : () => openThread(primaryThreadId)}
-                  onRemove={
-                    member.kind === "bot" &&
-                    canRemoveMember &&
-                    !archived &&
-                    instanceId !== undefined
-                      ? () =>
-                          coyote.arm({
-                            kind: "removeMember",
-                            roomId: props.roomId,
-                            memberId: member.memberId,
-                            instanceId,
-                            name: member.name,
-                          })
-                      : null
-                  }
-                />
-              </li>
-            );
-          })}
-        </ul>
+        {showMemberRoster ? (
+          <ul
+            aria-label={gt`Room members`}
+            className={
+              props.compact
+                ? "flex min-w-0 flex-nowrap gap-1 overflow-x-auto pb-0.5"
+                : "flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto pb-0.5"
+            }
+          >
+            {visibleMembers.map((member) => {
+              const folderThreads = member.threads
+                .filter((thread) => threadCanOpen(thread.threadId))
+                .map((thread) => ({
+                  threadId: thread.threadId,
+                  folder: folderName(thread.projectId),
+                }));
+              const primaryThreadId = threadCanOpen(member.threadId)
+                ? member.threadId
+                : (folderThreads[0]?.threadId ?? null);
+              const instanceId = member.instanceId;
+              return (
+                <li key={member.memberId} className="shrink-0">
+                  <MemberChip
+                    member={member}
+                    pinnedVersion={member.pinnedVersion}
+                    updateAvailable={
+                      (member.sourceBotId ?? null) === null &&
+                      member.templateId !== undefined &&
+                      member.pinnedVersion !== undefined &&
+                      (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
+                    }
+                    currentFolder={
+                      folderCount > 1 && member.kind === "bot"
+                        ? folderName(roomMemberCurrentFolder(member, room))
+                        : null
+                    }
+                    folderThreads={folderThreads}
+                    onOpenFolderThread={openThread}
+                    threadTitle={primaryThreadId === null ? null : threadTitle(primaryThreadId)}
+                    threadState={roomMemberThreadState(snapshot, member)}
+                    currentHost={
+                      props.compact === true &&
+                      props.hostPanelRef !== undefined &&
+                      member.threadId === props.hostPanelRef.threadId
+                    }
+                    onOpenThread={
+                      primaryThreadId === null ? null : () => openThread(primaryThreadId)
+                    }
+                    onRemove={
+                      member.kind === "bot" &&
+                      canRemoveMember &&
+                      !archived &&
+                      instanceId !== undefined
+                        ? () =>
+                            coyote.arm({
+                              kind: "removeMember",
+                              roomId: props.roomId,
+                              memberId: member.memberId,
+                              instanceId,
+                              name: member.name,
+                            })
+                        : null
+                    }
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
         {pendingAction === null ? null : (
           <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
             {pendingAction.kind === "stop" ? (
@@ -942,6 +965,26 @@ export function RoomView(props: {
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
                   onOpenThread={openThread}
+                  onOpenMemberSession={(memberId) =>
+                    void navigate({
+                      to: "/rooms/$roomId",
+                      params: { roomId: props.roomId },
+                      search: { env: props.environmentId, member: memberId },
+                    })
+                  }
+                  onRemoveMember={
+                    canRemoveMember && !archived
+                      ? (member: RoomInstanceMember) =>
+                          coyote.arm({
+                            kind: "removeMember",
+                            roomId: props.roomId,
+                            memberId: member.memberId,
+                            instanceId: member.instanceId,
+                            name: member.name,
+                          })
+                      : undefined
+                  }
+                  focusMemberId={props.openContextForMemberId}
                 />
               </div>
             </div>
@@ -958,6 +1001,26 @@ export function RoomView(props: {
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
               onOpenThread={openThread}
+              onOpenMemberSession={(memberId) =>
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: { env: props.environmentId, member: memberId },
+                })
+              }
+              onRemoveMember={
+                canRemoveMember && !archived
+                  ? (member: RoomInstanceMember) =>
+                      coyote.arm({
+                        kind: "removeMember",
+                        roomId: props.roomId,
+                        memberId: member.memberId,
+                        instanceId: member.instanceId,
+                        name: member.name,
+                      })
+                  : undefined
+              }
+              focusMemberId={props.openContextForMemberId}
             />
           )
         ) : null}

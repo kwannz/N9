@@ -52,6 +52,8 @@ export function MemberInstanceEditor(props: {
   readonly member: RoomInstanceMember;
   readonly template: BotTemplate | null;
   readonly canEdit: boolean;
+  readonly onOpenMemberSession?: (() => void) | undefined;
+  readonly onRemove?: (() => void) | undefined;
 }) {
   const m = useMessages();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
@@ -181,6 +183,11 @@ export function MemberInstanceEditor(props: {
             </Button>
           </>
         ) : null}
+        {props.onOpenMemberSession ? (
+          <Button type="button" size="compact" variant="ghost" onClick={props.onOpenMemberSession}>
+            <T>Open member session</T>
+          </Button>
+        ) : null}
       </div>
       <Select
         value={draft.runtimeModeLimit}
@@ -261,6 +268,16 @@ export function MemberInstanceEditor(props: {
         >
           <T>Save</T>
         </Button>
+        {props.onRemove ? (
+          <Button
+            type="button"
+            variant="destructive-outline"
+            disabled={!props.canEdit || busy}
+            onClick={props.onRemove}
+          >
+            <T>Remove member</T>
+          </Button>
+        ) : null}
       </div>
       {error !== null ? (
         <p role="alert" className="text-xs text-destructive">

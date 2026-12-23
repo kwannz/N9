@@ -11,6 +11,12 @@ There are two ways to start a room.
 
 **Stop** pauses the room and issues fenced stops to active member runs and delegated tasks until you reply or choose **Resume**.
 
+## Navigate rooms and member sessions
+
+The **Rooms** page lists only your rooms. Each room row has its own chevron to expand or collapse its bot members (the human host is not listed). The room selected by the route expands automatically, and the expanded set is remembered per environment in local storage. On narrow windows the room list opens as an overlay drawer and closes after you pick a room or member.
+
+Select a member to open that member's session page. Its header shows the member's work status, latest run status and error, pending approvals, current folder, and template version; **Open full thread** leads to the regular thread page for deeper controls. Standalone Bots live on the separate **Bots** page (`/bots`), not in the room list.
+
 ## Folders
 
 A room can mount zero, one, or many project folders, each with its own access mode.

@@ -293,3 +293,37 @@ it("turns a bot's heartbeat on with the default weekday schedule", async () => {
       },
     });
 });
+
+it("opens the member session link and focuses the requested member editor", async () => {
+  state.overview = overview();
+  state.calls = [];
+  const onOpenMemberSession = vi.fn();
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={{
+        id: roomId,
+        projectId: ProjectId.make("project"),
+        folders: [],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
+      members={[host, bot]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+      onOpenMemberSession={onOpenMemberSession}
+      focusMemberId={bot.memberId}
+    />,
+  );
+  await expect
+    .poll(() => document.activeElement?.getAttribute("data-member-editor-id"))
+    .toBe(bot.memberId);
+  const button = screen.getByRole("button", { name: "Open member session" });
+  await expect.element(button).toBeVisible();
+  await button.click();
+  expect(onOpenMemberSession).toHaveBeenCalledWith(bot.memberId);
+});

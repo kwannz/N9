@@ -310,8 +310,9 @@ function ConnectedSidebarBotCard({
   const openCard = (card: SidebarBotCardModel) => {
     if (isMobile) setOpenMobile(false);
     void navigate({
-      to: "/rooms",
-      search: { env: environmentId, bot: card.botId },
+      to: "/bots/$botId",
+      params: { botId: card.botId },
+      search: { env: environmentId },
     });
   };
   return (

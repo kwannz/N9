@@ -1,0 +1,246 @@
+// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 hook/组件替身验证独立 Bots 页的头部入口、列表与创建导航。
+import { EnvironmentId, type Bot } from "@n9tools/contracts";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+const state = vi.hoisted(() => ({
+  navigations: [] as Array<unknown>,
+  search: {} as Record<string, string | undefined>,
+  params: {} as Record<string, string | undefined>,
+  links: [] as Array<unknown>,
+  canCreateBot: true,
+  canCreateTemplate: true,
+  botsQuery: {
+    data: { bots: [] } as unknown,
+    error: null as string | null,
+    isPending: false,
+    refresh: () => {},
+  },
+}));
+
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    useNavigate:
+      () =>
+      (options: unknown): Promise<void> => {
+        state.navigations.push(options);
+        return Promise.resolve();
+      },
+    useSearch: () => state.search,
+    useParams: () => state.params,
+    Link: ({
+      children,
+      to,
+      params,
+      search,
+      onClick,
+    }: {
+      readonly children?: unknown;
+      readonly to?: unknown;
+      readonly params?: unknown;
+      readonly search?: unknown;
+      readonly onClick?: (event: unknown) => void;
+    }) => {
+      state.links.push({ to, params, search });
+      return (
+        <a href="#" onClick={(event) => onClick?.(event)}>
+          {children as never}
+        </a>
+      );
+    },
+  } as never;
+});
+
+vi.mock(
+  import("../../state/environments"),
+  () =>
+    ({
+      useConnectedEnvironmentIds: () => ["env:one", "env:two"],
+      useEnvironments: () => ({
+        environments: [
+          { environmentId: "env:one", label: "One" },
+          { environmentId: "env:two", label: "Two" },
+        ],
+      }),
+      usePrimaryEnvironmentId: () => "env:one",
+    }) as never,
+);
+
+vi.mock(
+  import("../../state/query"),
+  () =>
+    ({
+      useEnvironmentQuery: () => state.botsQuery,
+    }) as never,
+);
+
+vi.mock(import("./roomAtoms"), async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    botEnvironment: {
+      list: () => ({ __key: "bots-list" }),
+      create: { permissionAtom: () => Atom.make(state.canCreateBot) },
+    },
+    botTemplateEnvironment: {
+      create: { permissionAtom: () => Atom.make(state.canCreateTemplate) },
+    },
+  } as never;
+});
+
+vi.mock(import("../WorkspacePageHeader"), () => ({
+  WorkspacePageHeader: ({ children }: { readonly children?: unknown }) => (
+    <header>{children as never}</header>
+  ),
+}));
+
+vi.mock(
+  import("../ui/sidebar"),
+  () =>
+    ({
+      SidebarInset: ({
+        children,
+        ...rest
+      }: {
+        readonly children?: unknown;
+        readonly [key: string]: unknown;
+      }) => <div {...rest}>{children as never}</div>,
+    }) as never,
+);
+
+vi.mock(import("./BotConversationView"), () => ({
+  BotConversationView: ({ botId }: { readonly botId: string }) => (
+    <div data-testid="bot-conversation">{botId}</div>
+  ),
+}));
+
+vi.mock(
+  import("./BotCreateDialog"),
+  () =>
+    ({
+      BotCreateDialog: ({
+        open,
+        onCreated,
+        onOpenChange,
+      }: {
+        readonly open: boolean;
+        readonly onCreated: (bot: Bot) => void;
+        readonly onOpenChange: (open: boolean) => void;
+      }) =>
+        open ? (
+          <button
+            type="button"
+            onClick={() => {
+              onCreated({ botId: "bot:created", name: "Created" } as Bot);
+              onOpenChange(false);
+            }}
+          >
+            bot-create-submit
+          </button>
+        ) : null,
+    }) as never,
+);
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { BotsPage, BotContentPage } from "./BotsPage";
+
+describe("BotsPage navigation", () => {
+  it("lists active Bots and routes creation to the new Bot session", async () => {
+    state.search = { env: "env:two" };
+    state.params = {};
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = true;
+    state.canCreateTemplate = true;
+    state.botsQuery = {
+      data: {
+        bots: [
+          { botId: "bot:scout", name: "Scout", status: "active", standaloneThreadId: null },
+          { botId: "bot:gone", name: "Gone", status: "deleted", standaloneThreadId: null },
+        ],
+      },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using screen = await render(<BotsPage />);
+    expect(screen).toBeDefined();
+    expect(page.getByRole("link", { name: /Scout/ })).toBeVisible();
+    expect(page.getByText("Gone")).not.toBeInTheDocument();
+    expect(state.links).toContainEqual({
+      to: "/bots/$botId",
+      params: { botId: "bot:scout" },
+      search: { env: "env:two" },
+    });
+  });
+
+  it("renders the selected Bot conversation route", async () => {
+    state.search = { env: "env:two" };
+    state.params = { botId: "bot:scout" };
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = true;
+    state.canCreateTemplate = true;
+    state.botsQuery = {
+      data: { bots: [] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using screen = await render(<BotContentPage />);
+    expect(screen).toBeDefined();
+    await expect.element(page.getByTestId("bot-conversation")).toHaveTextContent("bot:scout");
+  });
+});
+
+describe("BotsPage actions", () => {
+  it("creates a Bot from the header dialog and opens its session", async () => {
+    state.search = { env: "env:two" };
+    state.params = {};
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = true;
+    state.canCreateTemplate = true;
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
+    await using screen = await render(<BotsPage />);
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("button", { name: "New Bot" }));
+    await userEvent.click(page.getByRole("button", { name: "bot-create-submit" }));
+    expect(state.navigations).toEqual([
+      { to: "/bots/$botId", params: { botId: "bot:created" }, search: { env: "env:two" } },
+    ]);
+  });
+
+  it("disables the header actions without permission", async () => {
+    state.search = { env: "env:two" };
+    state.params = {};
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = false;
+    state.canCreateTemplate = false;
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
+    await using screen = await render(<BotsPage />);
+    expect(screen).toBeDefined();
+    await expect.element(page.getByRole("button", { name: "New Bot" })).toBeDisabled();
+    await expect.element(page.getByText("Bot templates")).toBeVisible();
+  });
+
+  it("switches environment back to the Bots index", async () => {
+    state.search = { env: "env:two" };
+    state.params = {};
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = true;
+    state.canCreateTemplate = true;
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: () => {} };
+    await using screen = await render(<BotsPage />);
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Environment" }));
+    await userEvent.click(page.getByRole("option", { name: "One" }));
+    expect(state.navigations).toEqual([
+      { to: "/bots", search: { env: EnvironmentId.make("env:one") }, replace: true },
+    ]);
+  });
+});

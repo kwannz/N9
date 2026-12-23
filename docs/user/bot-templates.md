@@ -1,6 +1,6 @@
 # Bot templates
 
-Bot templates are reusable bot definitions stored on an environment. You manage them from the **Bot templates** page (`/bot-templates`), opened from the **N9 Bots** page or the command palette, and instantiate them into [Rooms](./rooms.md) as isolated member copies. You can also create a Bot directly with custom settings from the sidebar **Add bot** action or the command palette **New Bot** action.
+Bot templates are reusable bot definitions stored on an environment. You manage them from the **Bot templates** page (`/bot-templates`), opened from the **Bots** page (`/bots`) or the command palette, and instantiate them into [Rooms](./rooms.md) as isolated member copies. You can also create a Bot directly with custom settings from the sidebar **Add bot** action or the command palette **New Bot** action.
 
 ## Templates vs. room member instances
 
@@ -14,7 +14,7 @@ A template is a versioned blueprint; a room member is an isolated instance copie
 
 ## Create and edit templates
 
-Open **N9 Bots**, choose **Bot templates**, pick the connected environment if you have more than one, and choose **New template**.
+Open **Bots**, choose **Bot templates**, pick the connected environment if you have more than one, and choose **New template**.
 
 Each template defines:
 

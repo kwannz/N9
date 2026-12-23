@@ -238,6 +238,8 @@ describe("CommandPalette open intents", () => {
 
   it("offers New Bot and Open bot templates actions under N9 Bots", async () => {
     setup();
+    palette.primaryEnvironmentId = EnvironmentId.make("env:primary");
+    palette.canCreateBot = true;
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "new bot" });
@@ -245,6 +247,9 @@ describe("CommandPalette open intents", () => {
 
     openCommandPalette({ query: "open bot templates" });
     await expect.element(page.getByRole("option", { name: /Open bot templates/ })).toBeVisible();
+
+    openCommandPalette({ query: "new bot template" });
+    await expect.element(page.getByRole("option", { name: /New bot template/ })).toBeVisible();
   });
 
   it("gates New Bot on the primary environment's create permission", async () => {
@@ -268,5 +273,16 @@ describe("CommandPalette open intents", () => {
       environmentId: "env:primary",
     });
     closeBotCreateDialog();
+
+    const navigate = vi.spyOn(_second.router!, "navigate").mockResolvedValue(undefined);
+    openCommandPalette({ query: "new bot template" });
+    await expect.element(page.getByRole("option", { name: /New bot template/ })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: /New bot template/ }));
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({
+        to: "/bot-templates",
+        search: { env: EnvironmentId.make("env:primary"), new: "1" },
+      }),
+    );
   });
 });
