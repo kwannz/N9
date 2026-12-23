@@ -30,6 +30,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { environmentSnapshotAtom } from "../../state/environments.ts";
 import { serverEnvironment } from "../../state/server.ts";
+import { providerWorkspaceSnapshotsRefresh } from "../../state/providerWorkspace.ts";
 import { FilterMenuChip } from "../../ui/MenuChips.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { roomFormModelField, roomFormModelState, roomModelMenuItems } from "./newRoomForm.logic.ts";
@@ -75,7 +76,29 @@ export function NewRoomForm(props: {
     primaryProjectId === null
       ? null
       : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
-  const modelState = roomFormModelState(config, primaryProject, selectedModel);
+  const workspaceSnapshotsEnabled =
+    config?.environment?.capabilities?.providerWorkspaceSnapshotsOnDemand === true &&
+    primaryProject?.workspaceRoot !== undefined;
+  const workspaceScanning = useAtomValue(
+    providerWorkspaceSnapshotsRefresh({
+      environmentId: props.environmentId,
+      cwd: workspaceSnapshotsEnabled ? primaryProject.workspaceRoot : null,
+      instanceIds: workspaceSnapshotsEnabled
+        ? config.providers
+            .filter(
+              (provider) =>
+                provider.enabled &&
+                provider.installed &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            )
+            .map((provider) => provider.instanceId)
+        : [],
+    }),
+  );
+  const modelState = roomFormModelState(config, primaryProject, selectedModel, {
+    workspaceScanning,
+  });
   const menuOptions = modelState.options;
   const selectedKey = modelState.selectedOption?.key ?? null;
   const defaultOptionKey = modelState.defaultOption?.key ?? null;
@@ -254,7 +277,13 @@ export function NewRoomForm(props: {
         <Text fontSize={12} color={theme.secondary}>
           {m(msg("Default model"))}
         </Text>
-        {menuOptions.length === 0 ? (
+        {modelState.status === "loading" ? (
+          <View layout={{ gap: 4 }}>
+            <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+              {m(msg("Loading models…"))}
+            </Text>
+          </View>
+        ) : menuOptions.length === 0 ? (
           <View layout={{ gap: 4 }}>
             <Text fontSize={12} color={theme.muted} numberOfLines={0}>
               {m(msg("No model available"))}

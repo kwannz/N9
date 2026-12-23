@@ -265,7 +265,7 @@ describe("RoomComposer", () => {
     expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 
-  it("clears the warning when the room policy changes", async () => {
+  it("clears the warning when the room policy changes and does not restore it", async () => {
     setup();
     state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
     const rendered = await renderComposer({ replyPolicy: "mentions" });
@@ -275,6 +275,8 @@ describe("RoomComposer", () => {
     await userEvent.click(page.getByRole("button", { name: "Send" }));
     await expect.element(page.getByRole("status")).toBeVisible();
     await rendered.rerender({ replyPolicy: "all" });
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+    await rendered.rerender({ replyPolicy: "mentions" });
     expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 });

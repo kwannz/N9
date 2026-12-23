@@ -2,6 +2,7 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { type EnvironmentId, type ProviderInstanceId } from "@n9tools/contracts";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
+  createProviderWorkspaceSnapshotsRefreshAtomFamily,
   isProviderWorkspaceSnapshotScanning,
   type ProviderWorkspaceSnapshotRefreshState,
 } from "@n9tools/client-runtime/providerSkills";
@@ -13,6 +14,18 @@ const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotRefreshA
   providers: serverEnvironment.providersValueAtom,
   refreshProviders: serverEnvironment.refreshProviders,
 });
+const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily({
+  providers: serverEnvironment.providersValueAtom,
+  refreshProviders: serverEnvironment.refreshProviders,
+});
+
+export function useProviderWorkspaceSnapshotsScanning(input: {
+  readonly environmentId: EnvironmentId | null;
+  readonly cwd: string | null;
+  readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+}): boolean {
+  return useAtomValue(providerWorkspaceSnapshotsRefresh(input));
+}
 
 const idleRefreshAtom: Atom.Atom<ProviderWorkspaceSnapshotRefreshState | undefined> = Atom.make<
   ProviderWorkspaceSnapshotRefreshState | undefined

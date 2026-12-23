@@ -447,6 +447,13 @@ function RoomTimelineScreen(props: {
     replyPolicy: noticeReplyPolicy,
     botMemberCount,
   });
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale empty-mention notice when room policy context changes
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
+    setEmptyMentionNoticeKey((current) =>
+      current === null || current === noticeContextKey ? current : null,
+    );
+  }, [noticeContextKey]);
 
   const refreshContext = contextQuery.refresh;
 

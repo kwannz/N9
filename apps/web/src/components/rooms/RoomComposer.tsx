@@ -4,7 +4,7 @@
 import type { EnvironmentId, RoomId, RoomMember, RoomReplyPolicy } from "@n9tools/contracts";
 import { roomNoticeContextKey, roomPostWokeNobody } from "@n9tools/client-runtime/state/rooms";
 import { T, useGT } from "gt-react";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -51,6 +51,13 @@ export function RoomComposer(props: {
     replyPolicy: props.replyPolicy,
     botMemberCount,
   });
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale empty-mention notice when room policy context changes
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
+    setEmptyMentionNoticeKey((current) =>
+      current === null || current === noticeContextKey ? current : null,
+    );
+  }, [noticeContextKey]);
 
   const token = mentionTokenAt(draft, caret);
   const tokenKey = token === null ? null : `${token.start}:${token.query}`;

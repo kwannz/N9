@@ -366,5 +366,8 @@ describe("RoomView narrow integration", () => {
     state.room = { ...(state.room as Record<string, unknown>), replyPolicy: "all" };
     await screen.rerender(ui());
     expect(page.getByRole("status").elements()).toHaveLength(0);
+    state.room = { ...(state.room as Record<string, unknown>), replyPolicy: "mentions" };
+    await screen.rerender(ui());
+    expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 });

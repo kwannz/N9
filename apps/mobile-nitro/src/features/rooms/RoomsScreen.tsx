@@ -476,6 +476,12 @@ function RoomTimelineScreen(props: {
     replyPolicy: noticeReplyPolicy,
     botMemberCount,
   });
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
+    setEmptyMentionNoticeKey((current) =>
+      current === null || current === noticeContextKey ? current : null,
+    );
+  }, [noticeContextKey]);
 
   const incrementInFlight = useRef(false);
   const pendingIncrement = useRef(false);

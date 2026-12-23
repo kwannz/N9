@@ -1,5 +1,4 @@
 import {
-  isProviderAvailable,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
@@ -9,81 +8,202 @@ import {
 
 import {
   advertisedProviderModel,
+  advertisedProviderModelError,
   antigravitySuffixedProviderModel,
+  normalizeProviderModelOptions,
   providerModelCatalogSwitchedByOptions,
+  providerModelConstraints,
   withWorkspaceProviderModels,
 } from "./model.ts";
 import { resolveProjectSettings, type LegacyProjectSettingsFields } from "./projectSettings.ts";
-import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "./usageLimits.ts";
+import { exhaustedUsageWindow } from "./usageLimits.ts";
+
+export const ROOM_DEFAULT_MODEL_MISSING_MESSAGE =
+  "Choose a default model in Settings before creating a room in this folder.";
+
+export type RoomModelIssueCode =
+  | "default_model_missing"
+  | "provider_disabled"
+  | "provider_unavailable"
+  | "model_unavailable"
+  | "invalid_model_options";
+
+export interface RoomModelIssue {
+  readonly code: RoomModelIssueCode;
+  readonly message: string;
+  readonly selection: ModelSelection | null;
+}
+
+export interface RoomModelValidation {
+  readonly ok: boolean;
+  readonly normalizedSelection: ModelSelection | null;
+  readonly issue: RoomModelIssue | null;
+}
+
+export interface RoomModelResolution {
+  readonly selection: ModelSelection | null;
+  readonly normalizedSelection: ModelSelection | null;
+  readonly issue: RoomModelIssue | null;
+  readonly usedFallback: boolean;
+}
 
 export interface RoomModelProject extends LegacyProjectSettingsFields {
   readonly id: ProjectId;
   readonly workspaceRoot?: string | undefined;
 }
 
-/** A model selection a room host can use: its provider is installed, signed in and enabled for the project. */
-function isRoomModelSelectionUsable(input: {
-  readonly selection: ModelSelection | null;
-  readonly settings: ServerSettings;
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly projectId: ProjectId | null;
-}): boolean {
-  const selection = input.selection;
-  if (selection === null) return false;
-  const provider = input.providers.find(
-    (candidate) => candidate.instanceId === selection.instanceId,
+const providerFor = (
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+): ServerProvider | undefined =>
+  providers.find((candidate) => candidate.instanceId === selection.instanceId);
+
+const issueFor = (
+  code: RoomModelIssueCode,
+  message: string,
+  selection: ModelSelection | null,
+): RoomModelIssue => ({ code, message, selection });
+
+function validateAgainst(
+  selection: ModelSelection | null,
+  settings: ServerSettings,
+  providers: ReadonlyArray<ServerProvider>,
+  projectId: ProjectId | null,
+): RoomModelValidation {
+  if (selection === null) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor("default_model_missing", ROOM_DEFAULT_MODEL_MISSING_MESSAGE, null),
+    };
+  }
+  const provider = providerFor(selection, providers);
+  if (provider === undefined) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "provider_unavailable",
+        `Provider instance '${selection.instanceId}' was not found.`,
+        selection,
+      ),
+    };
+  }
+  if (!resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId)) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "provider_disabled",
+        `Provider instance '${selection.instanceId}' is disabled for this project.`,
+        selection,
+      ),
+    };
+  }
+  const constraints = providerModelConstraints(provider, true);
+  if (constraints.length > 0) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "provider_unavailable",
+        `Provider instance '${selection.instanceId}' is unavailable: ${constraints.join(" ")}`,
+        selection,
+      ),
+    };
+  }
+  const antigravityTarget = antigravitySuffixedProviderModel(provider, selection.model);
+  const requestedModel = antigravityTarget?.model ?? selection.model;
+  const catalogModel = providerModelCatalogSwitchedByOptions(
+    provider,
+    requestedModel,
+    selection.options,
   );
-  if (provider === undefined) return false;
-  if (
-    !resolveProjectProviderInstanceEnabled(input.settings, input.projectId, selection.instanceId)
-  ) {
-    return false;
-  }
-  if (
-    !provider.enabled ||
-    !provider.installed ||
-    provider.auth.status === "unauthenticated" ||
-    provider.status === "error" ||
-    provider.status === "disabled" ||
-    !isProviderAvailable(provider)
-  ) {
-    return false;
-  }
-  if (provider.models.length === 0) return true;
-  const advertised = advertisedProviderModel(provider, selection.model);
-  if (advertised === undefined) {
-    const suffixed = antigravitySuffixedProviderModel(provider, selection.model);
-    const switched = providerModelCatalogSwitchedByOptions(
-      provider,
-      selection.model,
-      selection.options,
-    );
-    if (suffixed === undefined && switched === undefined) return false;
+  const advertised = advertisedProviderModel(provider, requestedModel);
+  if (provider.models.length > 0 && advertised === undefined && catalogModel === undefined) {
+    const detail = advertisedProviderModelError(provider, requestedModel);
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "model_unavailable",
+        `Model '${selection.model}' is not available for provider instance '${provider.instanceId}'.${detail === null ? "" : ` ${detail}`}`,
+        selection,
+      ),
+    };
   }
   const model =
     advertised ??
-    (() => {
-      const suffixed = antigravitySuffixedProviderModel(provider, selection.model);
-      return suffixed === undefined
-        ? undefined
-        : provider.models.find((candidate) => candidate.slug === suffixed.model);
-    })();
-  return model?.isLegacy !== true;
+    (antigravityTarget === undefined
+      ? undefined
+      : provider.models.find((candidate) => candidate.slug === requestedModel));
+  if (model?.isLegacy === true) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "model_unavailable",
+        `Model '${selection.model}' is a legacy model and cannot be used for a new room in provider instance '${provider.instanceId}'.`,
+        selection,
+      ),
+    };
+  }
+  if (model?.supportsTextGeneration === false) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "model_unavailable",
+        `Model '${selection.model}' cannot generate text for rooms in provider instance '${provider.instanceId}'.`,
+        selection,
+      ),
+    };
+  }
+  const normalized = normalizeProviderModelOptions(
+    provider,
+    requestedModel,
+    selection.options,
+    advertised ?? catalogModel,
+  );
+  if (normalized.problems.length > 0) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "invalid_model_options",
+        `Model '${selection.model}' on provider instance '${provider.instanceId}' rejected options: ${normalized.problems.join(" ")}`,
+        selection,
+      ),
+    };
+  }
+  let options = normalized.options;
+  if (antigravityTarget !== undefined) {
+    const selections = new Map((options ?? []).map((option) => [option.id, option]));
+    if (options?.length !== 0) {
+      selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
+    }
+    for (const option of options ?? []) selections.set(option.id, option);
+    options = selections.size === 0 ? undefined : [...selections.values()];
+  }
+  return {
+    ok: true,
+    normalizedSelection: {
+      instanceId: selection.instanceId,
+      model: advertised?.slug ?? requestedModel,
+      ...(options === undefined ? {} : { options }),
+    },
+    issue: null,
+  };
 }
 
-/**
- * The default model a room host uses in a project: project settings merged with the folder,
- * usage-limit fallback, then a usable configured fallback when the configured default cannot run
- * in this project. Clients and the server share this to keep room dialogs and creates aligned.
- */
-export function resolveRoomDefaultModelSelection(input: {
+export function validateRoomModelSelection(input: {
+  readonly selection: ModelSelection | null;
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId | null;
   readonly project?: RoomModelProject | null;
   readonly workspaceRoot?: string | undefined;
-  readonly now: number;
-}): ModelSelection | null {
+}): RoomModelValidation {
   const resolved = resolveProjectSettings(
     input.settings,
     input.projectId,
@@ -93,32 +213,80 @@ export function resolveRoomDefaultModelSelection(input: {
     input.providers,
     input.workspaceRoot ?? input.project?.workspaceRoot,
   );
-  const now = input.now;
-  const selection = resolveNewThreadModelSelection({
-    defaultSelection: resolved.defaultModelSelection,
-    fallbackSelection: resolved.fallbackModelSelection,
-    providers,
-    settings: resolved,
-    projectId: input.projectId,
-    now,
-  }).selection;
-  if (selection === null) return null;
-  const usable = (candidate: ModelSelection | null) =>
-    isRoomModelSelectionUsable({
-      selection: candidate,
-      settings: resolved,
-      providers,
-      projectId: input.projectId,
-    });
-  if (usable(selection)) return selection;
+  return validateAgainst(input.selection, resolved, providers, input.projectId);
+}
+
+export function resolveRoomDefaultModelSelectionResult(input: {
+  readonly settings: ServerSettings;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectId: ProjectId | null;
+  readonly project?: RoomModelProject | null;
+  readonly workspaceRoot?: string | undefined;
+  readonly now: number;
+}): RoomModelResolution {
+  const resolved = resolveProjectSettings(
+    input.settings,
+    input.projectId,
+    input.project ?? undefined,
+  ).settings;
+  const providers = withWorkspaceProviderModels(
+    input.providers,
+    input.workspaceRoot ?? input.project?.workspaceRoot,
+  );
+  const configured = resolved.defaultModelSelection;
+  if (configured === null) {
+    return {
+      selection: null,
+      normalizedSelection: null,
+      issue: issueFor("default_model_missing", ROOM_DEFAULT_MODEL_MISSING_MESSAGE, null),
+      usedFallback: false,
+    };
+  }
+  const validate = (candidate: ModelSelection): RoomModelValidation =>
+    validateAgainst(candidate, resolved, providers, input.projectId);
+  const configuredCheck = validate(configured);
   const fallback = resolved.fallbackModelSelection;
-  if (fallback !== null && fallback !== selection && usable(fallback)) {
-    const fallbackProvider = providers.find(
-      (provider) => provider.instanceId === fallback.instanceId,
-    );
-    if (exhaustedUsageWindow(fallbackProvider, now, fallback.model) === undefined) {
-      return fallback;
+  const fallbackCanRun =
+    fallback !== null &&
+    fallback !== configured &&
+    exhaustedUsageWindow(providerFor(fallback, providers), input.now, fallback.model) === undefined;
+  if (configuredCheck.ok) {
+    const configuredExhausted =
+      exhaustedUsageWindow(providerFor(configured, providers), input.now, configured.model) !==
+      undefined;
+    if (configuredExhausted && fallbackCanRun) {
+      const fallbackCheck = validate(fallback);
+      if (fallbackCheck.ok) {
+        return {
+          selection: fallback,
+          normalizedSelection: fallbackCheck.normalizedSelection,
+          issue: null,
+          usedFallback: true,
+        };
+      }
+    }
+    return {
+      selection: configured,
+      normalizedSelection: configuredCheck.normalizedSelection,
+      issue: null,
+      usedFallback: false,
+    };
+  }
+  if (fallbackCanRun) {
+    const fallbackCheck = validate(fallback);
+    if (fallbackCheck.ok) {
+      return {
+        selection: fallback,
+        normalizedSelection: fallbackCheck.normalizedSelection,
+        issue: null,
+        usedFallback: true,
+      };
     }
   }
-  return null;
+  return {
+    selection: null,
+    normalizedSelection: null,
+    issue: configuredCheck.issue,
+    usedFallback: false,
+  };
 }

@@ -6057,7 +6057,8 @@ describe("room host model validation closure", () => {
                 handoffLimit: 4,
               })
               .pipe(Effect.flip);
-            assert.strictEqual(errorCode(refused), "default_model_missing");
+            assert.strictEqual(errorCode(refused), "provider_disabled");
+            assert.include(refused.message, "disabled for this project");
             assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
           }),
         {
@@ -6069,6 +6070,106 @@ describe("room host model validation closure", () => {
             projectSettingsOverrides: {
               [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
             },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects a configured legacy default with a model reason", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "legacy default",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "model_unavailable");
+            assert.include(refused.message, "legacy model");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-legacy"),
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: [{ slug: "gpt-legacy", isLegacy: true }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("uses a valid fallback when the default selection has invalid options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const fallback = selection("claudeAgent", "claude-fallback");
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "invalid default options",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, fallback);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit", [
+            { id: "effort", value: "turbo" },
+          ]),
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: [
+                {
+                  slug: "gpt-explicit",
+                  aliases: undefined,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "effort",
+                        label: "Effort",
+                        type: "select",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: ["claude-fallback"],
+            }),
+          ],
+          settingsOverrides: {
+            fallbackModelSelection: fallback,
           } as never,
         },
       );

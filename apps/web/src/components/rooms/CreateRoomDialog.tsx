@@ -18,9 +18,17 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
+import {
+  resolveRoomDefaultModelSelectionResult,
+  validateRoomModelSelection,
+} from "@n9tools/shared/roomModelDefaults";
+import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
-import type { RoomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
+import {
+  DEFAULT_MODEL_ROOM_ERROR,
+  type RoomModelFailureKind,
+} from "@n9tools/client-runtime/state/rooms";
+import { useProviderWorkspaceSnapshotsScanning } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -66,9 +74,6 @@ const EMPTY_FORM: CreateRoomFormState = {
   errorKind: null,
 };
 
-const DEFAULT_MODEL_ROOM_ERROR =
-  "Choose a default model in Settings before creating a room in this folder.";
-
 export function CreateRoomDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
@@ -83,13 +88,22 @@ export function CreateRoomDialog(props: {
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const providersValue = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
+  const providers = providersValue ?? [];
+  const providersLoaded = providersValue !== null;
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const initialForm: CreateRoomFormState =
     props.defaultProjectId == null
       ? EMPTY_FORM
       : { ...EMPTY_FORM, folders: [{ projectId: props.defaultProjectId, access: "read-write" }] };
   const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}\u0000${props.defaultProjectId ?? ""}`;
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the usage-window clock when the dialog opens
+  useEffect(() => {
+    if (!props.open) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- refreshes the usage-window clock when the dialog opens
+    setNow(Date.now());
+  }, [props.open]);
   const [storedForm, setStoredForm] = useState<{
     readonly scope: string;
     readonly form: CreateRoomFormState;
@@ -126,15 +140,48 @@ export function CreateRoomDialog(props: {
   const primaryProjectId = selected[0]?.projectId ?? null;
   const primaryProject =
     snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null;
-  const projectDefaultSelection = resolveRoomDefaultModelSelection({
-    settings,
-    providers,
-    projectId: primaryProjectId,
-    project: primaryProject,
-    now,
+  const scopedProviders = withWorkspaceProviderModels(providers, primaryProject?.workspaceRoot);
+  const workspaceSnapshotEnabled =
+    props.open &&
+    config?.environment?.capabilities?.providerWorkspaceSnapshotsOnDemand === true &&
+    primaryProject?.workspaceRoot !== undefined;
+  const workspaceScanning = useProviderWorkspaceSnapshotsScanning({
+    environmentId: props.environmentId,
+    cwd: workspaceSnapshotEnabled ? primaryProject.workspaceRoot : null,
+    instanceIds: workspaceSnapshotEnabled
+      ? scopedProviders
+          .filter(
+            (provider) =>
+              provider.enabled &&
+              provider.installed &&
+              provider.auth.status !== "unauthenticated" &&
+              provider.availability !== "unavailable",
+          )
+          .map((provider) => provider.instanceId)
+      : [],
   });
+  const resolution = providersLoaded
+    ? resolveRoomDefaultModelSelectionResult({
+        settings,
+        providers,
+        projectId: primaryProjectId,
+        project: primaryProject,
+        now,
+      })
+    : null;
+  const projectDefaultSelection = resolution?.selection ?? null;
+  const projectIssue = resolution?.issue ?? null;
   const modelChoices = botModelChoices(
-    providerInstanceEntriesFor(providers, settings, primaryProjectId),
+    providerInstanceEntriesFor(scopedProviders, settings, primaryProjectId),
+  ).filter(
+    (choice) =>
+      validateRoomModelSelection({
+        selection: { instanceId: choice.instanceId, model: choice.model },
+        settings,
+        providers: scopedProviders,
+        projectId: primaryProjectId,
+        project: primaryProject,
+      }).ok,
   );
   const matchesSelection = (
     choice: (typeof modelChoices)[number],
@@ -156,7 +203,12 @@ export function CreateRoomDialog(props: {
   const selectedModelKey = modelKey.length > 0 ? modelKey : projectDefaultKey;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
-  const selectedModelLabel = selectedModelChoice?.label ?? messages(msg("Choose a model"));
+  const selectedModelLabel =
+    selectedModelChoice?.label ??
+    (modelKey.length === 0 && projectDefaultSelection !== null
+      ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
+      : messages(msg("Choose a model")));
+  const modelLoading = !providersLoaded || (workspaceScanning && projectDefaultSelection === null);
   const chosenModel =
     modelKey.length === 0 ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
   // Unmodified dialogs leave model resolution to the server, preserving project defaults/options/fallback.
@@ -202,34 +254,35 @@ export function CreateRoomDialog(props: {
     props.onOpenChange(false);
   };
 
-  const localizedError =
-    errorKind === "default_model_missing"
+  const localizedModelFailure = (kind: RoomModelFailureKind | null): string | null =>
+    kind === "default_model_missing"
       ? messages(msg("Choose a default model in Settings before creating a room in this folder."))
-      : errorKind === "provider_disabled"
+      : kind === "provider_disabled"
         ? messages(
             msg(
               "The selected provider is disabled for this project. Choose another model or update its project settings.",
             ),
           )
-        : errorKind === "provider_unavailable"
+        : kind === "provider_unavailable"
           ? messages(
               msg(
                 "The selected provider is unavailable. Choose another model or check provider settings.",
               ),
             )
-          : errorKind === "model_unavailable"
+          : kind === "model_unavailable"
             ? messages(
                 msg(
                   "The selected model is not available for its provider. Choose another model or update the provider.",
                 ),
               )
-            : errorKind === "invalid_model_options"
+            : kind === "invalid_model_options"
               ? messages(
                   msg(
                     "The selected model options are not supported. Choose another model or reset its options.",
                   ),
                 )
-              : error;
+              : null;
+  const localizedError = localizedModelFailure(errorKind) ?? error;
   const showModelSettings =
     errorKind === "default_model_missing" ||
     errorKind === "provider_disabled" ||
@@ -358,13 +411,23 @@ export function CreateRoomDialog(props: {
               <span className="font-medium">
                 <T>Default model</T>
               </span>
-              {modelChoices.length === 0 ? (
-                <p className="text-muted-foreground text-xs">
-                  <T>No model available</T>{" "}
-                  <Link to="/settings/providers" className="text-primary hover:underline">
-                    <T>Manage providers</T>
-                  </Link>
+              {modelLoading ? (
+                <p role="status" className="text-muted-foreground text-xs">
+                  <T>Loading models…</T>
                 </p>
+              ) : modelChoices.length === 0 ? (
+                projectDefaultSelection !== null ? (
+                  <p className="text-muted-foreground text-xs">
+                    {projectDefaultSelection.model} · {projectDefaultSelection.instanceId}
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground text-xs">
+                    <T>No model available</T>{" "}
+                    <Link to="/settings/providers" className="text-primary hover:underline">
+                      <T>Manage providers</T>
+                    </Link>
+                  </p>
+                )
               ) : (
                 <>
                   <Select
@@ -391,6 +454,13 @@ export function CreateRoomDialog(props: {
                   </span>
                 </>
               )}
+              {!modelLoading &&
+              projectIssue !== null &&
+              projectIssue.code !== "default_model_missing" ? (
+                <p role="status" className="text-destructive text-xs">
+                  {localizedModelFailure(projectIssue.code)}
+                </p>
+              ) : null}
             </label>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">

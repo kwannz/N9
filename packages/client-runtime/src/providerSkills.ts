@@ -424,3 +424,53 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
 }
+
+type ProviderWorkspaceSnapshotRefreshInput = Parameters<
+  typeof createProviderWorkspaceSnapshotRefreshAtomFamily
+>[0];
+
+/**
+ * Keeps workspace snapshots for several provider instances fresh for one cwd. Reading the
+ * returned atom subscribes to each instance's single refresh atom, so late-mounting and
+ * remounting room forms still trigger the missing snapshot scans.
+ */
+export function createProviderWorkspaceSnapshotsRefreshAtomFamily(
+  input: ProviderWorkspaceSnapshotRefreshInput,
+) {
+  const single = createProviderWorkspaceSnapshotRefreshAtomFamily(input);
+  const idle: Atom.Atom<boolean> = Atom.make(false).pipe(
+    Atom.withLabel("provider-workspace-snapshots-refresh:idle"),
+  );
+  const family = Atom.family((key: string) => {
+    const target = JSON.parse(key) as {
+      readonly environmentId: EnvironmentId;
+      readonly cwd: string;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+    };
+    return Atom.make((get) => {
+      let scanning = false;
+      for (const instanceId of target.instanceIds) {
+        const state = get(
+          single({
+            environmentId: target.environmentId,
+            instanceId,
+            cwd: target.cwd,
+          }),
+        );
+        if (isProviderWorkspaceSnapshotScanning(state)) scanning = true;
+      }
+      return scanning;
+    }).pipe(Atom.withLabel(`provider-workspace-snapshots-refresh:${key}`));
+  });
+  return (target: {
+    readonly environmentId: EnvironmentId | null | undefined;
+    readonly cwd: string | null | undefined;
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+  }): Atom.Atom<boolean> => {
+    if (target.environmentId == null || target.cwd == null || target.instanceIds.length === 0) {
+      return idle;
+    }
+    const instanceIds = [...new Set(target.instanceIds)].sort();
+    return family(JSON.stringify([target.environmentId, target.cwd, instanceIds]));
+  };
+}

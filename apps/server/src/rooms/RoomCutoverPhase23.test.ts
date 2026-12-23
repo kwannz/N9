@@ -10,6 +10,7 @@ import {
   CommandId,
   MessageId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ROOM_ACTIONS,
   RoomError,
@@ -144,7 +145,30 @@ const makeHarnessLayer = (
     SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
   );
   const settingsLayer = ServerSettings.layerTest({ defaultModelSelection: MODEL });
-  const providerLayer = ProviderRegistry.layerEmpty;
+  const providerLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+    getProviders: Effect.succeed([
+      {
+        instanceId: MODEL.instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          {
+            slug: MODEL.model,
+            name: "Claude Sonnet 4.5",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ]),
+  } as never);
   const mcpLayer =
     hooks?.mcpTracker === undefined
       ? Layer.empty

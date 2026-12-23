@@ -163,6 +163,47 @@ describe("nitro room model defaults closure", () => {
     ],
   };
 
+  it("reads workspace-only defaults and models, and reports loading before config arrives", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const workspaceRoot = "/workspace/project";
+    const config = fixture({
+      defaultModelSelection: { instanceId: codex, model: "workspace-model" },
+      providers: [
+        {
+          ...provider("codex", ["global-model"]),
+          workspaceSnapshots: [
+            {
+              cwd: workspaceRoot,
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              slashCommands: [],
+              skills: [],
+              models: [{ slug: "workspace-model", name: "Workspace Model", capabilities: null }],
+            },
+          ],
+        } as never,
+      ],
+    });
+    const resolved = roomFormModelState(
+      config,
+      { id: projectId, workspaceRoot } as EnvironmentProject,
+      null,
+    );
+    expect(resolved.defaultSelection).toEqual({
+      instanceId: codex,
+      model: "workspace-model",
+    });
+    expect(resolved.options.map((option) => option.selection.model)).toContain("workspace-model");
+
+    const loading = roomFormModelState(
+      null,
+      { id: projectId, workspaceRoot } as EnvironmentProject,
+      null,
+    );
+    expect(loading.status).toBe("loading");
+    expect(loading.defaultSelection).toBeNull();
+    expect(loading.issue).toBeNull();
+  });
+
   it("returns the default row to its catalog selection when pick matches alias+options default", () => {
     const config = fixture({
       defaultModelSelection: {

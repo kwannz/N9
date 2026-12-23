@@ -2,19 +2,18 @@
  * 职责：手机端新建房间表单的模型解析纯逻辑：按首个挂载目录所属项目解析默认模型与可用模型选项。
  * 边界：只处理配置与契约值，不依赖 React 或渲染层；实际发送给服务端的 modelSelection 可选。
  */
+import type { ModelSelection, ProjectId, ServerConfig } from "@n9tools/contracts";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  type ModelSelection,
-  type ProjectId,
-  type ServerConfig,
-} from "@n9tools/contracts";
+  ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+  resolveRoomDefaultModelSelectionResult,
+  validateRoomModelSelection,
+  type RoomModelIssue,
+} from "@n9tools/shared/roomModelDefaults";
 import type { LegacyProjectSettingsFields } from "@n9tools/shared/projectSettings";
-import { resolveRoomDefaultModelSelection } from "@n9tools/shared/roomModelDefaults";
 
-import { buildModelOptions, type ModelOption } from "../../lib/modelOptions";
+import { buildModelOptions, serverConfigForCwd, type ModelOption } from "../../lib/modelOptions";
 
-export const DEFAULT_MODEL_ROOM_ERROR =
-  "Choose a default model in Settings before creating a room in this folder.";
+export const DEFAULT_MODEL_ROOM_ERROR = ROOM_DEFAULT_MODEL_MISSING_MESSAGE;
 
 export type RoomFormProject = LegacyProjectSettingsFields & {
   readonly id: ProjectId;
@@ -27,6 +26,8 @@ export interface RoomFormModelState {
   readonly defaultOption: ModelOption | null;
   readonly selectedOption: ModelOption | null;
   readonly explicitSelection: ModelSelection | null;
+  readonly status: "loading" | "ready";
+  readonly issue: RoomModelIssue | null;
 }
 
 function selectionMatches(
@@ -52,32 +53,60 @@ export function roomFormModelState(
   config: ServerConfig | null | undefined,
   project: RoomFormProject | null,
   selectedModel: ModelSelection | null,
+  options: {
+    readonly now?: number;
+    readonly workspaceScanning?: boolean;
+  } = {},
 ): RoomFormModelState {
+  const current = config ?? null;
+  if (current === null) {
+    return {
+      options: [],
+      defaultSelection: null,
+      defaultOption: null,
+      selectedOption: null,
+      explicitSelection: null,
+      status: "loading",
+      issue: null,
+    };
+  }
   const projectId = project?.id ?? null;
-  const defaultSelection = resolveRoomDefaultModelSelection({
-    settings: config?.settings ?? DEFAULT_SERVER_SETTINGS,
-    providers: config?.providers ?? [],
+  const workspaceRoot = project?.workspaceRoot ?? null;
+  const scopedConfig = serverConfigForCwd(current, workspaceRoot);
+  const resolution = resolveRoomDefaultModelSelectionResult({
+    settings: current.settings,
+    providers: current.providers,
     projectId,
     project,
-    now: Date.now(),
-    ...(project?.workspaceRoot === undefined ? {} : { workspaceRoot: project.workspaceRoot }),
+    ...(workspaceRoot === null ? {} : { workspaceRoot }),
+    now: options.now ?? Date.now(),
   });
-  const options = buildModelOptions(
-    config,
+  const defaultSelection = resolution.selection;
+  const usableOptions = buildModelOptions(
+    scopedConfig,
     selectedModel ?? defaultSelection,
     undefined,
     projectId,
+  ).filter(
+    (option) =>
+      validateRoomModelSelection({
+        selection: option.selection,
+        settings: scopedConfig.settings,
+        providers: scopedConfig.providers,
+        projectId,
+      }).ok,
   );
   const defaultOption =
     defaultSelection === null
       ? null
-      : (options.find((option) => selectionMatches(config, option, defaultSelection)) ?? null);
+      : (usableOptions.find((option) => selectionMatches(scopedConfig, option, defaultSelection)) ??
+        null);
   const foundSelected =
     selectedModel === null
       ? null
-      : (options.find((option) => selectionMatches(config, option, selectedModel)) ?? null);
-  const selectedOption =
-    foundSelected !== null && foundSelected.isUnavailable !== true ? foundSelected : null;
+      : (usableOptions.find((option) => selectionMatches(scopedConfig, option, selectedModel)) ??
+        null);
+  const selectedOption = foundSelected !== null ? foundSelected : null;
   const explicitSelection =
     selectedOption === null
       ? null
@@ -87,12 +116,15 @@ export function roomFormModelState(
             ...selectedOption.selection,
             ...(selectedModel?.options?.length ? { options: selectedModel.options } : {}),
           };
+  const loading = options.workspaceScanning === true && defaultSelection === null;
   return {
-    options,
+    options: usableOptions,
     defaultSelection,
     defaultOption,
     selectedOption,
     explicitSelection,
+    status: loading ? "loading" : "ready",
+    issue: loading ? null : resolution.issue,
   };
 }
 

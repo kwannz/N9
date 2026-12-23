@@ -29,6 +29,7 @@ import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { groupByProvider } from "../../lib/modelOptions";
 import { serverEnvironment } from "../../state/server";
+import { providerWorkspaceSnapshotsRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { roomFormModelField, roomFormModelState } from "./newRoomForm.logic";
@@ -77,18 +78,41 @@ export function NewRoomForm(props: {
     primaryProjectId === null
       ? null
       : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
-  const modelState = roomFormModelState(config, primaryProject, selectedModel);
-  const menuOptions = modelState.options.filter((option) => option.isUnavailable !== true);
+  const workspaceSnapshotsEnabled =
+    config?.environment?.capabilities?.providerWorkspaceSnapshotsOnDemand === true &&
+    primaryProject?.workspaceRoot !== undefined;
+  const workspaceScanning = useAtomValue(
+    providerWorkspaceSnapshotsRefresh({
+      environmentId: props.environmentId,
+      cwd: workspaceSnapshotsEnabled ? primaryProject.workspaceRoot : null,
+      instanceIds: workspaceSnapshotsEnabled
+        ? config.providers
+            .filter(
+              (provider) =>
+                provider.enabled &&
+                provider.installed &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            )
+            .map((provider) => provider.instanceId)
+        : [],
+    }),
+  );
+  const modelState = roomFormModelState(config, primaryProject, selectedModel, {
+    workspaceScanning,
+  });
+  const menuOptions = modelState.options;
+  const selectedKey = modelState.selectedOption?.key ?? null;
+  const defaultOptionKey = modelState.defaultOption?.key ?? null;
   const usingDefault =
-    modelState.selectedOption === null ||
-    (modelState.defaultOption !== null &&
-      modelState.selectedOption.key === modelState.defaultOption.key);
+    modelState.defaultSelection !== null &&
+    (selectedKey === null || selectedKey === defaultOptionKey);
   const selectedModelLabel = usingDefault
     ? (modelState.defaultOption?.label ??
       (modelState.defaultSelection !== null
         ? `${modelState.defaultSelection.model} · ${modelState.defaultSelection.instanceId}`
         : m(msg("Choose a model"))))
-    : modelState.selectedOption.label;
+    : (modelState.selectedOption?.label ?? m(msg("Choose a model")));
   const modelActions: MenuAction[] = [
     ...(menuOptions.length === 0 || modelState.defaultSelection === null
       ? []
@@ -259,7 +283,11 @@ export function NewRoomForm(props: {
       </View>
       <View className="gap-1">
         <Text className="text-xs text-foreground-secondary">{m(msg("Default model"))}</Text>
-        {menuOptions.length === 0 ? (
+        {modelState.status === "loading" ? (
+          <View className="gap-1">
+            <Text className="text-xs text-foreground-muted">{m(msg("Loading models…"))}</Text>
+          </View>
+        ) : menuOptions.length === 0 ? (
           <View className="gap-1">
             <Text className="text-xs text-foreground-muted">{m(msg("No model available"))}</Text>
             <Pressable

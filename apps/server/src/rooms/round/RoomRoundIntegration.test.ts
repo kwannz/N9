@@ -76,6 +76,32 @@ const MODEL: ModelSelection = {
   model: "claude-haiku-4-5",
 };
 
+const providerSnapshotLayer = (selection: ModelSelection) =>
+  Layer.succeed(ProviderRegistry.ProviderRegistry, {
+    getProviders: Effect.succeed([
+      {
+        instanceId: selection.instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        models: [
+          {
+            slug: selection.model,
+            name: selection.model,
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ]),
+  } as never);
+
 const makeIntegrationLayer = (input: {
   readonly stateDir: string;
   readonly isolatedPort: IsolatedTurnSessionPortShape;
@@ -112,7 +138,7 @@ const makeIntegrationLayer = (input: {
     SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
   );
   const settingsLayer = ServerSettings.layerTest({ defaultModelSelection: MODEL });
-  const providerLayer = ProviderRegistry.layerEmpty;
+  const providerLayer = providerSnapshotLayer(MODEL);
   const isolatedPortLayer = Layer.succeed(IsolatedTurnSessionPort, input.isolatedPort);
   const mcpLayer = Layer.mergeAll(
     Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
@@ -775,7 +801,7 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
             Layer.mergeAll(
               sqliteLayer,
               replayLayer,
-              ProviderRegistry.layerEmpty,
+              providerSnapshotLayer(MODEL),
               ServerSettings.layerTest({ defaultModelSelection: MODEL }),
               NodeCrypto.layer,
             ),

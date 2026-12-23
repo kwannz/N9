@@ -45,7 +45,9 @@ const state = vi.hoisted(() => ({
   commandMode: "success" as "success" | "failure",
   failure: null as string | null,
   settings: null as unknown,
-  providers: [] as ReadonlyArray<unknown>,
+  providers: [] as ReadonlyArray<unknown> | null,
+  config: null as unknown,
+  failureCode: null as string | null,
 }));
 
 vi.mock(
@@ -71,9 +73,13 @@ vi.mock(
         () => (value: { readonly environmentId: string; readonly input: unknown }) => {
           state.calls.push(value);
           if (state.commandMode === "failure") {
-            return Promise.resolve(
-              AsyncResult.failure(Cause.fail(new Error(state.failure ?? "failed"))),
-            );
+            const failure =
+              state.failureCode === null
+                ? new Error(state.failure ?? "failed")
+                : Object.assign(new Error(state.failure ?? "failed"), {
+                    code: state.failureCode,
+                  });
+            return Promise.resolve(AsyncResult.failure(Cause.fail(failure)));
           }
           return Promise.resolve(AsyncResult.success({ room: { id: "room:new" } } as never));
         },
@@ -88,10 +94,19 @@ vi.mock(
     }) as never,
 );
 
+vi.mock(
+  import("../chat/useProviderWorkspaceSnapshotRefresh"),
+  () => ({ useProviderWorkspaceSnapshotsScanning: () => false }) as never,
+);
+
 vi.mock(import("../../state/server"), async () => {
   const { Atom: AtomModule } = await import("effect/reactivity");
   return {
-    serverEnvironment: { providersValueAtom: () => AtomModule.make(state.providers) },
+    serverEnvironment: {
+      providersValueAtom: () => AtomModule.make(state.providers),
+      configValueAtom: () => AtomModule.make(state.config),
+      refreshProviders: vi.fn(),
+    },
   } as never;
 });
 
@@ -113,6 +128,8 @@ function setup() {
   state.failure = null;
   state.settings = DEFAULT_SERVER_SETTINGS;
   state.providers = [];
+  state.config = null;
+  state.failureCode = null;
 }
 
 describe("CreateRoomDialog folders", () => {
@@ -394,5 +411,175 @@ describe("CreateRoomDialog folders", () => {
       },
     });
     expect("modelSelection" in (state.calls[0]!.input as object)).toBe(false);
+  });
+
+  it("shows loading while providers are not loaded yet", async () => {
+    setup();
+    state.providers = null;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await expect.element(page.getByText("Loading models…")).toBeVisible();
+    expect(page.getByText(/No model available/).elements()).toHaveLength(0);
+  });
+
+  it("shows no model available once providers loaded empty", async () => {
+    setup();
+    state.providers = [];
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await expect.element(page.getByText(/No model available/)).toBeVisible();
+  });
+
+  it("keeps the explicit model label fallback for a thinking-suffixed default", async () => {
+    setup();
+    const antigravity = {
+      ...provider("antigravity", "Antigravity", []),
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-3.8-flash",
+          name: "Gemini Flash",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thinking",
+                label: "Thinking",
+                type: "select",
+                role: "reasoning",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "high", label: "High" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider;
+    state.providers = [antigravity];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        antigravity: { driver: "antigravity", enabled: true, config: {} },
+      },
+      defaultModelSelection: {
+        instanceId: ProviderInstanceId.make("antigravity"),
+        model: "gemini-3.8-flash-high",
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("gemini-3.8-flash-high · antigravity");
+  });
+
+  it("does not offer models from a provider whose catalog is retained after an error", async () => {
+    setup();
+    const errored = {
+      ...codexProvider,
+      status: "error",
+      modelsRetained: true,
+      message: "Provider status is error.",
+    } as unknown as ServerProvider;
+    state.providers = [errored];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: codexProvider.instanceId,
+        model: "gpt-5",
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    expect(page.getByText(/No model available/).elements()).toHaveLength(1);
+    await expect
+      .element(
+        page.getByText(
+          "The selected provider is unavailable. Choose another model or check provider settings.",
+        ),
+      )
+      .toBeVisible();
+  });
+
+  it.each([
+    {
+      code: "default_model_missing",
+      message: "Choose a default model in Settings before creating a room in this folder.",
+      text: "Choose a default model in Settings before creating a room in this folder.",
+      showsSettingsLink: true,
+    },
+    {
+      code: "provider_disabled",
+      message: "Provider instance 'codex' is disabled for this project.",
+      text: "The selected provider is disabled for this project. Choose another model or update its project settings.",
+      showsSettingsLink: true,
+    },
+    {
+      code: "provider_unavailable",
+      message: "Provider instance 'codex' is unavailable.",
+      text: "The selected provider is unavailable. Choose another model or check provider settings.",
+      showsSettingsLink: true,
+    },
+    {
+      code: "model_unavailable",
+      message: "Model 'missing' is not available for provider instance 'codex'.",
+      text: "The selected model is not available for its provider. Choose another model or update the provider.",
+      showsSettingsLink: true,
+    },
+    {
+      code: "invalid_model_options",
+      message: "Model 'gpt' on provider instance 'codex' rejected options: bad options.",
+      text: "The selected model options are not supported. Choose another model or reset its options.",
+      showsSettingsLink: false,
+    },
+  ])("localizes the structured $code failure", async (failureCase) => {
+    setup();
+    state.commandMode = "failure";
+    state.failureCode = failureCase.code;
+    state.failure = failureCase.message;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.element(page.getByText(failureCase.text)).toBeVisible();
+    const link = page.getByRole("link", { name: "Open default model settings" });
+    if (failureCase.showsSettingsLink) {
+      await expect.element(link).toBeVisible();
+    } else {
+      expect(link.elements()).toHaveLength(0);
+    }
   });
 });
