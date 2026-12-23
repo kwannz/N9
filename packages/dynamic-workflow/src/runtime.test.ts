@@ -1173,7 +1173,7 @@ it("lets the host event loop run while the guest floods microtasks", async () =>
 });
 
 it("does not give a nested workflow() a fresh watchdog window", async () => {
-  const limitMs = 60;
+  const limitMs = 100;
   const spinScript = (iterations: number): string =>
     script(
       `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index\nreturn sum`,
@@ -1187,12 +1187,25 @@ it("does not give a nested workflow() a fresh watchdog window", async () => {
     return result.status === "completed";
   };
   // 用看门狗自己标定这台机器的吞吐：倍增探到“刚好在窗口内跑不完”的量级，不读墙钟。
-  let capacity = 20_000;
-  for (let step = 0; step < 7; step += 1) {
-    if (!(await completes(capacity * 2, limitMs))) break;
-    capacity *= 2;
-  }
-  const iterations = Math.max(1_000, capacity);
+  // CI 调度停顿会让单次探针误判为超时；同一档连续两次失败才认定跑不完，
+  // 并采两轮取较大容量，避免一次停顿把容量标得过小。
+  const exceedsWindow = async (iterations: number): Promise<boolean> => {
+    if (await completes(iterations, limitMs)) return false;
+    return !(await completes(iterations, limitMs));
+  };
+  const calibrate = async (): Promise<number> => {
+    let capacity = 20_000;
+    for (let step = 0; step < 12; step += 1) {
+      if (await exceedsWindow(capacity * 2)) break;
+      capacity *= 2;
+    }
+    return capacity;
+  };
+  const baseCapacity = Math.max(await calibrate(), await calibrate());
+  // 在最后一档成功值与它的两倍之间再探一次：若成功，每轮耗时更接近窗口，
+  // 外层必能完成，内层拿到新窗口也会跑满两倍时长而超时；若失败，原值也已超过窗口的大半。
+  const boosted = Math.floor(baseCapacity * 1.5);
+  const iterations = Math.max(1_000, (await exceedsWindow(boosted)) ? baseCapacity : boosted);
   const result = await runWorkflow({
     script: script(
       `let sum = 0
