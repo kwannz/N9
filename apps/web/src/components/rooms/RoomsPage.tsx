@@ -11,6 +11,8 @@ import { LayoutTemplateIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
+import { ROOMS_SIDEBAR_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
+import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
 import {
@@ -49,6 +51,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const params = useParams({ strict: false });
   const routeRoomId =
     props.roomId ?? (typeof params.roomId === "string" ? params.roomId : undefined);
+  const [layoutRef, layoutWidth] = useObservedWidth<HTMLDivElement>();
   const [creatingRoomState, setCreatingRoom] = useState(false);
   const creatingRoom = creatingRoomState || search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
@@ -190,10 +193,15 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             <span className="truncate text-muted-foreground text-xs">{environmentLabel}</span>
           )}
         </WorkspacePageHeader>
-        <div className="flex min-h-0 flex-1">
+        <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1">
           <aside
             aria-label={gt`N9 Bots`}
-            className="flex w-64 min-h-0 shrink-0 flex-col border-e border-border/60"
+            className={cn(
+              "flex min-h-0 shrink-0 flex-col border-e border-border/60",
+              layoutWidth !== null && layoutWidth < ROOMS_SIDEBAR_COMPACT_MAX_WIDTH
+                ? "w-52"
+                : "w-64",
+            )}
           >
             <div className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">
               <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
@@ -204,6 +212,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
                   size="compact"
                   variant="outline"
                   disabled={environmentId === null}
+                  title={gt`Create room`}
                   onClick={() => setCreatingRoom(true)}
                 >
                   <T>Create room</T>
@@ -212,6 +221,7 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
                   size="compact"
                   variant="outline"
                   disabled={environmentId === null}
+                  title={gt`Bot templates`}
                   render={<Link to="/bot-templates" search={{ env: environmentId ?? undefined }} />}
                 >
                   <LayoutTemplateIcon />

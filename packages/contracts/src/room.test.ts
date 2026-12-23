@@ -260,6 +260,8 @@ describe("room host thread and creation model contract", () => {
     expect(
       roomHasRealHostThread({ hostThreadId: "thread:real" as never, hasHostThread: true }),
     ).toBe(true);
+    expect(roomHasRealHostThread({ hostThreadId: null })).toBe(false);
+    expect(roomHasRealHostThread({})).toBe(false);
   });
 
   it("accepts an optional host model selection on room creation", () => {

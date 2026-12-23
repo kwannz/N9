@@ -307,4 +307,28 @@ describe("RoomsPage", () => {
       },
     });
   });
+
+  it("narrows the room sidebar by container width at a wide viewport", async () => {
+    state.search = { env: environmentId };
+    state.params = {};
+    state.navigations = [];
+    state.links = [];
+    state.roomsQuery = {
+      data: { rooms: [] },
+      error: null,
+      isPending: false,
+      refresh: state.refresh,
+    };
+    state.botsQuery = { data: { bots: [] }, error: null, isPending: false, refresh: state.refresh };
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1440, 900);
+    const container = document.createElement("div");
+    container.style.width = "760px";
+    container.style.height = "600px";
+    await using screen = await render(<RoomsPage />, { container });
+    const aside = screen.container.querySelector('aside[aria-label="N9 Bots"]');
+    expect(aside).not.toBeNull();
+    await expect.poll(() => Math.round(aside!.getBoundingClientRect().width)).toBe(208);
+    await page.viewport(previous.width, previous.height);
+  });
 });

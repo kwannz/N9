@@ -169,7 +169,7 @@ const isValidMentionTail = (text: string, index: number): boolean => {
   while (cursor < text.length && MENTION_TRAILING_CHAR.test(text[cursor]!)) cursor += 1;
   if (cursor >= text.length) return true;
   const next = text[cursor]!;
-  return next === "@" || isMentionWhitespace(next);
+  return next === "@" || isMentionWhitespace(next) || !MENTION_PREFIX_BOUNDARY.test(next);
 };
 
 /** Matches the reserved `@everyone` word with the lexical token's trailing-punctuation rules. */
@@ -215,9 +215,13 @@ export function parseRoomMentions(
     }
     // Known names may contain spaces, punctuation and CJK; match the longest name at this @.
     let matched: string | null = null;
+    let blockedByLongerName = false;
     for (const candidate of knownByLength) {
       if (!haystack.startsWith(candidate, after)) continue;
-      if (!isValidMentionTail(haystack, after + candidate.length)) continue;
+      if (!isValidMentionTail(haystack, after + candidate.length)) {
+        blockedByLongerName = true;
+        break;
+      }
       matched = candidate;
       break;
     }
@@ -225,6 +229,7 @@ export function parseRoomMentions(
       names.add(matched);
       continue;
     }
+    if (blockedByLongerName) continue;
     // Preserve the original whitespace-token fallback (trailing punctuation, ASCII word boundary).
     const tokenMatch = MENTION_TOKEN.exec(haystack.slice(after));
     const token = tokenMatch?.[0]?.replace(MENTION_TRAILING, "");

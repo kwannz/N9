@@ -4,6 +4,7 @@
 import {
   isSyntheticRoomHostThreadId,
   roomFolderIds,
+  roomHasRealHostThread,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -14,6 +15,7 @@ import {
   type RoomMember,
   type RoomMemberInstanceId,
   type RoomOrchestrationPolicy,
+  type RoomReplyPolicy,
   type RoomRouteStateSummary,
   type RoomTimelineItem,
 } from "@n9tools/contracts";
@@ -363,6 +365,64 @@ export function roomMountedFolders(
 /** Thread ids the server reserves for member threads it has not created yet. */
 export function isPendingRoomThreadId(threadId: string | null | undefined): boolean {
   return typeof threadId === "string" && threadId.startsWith("pending:");
+}
+
+/** Whether a message's thread can be opened: real, not pending and not a synthetic room host id. */
+export function roomThreadOpenable(
+  threadId: string | null | undefined,
+  room: {
+    readonly hostThreadId?: string | null | undefined;
+    readonly hasHostThread?: boolean | null | undefined;
+  },
+  openable?: boolean | undefined,
+): boolean {
+  if (openable === false || typeof threadId !== "string" || threadId.length === 0) return false;
+  if (isPendingRoomThreadId(threadId) || isSyntheticRoomHostThreadId(threadId)) return false;
+  if (threadId === room.hostThreadId && !roomHasRealHostThread(room)) return false;
+  return true;
+}
+
+const ROOM_MENTION_TRAILING = /[.,;:!?)\]}>'"，。；：！？）】》、”’…—～]/u;
+
+/** Mirrors the server's reserved `@everyone` token rules for composer notices. */
+export function textMentionsEveryone(text: string): boolean {
+  const searchable = text.replace(/```[\s\S]*?```/gu, " ").replace(/`[^`\n]*`/gu, " ");
+  const lower = searchable.toLowerCase();
+  for (let index = 0; index < lower.length; index += 1) {
+    if (lower[index] !== "@") continue;
+    if (index > 0 && /[A-Za-z0-9._+-]/u.test(lower[index - 1]!)) continue;
+    const rest = lower.slice(index + 1);
+    if (!rest.startsWith("everyone")) continue;
+    let cursor = index + 1 + "everyone".length;
+    if (cursor >= lower.length) return true;
+    const nextChar = lower[cursor]!;
+    if (nextChar === "@" || /\s/u.test(nextChar)) return true;
+    if (!ROOM_MENTION_TRAILING.test(nextChar)) continue;
+    while (cursor < lower.length && ROOM_MENTION_TRAILING.test(lower[cursor]!)) cursor += 1;
+    if (cursor >= lower.length) return true;
+    const after = lower[cursor]!;
+    if (after === "@" || /\s/u.test(after)) return true;
+  }
+  return false;
+}
+
+/** Whether a mentions-policy router post woke no bot member and deserves a notice. */
+export function roomPostWokeNobody(input: {
+  readonly routingMode: "router" | "group_engine";
+  readonly replyPolicy: RoomReplyPolicy;
+  readonly botMemberCount: number;
+  readonly text: string;
+  readonly recipients: ReadonlyArray<unknown>;
+  readonly queued: ReadonlyArray<unknown>;
+}): boolean {
+  return (
+    input.routingMode === "router" &&
+    input.replyPolicy === "mentions" &&
+    input.botMemberCount > 0 &&
+    input.recipients.length === 0 &&
+    input.queued.length === 0 &&
+    !textMentionsEveryone(input.text)
+  );
 }
 
 export interface RoomHomeFolderInput {

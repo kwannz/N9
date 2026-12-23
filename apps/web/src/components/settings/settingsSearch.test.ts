@@ -76,6 +76,11 @@ describe("searchSettings", () => {
         ).toEqual(["commit-style"]);
       }
     }
+    expect(searchSettings("default model")[0]).toMatchObject({
+      id: "default-model",
+      to: "/settings/threads",
+      targetId: "default-model",
+    });
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
         id: "fallback-model",

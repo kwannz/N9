@@ -7,6 +7,7 @@ import {
   BotId,
   MessageId,
   RoomId,
+  ProjectId,
   RoomMemberId,
   ThreadId,
   type RoomMember,
@@ -18,6 +19,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   filterSummaryUnits,
+  openableMemberThreads,
+  primaryMemberThreadId,
+  roomThreadOpenableFor,
+  summaryTargetOpenable,
+  timelineAuthorOpenable,
   groupWorkLedger,
   parseRoomSummary,
   resolveSummaryTarget,
@@ -735,5 +741,84 @@ describe("groupWorkLedger", () => {
       ),
       { numRuns: 250 },
     );
+  });
+});
+
+describe("room thread guards", () => {
+  const synthetic = "room-host:room:test";
+  const real = "thread:host";
+  const project = ProjectId.make("project:one");
+  const zeroFolderRoom = { hostThreadId: synthetic, hasHostThread: false };
+  const hostedRoom = { hostThreadId: real, hasHostThread: true };
+  const staleHostRoom = { hostThreadId: real, hasHostThread: false };
+
+  const messageItem = (threadId: string, openable?: boolean) => {
+    const item = timelineMessage({
+      id: "room:source",
+      order: 1,
+      threadId,
+      authorName: "red",
+    });
+    if (item.type !== "message") throw new Error("expected message item");
+    return { ...item, ...(openable === undefined ? {} : { openable }) };
+  };
+
+  it("hides synthetic and pending member threads from room chips", () => {
+    const human = {
+      ...host,
+      threadId: ThreadId.make(synthetic),
+      threads: [
+        { projectId: project, threadId: ThreadId.make(synthetic) },
+        { projectId: project, threadId: ThreadId.make("pending:one") },
+      ],
+    };
+    expect(openableMemberThreads(human, zeroFolderRoom)).toEqual([]);
+    expect(primaryMemberThreadId(human, zeroFolderRoom)).toBeNull();
+  });
+
+  it("falls back to the first openable folder thread for member chips", () => {
+    const human = {
+      ...host,
+      threadId: ThreadId.make(synthetic),
+      threads: [
+        { projectId: project, threadId: ThreadId.make(synthetic) },
+        { projectId: project, threadId: ThreadId.make("thread:red") },
+      ],
+    };
+    expect(openableMemberThreads(human, hostedRoom).map((thread) => thread.threadId)).toEqual([
+      "thread:red",
+    ]);
+    expect(primaryMemberThreadId(human, hostedRoom)).toBe("thread:red");
+  });
+
+  it("guards timeline author entries by openable and synthetic thread ids", () => {
+    const opened = messageItem("thread:red");
+    expect(timelineAuthorOpenable(opened, hostedRoom)).toBe(true);
+    expect(timelineAuthorOpenable(messageItem(synthetic, false), hostedRoom)).toBe(false);
+    expect(timelineAuthorOpenable(messageItem("pending:one"), hostedRoom)).toBe(false);
+    expect(timelineAuthorOpenable(messageItem(synthetic, false), zeroFolderRoom)).toBe(false);
+    expect(roomThreadOpenableFor("room-host:room:test", hostedRoom)).toBe(false);
+  });
+
+  it("guards summary sources to synthetic host threads in 0-folder rooms", () => {
+    expect(summaryTargetOpenable(null, hostedRoom)).toBe(false);
+    expect(
+      summaryTargetOpenable(
+        { kind: "thread", messageId: "room:old", threadId: synthetic },
+        hostedRoom,
+      ),
+    ).toBe(false);
+    expect(
+      summaryTargetOpenable(
+        { kind: "thread", messageId: "room:old", threadId: real },
+        staleHostRoom,
+      ),
+    ).toBe(false);
+    expect(
+      summaryTargetOpenable(
+        { kind: "thread", messageId: "room:old", threadId: "thread:red" },
+        zeroFolderRoom,
+      ),
+    ).toBe(true);
   });
 });

@@ -22,6 +22,9 @@ import {
   roomHomeFolderLocked,
   roomMountedFolders,
   roomOrchestration,
+  roomPostWokeNobody,
+  roomThreadOpenable,
+  textMentionsEveryone,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
@@ -890,5 +893,71 @@ describe("phase 2 folder and orchestration helpers", () => {
     expect(roomHomeFolderLocked({ projectId: home, hostThreadId: null }, home)).toBe(false);
     expect(isPendingRoomThreadId("pending:rmi:1")).toBe(true);
     expect(isPendingRoomThreadId("thread:1")).toBe(false);
+  });
+});
+
+describe("room thread openability and mention notices", () => {
+  it("keeps synthetic host threads closed and real threads open", () => {
+    const room = { hostThreadId: "room-host:room-1" as never, hasHostThread: false };
+    expect(roomThreadOpenable("room-host:room-1", room)).toBe(false);
+    expect(roomThreadOpenable("pending:rmi:red", room)).toBe(false);
+    expect(roomThreadOpenable("thread:real", { hostThreadId: "thread:real" as never })).toBe(true);
+    expect(
+      roomThreadOpenable("thread:real", {
+        hostThreadId: "thread:real" as never,
+        hasHostThread: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("recognizes reserved @everyone tokens", () => {
+    expect(textMentionsEveryone("@everyone hello")).toBe(true);
+    expect(textMentionsEveryone("@Everyone， hello")).toBe(true);
+    expect(textMentionsEveryone("`@everyone`")).toBe(false);
+    expect(textMentionsEveryone("@everyone.com")).toBe(false);
+    expect(textMentionsEveryone("mail a@everyone.com")).toBe(false);
+  });
+
+  it("only warns when a router mentions-policy post with bots woke nobody", () => {
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(true);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "@everyone hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 0,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "group_engine",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
   });
 });

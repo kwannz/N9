@@ -7,30 +7,45 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-const providerEntry = {
-  instanceId: ProviderInstanceId.make("n9"),
-  driverKind: ProviderDriverKind.make("n9"),
-  displayName: "N9",
-  enabled: true,
-  isAvailable: true,
-  models: [
-    { slug: "deepseek-chat", name: "DeepSeek Chat" },
-    { slug: "deepseek-reasoner", name: "DeepSeek Reasoner" },
-  ],
-};
+const provider = (
+  instanceId: string,
+  displayName: string,
+  models: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+): ServerProvider =>
+  ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(instanceId),
+    displayName,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: models.map((model) => ({ ...model, isCustom: false, capabilities: null })),
+    slashCommands: [],
+    skills: [],
+  }) as unknown as ServerProvider;
+
+const n9Provider = provider("codex", "N9", [
+  { slug: "deepseek-chat", name: "DeepSeek Chat" },
+  { slug: "deepseek-reasoner", name: "DeepSeek Reasoner" },
+]);
+const codexProvider = provider("claudeAgent", "Codex", [{ slug: "gpt-5", name: "GPT" }]);
 
 const state = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   commandMode: "success" as "success" | "failure",
   failure: null as string | null,
-  entries: [] as ReadonlyArray<unknown>,
+  settings: null as unknown,
+  providers: [] as ReadonlyArray<unknown>,
 }));
 
 vi.mock(
@@ -69,22 +84,15 @@ vi.mock(
   import("../../hooks/useSettings"),
   () =>
     ({
-      useEnvironmentSettings: () => DEFAULT_SERVER_SETTINGS,
+      useEnvironmentSettings: () => state.settings,
     }) as never,
 );
 
-vi.mock(import("../../providerInstances"), async (original) => {
-  const actual = await original<typeof import("../../providerInstances")>();
-  return {
-    ...actual,
-    providerInstanceEntriesFor: () => state.entries,
-    resolveProjectDefaultProviderModelSelection: () => null,
-  } as never;
-});
-
 vi.mock(import("../../state/server"), async () => {
   const { Atom: AtomModule } = await import("effect/reactivity");
-  return { serverEnvironment: { providersValueAtom: () => AtomModule.make([]) } } as never;
+  return {
+    serverEnvironment: { providersValueAtom: () => AtomModule.make(state.providers) },
+  } as never;
 });
 
 import "~/index.css";
@@ -103,7 +111,8 @@ function setup() {
   state.calls = [];
   state.commandMode = "success";
   state.failure = null;
-  state.entries = [];
+  state.settings = DEFAULT_SERVER_SETTINGS;
+  state.providers = [];
 }
 
 describe("CreateRoomDialog folders", () => {
@@ -170,7 +179,7 @@ describe("CreateRoomDialog folders", () => {
 
   it("sends the model chosen in the dialog when no default model exists", async () => {
     setup();
-    state.entries = [providerEntry];
+    state.providers = [n9Provider];
     const onCreated = vi.fn();
     await using _screen = await render(
       <CreateRoomDialog
@@ -197,7 +206,7 @@ describe("CreateRoomDialog folders", () => {
         replyPolicy: "mentions",
         handoffLimit: 8,
         modelSelection: {
-          instanceId: ProviderInstanceId.make("n9"),
+          instanceId: ProviderInstanceId.make("codex"),
           model: "deepseek-reasoner",
         },
       },
@@ -226,9 +235,79 @@ describe("CreateRoomDialog folders", () => {
         page.getByText("Choose a default model in Settings before creating a room in this folder."),
       )
       .toBeVisible();
-    await expect
-      .element(page.getByRole("link", { name: "Open default model settings" }))
-      .toBeVisible();
+    const link = page.getByRole("link", { name: "Open default model settings" });
+    await expect.element(link).toBeVisible();
+    await expect.element(link).toHaveAttribute("href", "/settings/threads#default-model");
     expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("uses the primary folder's project default instead of the global default without overriding it", async () => {
+    setup();
+    state.providers = [n9Provider];
+    const projectDefault = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "deepseek-reasoner",
+      options: [{ id: "reasoning_effort", value: "high" }],
+    };
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "deepseek-chat",
+      },
+      projectSettingsOverrides: {
+        [home]: { defaultModelSelection: projectDefault },
+      },
+    } as never;
+    const onCreated = vi.fn();
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={onCreated}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "project default room");
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("N9 · DeepSeek Reasoner");
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toEqual({
+      environmentId,
+      input: {
+        name: "project default room",
+        mountedFolders: [{ projectId: home, access: "read-write" }],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      },
+    });
+  });
+
+  it("hides provider instances disabled for the primary project", async () => {
+    setup();
+    state.providers = [n9Provider, codexProvider];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [home]: {
+          providerInstances: { [codexProvider.instanceId]: { enabled: false } },
+        },
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await expect.element(page.getByRole("option", { name: "N9 · DeepSeek Chat" })).toBeVisible();
+    expect(page.getByRole("option", { name: "Codex · GPT" }).elements()).toHaveLength(0);
   });
 });

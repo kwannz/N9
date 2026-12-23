@@ -1016,7 +1016,11 @@ describe("room mention spaced, punctuation and prefix-overlap names", () => {
 
   it.effect("prefers the longest known name at each @ and validates the tail boundary", () =>
     Effect.sync(() => {
-      const members = [{ name: "Ann" }, { name: "Ann Lee" }] as const;
+      const members = [
+        { name: "Ann" },
+        { name: "Ann Lee" },
+        { name: "01 Lead（负责人）" },
+      ] as const;
       assert.deepStrictEqual(parseRoomMentions("@Ann Lee please", members), {
         everyone: false,
         names: ["ann lee"],
@@ -1027,7 +1031,7 @@ describe("room mention spaced, punctuation and prefix-overlap names", () => {
       });
       assert.deepStrictEqual(parseRoomMentions("@Ann LeeX", members), {
         everyone: false,
-        names: ["ann"],
+        names: [],
       });
       assert.deepStrictEqual(parseRoomMentions("@Ann LeeX", [{ name: "Ann Lee" }]), {
         everyone: false,
@@ -1043,7 +1047,7 @@ describe("room mention spaced, punctuation and prefix-overlap names", () => {
       });
       assert.deepStrictEqual(parseRoomMentions("@Ann Lee.Next", members), {
         everyone: false,
-        names: ["ann"],
+        names: [],
       });
       assert.deepStrictEqual(parseRoomMentions("@Ann Lee.Next", [{ name: "Ann Lee" }]), {
         everyone: false,
@@ -1052,6 +1056,26 @@ describe("room mention spaced, punctuation and prefix-overlap names", () => {
       assert.deepStrictEqual(parseRoomMentions("@Ann Lee!", members), {
         everyone: false,
         names: ["ann lee"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann.请回复", members), {
+        everyone: false,
+        names: ["ann"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@01 Lead（负责人）.请回复", members), {
+        everyone: false,
+        names: ["01 lead（负责人）"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann.Lee", members), {
+        everyone: false,
+        names: [],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann Lee.请回复", members), {
+        everyone: false,
+        names: ["ann lee"],
+      });
+      assert.deepStrictEqual(parseRoomMentions("@Ann.Next", members), {
+        everyone: false,
+        names: [],
       });
     }),
   );

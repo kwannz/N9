@@ -12,7 +12,8 @@ import {
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
-  isPendingRoomThreadId,
+  roomOrchestration,
+  roomPostWokeNobody,
   shouldRefreshRoomTimeline,
 } from "@n9tools/client-runtime/state/rooms";
 import {
@@ -49,7 +50,14 @@ import { NewRoomForm } from "./NewRoomForm";
 import { RoomContextReadOnly } from "./RoomContextReadOnly";
 import { RoomFolders } from "./RoomFolders";
 import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms";
-import { memberCurrentFolder, roomFolderRows } from "./roomContext.logic";
+import {
+  memberCurrentFolder,
+  openableMemberThreads,
+  primaryMemberThreadId,
+  roomFolderRows,
+  roomThreadOpenableFor,
+  timelineAuthorOpenable,
+} from "./roomContext.logic";
 import {
   handoffFoldSummary,
   handoffLines,
@@ -374,6 +382,7 @@ function RoomTimelineScreen(props: {
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(props.initialError);
+  const [emptyMentionNoticeKey, setEmptyMentionNoticeKey] = useState<string | null>(null);
 
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
@@ -427,6 +436,11 @@ function RoomTimelineScreen(props: {
   // 归档的房间只读：服务端拒绝发言、恢复、提议与改动，界面只留还原与删除。
   const archived = room.archivedAt !== null;
   const canChange = canOperate && !archived;
+  const orchestration = roomOrchestration(room);
+  const noticeReplyPolicy =
+    orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
+  const botMemberCount = members.filter((member) => member.kind === "bot").length;
+  const noticeContextKey = `${roomId}:${room.routeGeneration ?? 0}:${orchestration.mode}:${noticeReplyPolicy}:${botMemberCount}`;
 
   const refreshContext = contextQuery.refresh;
 
@@ -541,6 +555,7 @@ function RoomTimelineScreen(props: {
     const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
+    setEmptyMentionNoticeKey(null);
     // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
     setDraft("");
     setPendingMessages((current) => [
@@ -571,6 +586,15 @@ function RoomTimelineScreen(props: {
           : entry,
       ),
     );
+    const wokeNobody = roomPostWokeNobody({
+      routingMode: orchestration.mode,
+      replyPolicy: noticeReplyPolicy,
+      botMemberCount,
+      text,
+      recipients: result.value.recipients,
+      queued: result.value.queued,
+    });
+    setEmptyMentionNoticeKey(wokeNobody ? noticeContextKey : null);
     refreshTimeline();
     refreshContext();
   };
@@ -593,7 +617,7 @@ function RoomTimelineScreen(props: {
   };
 
   const openThread = (threadId: string) => {
-    if (isPendingRoomThreadId(threadId)) return;
+    if (!roomThreadOpenableFor(threadId, room)) return;
     openDetail({
       name: "Thread",
       params: {
@@ -641,12 +665,8 @@ function RoomTimelineScreen(props: {
           <Text className="text-xs text-foreground-muted">{meta}</Text>
           <View className="flex-row flex-wrap items-center gap-1.5">
             {members.map((member) => {
-              const openableThreads = member.threads.filter(
-                (thread) => !isPendingRoomThreadId(thread.threadId),
-              );
-              const primaryThreadId = !isPendingRoomThreadId(member.threadId)
-                ? member.threadId
-                : (openableThreads[0]?.threadId ?? null);
+              const openableThreads = openableMemberThreads(member, room);
+              const primaryThreadId = primaryMemberThreadId(member, room);
               return (
                 <View
                   key={member.memberId}
@@ -904,7 +924,7 @@ function RoomTimelineScreen(props: {
             return (
               <View key={key} className="gap-0.5">
                 <View className="flex-row items-center gap-2">
-                  {isPendingRoomThreadId(item.threadId) ? (
+                  {!timelineAuthorOpenable(item, room) ? (
                     <Text
                       className="font-n9-medium text-xs text-foreground-muted"
                       numberOfLines={1}
@@ -954,7 +974,10 @@ function RoomTimelineScreen(props: {
         <TextInput
           className="min-h-20"
           value={draft}
-          onChangeText={setDraft}
+          onChangeText={(value) => {
+            setDraft(value);
+            setEmptyMentionNoticeKey(null);
+          }}
           editable={canChange}
           placeholder={
             !canOperate
@@ -965,6 +988,11 @@ function RoomTimelineScreen(props: {
           }
           multiline
         />
+        {emptyMentionNoticeKey === noticeContextKey ? (
+          <Text className="text-xs text-foreground-muted">
+            {m(msg("No member was mentioned. Add @member or @everyone to wake a bot."))}
+          </Text>
+        ) : null}
         <Pressable
           accessibilityRole="button"
           accessibilityState={{ disabled: !canSend }}

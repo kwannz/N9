@@ -7,6 +7,8 @@ import {
   AuthSessionId,
   BotId,
   MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RoomId,
   RoomMemberId,
   RoomTellInput,
@@ -24,6 +26,7 @@ import {
   type RoomPendingDelivery,
   type RoomTimelineItem,
   type RuntimeMode,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -79,6 +82,31 @@ const hostThread = ThreadId.make("thread:host");
 const redThread = ThreadId.make("thread:red");
 const blueThread = ThreadId.make("thread:blue");
 const model = { instanceId: "claudeAgent", model: "claude-opus-5-5" } as unknown as ModelSelection;
+const providerFixture = (input: {
+  readonly instanceId: string;
+  readonly driver: string;
+  readonly models: ReadonlyArray<string>;
+  readonly enabled?: boolean;
+  readonly availability?: string;
+}): ServerProvider =>
+  ({
+    instanceId: ProviderInstanceId.make(input.instanceId),
+    driver: ProviderDriverKind.make(input.driver),
+    enabled: input.enabled ?? true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    ...(input.availability === undefined ? {} : { availability: input.availability }),
+    models: input.models.map((slug) => ({
+      slug,
+      name: slug,
+      isCustom: false,
+      capabilities: null,
+    })),
+    slashCommands: [],
+    skills: [],
+  }) as unknown as ServerProvider;
 
 interface DispatchedMessage {
   readonly threadId: string;
@@ -185,6 +213,8 @@ const withHarness = <A, E>(
     readonly activeSubagents?: ReadonlyArray<string>;
     readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
     readonly defaultModelSelection?: ModelSelection | null;
+    readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly providers?: ReadonlyArray<ServerProvider>;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
@@ -393,9 +423,16 @@ const withHarness = <A, E>(
         ServerSettings.layerTest({
           defaultModelSelection:
             options.defaultModelSelection === undefined ? model : options.defaultModelSelection,
+          ...options.settingsOverrides,
         }),
       ),
-      Layer.provide(ProviderRegistry.layerEmpty),
+      Layer.provide(
+        options.providers === undefined
+          ? ProviderRegistry.layerEmpty
+          : Layer.succeed(ProviderRegistry.ProviderRegistry, {
+              getProviders: Effect.succeed(options.providers),
+            } as never),
+      ),
     );
     const mcpLayer =
       options.trackMcp === undefined
@@ -5779,7 +5816,16 @@ describe("room host thread boundaries", () => {
               assert.isUndefined(hostedItem.openable);
               assert.strictEqual(hostedItem.threadId, hosted.room.hostThreadId);
             }),
-          { defaultModelSelection: null },
+          {
+            defaultModelSelection: null,
+            providers: [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: ["claude-opus-5-5"],
+              }),
+            ],
+          },
         );
         NodeFS.rmSync(db.dir, { recursive: true, force: true });
       }),
@@ -5825,7 +5871,132 @@ describe("room create model selection", () => {
             assert.isDefined(hostCreate);
             assert.deepStrictEqual(hostCreate!.modelSelection, chosen);
           }),
-        { defaultModelSelection: null },
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: ["gpt-explicit", "gpt-other"],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room create explicit model validation", () => {
+  it.effect("rejects a provider instance disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const chosen = { instanceId: "codex", model: "gpt-explicit" } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "disabled provider",
+                projectId,
+                modelSelection: chosen,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.include(refused.message, "disabled for this project");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: {
+                providerInstances: { codex: { enabled: false } },
+              },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects an explicit model the provider does not advertise", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "missing model",
+                projectId,
+                modelSelection: { instanceId: "codex", model: "gpt-missing" } as never,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "invalid_request");
+            assert.include(refused.message, "not available");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("preserves project default model options when the dialog does not override it", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const projectDefault = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-explicit",
+        options: [{ id: "reasoning_effort", value: "high" }],
+      } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "project default",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, projectDefault);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { defaultModelSelection: projectDefault },
+            },
+          } as never,
+        },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

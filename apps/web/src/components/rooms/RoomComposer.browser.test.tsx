@@ -101,18 +101,32 @@ function setup() {
   state.failure = null;
 }
 
-async function renderComposer(
-  replyPolicy: "mentions" | "all" = "mentions",
-  container?: HTMLElement,
-) {
+interface ComposerOptions {
+  readonly replyPolicy?: "mentions" | "all";
+  readonly routingMode?: "router" | "group_engine";
+  readonly members?: ReadonlyArray<RoomMember>;
+  readonly container?: HTMLElement;
+}
+
+async function renderComposer(options: ComposerOptions = {}) {
+  const current = {
+    replyPolicy: options.replyPolicy ?? ("mentions" as const),
+    routingMode: options.routingMode ?? ("router" as const),
+    members: options.members ?? [human, lead],
+  };
   const onPostStart = vi.fn(() => "local:1");
   const onPostFailed = vi.fn();
   const onPostSettled = vi.fn();
-  const screen = await render(
+  const ui = (
+    replyPolicy: "mentions" | "all" = current.replyPolicy,
+    routingMode: "router" | "group_engine" = current.routingMode,
+    members: ReadonlyArray<RoomMember> = current.members,
+  ) => (
     <RoomComposer
       environmentId={environmentId}
       roomId={roomId}
-      members={[human, lead]}
+      members={members}
+      routingMode={routingMode}
       replyPolicy={replyPolicy}
       paused={false}
       archived={false}
@@ -120,10 +134,25 @@ async function renderComposer(
       onPostStart={onPostStart}
       onPostFailed={onPostFailed}
       onPostSettled={onPostSettled}
-    />,
-    container === undefined ? undefined : { container },
+    />
   );
-  return { screen, onPostStart, onPostFailed, onPostSettled };
+  const screen = await render(
+    ui(),
+    options.container === undefined ? undefined : { container: options.container },
+  );
+  return {
+    screen,
+    onPostStart,
+    onPostFailed,
+    onPostSettled,
+    rerender: (next: {
+      replyPolicy?: "mentions" | "all";
+      routingMode?: "router" | "group_engine";
+    }) =>
+      screen.rerender(
+        ui(next.replyPolicy ?? current.replyPolicy, next.routingMode ?? current.routingMode),
+      ),
+  };
 }
 
 describe("RoomComposer", () => {
@@ -167,7 +196,7 @@ describe("RoomComposer", () => {
     setup();
     const container = document.createElement("div");
     container.style.width = "360px";
-    const rendered = await renderComposer("mentions", container);
+    const rendered = await renderComposer({ container });
     await using _screen = rendered.screen;
     const input = page.getByRole("textbox", { name: "Message the room" });
     expect(input.element().getBoundingClientRect().width).toBeGreaterThan(220);
@@ -176,7 +205,7 @@ describe("RoomComposer", () => {
   it("warns when a mentions-policy message woke nobody", async () => {
     setup();
     state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
-    const rendered = await renderComposer("mentions");
+    const rendered = await renderComposer({ replyPolicy: "mentions" });
     await using _screen = rendered.screen;
     expect(rendered.screen).toBeDefined();
     const input = page.getByRole("textbox", { name: "Message the room" });
@@ -190,13 +219,62 @@ describe("RoomComposer", () => {
   it("does not warn for an all-replies room with no recipients", async () => {
     setup();
     state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
-    const rendered = await renderComposer("all");
+    const rendered = await renderComposer({ replyPolicy: "all" });
     await using _screen = rendered.screen;
     expect(rendered.screen).toBeDefined();
     const input = page.getByRole("textbox", { name: "Message the room" });
     await userEvent.type(input, "hello");
     await userEvent.click(page.getByRole("button", { name: "Send" }));
     await expect.poll(() => state.calls.length).toBe(1);
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("does not warn for @everyone", async () => {
+    setup();
+    state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
+    const everyone = await renderComposer({ replyPolicy: "mentions" });
+    await using _everyoneScreen = everyone.screen;
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "@everyone hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("does not warn in a room with no bot members", async () => {
+    setup();
+    state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
+    const zeroBots = await renderComposer({ members: [human] });
+    await using _zeroBotsScreen = zeroBots.screen;
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("does not warn under group-engine routing", async () => {
+    setup();
+    state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
+    const groupEngine = await renderComposer({ routingMode: "group_engine" });
+    await using _groupEngineScreen = groupEngine.screen;
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("clears the warning when the room policy changes", async () => {
+    setup();
+    state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
+    const rendered = await renderComposer({ replyPolicy: "mentions" });
+    await using _screen = rendered.screen;
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect.element(page.getByRole("status")).toBeVisible();
+    await rendered.rerender({ replyPolicy: "all" });
     expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 });

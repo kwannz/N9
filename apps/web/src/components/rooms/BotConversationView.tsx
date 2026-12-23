@@ -7,9 +7,10 @@ import { Atom } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
 import * as Option from "effect/Option";
 import { PanelRightIcon } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
-import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -34,8 +35,13 @@ export function BotConversationView(props: {
   readonly botId: string;
 }) {
   const m = useMessages();
-  const narrowViewport = useMediaQuery("max-xl");
+  const ownerWindow = useOwnerWindow();
+  const [rootRef, rootWidth] = useObservedWidth<HTMLDivElement>();
+  const compactLayout = rootWidth === null || rootWidth < ROOM_COMPACT_MAX_WIDTH;
   const [notesOpen, setNotesOpen] = useState(false);
+  const notesDrawerId = useId();
+  const notesToggleRef = useRef<HTMLButtonElement | null>(null);
+  const notesPanelRef = useRef<HTMLElement | null>(null);
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -59,6 +65,60 @@ export function BotConversationView(props: {
   useEffect(() => {
     activeScopeRef.current = scopeKey;
   }, [scopeKey]);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the notes drawer on open, traps Tab/Escape, and restores trigger focus
+  useEffect(() => {
+    if (!compactLayout || !notesOpen) return;
+    const panel = notesPanelRef.current;
+    if (panel === null) return;
+    const document = panel.ownerDocument;
+    const previousFocus = document.activeElement;
+    panel.focus();
+    const focusableElements = () => [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setNotesOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    ownerWindow.addEventListener("keydown", onKeyDown);
+    return () => {
+      ownerWindow.removeEventListener("keydown", onKeyDown);
+      if (
+        previousFocus !== null &&
+        isElementOfAnyWindow(previousFocus) &&
+        previousFocus.isConnected &&
+        "focus" in previousFocus &&
+        typeof previousFocus.focus === "function"
+      ) {
+        previousFocus.focus();
+      } else {
+        notesToggleRef.current?.focus();
+      }
+    };
+  }, [compactLayout, notesOpen, ownerWindow]);
 
   const update = (patch: Partial<ConversationState>) => {
     setStored((current) => {
@@ -111,16 +171,19 @@ export function BotConversationView(props: {
   const visibleMessages = messages.filter((message) => message.role !== "system");
 
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1">
+      <div inert={compactLayout && notesOpen} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
           <h2 className="min-w-0 flex-1 truncate font-semibold text-lg">{bot.name}</h2>
-          {narrowViewport ? (
+          {compactLayout ? (
             <Button
+              ref={notesToggleRef}
               size="compact"
               variant={notesOpen ? "secondary" : "outline"}
               aria-expanded={notesOpen}
+              aria-controls={notesDrawerId}
               aria-label={m(msg("Bot notes"))}
+              title={m(msg("Bot notes"))}
               onClick={() => setNotesOpen((open) => !open)}
             >
               <PanelRightIcon aria-hidden />
@@ -181,17 +244,20 @@ export function BotConversationView(props: {
           </div>
         </div>
       </div>
-      {narrowViewport ? (
+      {compactLayout ? (
         notesOpen ? (
           <div
             className="absolute inset-0 z-20 flex justify-end bg-background/40"
             onClick={() => setNotesOpen(false)}
           >
             <aside
+              ref={notesPanelRef}
+              id={notesDrawerId}
               role="dialog"
               aria-modal="true"
               aria-label={m(msg("Bot notes"))}
-              className="flex h-full w-80 max-w-[92%] flex-col overflow-y-auto border-s border-border/60 bg-background p-3 shadow-2xl"
+              tabIndex={-1}
+              className="flex h-full w-80 max-w-[92%] flex-col overflow-y-auto border-s border-border/60 bg-background p-3 shadow-2xl outline-none"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex justify-end">

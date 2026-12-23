@@ -572,6 +572,11 @@ describe("RoomView permissions", () => {
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     expect(widthBefore).toBeGreaterThan(400);
+    for (const label of ["Folders", "Context", "Add member", "Stop", "Archive room"]) {
+      await expect
+        .element(page.getByRole("button", { name: label }))
+        .toHaveAttribute("title", label);
+    }
     await userEvent.click(page.getByRole("button", { name: "Context" }));
     const panel = page.getByTestId("room-context-panel");
     await expect.element(panel).toBeVisible();
@@ -659,5 +664,56 @@ describe("RoomView permissions", () => {
     expect(panel.element().parentElement?.className).not.toContain("absolute");
     const widthAfter = composer.getBoundingClientRect().width;
     expect(widthBefore - widthAfter).toBeGreaterThan(200);
+  });
+
+  it("stays compact at 1280 and 1312 with sidebars and keeps titles on icon buttons", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    configure(makeSummary(), [makeMember("thread:red")]);
+    for (const width of [768, 800]) {
+      const container = document.createElement("div");
+      container.style.width = `${width}px`;
+      container.style.height = "700px";
+      {
+        await using current = await render(
+          <RoomView
+            environmentId={environmentId}
+            roomId={roomId}
+            onAddMember={() => {}}
+            onDeleted={() => {}}
+          />,
+          { container },
+        );
+        const panel = page.getByTestId("room-context-panel");
+        await userEvent.click(page.getByRole("button", { name: "Context" }));
+        await expect.element(panel).toHaveAttribute("data-compact", "true");
+        expect(current.container.querySelector("[data-room-context-overlay]")).not.toBeNull();
+      }
+    }
+  });
+
+  it("keeps context inline at 1440 when the sidebars leave 928px for the room", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    configure(makeSummary(), [makeMember("thread:red")]);
+    const previous = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1440, 900);
+    const container = document.createElement("div");
+    container.style.width = "928px";
+    container.style.height = "700px";
+    await using _screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+      { container },
+    );
+    await userEvent.click(page.getByRole("button", { name: "Context" }));
+    const panel = page.getByTestId("room-context-panel");
+    await expect.element(panel).toHaveAttribute("data-compact", "false");
+    expect(panel.element().parentElement?.className).not.toContain("absolute");
+    await page.viewport(previous.width, previous.height);
   });
 });

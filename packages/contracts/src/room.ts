@@ -137,11 +137,11 @@ export function isSyntheticRoomHostThreadId(threadId: string | null | undefined)
 }
 
 /** Whether the room's host thread is real and can be opened in a thread view. */
-export function roomHasRealHostThread(
-  room: Pick<Room, "hostThreadId"> & { readonly hasHostThread?: boolean | null | undefined },
-): boolean {
-  if (room.hasHostThread === false) return false;
-  if (room.hasHostThread === true) return true;
+export function roomHasRealHostThread(room: {
+  readonly hostThreadId?: string | null | undefined;
+  readonly hasHostThread?: boolean | null | undefined;
+}): boolean {
+  if (room.hasHostThread === false || room.hostThreadId == null) return false;
   return !isSyntheticRoomHostThreadId(room.hostThreadId);
 }
 

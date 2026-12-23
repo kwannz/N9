@@ -54,7 +54,9 @@ import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   RoomMemberThread,
   RuntimeMode,
+  isProviderAvailable,
   isRuntimeModeAbove,
+  resolveProjectProviderInstanceEnabled,
   roomFolderIds,
 } from "@n9tools/contracts";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
@@ -4473,15 +4475,21 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const resolved = resolveProjectSettings(current, projectId, {
       defaultModelSelection: legacyModel,
     }).settings;
+    const providers = yield* providerRegistry.getProviders;
     const modelSelection = resolveNewThreadModelSelection({
       defaultSelection: resolved.defaultModelSelection,
       fallbackSelection: resolved.fallbackModelSelection,
-      providers: yield* providerRegistry.getProviders,
+      providers,
       settings: resolved,
       projectId,
       now: DateTime.toEpochMillis(yield* DateTime.now),
     }).selection;
-    return { modelSelection, runtimeMode: resolved.defaultRuntimeMode };
+    return {
+      modelSelection,
+      runtimeMode: resolved.defaultRuntimeMode,
+      settings: resolved,
+      providers,
+    };
   });
 
   /** A standalone room's host thread: the room speaks through it like any thread-hosted room. */
@@ -4497,6 +4505,48 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         "invalid_request",
         "Choose a default model in Settings before creating a room in this folder.",
       );
+    }
+    if (modelSelection !== undefined) {
+      if (
+        !resolveProjectProviderInstanceEnabled(
+          defaults.settings,
+          projectId,
+          modelSelection.instanceId,
+        )
+      ) {
+        return yield* fail(
+          "invalid_request",
+          `Provider instance '${modelSelection.instanceId}' is disabled for this project.`,
+        );
+      }
+      const provider = defaults.providers.find(
+        (candidate) => candidate.instanceId === modelSelection.instanceId,
+      );
+      if (provider === undefined) {
+        return yield* fail(
+          "invalid_request",
+          `Provider instance '${modelSelection.instanceId}' was not found.`,
+        );
+      }
+      if (!provider.enabled || !isProviderAvailable(provider)) {
+        return yield* fail(
+          "invalid_request",
+          `Provider instance '${modelSelection.instanceId}' is unavailable.`,
+        );
+      }
+      if (
+        provider.models.length > 0 &&
+        !provider.models.some(
+          (candidate) =>
+            candidate.slug === modelSelection.model ||
+            candidate.aliases?.includes(modelSelection.model) === true,
+        )
+      ) {
+        return yield* fail(
+          "invalid_request",
+          `Model '${modelSelection.model}' is not available for provider instance '${modelSelection.instanceId}'.`,
+        );
+      }
     }
     const threadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
     yield* threads

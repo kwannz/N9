@@ -18,8 +18,8 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
-import { defaultBotModelKey } from "./botSpecDraft";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import {
@@ -81,8 +81,6 @@ export function CreateRoomDialog(props: {
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, null));
-  const defaultModelKey = defaultBotModelKey(providers, settings, modelChoices);
   const initialForm: CreateRoomFormState =
     props.defaultProjectId == null
       ? EMPTY_FORM
@@ -120,14 +118,54 @@ export function CreateRoomDialog(props: {
   const selected = folders.filter((folder) =>
     projects.some((project) => project.id === folder.projectId),
   );
-  const selectedModelKey = modelKey.length > 0 ? modelKey : defaultModelKey;
+  // The first mounted folder is the primary project that owns the host thread and its default model.
+  const primaryProjectId = selected[0]?.projectId ?? null;
+  const primaryProject =
+    snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null;
+  const projectSettings = resolveProjectSettings(
+    settings,
+    primaryProjectId,
+    primaryProject ?? undefined,
+  ).settings;
+  const projectDefaultSelection = projectSettings.defaultModelSelection ?? null;
+  const modelChoices = botModelChoices(
+    providerInstanceEntriesFor(providers, settings, primaryProjectId),
+  );
+  const matchesSelection = (
+    choice: (typeof modelChoices)[number],
+    selection: ModelSelection,
+  ): boolean =>
+    choice.instanceId === selection.instanceId &&
+    (choice.model === selection.model || choice.aliases?.includes(selection.model) === true);
+  const projectDefaultChoice =
+    projectDefaultSelection === null
+      ? null
+      : (modelChoices.find((choice) => matchesSelection(choice, projectDefaultSelection)) ?? null);
+  const projectDefaultKey =
+    projectDefaultSelection === null
+      ? ""
+      : (projectDefaultChoice?.key ??
+        `${projectDefaultSelection.instanceId}:${projectDefaultSelection.model}`);
+  const selectedModelKey = modelKey.length > 0 ? modelKey : projectDefaultKey;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
-  const selectedModelLabel = selectedModelChoice?.label ?? messages(msg("No model available"));
-  const selectedModelSelection: ModelSelection | null =
-    selectedModelChoice === null
+  const selectedModelLabel =
+    selectedModelChoice?.label ??
+    (modelKey.length === 0 && projectDefaultSelection !== null
+      ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
+      : messages(msg("Choose a model")));
+  const chosenModel =
+    modelKey.length === 0 ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
+  // Unmodified dialogs leave model resolution to the server, preserving project defaults/options/fallback.
+  const explicitModelSelection: ModelSelection | null =
+    chosenModel === null
       ? null
-      : { instanceId: selectedModelChoice.instanceId, model: selectedModelChoice.model };
+      : projectDefaultSelection !== null &&
+          chosenModel.instanceId === projectDefaultSelection.instanceId &&
+          (chosenModel.model === projectDefaultSelection.model ||
+            chosenModel.aliases?.includes(projectDefaultSelection.model) === true)
+        ? null
+        : { instanceId: chosenModel.instanceId, model: chosenModel.model };
   const limit = Number.parseInt(handoffLimit, 10);
   const valid = name.trim().length > 0 && Number.isFinite(limit) && limit >= 0 && !submitting;
 
@@ -148,7 +186,7 @@ export function CreateRoomDialog(props: {
         mountedFolders: selected.map(({ projectId, access }) => ({ projectId, access })),
         replyPolicy,
         handoffLimit: limit,
-        ...(selectedModelSelection === null ? {} : { modelSelection: selectedModelSelection }),
+        ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
@@ -376,7 +414,11 @@ export function CreateRoomDialog(props: {
                 )}
               </p>
               {error === DEFAULT_MODEL_ROOM_ERROR ? (
-                <Link to="/settings/general" className="text-primary hover:underline">
+                <Link
+                  to="/settings/threads"
+                  hash="default-model"
+                  className="text-primary hover:underline"
+                >
                   <T>Open default model settings</T>
                 </Link>
               ) : null}

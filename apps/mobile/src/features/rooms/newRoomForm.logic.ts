@@ -1,0 +1,98 @@
+/**
+ * 职责：手机端新建房间表单的模型解析纯逻辑：按首个挂载目录所属项目解析默认模型与可用模型选项。
+ * 边界：只处理配置与契约值，不依赖 React 或渲染层；实际发送给服务端的 modelSelection 可选。
+ */
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ModelSelection,
+  type ProjectId,
+  type ServerConfig,
+} from "@n9tools/contracts";
+import {
+  resolveProjectSettings,
+  type LegacyProjectSettingsFields,
+} from "@n9tools/shared/projectSettings";
+
+import {
+  buildModelOptions,
+  resolveDefaultableModelSelection,
+  type ModelOption,
+} from "../../lib/modelOptions";
+
+export const DEFAULT_MODEL_ROOM_ERROR =
+  "Choose a default model in Settings before creating a room in this folder.";
+
+export interface RoomFormModelState {
+  readonly options: ReadonlyArray<ModelOption>;
+  readonly defaultSelection: ModelSelection | null;
+  readonly defaultOption: ModelOption | null;
+  readonly selectedOption: ModelOption | null;
+  readonly explicitSelection: ModelSelection | null;
+}
+
+function selectionMatches(option: ModelOption, selection: ModelSelection): boolean {
+  return (
+    option.selection.instanceId === selection.instanceId &&
+    (option.selection.model === selection.model || option.slug === selection.model)
+  );
+}
+
+export function roomFormModelState(
+  config: ServerConfig | null | undefined,
+  project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
+  selectedModel: ModelSelection | null,
+): RoomFormModelState {
+  const projectId = project?.id ?? null;
+  const settings = resolveProjectSettings(
+    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+    projectId,
+    project ?? undefined,
+  ).settings;
+  const defaultSelection = resolveDefaultableModelSelection(
+    config,
+    settings.defaultModelSelection ?? null,
+    projectId,
+  );
+  const options = buildModelOptions(
+    config,
+    selectedModel ?? defaultSelection,
+    undefined,
+    projectId,
+  );
+  const defaultOption =
+    defaultSelection === null
+      ? null
+      : (options.find((option) => selectionMatches(option, defaultSelection)) ?? null);
+  const foundSelected =
+    selectedModel === null
+      ? null
+      : (options.find((option) => selectionMatches(option, selectedModel)) ?? null);
+  const selectedOption =
+    foundSelected !== null && foundSelected.isUnavailable !== true ? foundSelected : null;
+  const explicitSelection =
+    selectedOption === null
+      ? null
+      : defaultOption !== null && selectedOption.key === defaultOption.key
+        ? null
+        : {
+            ...selectedOption.selection,
+            ...(selectedModel?.options?.length ? { options: selectedModel.options } : {}),
+          };
+  return {
+    options,
+    defaultSelection,
+    defaultOption,
+    selectedOption,
+    explicitSelection,
+  };
+}
+
+export function isDefaultModelRoomError(message: string | null | undefined): boolean {
+  return typeof message === "string" && message.trim() === DEFAULT_MODEL_ROOM_ERROR;
+}
+
+export function roomFormModelField(selection: ModelSelection | null): {
+  readonly modelSelection?: ModelSelection;
+} {
+  return selection === null ? {} : { modelSelection: selection };
+}

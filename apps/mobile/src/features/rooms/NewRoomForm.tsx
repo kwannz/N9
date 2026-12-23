@@ -1,6 +1,6 @@
 /**
- * 职责：手机端「新建群聊」表单：名称、0/1/N 个项目目录及每目录 read-only / read-write 权限、要加入的模板。
- * 边界：先 rooms.create（不带 hostThreadId，由服务端建主线程），再逐个 rooms.instantiateMember；不在本地拼房间。
+ * 职责：手机端「新建群聊」表单：名称、0/1/N 个项目目录及每目录 read-only / read-write 权限、要加入的模板、可选模型。
+ * 边界：先 rooms.create（不带 hostThreadId；服务端仅在挂载目录时创建宿主线程并解析默认模型），再逐个 rooms.instantiateMember；不在本地拼房间。
  * 核心不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 "__chat__"；房间建成后即使有模板实例化失败也打开它。
  */
 import { useAtomValue } from "@effect/atom-react";
@@ -9,10 +9,14 @@ import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   type BotTemplateId,
   type EnvironmentId,
+  type ModelSelection,
   type ProjectId,
   type RoomFolderAccessMode,
   type RoomId,
 } from "@n9tools/contracts";
+import type { MenuAction } from "@react-native-menu/menu";
+import { useNavigation } from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
@@ -20,9 +24,17 @@ import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
+import { groupByProvider } from "../../lib/modelOptions";
+import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  isDefaultModelRoomError,
+  roomFormModelField,
+  roomFormModelState,
+} from "./newRoomForm.logic";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 
 interface FolderSelection {
@@ -37,7 +49,9 @@ export function NewRoomForm(props: {
   readonly onCreated: (roomId: RoomId, failedBots: ReadonlyArray<string>) => void;
 }) {
   const m = useMessages();
+  const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const projects = (snapshot?.projects ?? []).filter(
     (project) => (project.archivedAt ?? null) === null,
   );
@@ -54,9 +68,50 @@ export function NewRoomForm(props: {
   const [name, setName] = useState("");
   const [folders, setFolders] = useState<ReadonlyArray<FolderSelection>>([]);
   const [templateIds, setTemplateIds] = useState<ReadonlySet<BotTemplateId>>(new Set());
+  const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{
+    readonly message: string;
+    readonly showModelSettings: boolean;
+  } | null>(null);
   const canCreate = !busy && name.trim().length > 0;
+  const primaryProjectId = folders[0]?.projectId ?? null;
+  const primaryProject =
+    primaryProjectId === null
+      ? null
+      : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
+  const modelState = roomFormModelState(config, primaryProject, selectedModel);
+  const menuOptions = modelState.options.filter((option) => option.isUnavailable !== true);
+  const usingDefault =
+    modelState.selectedOption === null ||
+    (modelState.defaultOption !== null &&
+      modelState.selectedOption.key === modelState.defaultOption.key);
+  const selectedModelLabel = usingDefault
+    ? (modelState.defaultOption?.label ??
+      (modelState.defaultSelection !== null
+        ? `${modelState.defaultSelection.model} · ${modelState.defaultSelection.instanceId}`
+        : m(msg("Choose a model"))))
+    : modelState.selectedOption.label;
+  const modelActions: MenuAction[] = [
+    ...(menuOptions.length === 0 || modelState.defaultSelection === null
+      ? []
+      : [
+          {
+            id: "__room_default__",
+            title: m(msg("Use project default")),
+            state: usingDefault ? ("on" as const) : ("off" as const),
+          },
+        ]),
+    ...groupByProvider(menuOptions).map((group) => ({
+      id: group.providerKey,
+      title: group.providerLabel,
+      subactions: group.models.map((option) => ({
+        id: option.key,
+        title: option.label,
+        state: option.key === modelState.selectedOption?.key ? ("on" as const) : ("off" as const),
+      })),
+    })),
+  ];
 
   const toggleFolder = (projectId: ProjectId) => {
     setFolders((current) =>
@@ -92,14 +147,20 @@ export function NewRoomForm(props: {
         mountedFolders: folders.map(({ projectId, access }) => ({ projectId, access })),
         replyPolicy: "mentions",
         handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
+        ...roomFormModelField(modelState.explicitSelection),
       },
     });
     if (created._tag !== "Success") {
       setBusy(false);
-      setError(
-        (created._tag === "Failure" ? errorDisplayMessage(Cause.squash(created.cause), m) : null) ??
-          m(msg("The room request failed.")),
-      );
+      const failure = Cause.squash(created.cause);
+      const failureMessage = errorDisplayMessage(failure);
+      const defaultModelFailure = isDefaultModelRoomError(failureMessage);
+      setError({
+        message: defaultModelFailure
+          ? m(msg("Choose a default model in Settings before creating a room in this folder."))
+          : (errorDisplayMessage(failure, m) ?? m(msg("The room request failed."))),
+        showModelSettings: defaultModelFailure,
+      });
       return;
     }
     const roomId = created.value.room.id;
@@ -171,6 +232,51 @@ export function NewRoomForm(props: {
           </View>
         )}
       </View>
+      <View className="gap-1">
+        <Text className="text-xs text-foreground-secondary">{m(msg("Default model"))}</Text>
+        {menuOptions.length === 0 ? (
+          <View className="gap-1">
+            <Text className="text-xs text-foreground-muted">{m(msg("No model available"))}</Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={m(msg("Manage providers"))}
+              onPress={() => navigation.navigate("SettingsProviderAccounts")}
+            >
+              <Text className="text-xs text-primary">{m(msg("Manage providers"))}</Text>
+            </Pressable>
+          </View>
+        ) : (
+          <>
+            <Menu
+              accessible
+              accessibilityRole="button"
+              accessibilityLabel={m(msg("Default model"))}
+              actions={modelActions}
+              onPressAction={({ nativeEvent }) => {
+                const id = nativeEvent.event;
+                if (id === "__room_default__") {
+                  setSelectedModel(null);
+                  return;
+                }
+                const option = menuOptions.find((candidate) => candidate.key === id);
+                if (option !== undefined) setSelectedModel(option.selection);
+              }}
+            >
+              <View className="flex-row items-center justify-between rounded-xl border border-border-subtle bg-subtle px-3 py-2">
+                <Text className="text-sm text-foreground">{selectedModelLabel}</Text>
+                <Text className="text-xs text-foreground-muted">▾</Text>
+              </View>
+            </Menu>
+            <Text className="text-xs text-foreground-muted">
+              {m(
+                msg(
+                  "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
+                ),
+              )}
+            </Text>
+          </>
+        )}
+      </View>
       {activeTemplates.length === 0 ? null : (
         <View className="gap-1">
           <Text className="text-xs text-foreground-secondary">{m(msg("Bot templates"))}</Text>
@@ -199,7 +305,20 @@ export function NewRoomForm(props: {
           </View>
         </View>
       )}
-      {error === null ? null : <Text className="text-xs text-danger-foreground">{error}</Text>}
+      {error === null ? null : (
+        <View className="gap-1">
+          <Text className="text-xs text-danger-foreground">{error.message}</Text>
+          {error.showModelSettings ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={m(msg("Open provider settings"))}
+              onPress={() => navigation.navigate("SettingsProviderAccounts")}
+            >
+              <Text className="text-xs text-primary">{m(msg("Open provider settings"))}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      )}
       <View className="flex-row items-center justify-end gap-3">
         <Pressable accessibilityRole="button" onPress={props.onCancel} disabled={busy}>
           <Text className="text-sm text-foreground-secondary">{m(msg("Cancel"))}</Text>

@@ -207,7 +207,7 @@ describe("BotConversationView", () => {
       .toEqual({ environmentId, input: { botId, noteId: "note:1" } });
   });
 
-  it("collapses Bot notes into a toggleable drawer on narrow viewports", async () => {
+  it("collapses Bot notes into a toggleable drawer on narrow containers", async () => {
     state.bot = scout;
     state.messages = [];
     state.notes = [
@@ -222,20 +222,46 @@ describe("BotConversationView", () => {
     state.calls = [];
     state.sendFailure = null;
     const previous = { width: window.innerWidth, height: window.innerHeight };
-    await page.viewport(1000, 700);
+    const container = document.createElement("div");
+    container.style.width = "600px";
+    container.style.height = "500px";
     await using _viewport = {
       [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
     };
     await using screen = await render(
       <BotConversationView environmentId={environmentId} botId={botId} />,
+      { container },
     );
     expect(screen).toBeDefined();
     expect(page.getByText("keep this").elements()).toHaveLength(0);
     const toggle = page.getByRole("button", { name: "Bot notes" });
+    expect(toggle.element().getAttribute("aria-controls")).toBeTruthy();
     await userEvent.click(toggle);
-    await expect.element(page.getByRole("dialog", { name: "Bot notes" })).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Bot notes" });
+    await expect.element(dialog).toBeVisible();
     await expect.element(page.getByText("keep this")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Close" }));
-    await expect.element(page.getByRole("dialog", { name: "Bot notes" })).not.toBeInTheDocument();
+    const controls = toggle.element().getAttribute("aria-controls");
+    expect(controls).toBe(dialog.element().id);
+    expect(screen.container.querySelector("[inert]")).not.toBeNull();
+    await expect.poll(() => document.activeElement).toBe(dialog.element());
+    const focusable = [
+      ...dialog
+        .element()
+        .querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+    ];
+    expect(focusable.length).toBeGreaterThan(0);
+    const firstFocusable = focusable[0]!;
+    const lastFocusable = focusable[focusable.length - 1]!;
+    lastFocusable.focus();
+    await userEvent.keyboard("{Tab}");
+    expect(document.activeElement).toBe(firstFocusable);
+    firstFocusable.focus();
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(document.activeElement).toBe(lastFocusable);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(toggle.element());
   });
 });

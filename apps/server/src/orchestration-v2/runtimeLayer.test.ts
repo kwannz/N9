@@ -5824,11 +5824,12 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
 
 const productionBotProjectId = ProjectId.make("project:production-bot-test");
 
-// Mirrors how layerProduction assembles BotService with the shared orchestration graph:
-// BotService's production layer is built over RuntimeLayer.layer in one memo map, so its
-// ThreadManagementService/OrchestratorV2 references resolve to the same singletons.
-const layerProductionBotServiceTest = RuntimeLayer.layerBotServiceProduction.pipe(
-  Layer.provideMerge(RuntimeLayer.layer),
+// Production-layer assembly direction: the shared orchestration graph and leaves are
+// dependencies built underneath, while BotService depends on the same memoized
+// ThreadManagementService/OrchestratorV2/ManagedProjectFolders/ProviderSessionManager layers.
+const layerProductionBotServiceTest = Layer.mergeAll(RuntimeLayer.layerCore).pipe(
+  Layer.provideMerge(RuntimeLayer.layerBotServiceProduction),
+  Layer.provideMerge(RuntimeLayer.layerLeaves),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -5862,6 +5863,7 @@ it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (i
       `.pipe(Effect.orDie);
       const bots = yield* BotService.BotService;
       const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
       const spec: BotTemplateSpec = {
         persona: "Production wiring check",
         defaultModel: modelSelection,
@@ -5881,6 +5883,8 @@ it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (i
         assert.isNotNull(sentShell);
         assert.equal(String(sentShell?.projectId), String(productionBotProjectId));
         assert.equal(sentShell?.runtimeMode, "full-access");
+        const rootProjection = yield* orchestrator.getThreadProjection(sent.threadId);
+        assert.equal(String(rootProjection.thread.id), String(sent.threadId));
         const rotated = yield* bots.rotateSession({
           botId: bot.botId,
           projectId: productionBotProjectId,
@@ -5906,5 +5910,99 @@ it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (i
         assert.equal(clampedShell?.runtimeMode, "approval-required");
       }).pipe(Effect.provideService(CurrentCaller, productionCaller));
     }),
+  );
+
+  it.effect("sends a Bot standalone session without a projectId into a scratch project", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const spec: BotTemplateSpec = {
+        persona: "Scratch wiring check",
+        defaultModel: modelSelection,
+        runtimeModeLimit: "full-access",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* Effect.gen(function* () {
+        const bot = yield* bots.create({ name: "Scratch Bot", spec, copySeedNotes: false });
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "hello scratch session",
+        });
+        const shell = yield* threads.getThreadShell(sent.threadId);
+        assert.isNotNull(shell);
+        assert.notEqual(String(shell?.projectId), String(productionBotProjectId));
+        const projects = yield* sql<{ readonly title: string }>`
+          SELECT title FROM projection_projects WHERE project_id = ${String(shell?.projectId)}
+        `.pipe(Effect.orDie);
+        assert.equal(projects[0]?.title, "No project");
+      }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+    }),
+  );
+  it.effect(
+    "shares the shared orchestration graph's ThreadManagementService and OrchestratorV2 instances",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadService = threads as unknown as {
+          getThreadRecords: typeof threads.getThreadRecords;
+          dispatch: typeof threads.dispatch;
+        };
+        const orchestratorService = orchestrator as unknown as {
+          getThreadRecords: typeof orchestrator.getThreadRecords;
+          dispatch: typeof orchestrator.dispatch;
+        };
+        let threadCalls = 0;
+        let orchestratorCalls = 0;
+        const originalGetThreadRecords = threadService.getThreadRecords;
+        const originalThreadDispatch = threadService.dispatch;
+        const originalOrchestratorGetRecords = orchestratorService.getThreadRecords;
+        const originalOrchestratorDispatch = orchestratorService.dispatch;
+        threadService.getThreadRecords = (...args) => {
+          threadCalls += 1;
+          return originalGetThreadRecords(...args);
+        };
+        threadService.dispatch = (...args) => {
+          threadCalls += 1;
+          return originalThreadDispatch(...args);
+        };
+        orchestratorService.getThreadRecords = (...args) => {
+          orchestratorCalls += 1;
+          return originalOrchestratorGetRecords(...args);
+        };
+        orchestratorService.dispatch = (...args) => {
+          orchestratorCalls += 1;
+          return originalOrchestratorDispatch(...args);
+        };
+        try {
+          const bots = yield* BotService.BotService;
+          const spec: BotTemplateSpec = {
+            persona: "Shared graph wiring check",
+            defaultModel: modelSelection,
+            runtimeModeLimit: "full-access",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* Effect.gen(function* () {
+            const bot = yield* bots.create({
+              name: "Shared Graph Bot",
+              spec,
+              copySeedNotes: false,
+            });
+            yield* bots.sendMessage({ botId: bot.botId, text: "shared graph message" });
+          }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+          assert.isAtLeast(threadCalls, 1);
+          assert.isAtLeast(orchestratorCalls, 1);
+        } finally {
+          threadService.getThreadRecords = originalGetThreadRecords;
+          threadService.dispatch = originalThreadDispatch;
+          orchestratorService.getThreadRecords = originalOrchestratorGetRecords;
+          orchestratorService.dispatch = originalOrchestratorDispatch;
+        }
+      }),
   );
 });

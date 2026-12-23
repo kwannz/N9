@@ -14338,5 +14338,12 @@
     "This removes the Accessibility and Screen Recording permissions of N9 Computer Use on ",
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
-  ]
+  ],
+  "a1e943c01fdfb217": "Use project default",
+  "e9877c44338aee68": "Choose a default model in Settings before creating a room in this folder.",
+  "6a8eb002d70c2a5f": "Default model",
+  "96ae6672e460e753": "No model available",
+  "f2d78b606cf0ef17": "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
+  "4d6e99a8f2d89906": "Open provider settings",
+  "55800370906519db": "No member was mentioned. Add @member or @everyone to wake a bot."
 }

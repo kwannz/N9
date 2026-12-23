@@ -3,7 +3,7 @@
  * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
  * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
  */
-import { isPendingRoomThreadId, roomOrchestration } from "@n9tools/client-runtime/state/rooms";
+import { roomOrchestration } from "@n9tools/client-runtime/state/rooms";
 import type { Room, RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
 import { msg, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
@@ -13,6 +13,7 @@ import {
   filterSummaryUnits,
   groupWorkLedger,
   parseRoomSummary,
+  summaryTargetOpenable,
   summaryUnitTarget,
   type SummarySection,
   type SummaryUnit,
@@ -44,7 +45,10 @@ export function RoomContextReadOnly(props: {
   readonly onRemovePin?: (pinId: string) => void;
   /** Pins hidden while their 4s undo bar is open. */
   readonly pendingRemovedPinIds?: ReadonlySet<string>;
-  readonly room?: Pick<Room, "orchestration" | "replyPolicy" | "handoffLimit">;
+  readonly room?: Pick<Room, "orchestration" | "replyPolicy" | "handoffLimit"> & {
+    readonly hostThreadId?: string | null | undefined;
+    readonly hasHostThread?: boolean | null | undefined;
+  };
 }) {
   const orchestration = props.room === undefined ? null : roomOrchestration(props.room);
   const m = useMessages();
@@ -64,7 +68,7 @@ export function RoomContextReadOnly(props: {
   );
   const reachableTarget = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    return target !== null && !isPendingRoomThreadId(target.threadId) ? target : null;
+    return summaryTargetOpenable(target, props.room ?? {}) ? target : null;
   };
   const reachable = (unit: SummaryUnit) => reachableTarget(unit) !== null;
   const openSource = (unit: SummaryUnit) => {

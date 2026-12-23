@@ -3,8 +3,6 @@
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
 //         已归档房间只读，只能还原或删除。
 import {
-  isSyntheticRoomHostThreadId,
-  roomHasRealHostThread,
   type EnvironmentId,
   type MessageId,
   type ProjectId,
@@ -19,11 +17,11 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
-  isPendingRoomThreadId,
   mergeRoomTimelineIncrement,
   roomMemberThreadState,
   roomMountedFolders,
   roomOrchestration,
+  roomThreadOpenable,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
@@ -46,14 +44,14 @@ import {
   Trash2Icon,
   UserIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { ROOM_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
@@ -155,8 +153,9 @@ export function RoomView(props: {
   const m = useMessages();
   const view = useOwnerWindow();
   const navigate = useNavigate();
-  const narrowViewport = useMediaQuery("max-xl");
-  const compactLayout = props.compact === true || narrowViewport;
+  const [roomRootRef, roomWidth] = useObservedWidth<HTMLDivElement>();
+  const compactLayout =
+    props.compact === true || roomWidth === null || roomWidth < ROOM_COMPACT_MAX_WIDTH;
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
   );
@@ -198,6 +197,7 @@ export function RoomView(props: {
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
+  const contextPanelId = useId();
   const [highlight, setHighlight] = useState<{
     readonly messageId: string;
     readonly nonce: number;
@@ -441,10 +441,7 @@ export function RoomView(props: {
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const threadCanOpen = (threadId: string, openable?: boolean | undefined) =>
-    openable !== false &&
-    !isPendingRoomThreadId(threadId) &&
-    !isSyntheticRoomHostThreadId(threadId) &&
-    (threadId !== room.hostThreadId || roomHasRealHostThread(room));
+    roomThreadOpenable(threadId, room, openable);
   const openThread = (threadId: string) => {
     if (!threadCanOpen(threadId)) return;
     if (props.hostPanelRef !== undefined) {
@@ -541,9 +538,11 @@ export function RoomView(props: {
   const actionLabelClass = compactLayout ? "sr-only" : undefined;
   const replyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
+  const backgroundInert = compactLayout && contextOpen;
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={roomRootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
+        inert={backgroundInert}
         className={
           props.compact
             ? "flex min-w-0 flex-col gap-1.5 border-b border-border/60 px-3 py-2"
@@ -565,6 +564,7 @@ export function RoomView(props: {
               size="compact"
               variant="outline"
               aria-label={gt`Folders`}
+              title={gt`Folders`}
               onClick={() => setContextOpen(true)}
             >
               <FolderIcon aria-hidden />
@@ -577,7 +577,9 @@ export function RoomView(props: {
               size="compact"
               variant={contextOpen ? "secondary" : "outline"}
               aria-expanded={contextOpen}
+              aria-controls={contextOpen ? contextPanelId : undefined}
               aria-label={gt`Context`}
+              title={gt`Context`}
               onClick={() => setContextOpen((open) => !open)}
             >
               <PanelRightIcon aria-hidden />
@@ -590,6 +592,8 @@ export function RoomView(props: {
                 <Button
                   size="compact"
                   disabled={!canUnarchive}
+                  aria-label={gt`Restore`}
+                  title={gt`Restore`}
                   onClick={() =>
                     void run(() =>
                       unarchive({
@@ -608,6 +612,8 @@ export function RoomView(props: {
                   size="compact"
                   variant="destructive-outline"
                   disabled={!canDeleteRoom}
+                  aria-label={gt`Delete`}
+                  title={gt`Delete`}
                   onClick={() => void deleteNow()}
                 >
                   <Trash2Icon aria-hidden />
@@ -622,6 +628,8 @@ export function RoomView(props: {
                   size="compact"
                   variant="outline"
                   disabled={!canInstantiate}
+                  aria-label={gt`Add member`}
+                  title={gt`Add member`}
                   onClick={props.onAddMember}
                 >
                   <PlusIcon aria-hidden />
@@ -633,6 +641,8 @@ export function RoomView(props: {
                   <Button
                     size="compact"
                     disabled={!canOperate}
+                    aria-label={gt`Resume`}
+                    title={gt`Resume`}
                     onClick={() =>
                       void run(() =>
                         resume({
@@ -652,6 +662,8 @@ export function RoomView(props: {
                     size="compact"
                     variant="outline"
                     disabled={!canOperate || stopPending}
+                    aria-label={gt`Stop`}
+                    title={gt`Stop`}
                     onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
                   >
                     <SquareIcon aria-hidden />
@@ -664,6 +676,7 @@ export function RoomView(props: {
                   size="compact"
                   variant="outline"
                   aria-label={gt`Archive room`}
+                  title={gt`Archive room`}
                   disabled={!canArchive}
                   onClick={() => {
                     // Archiving stops the room itself, and an archived room refuses member and pin changes.
@@ -820,6 +833,7 @@ export function RoomView(props: {
       </div>
       <div className="flex min-h-0 min-w-0 flex-1">
         <div
+          inert={backgroundInert}
           className={
             compactLayout
               ? "flex min-h-0 min-w-0 flex-1 flex-col"
@@ -888,7 +902,9 @@ export function RoomView(props: {
             environmentId={props.environmentId}
             roomId={props.roomId}
             members={visibleMembers}
+            routingMode={orchestration.mode}
             replyPolicy={replyPolicy}
+            policyRevision={`${room.routeGeneration ?? 0}:${room.updatedAt}`}
             paused={state.paused}
             archived={archived}
             canPost={canChange}
@@ -900,6 +916,8 @@ export function RoomView(props: {
         {contextOpen ? (
           compactLayout ? (
             <div
+              data-room-context-overlay=""
+              role="presentation"
               className="absolute inset-0 z-20 flex justify-end bg-background/40"
               onClick={() => setContextOpen(false)}
             >
@@ -908,6 +926,7 @@ export function RoomView(props: {
                 onClick={(event) => event.stopPropagation()}
               >
                 <RoomContextPanel
+                  id={contextPanelId}
                   environmentId={props.environmentId}
                   roomId={props.roomId}
                   room={room}
@@ -924,6 +943,7 @@ export function RoomView(props: {
             </div>
           ) : (
             <RoomContextPanel
+              id={contextPanelId}
               environmentId={props.environmentId}
               roomId={props.roomId}
               room={room}

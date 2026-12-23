@@ -3,17 +3,21 @@
  * 边界：只做再导出与账本分组适配，不复制摘要解析、出处解析或成员过滤规则。
  * 核心不变量：摘要与指针规则只在 client-runtime 一处维护；分组按成员顺序且仅含当前成员的未完成项。
  */
-import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
+import { roomMountedFolders, roomThreadOpenable } from "@n9tools/client-runtime/state/rooms";
 import {
   type OrchestrationProjectShell,
   type ProjectId,
   type Room,
   type RoomFolderAccessMode,
   type RoomMember,
+  type RoomMemberThread,
   type RoomWorkItem,
   type RoomWorkLedger,
 } from "@n9tools/contracts";
-import { groupWorkLedger as groupRuntimeWorkLedger } from "@n9tools/client-runtime/state/room-context";
+import {
+  groupWorkLedger as groupRuntimeWorkLedger,
+  type SummaryTarget,
+} from "@n9tools/client-runtime/state/room-context";
 
 export {
   filterSummaryUnits,
@@ -25,6 +29,53 @@ export {
   type SummaryTarget,
   type SummaryUnit,
 } from "@n9tools/client-runtime/state/room-context";
+
+type RoomThreadContext = {
+  readonly hostThreadId?: string | null | undefined;
+  readonly hasHostThread?: boolean | null | undefined;
+};
+
+/** Whether a thread entry points at a real openable thread. */
+export function roomThreadOpenableFor(
+  threadId: string | null | undefined,
+  room: RoomThreadContext,
+  openable?: boolean | undefined,
+): boolean {
+  return roomThreadOpenable(threadId, room, openable);
+}
+
+/** Member threads whose thread id can be opened from a room chip. */
+export function openableMemberThreads(
+  member: Pick<RoomMember, "threads">,
+  room: RoomThreadContext,
+): ReadonlyArray<RoomMemberThread> {
+  return member.threads.filter((thread) => roomThreadOpenable(thread.threadId, room));
+}
+
+/** The member's current thread if openable, else their first openable folder thread. */
+export function primaryMemberThreadId(
+  member: Pick<RoomMember, "threadId" | "threads">,
+  room: RoomThreadContext,
+): string | null {
+  if (roomThreadOpenable(member.threadId, room)) return member.threadId;
+  return openableMemberThreads(member, room)[0]?.threadId ?? null;
+}
+
+/** Whether a timeline message's author can be opened. */
+export function timelineAuthorOpenable(
+  item: { readonly threadId: string; readonly openable?: boolean | undefined },
+  room: RoomThreadContext,
+): boolean {
+  return roomThreadOpenable(item.threadId, room, item.openable);
+}
+
+/** Whether a summary source target can be opened. */
+export function summaryTargetOpenable(
+  target: SummaryTarget | null,
+  room: RoomThreadContext,
+): boolean {
+  return target !== null && roomThreadOpenable(target.threadId, room);
+}
 
 export interface WorkLedgerGroup {
   readonly memberId: string;

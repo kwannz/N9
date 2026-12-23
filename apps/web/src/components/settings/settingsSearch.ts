@@ -353,6 +353,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "default-model",
     title: msg("Default model"),
     to: "/settings/threads",
+    targetId: "default-model",
     scope: "project-defaults",
     searchTerms: [msg("new thread project provider reasoning effort")],
   },

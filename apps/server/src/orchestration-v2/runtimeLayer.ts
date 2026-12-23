@@ -488,7 +488,7 @@ export const layerCore = Layer.mergeAll(
   layerThreadTitleRegenerationProvided,
 );
 
-const layerLeaves = Layer.mergeAll(
+export const layerLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.
   ProviderContinuationRequests.layer,
@@ -524,10 +524,18 @@ const layerRoomRouter = Layer.effectDiscard(
   Layer.provide(layerOrchestratorProvided),
 );
 
-// BotService reads ThreadManagementService/OrchestratorV2 during layer construction;
-// provide the same memoized references so it shares the orchestration graph singletons.
+// BotService reads ThreadManagementService/OrchestratorV2/ManagedProjectFolders and
+// ProviderSessionManager during layer construction; provide the same memoized references
+// so it shares the orchestration graph singletons.
 export const layerBotServiceProduction = BotService.layer.pipe(
-  Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerOrchestratorProvided,
+      layerManagedProjectFoldersProvided,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
 );
 
 export const layerProduction = Layer.mergeAll(
