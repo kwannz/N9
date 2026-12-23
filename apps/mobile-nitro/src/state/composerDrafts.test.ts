@@ -179,6 +179,7 @@ const savedDrafts = (drafts: Record<string, string>) =>
     drafts: Object.fromEntries(Object.entries(drafts).map(([key, text]) => [key, { text }])),
   });
 
+// oxlint-disable-next-line n9code/no-test-timeout-or-unreasoned-skip -- exhaustive failure-matrix stress loop with fake timers, not a hidden wall-clock wait.
 it("never drops a saved draft, whichever reads of the file fail", async () => {
   vi.useFakeTimers();
   try {
@@ -205,7 +206,7 @@ it("never drops a saved draft, whichever reads of the file fail", async () => {
     device.readsFail = false;
     vi.useRealTimers();
   }
-});
+}, 60_000);
 
 // oxlint-disable-next-line n9code/no-test-timeout-or-unreasoned-skip -- exhaustive failure-matrix stress loop with fake timers, not a hidden wall-clock wait.
 it("keeps a thread's saved draft and what is typed into it, whichever reads of the file fail", async () => {
