@@ -110,7 +110,7 @@ const makeIntegrationLayer = (input: {
   readonly domainEventStream?: Stream.Stream<unknown>;
 }) => {
   const sqliteLayer = SqlitePersistence.layerMemory;
-  const scratchProjectId = ProjectId.make("proj-round-scratch");
+  const scratchProjectId = ProjectId.make("proj-round-no-project");
   const scratchBaseDir = NodePath.join(input.stateDir, "scratch");
   NodeFS.mkdirSync(scratchBaseDir, { recursive: true });
 
@@ -245,7 +245,7 @@ const setupGroupRoom = (
         project_id, title, workspace_root, default_model_selection_json, scripts_json,
         created_at, updated_at, deleted_at
       ) VALUES (
-        'proj-round-scratch', 'Scratch', ${scratchDir}, NULL, '[]', ${now}, ${now}, NULL
+        'proj-round-group', 'Group Repo', ${scratchDir}, NULL, '[]', ${now}, ${now}, NULL
       )
     `;
 
@@ -286,7 +286,7 @@ const setupGroupRoom = (
       },
     });
 
-    const roundProjectId = ProjectId.make("proj-round-scratch");
+    const roundProjectId = ProjectId.make("proj-round-group");
     const created = yield* rooms.createRoom({
       name: "Wave1 Group Room",
       projectId: roundProjectId,
@@ -410,10 +410,8 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         // Router mode regression: unchanged routing, zero room_rounds rows created.
         const routerRoom = yield* rooms.createRoom({
           name: "Router Regression Room",
-          projectId: ProjectId.make("proj-round-scratch"),
-          mountedFolders: [
-            { projectId: ProjectId.make("proj-round-scratch"), access: "read-write" },
-          ],
+          projectId: ProjectId.make("proj-round-group"),
+          mountedFolders: [{ projectId: ProjectId.make("proj-round-group"), access: "read-write" }],
           replyPolicy: "mentions",
           handoffLimit: 8,
           runtimeModeCeiling: "approval-required",
@@ -671,7 +669,7 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         const modInterrupted = yield* Deferred.make<void>();
 
         const sqliteLayer = SqlitePersistence.layerMemory;
-        const scratchProjectId = ProjectId.make("proj-round-scratch");
+        const scratchProjectId = ProjectId.make("proj-round-no-project");
         const scratchBaseDir = NodePath.join(stateDir, "scratch");
         NodeFS.mkdirSync(scratchBaseDir, { recursive: true });
         const managedFoldersLayer = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
@@ -1003,7 +1001,7 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         yield* rooms.setFolderAccess({
           commandId: CommandId.make(`cmd-rm-folder-${yield* random.uuidV4()}`),
           roomId: rFolder.roomId,
-          projectId: ProjectId.make("proj-round-scratch"),
+          projectId: ProjectId.make("proj-round-group"),
           access: "read-only",
         });
         const afterRmFolder = yield* readRoomRoundById(sql, folderRound!.roundId);
@@ -1029,7 +1027,7 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
           instanceId: rNarrow.alphaId,
           folderAccess: {
             kind: "subset",
-            folders: [{ projectId: ProjectId.make("proj-round-scratch"), access: "read-only" }],
+            folders: [{ projectId: ProjectId.make("proj-round-group"), access: "read-only" }],
           },
         });
         const afterNarrow = yield* readRoomRoundById(sql, narrowRound!.roundId);
@@ -1567,6 +1565,50 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
           ),
         );
       }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true })),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "skips legacy room observation and cancels its active group-engine round on startup recovery",
+    () => {
+      const stateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-round-legacy-"));
+      const isolatedPort: IsolatedTurnSessionPortShape = {
+        runIsolatedTurn: () => Effect.die("unused"),
+        stopSessionsForRoom: () => Effect.succeed([]),
+      };
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const rooms = yield* RoomService.RoomService;
+        const setup = yield* setupGroupRoom(stateDir, () => ({
+          mode: "group_engine",
+          engineMode: "free_form",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 2,
+        }));
+        yield* rooms.postHumanMessage({ roomId: setup.roomId, text: "legacy round" });
+        const active = yield* rooms.getActiveRound(setup.roomId);
+        assert.isNotNull(active);
+        const speaker = active!.turns[0]!;
+        yield* sql`UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${setup.roomId}`;
+        yield* rooms.observeMemberMessage({
+          type: "run_terminal",
+          threadId: speaker.threadId!,
+          runId: speaker.runId,
+          status: "completed",
+        });
+        const stillActive = yield* readRoomRoundById(sql, active!.roundId);
+        assert.strictEqual(stillActive?.status, "active");
+        yield* rooms.start().pipe(Effect.scoped);
+        const recovered = yield* readRoomRoundById(sql, active!.roundId);
+        assert.strictEqual(recovered?.status, "cancelled");
+        assert.strictEqual(recovered?.stopReason, "room_legacy");
+      }).pipe(
+        Effect.provideService(CurrentCaller, OWNER_CALLER),
+        Effect.provide(makeIntegrationLayer({ stateDir, isolatedPort })),
         Effect.ensuring(
           Effect.sync(() => NodeFS.rmSync(stateDir, { recursive: true, force: true })),
         ),

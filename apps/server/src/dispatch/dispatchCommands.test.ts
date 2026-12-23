@@ -4,6 +4,7 @@ import {
   CommandId,
   DispatchAttemptId,
   DispatchBindingId,
+  DispatchError,
   DispatchTaskId,
   RoomMemberInstanceId,
   type OrchestrationV2ThreadProjection,
@@ -1358,6 +1359,80 @@ describe("R4 closure commands", () => {
       assert.equal(error.code, "internal");
       const shown = yield* provideTestCaller(service.show({ roomId: ROOM, bindingId: BINDING }));
       assert.equal(shown.bindings[0]!.binding.tasks[0]!.phase, "running");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("legacy room dispatch guards", () => {
+  it.effect("rejects route, placement, bind, and launch on an unbound legacy room", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      const service = yield* DispatchService.DispatchService;
+      yield* seedDispatchRoom({});
+      yield* provideTestCaller(
+        service.bind({
+          commandId: CommandId.make("cmd-legacy-bind"),
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [node],
+          expectedVersion: 0,
+        }),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${ROOM}`;
+      const route = {
+        roomId: ROOM,
+        routeGeneration: 1,
+        instanceId: null,
+        threadId: ThreadId.make("thread:legacy-guard"),
+      };
+      const access = yield* DispatchService.resolveRouteAccess(sql, route);
+      assert.isFalse(access.allowed);
+      assert.isFalse(access.active);
+      const placement = yield* DispatchService.resolvePlacementFolder(sql, {
+        roomId: ROOM,
+        instanceId: null,
+        projectId: PROJECT,
+      }).pipe(Effect.flip);
+      assert.instanceOf(placement, DispatchError);
+      assert.strictEqual(placement.code, "folder_not_allowed");
+      assert.include(placement.message, "not bound to a project");
+      const launched = yield* provideTestCaller(
+        service.launch({
+          commandId: CommandId.make("cmd-legacy-launch"),
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+        }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(launched.code, "invalid_request");
+      assert.include(launched.message, "not bound to a project");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects binding a legacy room", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({ projectBinding: "legacy" });
+      const service = yield* DispatchService.DispatchService;
+      const refused = yield* provideTestCaller(
+        service.bind({
+          commandId: CommandId.make("cmd-legacy-room-bind"),
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [node],
+          expectedVersion: 0,
+        }),
+      ).pipe(Effect.flip);
+      assert.strictEqual(refused.code, "invalid_request");
+      assert.include(refused.message, "not bound to a project");
     }).pipe(Effect.provide(layer));
   });
 });

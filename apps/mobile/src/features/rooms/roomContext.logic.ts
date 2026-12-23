@@ -115,19 +115,6 @@ export function roomFolderRows(
   }));
 }
 
-/** Projects a room could still add: live, unarchived, and not already one of its folders. */
-export function addableRoomFolders<
-  Project extends ProjectRef & { readonly archivedAt?: string | null },
->(
-  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
-  projects: ReadonlyArray<Project>,
-): ReadonlyArray<Project> {
-  const folders = roomMountedFolders(room).map((folder) => folder.projectId);
-  return projects.filter(
-    (project) => !folders.includes(project.id) && (project.archivedAt ?? null) === null,
-  );
-}
-
 /** The folder a member's current thread works in. */
 export function memberCurrentFolder(
   member: Pick<RoomMember, "threadId" | "threads">,

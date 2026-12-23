@@ -115,6 +115,8 @@ interface ComposerOptions {
   readonly routingMode?: "router" | "group_engine";
   readonly members?: ReadonlyArray<RoomMember>;
   readonly container?: HTMLElement;
+  readonly legacy?: boolean;
+  readonly canPost?: boolean;
 }
 
 async function renderComposer(options: ComposerOptions = {}) {
@@ -139,7 +141,8 @@ async function renderComposer(options: ComposerOptions = {}) {
       replyPolicy={replyPolicy}
       paused={false}
       archived={false}
-      canPost
+      legacy={options.legacy === true}
+      canPost={options.canPost !== false}
       onPostStart={onPostStart}
       onPostFailed={onPostFailed}
       onPostSettled={onPostSettled}
@@ -306,5 +309,14 @@ describe("RoomComposer", () => {
     expect(page.getByRole("status").elements()).toHaveLength(0);
     await rendered.rerender({ replyPolicy: "mentions" });
     expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("disables the composer and explains binding for a legacy room", async () => {
+    setup();
+    const rendered = await renderComposer({ legacy: true, canPost: false });
+    await using _screen = rendered.screen;
+    await expect.element(page.getByText(/This room is not bound to a project yet/)).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Message the room" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 });

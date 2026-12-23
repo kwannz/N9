@@ -513,6 +513,7 @@ export interface LoadedRoomRoundContext {
   readonly roomName: string;
   readonly archived: boolean;
   readonly paused: boolean;
+  readonly projectBinding?: "project" | "legacy" | undefined;
   readonly epoch: number;
   readonly routeGeneration: number;
   readonly orchestration: RoomOrchestrationPolicy;
@@ -841,7 +842,12 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
       action.roomId,
       Effect.gen(function* () {
         const roomCtx = yield* callbacks.loadRoomContext(action.roomId);
-        if (roomCtx === null || roomCtx.archived || roomCtx.paused) {
+        if (
+          roomCtx === null ||
+          roomCtx.archived ||
+          roomCtx.paused ||
+          roomCtx.projectBinding === "legacy"
+        ) {
           return false;
         }
         if (!roomCtx.activeMembers.some((member) => member.instanceId === action.instanceId)) {
@@ -1076,7 +1082,12 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
       action.roomId,
       Effect.gen(function* () {
         const roomCtx = yield* callbacks.loadRoomContext(action.roomId);
-        if (roomCtx === null || roomCtx.archived || roomCtx.paused) {
+        if (
+          roomCtx === null ||
+          roomCtx.archived ||
+          roomCtx.paused ||
+          roomCtx.projectBinding === "legacy"
+        ) {
           return { kind: "abort" as const };
         }
         const roundRows = yield* sql<RoomRoundRow>`
@@ -1309,7 +1320,12 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
         .withTransaction(
           Effect.gen(function* () {
             const latestCtx = yield* callbacks.loadRoomContext(action.roomId);
-            if (latestCtx === null || latestCtx.archived || latestCtx.paused) {
+            if (
+              latestCtx === null ||
+              latestCtx.archived ||
+              latestCtx.paused ||
+              latestCtx.projectBinding === "legacy"
+            ) {
               return;
             }
             const currentActiveIds = new Set(
@@ -1592,6 +1608,12 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
       return yield* new RoomRoundError({
         code: "invalid_request",
         message: `Room '${input.roomId}' is paused/stopped.`,
+      });
+    }
+    if (roomCtx.projectBinding === "legacy") {
+      return yield* new RoomRoundError({
+        code: "invalid_request",
+        message: "This room is not bound to a project yet. Bind it to a project before continuing.",
       });
     }
     if (roomCtx.orchestration.mode !== "group_engine") {
@@ -2035,10 +2057,19 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
               `;
               const nextTurnsUsed = Math.min(round.max_turns, round.turns_used + 1);
 
-              // Do not advance or dispatch new turns if the room was paused or archived.
-              if (roomCtx === null || roomCtx.archived || roomCtx.paused) {
+              // Do not advance or dispatch new turns if the room was paused, archived, or legacy.
+              if (
+                roomCtx === null ||
+                roomCtx.archived ||
+                roomCtx.paused ||
+                roomCtx.projectBinding === "legacy"
+              ) {
                 const stopReason =
-                  roomCtx === null || roomCtx.archived ? "room_archived" : "room_stopped";
+                  roomCtx?.projectBinding === "legacy"
+                    ? "room_legacy"
+                    : roomCtx === null || roomCtx.archived
+                      ? "room_archived"
+                      : "room_stopped";
                 const updatedRounds = yield* sql<{ readonly round_id: string }>`
                   UPDATE room_rounds
                   SET
@@ -2374,6 +2405,43 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
             const round = currentRoundRows[0];
             if (round === undefined || round.status !== "active") return;
 
+            if (roomCtx?.projectBinding === "legacy") {
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    const nextFencing = round.route_generation + 1;
+                    yield* sql`
+                      UPDATE room_rounds
+                      SET
+                        status = 'cancelled',
+                        stop_reason = 'room_legacy',
+                        route_generation = ${nextFencing},
+                        lease_owner = NULL,
+                        lease_expires_at = NULL,
+                        heartbeat_at = NULL,
+                        updated_at = ${nowIso},
+                        ended_at = ${nowIso}
+                      WHERE round_id = ${round.round_id}
+                        AND status = 'active'
+                    `;
+                    yield* sql`
+                      UPDATE room_round_turns
+                      SET
+                        status = 'cancelled',
+                        fencing_token = ${nextFencing},
+                        completed_at = ${nowIso},
+                        updated_at = ${nowIso}
+                      WHERE round_id = ${round.round_id}
+                        AND status IN ('planned', 'dispatching', 'running')
+                    `;
+                  }),
+                )
+                .pipe(Effect.mapError(mapSqlError("cancel legacy room round on recovery")));
+              clearRoundMemory(round.round_id);
+              cancelledStaleRounds.push(round.round_id);
+              return;
+            }
+
             // Respect unexpired leases held by another live worker unless running cold startup recovery.
             if (
               recoverOptions?.coldStartup !== true &&
@@ -2522,6 +2590,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                       roomCtx === null ||
                       roomCtx.archived ||
                       roomCtx.paused ||
+                      roomCtx.projectBinding === "legacy" ||
                       moderatorId === null ||
                       moderatorMember === undefined
                     ) {
@@ -2628,6 +2697,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                     roomCtx !== null &&
                     !roomCtx.archived &&
                     !roomCtx.paused &&
+                    roomCtx.projectBinding !== "legacy" &&
                     moderatorId !== null &&
                     moderatorMember !== undefined
                   ) {

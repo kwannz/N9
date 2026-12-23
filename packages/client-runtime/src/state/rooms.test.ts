@@ -23,7 +23,6 @@ import {
   roomMemberSessionState,
   roomMemberSessionThreadId,
   roomAttentionMemberCount,
-  roomHomeFolderLocked,
   roomMountedFolders,
   roomOrchestration,
   clearRoomEmptyMentionNotice,
@@ -998,17 +997,7 @@ describe("phase 2 folder and orchestration helpers", () => {
     ).toEqual(["rmi:a"]);
   });
 
-  it("marks host-bound home folders unremovable and filters compat chat ids", () => {
-    const room = { projectId: home, hostThreadId: "thread:host" as never };
-    expect(roomHomeFolderLocked(room, home)).toBe(true);
-    expect(roomHomeFolderLocked(room, api)).toBe(false);
-    expect(roomHomeFolderLocked({ projectId: home, hostThreadId: null }, home)).toBe(false);
-    expect(
-      roomHomeFolderLocked(
-        { projectId: home, hostThreadId: "thread:host" as never, hasHostThread: false },
-        home,
-      ),
-    ).toBe(false);
+  it("filters compat chat ids", () => {
     expect(isPendingRoomThreadId("pending:rmi:1")).toBe(true);
     expect(isPendingRoomThreadId("thread:1")).toBe(false);
   });

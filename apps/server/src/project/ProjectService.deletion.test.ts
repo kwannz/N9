@@ -750,6 +750,26 @@ it.effect(
         INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
         VALUES ('room:bound-protected', ${projectId}, 'read-write', ${now}, 0)
       `;
+      const otherProject = ProjectId.make("project:room-protected-other");
+      yield* seedProject(otherProject);
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+          runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+          paused, archived_at, project_binding, created_at, updated_at
+        ) VALUES (
+          'room:legacy-protected', 'Legacy Multi Room', 'You', 'thread:legacy-host', 'mentions', 4,
+          'approval-required',
+          '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+          0, 0, 0, 0, NULL, 'legacy', ${now}, ${now}
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+        VALUES
+          ('room:legacy-protected', ${projectId}, 'read-write', ${now}, 0),
+          ('room:legacy-protected', ${otherProject}, 'read-only', ${now}, 1)
+      `;
 
       yield* Effect.gen(function* () {
         const service = yield* ProjectService.make;
@@ -766,6 +786,8 @@ it.effect(
             .pipe(Effect.flip);
           assert.instanceOf(refused, ProjectService.ProjectInvalidError);
           assert.include(refused.message, "Bound Room");
+          assert.include(refused.message, "Legacy Multi Room");
+          assert.include(refused.message, "Delete those rooms");
           assert.isTrue(Option.isSome(yield* service.getById(projectId)));
         }
 
@@ -776,8 +798,8 @@ it.effect(
         });
         assert.isNotNull(archived.archivedAt);
 
-        yield* sql`DELETE FROM room_folders WHERE room_id = 'room:bound-protected'`;
-        yield* sql`DELETE FROM rooms WHERE room_id = 'room:bound-protected'`;
+        yield* sql`DELETE FROM room_folders WHERE room_id IN ('room:bound-protected', 'room:legacy-protected')`;
+        yield* sql`DELETE FROM rooms WHERE room_id IN ('room:bound-protected', 'room:legacy-protected')`;
         const deleted = yield* service.delete({
           commandId: CommandId.make("command:room-protected-delete"),
           projectId,

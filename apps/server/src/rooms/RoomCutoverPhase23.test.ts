@@ -339,6 +339,7 @@ const createLegacyRoomFixture = (input: {
   readonly hostThreadId?: string | null;
   readonly handoffLimit?: number;
   readonly runtimeModeCeiling?: "approval-required" | "auto" | "full-access";
+  readonly projectBinding?: "project" | "legacy";
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -357,7 +358,7 @@ const createLegacyRoomFixture = (input: {
         ${roomId}, ${input.name}, ${input.hostThreadId ?? null}, 'You', 'mentions',
         ${handoffLimit}, ${input.runtimeModeCeiling ?? "approval-required"},
         ${JSON.stringify({ mode: "router", replyPolicy: "mentions", handoffLimit })},
-        0, 0, 0, 0, NULL, 'legacy', ${now}, ${now}
+        0, 0, 0, 0, NULL, ${input.projectBinding ?? "legacy"}, ${now}, ${now}
       )
     `;
     for (const [index, folder] of input.folders.entries()) {
@@ -705,7 +706,7 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               assert.strictEqual(boundConflict.failure.code, "conflict");
             }
 
-            // Create template + instantiate into 0-folder room (commandId replay & conflict).
+            // Legacy zero-folder rooms stay read-only: member writes and member threads are refused.
             const tpl = yield* templates.create({
               commandId: CommandId.make("cmd-tpl-life-1"),
               name: "Helper",
@@ -719,52 +720,140 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               },
             });
 
-            const instZero = yield* members.instantiate({
-              commandId: CommandId.make("cmd-inst-zero-1"),
-              roomId: zeroRoom1.id,
-              templateId: tpl.templateId,
-            });
-            const instZeroReplay = yield* members.instantiate({
-              commandId: CommandId.make("cmd-inst-zero-1"),
-              roomId: zeroRoom1.id,
-              templateId: tpl.templateId,
-            });
-            assert.strictEqual(instZeroReplay.instanceId, instZero.instanceId);
-
-            const instZeroConflict = yield* members
-              .instantiate({
-                commandId: CommandId.make("cmd-inst-zero-1"),
+            const instZero = yield* members
+              .instantiate({ roomId: zeroRoom1.id, templateId: tpl.templateId })
+              .pipe(Effect.result);
+            assert.strictEqual(instZero._tag, "Failure");
+            if (instZero._tag === "Failure") {
+              assert.strictEqual(instZero.failure.code, "invalid_request");
+            }
+            const legacySetAccess = yield* rooms
+              .setFolderAccess({
                 roomId: zeroRoom1.id,
+                projectId: projA,
+                access: "read-only",
+              })
+              .pipe(Effect.result);
+            assert.strictEqual(legacySetAccess._tag, "Failure");
+
+            // Instantiate into a bound room (commandId replay & conflict).
+            const instBound = yield* members.instantiate({
+              commandId: CommandId.make("cmd-inst-bound-1"),
+              roomId: boundRoom.id,
+              templateId: tpl.templateId,
+            });
+            const instBoundReplay = yield* members.instantiate({
+              commandId: CommandId.make("cmd-inst-bound-1"),
+              roomId: boundRoom.id,
+              templateId: tpl.templateId,
+            });
+            assert.strictEqual(instBoundReplay.instanceId, instBound.instanceId);
+
+            const instBoundConflict = yield* members
+              .instantiate({
+                commandId: CommandId.make("cmd-inst-bound-1"),
+                roomId: boundRoom.id,
                 templateId: tpl.templateId,
                 displayName: "Different Override",
               })
               .pipe(Effect.result);
-            assert.strictEqual(instZeroConflict._tag, "Failure");
-            if (instZeroConflict._tag === "Failure") {
-              assert.strictEqual(instZeroConflict.failure.code, "conflict");
+            assert.strictEqual(instBoundConflict._tag, "Failure");
+            if (instBoundConflict._tag === "Failure") {
+              assert.strictEqual(instBoundConflict.failure.code, "conflict");
             }
 
-            // Bind a scratch thread with per-thread scratchDir and verify RoomAccessPolicy + RuntimePolicyV2.
             const scratchThreadId = ThreadId.make("thread-scratch-1");
             const scratchDir = NodePath.join(work, "scratch", scratchThreadId);
             NodeFS.mkdirSync(scratchDir, { recursive: true });
+            const legacyInstanceId = RoomMemberInstanceId.make("rmi:legacy-zero");
+            yield* sql`
+              INSERT INTO room_member_instances (
+                instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+                display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+                current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+                created_at, updated_at
+              ) VALUES (
+                ${legacyInstanceId}, ${zeroRoom1.id}, NULL, ${tpl.templateId}, 1, 'active',
+                'LegacyMember', '{}', '{}', '{"kind":"none"}', '["room.read_timeline"]',
+                ${scratchThreadId}, NULL, '2026-01-01T00:00:01.000Z', NULL, NULL,
+                '2026-01-01T00:00:01.000Z', '2026-01-01T00:00:01.000Z'
+              )
+            `;
             yield* sql`
               INSERT INTO room_instance_threads (
                 room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
               ) VALUES (
-                ${zeroRoom1.id}, ${instZero.instanceId}, ${projA}, 'scratch', 'active', ${scratchThreadId}, ${scratchDir}, '2026-01-01T00:00:01.000Z'
+                ${zeroRoom1.id}, ${legacyInstanceId}, ${projA}, 'scratch', 'active', ${scratchThreadId}, ${scratchDir}, '2026-01-01T00:00:01.000Z'
               )
             `;
-            const scratchAccess = yield* policyPort!.resolveThreadAccess(scratchThreadId);
-            assert.strictEqual(scratchAccess.kind, "active_room_member");
-            if (scratchAccess.kind === "active_room_member") {
-              assert.strictEqual(scratchAccess.isScratchZeroFolder, true);
-              assert.strictEqual(scratchAccess.scratchDir, scratchDir);
+            const legacyAccess = yield* policyPort!.resolveThreadAccess(scratchThreadId);
+            assert.strictEqual(legacyAccess.kind, "tombstoned");
+            if (legacyAccess.kind === "tombstoned") {
+              assert.strictEqual(legacyAccess.reason, "legacy_room");
             }
-            const resolvedZeroPolicy = yield* runtimePolicy.resolve({
+            const deniedZeroPolicy = yield* Effect.result(
+              runtimePolicy.resolve({
+                thread: {
+                  id: scratchThreadId,
+                  projectId: projA,
+                  worktreePath: null,
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                  modelSelection: MODEL,
+                } as never,
+                modelSelection: MODEL,
+              }),
+            );
+            assert.strictEqual(deniedZeroPolicy._tag, "Failure");
+
+            // Bound read-only room threads keep active access but lock the sandbox read-only.
+            const readOnlyRoom = (yield* rooms.createRoom({
+              name: "Read Only Bound Room",
+              projectId: projB,
+              mountedFolders: [{ projectId: projB, access: "read-only" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "approval-required",
+            })).room;
+            yield* members.instantiate({
+              roomId: readOnlyRoom.id,
+              templateId: tpl.templateId,
+              displayName: "ReadOnlyMember",
+            });
+            const readOnlyThreadId = ThreadId.make("thread-readonly-bound");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-readonly-bound-create"),
+              threadId: readOnlyThreadId,
+              projectId: projB,
+              title: "Read-only bound thread",
+              modelSelection: MODEL,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+              ) SELECT
+                ${readOnlyRoom.id}, instance_id, ${projB}, 'mounted', 'active', ${readOnlyThreadId}, NULL,
+                '2026-01-01T00:00:01.000Z'
+              FROM room_member_instances WHERE room_id = ${readOnlyRoom.id} LIMIT 1
+            `;
+            const readOnlyAccess = yield* policyPort!.resolveThreadAccess(readOnlyThreadId);
+            assert.strictEqual(readOnlyAccess.kind, "active_room_member");
+            if (readOnlyAccess.kind === "active_room_member") {
+              assert.strictEqual(readOnlyAccess.isScratchZeroFolder, false);
+              assert.strictEqual(readOnlyAccess.allowedFolders.get(projB), "read-only");
+              assert.isUndefined(readOnlyAccess.scratchDir);
+            }
+            const resolvedReadOnlyPolicy = yield* runtimePolicy.resolve({
               thread: {
-                id: scratchThreadId,
-                projectId: projA,
+                id: readOnlyThreadId,
+                projectId: projB,
                 worktreePath: null,
                 runtimeMode: "approval-required",
                 interactionMode: "default",
@@ -772,10 +861,8 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               } as never,
               modelSelection: MODEL,
             });
-            assert.strictEqual(resolvedZeroPolicy.cwd, scratchDir);
-            assert.strictEqual(resolvedZeroPolicy.workspace, undefined);
-            assert.deepStrictEqual(resolvedZeroPolicy.sandboxPolicy, { type: "readOnly" });
-            assert.strictEqual(resolvedZeroPolicy.approvalPolicy, undefined);
+            assert.notStrictEqual(resolvedReadOnlyPolicy.cwd, scratchDir);
+            assert.deepStrictEqual(resolvedReadOnlyPolicy.sandboxPolicy, { type: "readOnly" });
 
             // 2. Multi-folder room (read-only + read-write).
             const multiRoom = (yield* createLegacyRoomFixture({
@@ -786,6 +873,7 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               ],
               handoffLimit: 4,
               runtimeModeCeiling: "auto",
+              projectBinding: "project",
             })).room;
             assert.strictEqual(multiRoom.isZeroFolder, false);
             assert.strictEqual(multiRoom.mountedFolders?.length, 2);
@@ -2192,6 +2280,7 @@ describe("Phase 2.3 room cutover blocking regressions", () => {
               ],
               handoffLimit: 4,
               runtimeModeCeiling: "approval-required",
+              projectBinding: "project",
             })).room;
 
             const tpl = yield* templates.create({
@@ -3670,6 +3759,7 @@ it.effect(
             ],
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
+            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r6-legacy-tpl"),
@@ -4294,6 +4384,7 @@ it.effect(
             ],
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
+            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r8-mixed-tpl"),
@@ -4498,6 +4589,7 @@ it.effect(
             ],
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
+            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r9-detached-tpl"),
@@ -5064,6 +5156,7 @@ it.effect(
             ],
             handoffLimit: 4,
             runtimeModeCeiling: "full-access",
+            projectBinding: "project",
           })).room;
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-r6-paths-tpl"),
@@ -5582,6 +5675,117 @@ it.effect(
           for (const attempt of removeInstanceAttempts) {
             yield* expectFencedAndTombstoned(attempt.threadId);
           }
+        }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+      } finally {
+        NodeFS.rmSync(work, { recursive: true, force: true });
+      }
+    }),
+);
+
+it.effect(
+  "refuses every RoomMemberService write on a legacy room while keeping reads available",
+  () =>
+    Effect.gen(function* () {
+      const work = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "n9-p23-legacy-member-writes-"),
+      );
+      const repoA = NodePath.join(work, "repo-a");
+      NodeFS.mkdirSync(repoA, { recursive: true });
+      const layer = makeHarnessLayer(work);
+      try {
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const projA = ProjectId.make("proj-legacy-member-writes");
+          yield* insertProjectRow(sql, projA, "Repo A", repoA);
+          const room = (yield* rooms.createRoom({
+            name: "Legacy Member Writes",
+            projectId: projA,
+            mountedFolders: [{ projectId: projA, access: "read-write" }],
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+          })).room;
+          const tpl = yield* templates.create({
+            commandId: CommandId.make("cmd-legacy-mw-tpl"),
+            name: "LegacyMW",
+            spec: {
+              persona: "legacy",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: false,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          const member = yield* members.instantiate({
+            roomId: room.id,
+            templateId: tpl.templateId,
+            commandId: CommandId.make("cmd-legacy-mw-inst"),
+          });
+          const bot = yield* rooms.createBot({
+            name: "legacymwbot",
+            persona: "legacy",
+            defaultModel: MODEL,
+            runtimeModeLimit: "full-access",
+          });
+          yield* templates.update({
+            commandId: CommandId.make("cmd-legacy-mw-tpl-v2"),
+            templateId: tpl.templateId,
+            expectedHeadVersion: tpl.headVersion,
+            spec: {
+              persona: "legacy v2",
+              defaultModel: MODEL,
+              runtimeModeLimit: "full-access",
+              allowMcp: false,
+              skills: [],
+              seedNotes: [],
+            },
+          });
+          yield* sql`UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${room.id}`;
+
+          const expectLegacyRefusal = <A>(result: Effect.Effect<A, RoomError>) =>
+            Effect.gen(function* () {
+              const outcome = yield* Effect.result(result);
+              assert.strictEqual(outcome._tag, "Failure");
+              if (outcome._tag === "Failure") {
+                assert.strictEqual(outcome.failure.code, "invalid_request");
+                assert.include(outcome.failure.message, "not bound to a project");
+              }
+            });
+          yield* expectLegacyRefusal(
+            members.instantiate({
+              roomId: room.id,
+              templateId: tpl.templateId,
+              displayName: "Another",
+            }),
+          );
+          yield* expectLegacyRefusal(members.addBotMember({ roomId: room.id, botId: bot.id }));
+          yield* expectLegacyRefusal(
+            members.updateInstance({
+              roomId: room.id,
+              instanceId: member.instanceId,
+              displayName: "Renamed",
+            }),
+          );
+          yield* expectLegacyRefusal(
+            members.applyUpgrade({
+              roomId: room.id,
+              instanceId: member.instanceId,
+              expectedPinnedVersion: member.pinnedVersion,
+              resolutions: [],
+            }),
+          );
+          yield* expectLegacyRefusal(
+            members.removeInstance({
+              roomId: room.id,
+              instanceId: member.instanceId,
+            }),
+          );
+          const instances = yield* members.listInstances(room.id);
+          assert.lengthOf(instances, 1);
+          assert.strictEqual(instances[0]?.status, "active");
         }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
       } finally {
         NodeFS.rmSync(work, { recursive: true, force: true });

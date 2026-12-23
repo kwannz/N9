@@ -425,6 +425,7 @@ export const seedDispatchRoom = Effect.fn("testHarness.seedDispatchRoom")(functi
     readonly workspaceRoot?: string;
     readonly routeGeneration?: number;
     readonly workspaceRoots?: ReadonlyArray<string>;
+    readonly projectBinding?: "project" | "legacy";
   } = {},
 ) {
   const sql = yield* SqlClient.SqlClient;
@@ -433,7 +434,23 @@ export const seedDispatchRoom = Effect.fn("testHarness.seedDispatchRoom")(functi
   const workspaceRoot = input.workspaceRoot ?? DEFAULT_WORKSPACE_ROOT;
   const routeGeneration = input.routeGeneration ?? 1;
   const now = TEST_NOW;
-  yield* sql`
+  const roomColumns = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('rooms')
+  `;
+  if (roomColumns.some((column) => column.name === "project_binding")) {
+    yield* sql`
+      INSERT OR REPLACE INTO rooms (
+        room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+        paused, archived_at, project_binding, created_at, updated_at
+      ) VALUES (
+        ${roomId}, 'Room', NULL, 'User', 'mentions', 8,
+        'full-access', '{"mode":"router","replyPolicy":"mentions","handoffLimit":8}',
+        0, ${routeGeneration}, 0, 0, NULL, ${input.projectBinding ?? "project"}, ${now}, ${now}
+      )
+    `;
+  } else {
+    yield* sql`
       INSERT OR REPLACE INTO rooms (
         room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
         runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
@@ -444,6 +461,7 @@ export const seedDispatchRoom = Effect.fn("testHarness.seedDispatchRoom")(functi
         0, ${routeGeneration}, 0, 0, NULL, ${now}, ${now}
       )
     `;
+  }
   yield* sql`
       INSERT OR REPLACE INTO projection_projects (
         project_id, title, has_custom_title, workspace_root, default_model_selection_json,

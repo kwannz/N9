@@ -94,7 +94,10 @@ import {
 } from "./dispatchStreams.ts";
 import { isDeadEvidence } from "./deathEvidence.ts";
 import { activeWaiting } from "./lifecycle.ts";
-import { effectiveInstanceFolders } from "@n9tools/contracts";
+import {
+  effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
+} from "@n9tools/contracts";
 import * as Model from "./model.ts";
 import { transition } from "./transition.ts";
 
@@ -220,7 +223,7 @@ export const resolveRouteAccess = Effect.fn("DispatchService.resolveRouteAccess"
   if (room === undefined) {
     return { route, exists: false, allowed: false, active: false };
   }
-  if (room.archived_at !== null || room.paused !== 0) {
+  if (room.archived_at !== null || room.paused !== 0 || room.project_binding !== "project") {
     return { route, exists: true, allowed: false, active: false };
   }
   if (route.routeGeneration !== room.route_generation) {
@@ -259,6 +262,12 @@ export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacemen
     if (room.archived_at !== null) {
       return yield* refuse("folder_not_allowed", "The room is archived.");
     }
+    if (room.project_binding !== "project") {
+      return yield* refuse(
+        "folder_not_allowed",
+        "This room is not bound to a project yet. Bind it to a project before continuing.",
+      );
+    }
     const mounts = yield* Store.loadRoomMounts(sql, input.roomId);
     if (mounts.length === 0) {
       return yield* refuse("invalid_placement", "Dispatch requires a mounted room folder.");
@@ -267,7 +276,17 @@ export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacemen
       projectId: mount.project_id as ProjectId,
       access: mount.access === "read-write" ? ("read-write" as const) : ("read-only" as const),
     }));
-    let effective = roomMounts;
+    const boundProjectId = roomMounts[0]!.projectId;
+    let effective =
+      room.project_binding === "project"
+        ? [
+            ...effectiveInstanceFoldersForBoundProject(
+              roomMounts,
+              { kind: "all_mounted" },
+              boundProjectId,
+            ),
+          ]
+        : roomMounts;
     if (input.instanceId !== null) {
       const member = yield* Store.loadMemberInstanceRow(sql, input.roomId, input.instanceId);
       if (member === undefined || member.status !== "active") {
@@ -279,7 +298,11 @@ export const resolvePlacementFolder = Effect.fn("DispatchService.resolvePlacemen
             kind: "none" as const,
           }))
         : { kind: "none" as const };
-      effective = [...effectiveInstanceFolders(roomMounts, folderAccess)];
+      effective = [
+        ...(room.project_binding === "project"
+          ? effectiveInstanceFoldersForBoundProject(roomMounts, folderAccess, boundProjectId)
+          : effectiveInstanceFolders(roomMounts, folderAccess)),
+      ];
     }
     const access = effective.find((entry) => entry.projectId === input.projectId);
     if (access === undefined) {
@@ -413,6 +436,12 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
     for (const action of input.actions) {
+      if (
+        room?.project_binding !== "project" &&
+        (action.kind === "start" || action.kind === "forward")
+      ) {
+        continue;
+      }
       if (action.kind === "start") {
         const task = input.state.binding.tasks.find(
           (entry) => entry.current?.lease.dispatchId === action.lease.dispatchId,
@@ -889,6 +918,12 @@ const make = Effect.gen(function* () {
         );
         if (room === undefined)
           return yield* refuse("not_found", `Room '${input.roomId}' not found.`);
+        if (room.project_binding !== "project") {
+          return yield* refuse(
+            "invalid_request",
+            "This room is not bound to a project yet. Bind it to a project before continuing.",
+          );
+        }
         const existingRow = yield* Store.loadBindingRow(sql, input.roomId, bindingId);
         const runName = input.run ?? `run_${SecureRandom.uuidV4Unsafe()}`;
         const plan = input.plan ?? 1;
@@ -955,6 +990,12 @@ const make = Effect.gen(function* () {
         );
         if (room === undefined)
           return yield* refuse("not_found", `Room '${input.roomId}' not found.`);
+        if (room.project_binding !== "project") {
+          return yield* refuse(
+            "invalid_request",
+            "This room is not bound to a project yet. Bind it to a project before continuing.",
+          );
+        }
         const instanceId = input.instanceId ?? null;
         yield* resolvePlacementFolder(sql, {
           roomId: input.roomId,

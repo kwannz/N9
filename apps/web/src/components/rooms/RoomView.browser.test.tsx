@@ -147,8 +147,12 @@ vi.mock(
   import("./RoomComposer"),
   () =>
     ({
-      RoomComposer: (props: { readonly canPost?: boolean }) => (
-        <div data-testid="room-composer" data-can-post={String(props.canPost)} />
+      RoomComposer: (props: { readonly canPost?: boolean; readonly legacy?: boolean }) => (
+        <div
+          data-testid="room-composer"
+          data-can-post={String(props.canPost)}
+          data-legacy={String(props.legacy === true)}
+        />
       ),
     }) as never,
 );
@@ -547,6 +551,46 @@ describe("RoomView permissions", () => {
     await expect.element(page.getByText("zero folder message")).toBeVisible();
     expect(page.getByRole("button", { name: "Open thread" }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "Open member thread" }).elements()).toHaveLength(0);
+  });
+
+  it("disables legacy room writes and makes the legacy badge open the binding context", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const synthetic = ThreadId.make(`room-host:${roomId}`);
+    const base = makeSummary();
+    const legacySummary = {
+      ...base,
+      room: {
+        ...base.room,
+        hostThreadId: synthetic,
+        hasHostThread: false,
+        isZeroFolder: true,
+        folders: [],
+        mountedFolders: [],
+        projectId: ProjectId.make("__chat__"),
+        projectBinding: "legacy",
+      },
+    } as RoomSummary;
+    configure(legacySummary, [makeMember("thread:red")]);
+    await using _screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    expect(page.getByRole("button", { name: "Add member" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
+    await expect
+      .element(page.getByTestId("room-composer"))
+      .toHaveAttribute("data-can-post", "false");
+    await expect.element(page.getByTestId("room-composer")).toHaveAttribute("data-legacy", "true");
+    const badge = page.getByRole("button", { name: "Legacy room · bind to a project" });
+    await expect.element(badge).toBeVisible();
+    expect(page.getByTestId("room-context-panel").elements()).toHaveLength(0);
+    await userEvent.click(badge);
+    await expect.element(page.getByTestId("room-context-panel")).toBeVisible();
   });
 
   it("overlays room context at 1024x700 without shrinking the room column", async () => {

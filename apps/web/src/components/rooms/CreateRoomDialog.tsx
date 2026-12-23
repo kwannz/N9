@@ -44,6 +44,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
@@ -163,8 +164,14 @@ export function CreateRoomDialog(props: {
   } = form;
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
+  const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
   const snapshotProjects = (snapshot?.projects ?? []).filter(
-    (project) => (project.archivedAt ?? null) === null,
+    (project) =>
+      (project.archivedAt ?? null) === null &&
+      !isScratchProject(
+        { ...project, workspaceRoot: project.workspaceRoot ?? "" },
+        scratchWorkspaceRoot,
+      ),
   );
   const projectsById = new Map<ProjectId, CreatedProject | (typeof snapshotProjects)[number]>();
   for (const project of snapshotProjects) projectsById.set(project.id, project);
@@ -254,17 +261,23 @@ export function CreateRoomDialog(props: {
       ? ""
       : (projectDefaultChoice?.key ??
         `${projectDefaultSelection.instanceId}:${projectDefaultSelection.model}`);
-  const selectedModelKey = modelKey.length > 0 ? modelKey : projectDefaultKey;
+  const validModelKey =
+    modelKey.length > 0 && modelChoices.some((choice) => choice.key === modelKey) ? modelKey : "";
+  const selectedModelKey = validModelKey.length > 0 ? validModelKey : projectDefaultKey;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
   const selectedModelLabel =
     selectedModelChoice?.label ??
-    (modelKey.length === 0 && projectDefaultSelection !== null
+    (projectDefaultSelection !== null
       ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
       : messages(msg("Choose a model")));
   const modelLoading = !providersLoaded || (workspaceScanning && projectDefaultSelection === null);
+  const modelUnavailable =
+    providersLoaded && modelChoices.length === 0 && projectDefaultSelection === null;
   const chosenModel =
-    modelKey.length === 0 ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
+    validModelKey.length === 0
+      ? null
+      : (modelChoices.find((choice) => choice.key === validModelKey) ?? null);
   // Unmodified dialogs leave model resolution to the server, preserving project defaults/options/fallback.
   const explicitModelSelection: ModelSelection | null =
     chosenModel === null
@@ -279,7 +292,8 @@ export function CreateRoomDialog(props: {
     limit >= 0 &&
     !submitting &&
     !showProjectForm &&
-    effectiveProjectId !== null;
+    effectiveProjectId !== null &&
+    !modelUnavailable;
 
   const resetAndClose = () => {
     if (submitting) return;
@@ -313,6 +327,7 @@ export function CreateRoomDialog(props: {
     const { projectId, workspaceRoot } = result.value;
     updateFormWith((current) => ({
       projectId: String(projectId),
+      modelKey: "",
       creatingProject: false,
       newProjectName: "",
       createdProjects: [
@@ -494,11 +509,12 @@ export function CreateRoomDialog(props: {
                     onValueChange={(value) => {
                       if (typeof value !== "string") return;
                       if (value === "__new__") {
+                        if (!canCreateProject) return;
                         setProjectError(null);
-                        updateForm({ creatingProject: true, newProjectName: "" });
+                        updateForm({ creatingProject: true, newProjectName: "", modelKey: "" });
                         return;
                       }
-                      updateForm({ projectId: value });
+                      updateForm({ projectId: value, modelKey: "" });
                     }}
                   >
                     <SelectTrigger aria-label={gt`Project`}>
@@ -512,7 +528,7 @@ export function CreateRoomDialog(props: {
                           {project.title}
                         </SelectItem>
                       ))}
-                      <SelectItem value="__new__">
+                      <SelectItem value="__new__" disabled={!canCreateProject}>
                         <T>New project…</T>
                       </SelectItem>
                     </SelectPopup>

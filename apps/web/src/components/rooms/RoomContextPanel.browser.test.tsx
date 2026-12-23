@@ -191,6 +191,25 @@ function overview(): RoomContextOverview {
   } as RoomContextOverview;
 }
 
+const boundRoom = (projectId = ProjectId.make("project")) => ({
+  id: roomId,
+  projectId,
+  folders: [projectId],
+  mountedFolders: [
+    {
+      projectId,
+      access: "read-write" as const,
+      mountedAt: "2026-01-01T00:00:00.000Z",
+      sortOrder: 0,
+    },
+  ],
+  isZeroFolder: false,
+  projectBinding: "project" as const,
+  hostThreadId: hostThreadId as never,
+  replyPolicy: "mentions" as const,
+  handoffLimit: 8,
+});
+
 it("shows block metrics, runs summary rebuild and member rotation, and keeps source jumps", async () => {
   state.overview = overview();
   state.calls = [];
@@ -199,13 +218,7 @@ it("shows block metrics, runs summary rebuild and member rotation, and keeps sou
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{
-        id: roomId,
-        projectId: ProjectId.make("project"),
-        folders: [],
-        replyPolicy: "mentions",
-        handoffLimit: 8,
-      }}
+      room={boundRoom()}
       members={[host, bot]}
       items={[message]}
       canEdit
@@ -241,13 +254,7 @@ it("disables summary rebuild and member rotation without edit permission", async
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{
-        id: roomId,
-        projectId: ProjectId.make("project"),
-        folders: [],
-        replyPolicy: "mentions",
-        handoffLimit: 8,
-      }}
+      room={boundRoom()}
       members={[host, bot]}
       items={[message]}
       canEdit={false}
@@ -267,13 +274,7 @@ it("turns a bot's heartbeat on with the default weekday schedule", async () => {
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{
-        id: roomId,
-        projectId: ProjectId.make("project"),
-        folders: [],
-        replyPolicy: "mentions",
-        handoffLimit: 8,
-      }}
+      room={boundRoom()}
       members={[host, bot]}
       items={[message]}
       canEdit
@@ -303,13 +304,7 @@ it("opens the member session link and focuses the requested member editor", asyn
     <RoomContextPanel
       environmentId={environmentId}
       roomId={roomId}
-      room={{
-        id: roomId,
-        projectId: ProjectId.make("project"),
-        folders: [],
-        replyPolicy: "mentions",
-        handoffLimit: 8,
-      }}
+      room={boundRoom()}
       members={[host, bot]}
       items={[message]}
       canEdit
@@ -389,4 +384,32 @@ it("normalizes bound-room member folder grants and hides excluding options", asy
         },
       },
     });
+});
+
+it("disables legacy room summary rebuild, member rotation and heartbeat writes", async () => {
+  state.overview = overview();
+  state.calls = [];
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={{
+        id: roomId,
+        projectId: ProjectId.make("project"),
+        folders: [],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
+      members={[host, bot]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Rebuild summary" })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Rotate session" })).toBeDisabled();
+  await expect.element(screen.getByRole("switch", { name: "red: Heartbeat" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
 });

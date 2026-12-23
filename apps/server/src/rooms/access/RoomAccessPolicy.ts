@@ -231,6 +231,14 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           instanceId: dispatchInstanceId,
         } as const;
       }
+      if (dispatchRow.project_binding !== "project") {
+        return {
+          kind: "tombstoned",
+          roomId: dispatchRoomId,
+          instanceId: dispatchInstanceId,
+          reason: "legacy_room",
+        } as const;
+      }
       const dispatchFolders = yield* sql<RoomFolderRow>`
         SELECT project_id, access
         FROM room_folders
@@ -328,6 +336,14 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         kind: "tombstoned",
         roomId,
         instanceId,
+      } as const;
+    }
+    if (row.project_binding !== "project") {
+      return {
+        kind: "tombstoned",
+        roomId,
+        instanceId,
+        reason: "legacy_room",
       } as const;
     }
 

@@ -11,12 +11,14 @@ const state = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<{
     readonly id: ProjectId;
     readonly title: string;
+    readonly workspaceRoot?: string;
     readonly archivedAt?: string | null;
   }>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   bindFailure: null as string | null,
   bindFailureCode: null as string | null,
   canBind: true,
+  config: null as unknown,
 }));
 
 vi.mock(
@@ -73,7 +75,8 @@ vi.mock(import("../../state/server"), async () => {
   const { Atom: AtomModule } = await import("effect/reactivity");
   return {
     serverEnvironment: {
-      providersValueAtom: () => AtomModule.make([]),
+      providersValueAtom: () => AtomModule.make([testProvider]),
+      configValueAtom: () => AtomModule.make(state.config),
     },
   } as never;
 });
@@ -85,6 +88,19 @@ import { RoomFoldersSection } from "./RoomFoldersSection";
 const environmentId = EnvironmentId.make("env");
 const home = ProjectId.make("project:home");
 const api = ProjectId.make("project:api");
+const testProvider = {
+  instanceId: "codex",
+  driver: "claudeAgent",
+  displayName: "N9",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [{ slug: "deepseek-chat", name: "DeepSeek Chat", isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+} as never;
 
 function boundRoom(): Pick<
   Room,
@@ -232,5 +248,51 @@ describe("RoomFoldersSection", () => {
     await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
     await userEvent.click(page.getByRole("button", { name: "Bind project" }));
     await expect.element(page.getByText(/Choose a default model in Settings/)).toBeVisible();
+  });
+
+  it("filters scratch projects and preserves an existing read-only mount access", async () => {
+    state.projects = [
+      { id: home, title: "Home app", workspaceRoot: "/repo/home" },
+      { id: api, title: "No project", workspaceRoot: "/scratch" },
+    ];
+    state.config = { scratchWorkspaceRoot: "/scratch" } as never;
+    state.canBind = true;
+    state.bindFailure = null;
+    state.bindFailureCode = null;
+    state.calls = [];
+    const room = {
+      ...legacyRoom(),
+      projectId: home,
+      folders: [home],
+      isZeroFolder: false,
+      mountedFolders: [
+        {
+          projectId: home,
+          access: "read-only" as const,
+          mountedAt: "2026-01-01T00:00:00.000Z",
+          sortOrder: 0,
+        },
+      ],
+    };
+    await using _screen = await render(
+      <RoomFoldersSection environmentId={environmentId} room={room} canEdit />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    expect(page.getByRole("option", { name: "No project" }).elements()).toHaveLength(0);
+    await userEvent.keyboard("{Escape}");
+    await expect
+      .element(page.getByRole("combobox", { name: "Project access" }))
+      .toHaveTextContent("Read-only");
+    await userEvent.click(page.getByRole("button", { name: "Bind project" }));
+    await expect
+      .poll(() => state.calls.find((call) => call.command === "bindProject"))
+      .toEqual({
+        command: "bindProject",
+        value: {
+          environmentId,
+          input: { roomId: "room:legacy", projectId: home, access: "read-only" },
+        },
+      });
   });
 });

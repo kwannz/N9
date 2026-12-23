@@ -3,6 +3,7 @@
 import {
   EnvironmentId,
   ProjectId,
+  roomProjectBinding,
   type EnvironmentId as EnvironmentIdType,
   type OrchestrationV2ShellSnapshot,
   type RoomId,
@@ -229,7 +230,9 @@ function RoomNavItem(props: {
               <span>
                 <T>No members yet.</T>
               </span>
-              {props.canAddMember && summary.room.archivedAt === null ? (
+              {props.canAddMember &&
+              summary.room.archivedAt === null &&
+              roomProjectBinding(summary.room) === "project" ? (
                 <button
                   type="button"
                   className="cursor-pointer text-primary hover:underline"

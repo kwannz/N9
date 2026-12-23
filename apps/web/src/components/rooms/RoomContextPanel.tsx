@@ -1,7 +1,14 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、投向本房间的定时任务、bot 心跳与记事编辑器、上下文块统计与会话轮换/摘要重建操作。
 // 边界：只读 rooms.context / 定时任务订阅两个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
 // 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作经 canEdit 与各自命令的 permissionAtom 门控。
-import type { EnvironmentId, Room, RoomId, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
+import {
+  roomProjectBinding,
+  type EnvironmentId,
+  type Room,
+  type RoomId,
+  type RoomMember,
+  type RoomTimelineItem,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
@@ -188,7 +195,9 @@ export function RoomContextPanel(props: {
   const canRebuildSummary = useAtomValue(
     roomContextEnvironment.rebuildSummary.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const canEditSummary = props.canEdit && canRebuildSummary;
+  const projectBound = roomProjectBinding(props.room) === "project";
+  const canEditSummary = props.canEdit && canRebuildSummary && projectBound;
+  const canEditMembers = props.canEdit && projectBound;
   const rebuild = async () => {
     if (!canEditSummary || rebuildBusy) return;
     setRebuildBusy(true);
@@ -357,14 +366,14 @@ export function RoomContextPanel(props: {
                     ? null
                     : (templateById.get(member.templateId) ?? null)
                 }
-                canEdit={props.canEdit}
+                canEdit={canEditMembers}
                 onOpenMemberSession={
                   props.onOpenMemberSession === undefined
                     ? undefined
                     : () => props.onOpenMemberSession?.(member.memberId)
                 }
                 onRemove={
-                  props.onRemoveMember === undefined
+                  props.onRemoveMember === undefined || !projectBound
                     ? undefined
                     : () => props.onRemoveMember?.(member)
                 }
@@ -373,7 +382,7 @@ export function RoomContextPanel(props: {
                 environmentId={props.environmentId}
                 roomId={props.roomId}
                 member={member}
-                canEdit={props.canEdit}
+                canEdit={canEditMembers}
               />
               <div className="flex flex-col gap-1">
                 <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">

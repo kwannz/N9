@@ -83,17 +83,6 @@ export function roomFolderRows(
   }));
 }
 
-/** Projects a person can still add to the room: live, not archived, not already a folder. */
-export function addableRoomFolders<Project extends FolderProject>(
-  room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">,
-  projects: ReadonlyArray<Project>,
-): ReadonlyArray<Project> {
-  const folders = new Set(roomMountedFolders(room).map((folder) => folder.projectId));
-  return projects.filter(
-    (project) => !folders.has(project.id) && (project.archivedAt ?? null) === null,
-  );
-}
-
 /** The folder a member's current thread works in; members from older servers work at home. */
 export function roomMemberCurrentFolder(
   member: Pick<RoomMember, "threadId" | "threads">,

@@ -16,6 +16,7 @@ import {
   type RoomId,
 } from "@n9tools/contracts";
 import { roomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -54,8 +55,14 @@ export function NewRoomForm(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
   const snapshotProjects = (snapshot?.projects ?? []).filter(
-    (project) => (project.archivedAt ?? null) === null,
+    (project) =>
+      (project.archivedAt ?? null) === null &&
+      !isScratchProject(
+        { ...project, workspaceRoot: project.workspaceRoot ?? "" },
+        scratchWorkspaceRoot,
+      ),
   );
   const templates =
     AsyncResult.getOrElse(

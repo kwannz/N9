@@ -3178,3 +3178,28 @@ describe("R4 closure place and cleanup lifecycle", () => {
     }).pipe(Effect.provide(layer));
   });
 });
+
+describe("legacy room effect guards", () => {
+  it.effect("fails a place effect for a legacy room instead of launching a worker", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const { launch } = yield* bindAndLaunch();
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${ROOM}`;
+      const claimed = yield* outbox.claimNext({ workerId: "legacy-w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      const exit = yield* Effect.exit(
+        effects.place(claimed.value.request, { willRetry: false, effectId: claimed.value.id }),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      const row = yield* Store.loadAttemptRow(sql, launch.lease.dispatchId);
+      assert.strictEqual(row?.phase, "failed");
+      assert.strictEqual(control.launchCalls.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+});

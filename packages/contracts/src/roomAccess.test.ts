@@ -89,8 +89,14 @@ describe("roomAccess and BotTemplate contracts", () => {
 
     expect(effectiveInstanceFoldersForBoundProject(mounts, { kind: "none" }, projectA)).toEqual([
       { projectId: projectA, access: "read-write" },
-      { projectId: projectB, access: "read-only" },
     ]);
+    expect(
+      effectiveInstanceFoldersForBoundProject(
+        mounts,
+        { kind: "none" },
+        "project:missing" as typeof projectA,
+      ),
+    ).toEqual([]);
     expect(
       effectiveInstanceFoldersForBoundProject(
         mounts,

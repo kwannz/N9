@@ -63,10 +63,10 @@ git merge --no-ff vX.Y.Z
 
 ### 2.4 Room–项目默认绑定（F028，M3/M4）
 
-- F028 迁移新增 `rooms.project_binding`（`project` / `legacy`）并回填 `room_human_utterances.thread_id`；单挂载且有真实宿主线程的旧房间归为 `project`，其余归为 `legacy`。
+- F028 迁移新增 `rooms.project_binding`（`project` / `legacy`）并回填 `room_human_utterances.thread_id`；仅单挂载、有真实宿主线程、所有未移除成员授权包含该项目且无 active scratch/异项目成员线程的旧房间归为 `project`，其余保持 `legacy`。
 - 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无待处理工作，幂等 `commandId`）绑定旧版房间。
-- 旧版房间历史保持可读，但新的发言、成员运行、恢复、定时任务等被拒绝并给出绑定提示；旧合成宿主消息仍显示为不可打开。
-- 项目归档不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作，Web 提供旧版房间绑定对话框。
+- 旧版房间历史保持可读，但新发言、直接成员线程 turn/run、成员增删改与升级、编排/项目访问变更、恢复、定时任务、心跳与状态帖等写路径被拒绝并给出绑定提示（仅 pins/notes 元数据保留可写）；access policy / RuntimePolicyV2 / round / dispatch 均对 legacy 拒绝或跳过；旧合成宿主消息仍显示为不可打开。
+- 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access），旧版房间隐藏 Add member/成员写入口并禁用 composer。
 - 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不属于成员活动线程集合的 `thread` 路由参数。
 
 ## 3. Fork 迁移账本（F001–F028）
@@ -78,7 +78,7 @@ git merge --no-ff vX.Y.Z
 - F022：删除 `_legacy_*` 旧表。
 - F023–F025：RoomDispatch 台账、升级与 live 归一化。
 - F027：重建 `orchestration_v2_projection_threads_active_shell_idx`，在 `project_id` 后补入 `deleted_at`、`archived_at` 谓词列，使 `listOlderSettledThreads` 的旧线程分页与计数查询保持覆盖索引读取。
-- F028：新增 `rooms.project_binding`（`project`/`legacy`，默认 `legacy`）并回填单挂载且有真实宿主线程的房间为 `project`；新增 `room_human_utterances.thread_id` 并回填旧宿主线程引用。
+- F028：新增 `rooms.project_binding`（`project`/`legacy`，默认 `legacy`）并回填单挂载、真实宿主线程、成员授权含该项目且无 active scratch/异项目线程的房间为 `project`；新增 `room_human_utterances.thread_id` 并回填旧宿主线程引用。
 - 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
 
 ## 4. 关键代码位置

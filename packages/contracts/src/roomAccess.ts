@@ -166,7 +166,8 @@ export function memberFolderAccessIncludesProject(
 
 /**
  * Effective folders for a room bound to one project: the bound project is never excluded by a
- * member grant, so a stale `none`/excluding `subset` falls back to the room's own mount access.
+ * member grant, so a stale `none`/excluding `subset` falls back only to the bound project's own
+ * mount. A missing bound mount yields no folders so callers fail closed.
  */
 export function effectiveInstanceFoldersForBoundProject(
   roomMounts: ReadonlyArray<Pick<RoomFolderMount, "projectId" | "access">>,
@@ -175,7 +176,10 @@ export function effectiveInstanceFoldersForBoundProject(
 ): ReadonlyArray<MemberFolderGrant> {
   const effective = effectiveInstanceFolders(roomMounts, memberAccess);
   if (effective.some((folder) => folder.projectId === boundProjectId)) return effective;
-  return roomMounts.map(({ projectId, access }) => ({ projectId, access }));
+  const boundMount = roomMounts.find((folder) => folder.projectId === boundProjectId);
+  return boundMount === undefined
+    ? []
+    : [{ projectId: boundMount.projectId, access: boundMount.access }];
 }
 
 export const RoomMemberCapability = Schema.Literals([

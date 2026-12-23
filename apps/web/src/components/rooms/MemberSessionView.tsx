@@ -1,6 +1,13 @@
 // 职责：房间成员会话页（/rooms/$roomId?env=...&member=...）：合并成员工作状态头、线程 transcript 与直接对话 composer。
 // 边界：复用现有 ChatView 线程渲染与普通用户 turn 通道；不写入房间公共时间线，不请求 pending 线程。
-import type { EnvironmentId, ProjectId, RoomId, RoomMember, RoomSummary } from "@n9tools/contracts";
+import {
+  roomProjectBinding,
+  type EnvironmentId,
+  type ProjectId,
+  type RoomId,
+  type RoomMember,
+  type RoomSummary,
+} from "@n9tools/contracts";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   isPendingRoomThreadId,
@@ -200,9 +207,11 @@ export function MemberSessionView(props: {
   const disabledReason =
     room.archivedAt !== null
       ? gt`This room is archived. Direct messages are disabled.`
-      : summary.state.paused
-        ? gt`This room is stopped. Resume it to send direct messages.`
-        : null;
+      : roomProjectBinding(room) !== "project"
+        ? gt`This room is not bound to a project yet. Bind it to a project before continuing.`
+        : summary.state.paused
+          ? gt`This room is stopped. Resume it to send direct messages.`
+          : null;
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">

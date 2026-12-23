@@ -168,7 +168,7 @@ function setup() {
   state.commandMode = "success";
   state.failure = null;
   state.settings = DEFAULT_SERVER_SETTINGS;
-  state.providers = [];
+  state.providers = [n9Provider];
   state.config = null;
   state.failureCode = null;
   state.refreshCalls = [];
@@ -296,7 +296,7 @@ describe("CreateRoomDialog folders", () => {
     });
   });
 
-  it("gates inline project creation on the project-create permission and keeps failures visible", async () => {
+  it("disables inline project creation without the project-create permission", async () => {
     setup();
     state.projects = [{ id: home, title: "Home app" }];
     state.canCreateProject = false;
@@ -309,10 +309,7 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.click(page.getByRole("combobox", { name: "Project" }));
-    await userEvent.click(page.getByRole("option", { name: "New project…" }));
-    await userEvent.type(page.getByRole("textbox", { name: "New project name" }), "Blocked");
-    expect(page.getByRole("button", { name: "Create project" })).toBeDisabled();
-
+    await expect.element(page.getByRole("option", { name: "New project…" })).toBeDisabled();
     expect(state.projectCalls).toHaveLength(0);
   });
 
@@ -576,7 +573,7 @@ describe("CreateRoomDialog folders", () => {
     expect(page.getByText(/No model available/).elements()).toHaveLength(0);
   });
 
-  it("shows no model available once providers loaded empty", async () => {
+  it("shows no model available once providers loaded empty and disables submit", async () => {
     setup();
     state.providers = [];
     await using _screen = await render(
@@ -588,6 +585,9 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await expect.element(page.getByText(/No model available/)).toBeVisible();
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
+    await selectProject("Home app");
+    await expect.element(page.getByRole("button", { name: "Create room" })).toBeDisabled();
   });
 
   it("keeps the explicit model label fallback for a thinking-suffixed default", async () => {
@@ -829,5 +829,64 @@ describe("CreateRoomDialog folders", () => {
     } else {
       expect(link.elements()).toHaveLength(0);
     }
+  });
+
+  it("filters the scratch project out of the project choices and auto-selection", async () => {
+    setup();
+    state.config = { scratchWorkspaceRoot: "/scratch" } as never;
+    state.projects = [
+      { id: home, title: "Home app", workspaceRoot: "/repo/home" },
+      { id: api, title: "No project", workspaceRoot: "/scratch" },
+    ];
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Project" }))
+      .toHaveTextContent("Home app");
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    expect(page.getByRole("option", { name: "No project" }).elements()).toHaveLength(0);
+  });
+
+  it("resets the model choice when switching projects so the new project default is shown", async () => {
+    setup();
+    state.providers = [n9Provider, codexProvider];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [home]: {
+          defaultModelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "deepseek-reasoner",
+          },
+        },
+        [api]: {
+          defaultModelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "gpt-5",
+          },
+        },
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+        defaultProjectId={home}
+      />,
+    );
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Chat" }));
+    await selectProject("API");
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("Codex · GPT");
   });
 });

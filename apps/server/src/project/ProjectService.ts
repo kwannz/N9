@@ -970,8 +970,18 @@ export const make = Effect.gen(function* () {
 
       const isFirstDelete = existing.value.deletedAt === null;
       if (isFirstDelete) {
-        const roomRows = yield* sql<{ readonly room_id: string; readonly name: string }>`
-          SELECT DISTINCT r.room_id, r.name
+        const roomUsage = yield* sql<{
+          readonly room_id: string;
+          readonly name: string;
+          readonly total: number;
+        }>`
+          SELECT DISTINCT r.room_id, r.name,
+            (SELECT COUNT(*) FROM (
+              SELECT DISTINCT r2.room_id
+              FROM rooms r2
+              JOIN room_folders f2 ON f2.room_id = r2.room_id
+              WHERE f2.project_id = ${projectId}
+            )) AS total
           FROM rooms r
           JOIN room_folders f ON f.room_id = r.room_id
           WHERE f.project_id = ${projectId}
@@ -982,11 +992,13 @@ export const make = Effect.gen(function* () {
             (cause) => new ProjectOperationError({ operation: "read-project", projectId, cause }),
           ),
         );
-        if (roomRows.length > 0) {
-          const names = roomRows.map((room) => room.name).join(", ");
+        if (roomUsage.length > 0) {
+          const total = Number(roomUsage[0]?.total ?? roomUsage.length);
+          const names = roomUsage.map((room) => room.name).join(", ");
+          const remaining = Math.max(0, total - roomUsage.length);
           return yield* new ProjectInvalidError({
             projectId,
-            detail: `This project is used by ${roomRows.length === 1 ? "a room" : "rooms"}: ${names}. Bind or delete those rooms before deleting the project.`,
+            detail: `This project is used by ${total === 1 ? "a room" : "rooms"}: ${names}${remaining > 0 ? ` (+${remaining} more)` : ""}. Delete those rooms before deleting the project.`,
           });
         }
         yield* deleteChildThreads(input);

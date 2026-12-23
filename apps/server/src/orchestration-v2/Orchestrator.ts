@@ -211,6 +211,7 @@ import {
   resolveThreadAccessOrUnmanaged,
   ThreadAccessPolicyPort,
   type ThreadAccessResolution,
+  threadAccessTombstoneMessage,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import {
   applyToProjection,
@@ -5573,7 +5574,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const moveAccess = yield* resolveThreadAccessOrUnmanaged(command.threadId);
       if (moveAccess.kind === "tombstoned") {
         return yield* reject(
-          `Thread ${command.threadId} belongs to removed room member ${moveAccess.instanceId} and cannot move workspaces.`,
+          moveAccess.reason === "legacy_room"
+            ? threadAccessTombstoneMessage(command.threadId, moveAccess)
+            : `Thread ${command.threadId} belongs to removed room member ${moveAccess.instanceId} and cannot move workspaces.`,
         );
       }
       if (moveAccess.kind === "active_room_member") {
@@ -7189,7 +7192,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
-            cause: `Thread ${threadId} belongs to removed room member ${access.instanceId}.`,
+            cause: threadAccessTombstoneMessage(threadId, access),
           });
         }
         continue;

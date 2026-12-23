@@ -418,8 +418,9 @@ export function RoomView(props: {
   }
 
   const archived = room.archivedAt !== null;
-  // The server refuses every room write while archived; only Restore and Delete stay available.
-  const canChange = canOperate && !archived;
+  const legacyRoom = roomProjectBinding(room) !== "project";
+  // The server refuses every room write while archived or unbound legacy; only lifecycle stays.
+  const canChange = canOperate && !archived && !legacyRoom;
   const deleteNow = async () => {
     const confirmed = await (requestConfirmDialog(
       gt`Delete ${{ name: room.name }}? Its timeline is removed for good. Member threads stay as ordinary threads.`,
@@ -658,23 +659,25 @@ export function RoomView(props: {
               </>
             ) : (
               <>
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!canInstantiate}
-                  aria-label={gt`Add member`}
-                  title={gt`Add member`}
-                  onClick={props.onAddMember}
-                >
-                  <PlusIcon aria-hidden />
-                  <span className={actionLabelClass}>
-                    <T>Add member</T>
-                  </span>
-                </Button>
+                {!legacyRoom ? (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={!canInstantiate}
+                    aria-label={gt`Add member`}
+                    title={gt`Add member`}
+                    onClick={props.onAddMember}
+                  >
+                    <PlusIcon aria-hidden />
+                    <span className={actionLabelClass}>
+                      <T>Add member</T>
+                    </span>
+                  </Button>
+                ) : null}
                 {state.paused ? (
                   <Button
                     size="compact"
-                    disabled={!canOperate}
+                    disabled={!canOperate || legacyRoom}
                     aria-label={gt`Resume`}
                     title={gt`Resume`}
                     onClick={() =>
@@ -797,12 +800,14 @@ export function RoomView(props: {
               ) : null}
             </span>
           ) : (
-            <span
+            <button
+              type="button"
               data-room-legacy
-              className="rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground"
+              className="cursor-pointer rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
+              onClick={() => setContextOpen(true)}
             >
               <T>Legacy room · bind to a project</T>
-            </span>
+            </button>
           )}
         </div>
         {showMemberRoster ? (
@@ -857,6 +862,7 @@ export function RoomView(props: {
                       member.kind === "bot" &&
                       canRemoveMember &&
                       !archived &&
+                      !legacyRoom &&
                       instanceId !== undefined
                         ? () =>
                             coyote.arm({
@@ -969,6 +975,7 @@ export function RoomView(props: {
             replyPolicy={replyPolicy}
             paused={state.paused}
             archived={archived}
+            legacy={legacyRoom}
             canPost={canChange}
             onPostStart={startPost}
             onPostFailed={failPost}
@@ -1009,7 +1016,7 @@ export function RoomView(props: {
                     })
                   }
                   onRemoveMember={
-                    canRemoveMember && !archived
+                    canRemoveMember && !archived && !legacyRoom
                       ? (member: RoomInstanceMember) =>
                           coyote.arm({
                             kind: "removeMember",
@@ -1045,7 +1052,7 @@ export function RoomView(props: {
                 })
               }
               onRemoveMember={
-                canRemoveMember && !archived
+                canRemoveMember && !archived && !legacyRoom
                   ? (member: RoomInstanceMember) =>
                       coyote.arm({
                         kind: "removeMember",

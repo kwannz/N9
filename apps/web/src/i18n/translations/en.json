@@ -24458,5 +24458,7 @@
   "8645d3400eee09c5": "Used only when binding needs to create a new host thread.",
   "96b7608e76545e15": "Bind project",
   "27de87e8484ad4ba": "Project archived",
-  "ccdd2018e03f4434": "Legacy room · bind to a project"
+  "ccdd2018e03f4434": "Legacy room · bind to a project",
+  "99d39e4412591ae7": "This room is not bound to a project yet. Bind it to a project before continuing.",
+  "6074450d046d605e": "This room is not bound to a project yet. Bind it to a project before continuing."
 }

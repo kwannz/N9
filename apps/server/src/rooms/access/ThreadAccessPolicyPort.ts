@@ -25,6 +25,8 @@ export type ThreadAccessResolution =
       readonly kind: "tombstoned";
       readonly roomId: RoomId;
       readonly instanceId: RoomMemberInstanceId;
+      /** Distinguishes legacy-room revocation from removed-member revocation in messages. */
+      readonly reason?: "legacy_room";
     }
   | {
       readonly kind: "active_room_member";
@@ -527,7 +529,7 @@ export type EvaluatedRoomThreadPolicy =
     }
   | {
       readonly kind: "denied";
-      readonly reason: "tombstoned" | "folder_not_allowed";
+      readonly reason: "tombstoned" | "folder_not_allowed" | "legacy_room";
       readonly message: string;
     }
   | {
@@ -541,6 +543,15 @@ export type EvaluatedRoomThreadPolicy =
  * Single authoritative room-thread policy evaluator shared by Orchestrator and RuntimePolicyV2.
  * Guarantees identical ceiling and revoked-folder semantics across dispatch, steering, queuing, and runtime resolution.
  */
+export function threadAccessTombstoneMessage(
+  threadId: ThreadId,
+  access: Extract<ThreadAccessResolution, { readonly kind: "tombstoned" }>,
+): string {
+  return access.reason === "legacy_room"
+    ? `This room is not bound to a project yet. Bind it to a project before continuing.`
+    : `Thread ${threadId} belongs to removed room member ${access.instanceId}.`;
+}
+
 export function evaluateRoomThreadAccessPolicy(input: {
   readonly access: ThreadAccessResolution;
   readonly threadId: ThreadId;
@@ -559,8 +570,8 @@ export function evaluateRoomThreadAccessPolicy(input: {
     case "tombstoned":
       return {
         kind: "denied",
-        reason: "tombstoned",
-        message: `Thread ${threadId} belongs to removed room member ${access.instanceId}.`,
+        reason: access.reason === "legacy_room" ? "legacy_room" : "tombstoned",
+        message: threadAccessTombstoneMessage(threadId, access),
       };
     case "active_room_member": {
       if (access.isScratchZeroFolder) {

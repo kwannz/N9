@@ -407,4 +407,41 @@ describe("NewRoomForm", () => {
       rendered.dispose();
     }
   });
+
+  it("filters the scratch project from the project choice and auto-selection", async () => {
+    configure({ instanceId: ProviderInstanceId.make("codex"), model: "gpt-room" });
+    const scratchId = ProjectId.make("project:scratch");
+    state.snapshot = {
+      projects: [
+        { id: projectId, title: "Home app", workspaceRoot: "/repo/home", archivedAt: null },
+        { id: scratchId, title: "No project", workspaceRoot: "/scratch", archivedAt: null },
+      ],
+    };
+    state.config = {
+      ...(state.config as Record<string, unknown>),
+      scratchWorkspaceRoot: "/scratch",
+    };
+    const rendered = renderForm();
+    try {
+      expect(rendered.container.textContent).not.toContain("No project");
+      const nameInput = [...rendered.container.querySelectorAll("input")].find(
+        (input) => input.placeholder !== "New project name",
+      );
+      await act(async () => {
+        setInputValue(nameInput!, "scratch filtered room");
+      });
+      clickText(rendered.container, "Create");
+      await vi.waitFor(() => expect(state.createCalls).toHaveLength(1));
+      expect(state.createCalls[0]).toMatchObject({
+        environmentId,
+        input: {
+          name: "scratch filtered room",
+          projectId,
+          mountedFolders: [{ projectId, access: "read-write" }],
+        },
+      });
+    } finally {
+      rendered.dispose();
+    }
+  });
 });

@@ -17,6 +17,7 @@ import { FolderIcon, LinkIcon } from "lucide-react";
 import { useState } from "react";
 
 import type { RoomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import {
   createRoomModelValidator,
   resolveRoomDefaultModelSelectionResult,
@@ -102,10 +103,19 @@ export function RoomFoldersSection(props: {
   const [error, setError] = useState<string | null>(null);
   const [bindOpen, setBindOpen] = useState(false);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const projects = snapshot?.projects ?? [];
   const rows = roomFolderRows(props.room, projects);
+  const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
   const activeProjects = projects
-    .filter((project) => (project.archivedAt ?? null) === null)
+    .filter(
+      (project) =>
+        (project.archivedAt ?? null) === null &&
+        !isScratchProject(
+          { ...project, workspaceRoot: project.workspaceRoot ?? "" },
+          scratchWorkspaceRoot,
+        ),
+    )
     .toSorted((left, right) => left.title.localeCompare(right.title));
 
   const run = async <A, E>(
@@ -263,6 +273,7 @@ export function RoomFoldersSection(props: {
           environmentId={props.environmentId}
           roomId={props.room.id}
           projects={activeProjects}
+          existingMounts={props.room.mountedFolders ?? []}
           busy={busy || !canEdit || !canBind}
           onClose={() => setBindOpen(false)}
           onSubmit={async (input) => {
@@ -293,6 +304,10 @@ function BindProjectDialog(props: {
     readonly workspaceRoot?: string | undefined;
     readonly archivedAt?: string | null | undefined;
   }>;
+  readonly existingMounts: ReadonlyArray<{
+    readonly projectId: ProjectId;
+    readonly access: RoomFolderAccessMode;
+  }>;
   readonly busy: boolean;
   readonly onClose: () => void;
   readonly onSubmit: (input: {
@@ -309,10 +324,14 @@ function BindProjectDialog(props: {
   const providers = providersValue ?? [];
   const providersLoaded = providersValue !== null;
   const [now] = useState(() => Date.now());
-  const [projectId, setProjectId] = useState<string>(() =>
-    props.projects.length === 1 ? String(props.projects[0]!.id) : "",
+  const initialProjectId = props.projects.length === 1 ? String(props.projects[0]!.id) : "";
+  const accessForProject = (projectIdValue: string): RoomFolderAccessMode =>
+    props.existingMounts.find((mount) => String(mount.projectId) === projectIdValue)?.access ??
+    "read-write";
+  const [projectId, setProjectId] = useState<string>(initialProjectId);
+  const [access, setAccess] = useState<RoomFolderAccessMode>(() =>
+    accessForProject(initialProjectId),
   );
-  const [access, setAccess] = useState<RoomFolderAccessMode>("read-write");
   const [modelKey, setModelKey] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -356,15 +375,21 @@ function BindProjectDialog(props: {
       ? ""
       : (projectDefaultChoice?.key ??
         `${projectDefaultSelection.instanceId}:${projectDefaultSelection.model}`);
-  const selectedKey = modelKey.length > 0 ? modelKey : projectDefaultKey;
+  const validModelKey =
+    modelKey.length > 0 && modelChoices.some((choice) => choice.key === modelKey) ? modelKey : "";
+  const selectedKey = validModelKey.length > 0 ? validModelKey : projectDefaultKey;
   const selectedChoice = modelChoices.find((choice) => choice.key === selectedKey) ?? null;
   const selectedLabel =
     selectedChoice?.label ??
-    (modelKey.length === 0 && projectDefaultSelection !== null
+    (projectDefaultSelection !== null
       ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
       : m(msg("Choose a model")));
+  const modelUnavailable =
+    providersLoaded && modelChoices.length === 0 && projectDefaultSelection === null;
   const chosenModel =
-    modelKey.length === 0 ? null : (modelChoices.find((choice) => choice.key === modelKey) ?? null);
+    validModelKey.length === 0
+      ? null
+      : (modelChoices.find((choice) => choice.key === validModelKey) ?? null);
   const explicitModelSelection: ModelSelection | null =
     chosenModel === null
       ? null
@@ -430,7 +455,11 @@ function BindProjectDialog(props: {
                   value={projectId}
                   disabled={submitting || props.busy}
                   onValueChange={(value) => {
-                    if (typeof value === "string") setProjectId(value);
+                    if (typeof value === "string") {
+                      setProjectId(value);
+                      setAccess(accessForProject(value));
+                      setModelKey("");
+                    }
                   }}
                 >
                   <SelectTrigger aria-label={gt`Project`}>
@@ -552,7 +581,11 @@ function BindProjectDialog(props: {
             <Button
               type="submit"
               disabled={
-                submitting || props.busy || selectedProject === null || props.projects.length === 0
+                submitting ||
+                props.busy ||
+                selectedProject === null ||
+                props.projects.length === 0 ||
+                modelUnavailable
               }
             >
               <T>Bind project</T>

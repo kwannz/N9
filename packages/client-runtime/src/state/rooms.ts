@@ -533,17 +533,6 @@ export function roomEmptyMentionNoticeVisible(
   return state.contextKey === contextKey && state.noticeKey === contextKey;
 }
 
-export interface RoomHomeFolderInput {
-  readonly projectId: ProjectId;
-  readonly hostThreadId?: Room["hostThreadId"] | null;
-  readonly hasHostThread?: Room["hasHostThread"];
-}
-
-/** Whether removing a folder is forbidden because it is the room's host-bound home folder. */
-export function roomHomeFolderLocked(room: RoomHomeFolderInput, projectId: ProjectId): boolean {
-  return projectId === room.projectId && roomHasRealHostThread(room);
-}
-
 /** Current room orchestration policy, defaulting to router semantics for older servers. */
 export function roomOrchestration(
   room: Pick<Room, "orchestration" | "replyPolicy" | "handoffLimit">,

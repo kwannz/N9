@@ -9,7 +9,10 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import { runMigrations } from "../../persistence/Migrations.ts";
 import { seedDispatchRoom } from "../../dispatch/testHarness.ts";
 import * as RoomAccessPolicy from "./RoomAccessPolicy.ts";
-import { resolveThreadAccessOrUnmanaged } from "./ThreadAccessPolicyPort.ts";
+import {
+  evaluateRoomThreadAccessPolicy,
+  resolveThreadAccessOrUnmanaged,
+} from "./ThreadAccessPolicyPort.ts";
 
 const ROOM = RoomId.make("room-1");
 const PHASES = [
@@ -107,6 +110,53 @@ describe("RoomAccessPolicy dispatch fallback", () => {
 
       const missing = yield* resolve("dispatch-thread:att-missing");
       assert.equal(missing.kind, "tombstoned");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("fences legacy room dispatch threads and explains the bind requirement", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedDispatchRoom({ projectBinding: "legacy" });
+      const now = "2026-09-01T00:00:00.000Z";
+      yield* sql`
+        INSERT INTO room_dispatch_bindings (
+          binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+          version, closed, state_json, created_at, updated_at
+        ) VALUES ('b1', ${ROOM}, 'owner', NULL, 1, 'run-1', 1, 1, 0, '{}', ${now}, ${now})
+      `;
+      yield* sql`
+        INSERT INTO room_dispatch_attempts (
+          dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+          lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+          placement_status, cleanup_state, created_at, updated_at
+        ) VALUES (
+          'att-legacy', 'b1', ${ROOM}, NULL, 'A', 1, 'running', 1,
+          'boot', 0, 1, '{"roomId":"room-1","routeGeneration":1,"instanceId":null,"threadId":"dispatch-thread:att-legacy"}',
+          'proj-1', 'dispatch-thread:att-legacy', 'placed', 'none', ${now}, ${now}
+        )
+      `;
+      const threadId = ThreadId.make("dispatch-thread:att-legacy");
+      const resolution = yield* resolveThreadAccessOrUnmanaged(threadId);
+      assert.equal(resolution.kind, "tombstoned");
+      if (resolution.kind === "tombstoned") {
+        assert.equal(resolution.reason, "legacy_room");
+      }
+      const policy = evaluateRoomThreadAccessPolicy({
+        access: resolution,
+        threadId,
+        projectId: "proj-1" as never,
+        managedMaxRuntimeMode: undefined,
+        managedOrganization: undefined,
+      });
+      assert.equal(policy.kind, "denied");
+      if (policy.kind === "denied") {
+        assert.equal(policy.reason, "legacy_room");
+        assert.include(policy.message, "not bound to a project");
+      }
+      yield* sql`UPDATE rooms SET project_binding = 'project' WHERE room_id = ${ROOM}`;
+      const projectAccess = yield* resolve("dispatch-thread:att-legacy");
+      assert.equal(projectAccess.kind, "active_room_member");
     }).pipe(Effect.provide(layer)),
   );
 });

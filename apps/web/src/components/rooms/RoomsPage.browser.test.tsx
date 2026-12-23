@@ -249,29 +249,36 @@ function makeSummary(
   options: {
     readonly archivedAt?: string | null;
     readonly members?: ReadonlyArray<RoomMember>;
+    readonly legacy?: boolean;
   } = {},
 ): RoomSummary {
-  const projectId = ProjectId.make("project:test");
+  const projectId =
+    options.legacy === true ? ProjectId.make("__chat__") : ProjectId.make("project:test");
   return {
     room: {
       id: roomId,
       name,
       projectId,
-      folders: [projectId],
-      hostThreadId: ThreadId.make("thread:host"),
+      folders: options.legacy === true ? [] : [projectId],
+      hostThreadId: options.legacy === true ? null : ThreadId.make("thread:host"),
+      isZeroFolder: options.legacy === true,
+      projectBinding: options.legacy === true ? "legacy" : "project",
       replyPolicy: "mentions",
       handoffLimit: 8,
       epoch: 0,
       paused: false,
       archivedAt: options.archivedAt ?? null,
-      mountedFolders: [
-        {
-          projectId,
-          access: "read-write",
-          mountedAt: "2026-01-01T00:00:00.000Z",
-          sortOrder: 0,
-        },
-      ],
+      mountedFolders:
+        options.legacy === true
+          ? []
+          : [
+              {
+                projectId,
+                access: "read-write",
+                mountedAt: "2026-01-01T00:00:00.000Z",
+                sortOrder: 0,
+              },
+            ],
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: "2026-01-01T00:00:00.000Z",
     },
@@ -656,5 +663,27 @@ describe("RoomsPage", () => {
     expect(page.getByText("Scout")).not.toBeInTheDocument();
     setRoomsSearch({ env: environmentId, member: "rmi:quill" });
     await expect.element(page.getByText("Quill")).toBeVisible();
+  });
+
+  it("hides Add member for an empty legacy room in the sidebar", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const legacy = makeSummary(RoomId.make("room:legacy"), "Legacy Room", { legacy: true });
+    const bound = makeSummary(RoomId.make("room:bound"), "Bound Room");
+    state.search = { env: environmentId };
+    state.params = {};
+    state.navigations = [];
+    state.links = [];
+    state.roomsQuery = {
+      data: { rooms: [legacy, bound] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    await userEvent.click(page.getByRole("button", { name: "Expand Legacy Room" }));
+    await userEvent.click(page.getByRole("button", { name: "Expand Bound Room" }));
+    const addButtons = page.getByRole("button", { name: "Add member" });
+    expect(addButtons.elements()).toHaveLength(1);
   });
 });

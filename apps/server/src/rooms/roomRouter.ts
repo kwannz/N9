@@ -481,6 +481,7 @@ export function applyHumanUtterance(
     readonly text: string;
     readonly authorName: string;
     readonly messageId: MessageId;
+    readonly threadId?: ThreadId | undefined;
     readonly recipients: ReadonlyArray<RoomRouteMember>;
     /** Orchestration event sequence current when the human spoke. */
     readonly eventSequence: number;
@@ -559,6 +560,7 @@ export function applyHumanUtterance(
           text: input.text,
           eventSequence: input.eventSequence,
           createdAt: input.createdAt,
+          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
         },
         ROOM_UTTERANCE_HISTORY,
       ),

@@ -15,6 +15,7 @@ import {
   type RoomId,
 } from "@n9tools/contracts";
 import { roomModelFailureKind } from "@n9tools/client-runtime/state/rooms";
+import { isScratchProject } from "@n9tools/client-runtime/state/projects";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -52,8 +53,14 @@ export function NewRoomForm(props: {
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
   const snapshotProjects = (snapshot?.projects ?? []).filter(
-    (project) => (project.archivedAt ?? null) === null,
+    (project) =>
+      (project.archivedAt ?? null) === null &&
+      !isScratchProject(
+        { ...project, workspaceRoot: project.workspaceRoot ?? "" },
+        scratchWorkspaceRoot,
+      ),
   );
   const templates =
     AsyncResult.getOrElse(

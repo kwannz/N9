@@ -381,6 +381,24 @@ describe("MemberSessionView states", () => {
     ).toBeVisible();
   });
 
+  it("disables direct messages for a legacy room until it is bound", async () => {
+    state.links = [];
+    const base = makeSummary();
+    state.summary = makeSummary({
+      room: { ...base.room, projectBinding: "legacy" },
+    });
+    state.snapshot = { projects: [], threads: [], archivedThreads: [] };
+    await using _screen = await render(
+      <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+    );
+    const reason =
+      "This room is not bound to a project yet. Bind it to a project before continuing.";
+    await expect.element(page.getByText(reason)).toBeVisible();
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-composer-disabled", reason);
+  });
+
   it("reports a missing member", async () => {
     state.links = [];
     state.summary = makeSummary({ members: [] });

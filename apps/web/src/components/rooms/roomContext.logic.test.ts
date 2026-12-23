@@ -16,7 +16,6 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  addableRoomFolders,
   filterMemberRotations,
   filterSummaryUnits,
   groupWorkLedger,
@@ -780,26 +779,6 @@ describe("room folders", () => {
         projects,
       ),
     ).toEqual([]);
-  });
-
-  it("offers only live projects the room does not manage yet", () => {
-    expect(
-      addableRoomFolders(
-        {
-          projectId: home,
-          folders: [home],
-          mountedFolders: [
-            {
-              projectId: home,
-              access: "read-write",
-              mountedAt: "2026-01-01T00:00:00.000Z",
-              sortOrder: 0,
-            },
-          ],
-        },
-        projects,
-      ).map((project) => project.title),
-    ).toEqual(["API", "Docs"]);
   });
 
   it("reads a member's current folder from its threads, falling back to the first mounted folder", () => {

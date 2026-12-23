@@ -1223,6 +1223,10 @@ const make = Effect.gen(function* () {
             }
             const record = Store.parseSourceRecord(factRow.record_json);
             if (record === undefined) return { denied: "invalid_source_records" as const };
+            const bindingRoom = yield* Store.loadRoomRow(sql, factRow.room_id);
+            if (bindingRoom !== undefined && bindingRoom.project_binding !== "project") {
+              return { denied: "route_unavailable" as const };
+            }
             const consistent =
               record.source === factRow.source &&
               record.event === factRow.event &&
@@ -1547,8 +1551,9 @@ const make = Effect.gen(function* () {
         const bindingRow = yield* Store.loadBindingRow(sql, row.room_id, row.binding_id);
         if (bindingRow === undefined) return;
         let targetThreadId: ThreadId | undefined;
+        const room = yield* Store.loadRoomRow(sql, row.room_id);
+        if (room !== undefined && room.project_binding !== "project") return;
         if (bindingRow.owner === "owner") {
-          const room = yield* Store.loadRoomRow(sql, row.room_id);
           if (room?.host_thread_id) targetThreadId = ThreadId.make(room.host_thread_id);
         } else {
           const member = yield* Store.loadMemberInstanceRow(sql, row.room_id, bindingRow.owner);

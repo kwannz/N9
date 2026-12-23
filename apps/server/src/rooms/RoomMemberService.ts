@@ -565,6 +565,20 @@ const makeRoomMemberService = Effect.gen(function* () {
     };
   });
 
+  const requireProjectBoundRoom = Effect.fn("RoomMemberService.requireProjectBoundRoom")(function* (
+    roomId: RoomId,
+  ) {
+    const rows = yield* sql<{ readonly project_binding: string }>`
+        SELECT project_binding FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `.pipe(Effect.mapError((cause) => (isRoomError(cause) ? cause : mapSqlError(cause))));
+    if (rows[0]?.project_binding !== "project") {
+      return yield* new RoomError({
+        code: "invalid_request",
+        message: "This room is not bound to a project yet. Bind it to a project before continuing.",
+      });
+    }
+  });
+
   const boundProjectIdOfRoom = Effect.fn("RoomMemberService.boundProjectIdOfRoom")(function* (
     roomId: RoomId,
   ) {
@@ -1013,6 +1027,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               postCommit: () => ({ stopFences }),
               run: Effect.gen(function* () {
                 yield* requireActiveRoom(input.roomId);
+                yield* requireProjectBoundRoom(input.roomId);
 
                 const templateRows = yield* sql<{
                   readonly template_id: string;
@@ -1203,6 +1218,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               postCommit: () => ({ stopFences }),
               run: Effect.gen(function* () {
                 yield* requireActiveRoom(input.roomId);
+                yield* requireProjectBoundRoom(input.roomId);
                 const botRows = yield* sql<{
                   readonly bot_id: string;
                   readonly name: string;
@@ -1377,6 +1393,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
+                yield* requireProjectBoundRoom(input.roomId);
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
                   return yield* new RoomError({
@@ -1880,6 +1897,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
+                yield* requireProjectBoundRoom(input.roomId);
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
                   return yield* new RoomError({
@@ -2158,6 +2176,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                 routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
+                yield* requireActiveRoom(input.roomId);
+                yield* requireProjectBoundRoom(input.roomId);
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
                   return { roomId: input.roomId, instanceId: input.instanceId };
