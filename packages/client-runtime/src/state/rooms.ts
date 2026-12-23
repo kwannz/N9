@@ -473,6 +473,58 @@ export function roomNoticeContextKey(input: {
   return `${input.roomId}:${input.routingMode}:${input.replyPolicy}:${input.botMemberCount}`;
 }
 
+/** Tracks the policy context a late post response belongs to. */
+export interface RoomEmptyMentionNoticeState {
+  readonly contextKey: string;
+  readonly generation: number;
+  readonly noticeKey: string | null;
+}
+
+export function initialRoomEmptyMentionNoticeState(
+  contextKey: string,
+): RoomEmptyMentionNoticeState {
+  return { contextKey, generation: 0, noticeKey: null };
+}
+
+export function syncRoomEmptyMentionNoticeContext(
+  state: RoomEmptyMentionNoticeState,
+  contextKey: string,
+): RoomEmptyMentionNoticeState {
+  if (state.contextKey === contextKey) return state;
+  return { contextKey, generation: state.generation + 1, noticeKey: null };
+}
+
+export function clearRoomEmptyMentionNotice(
+  state: RoomEmptyMentionNoticeState,
+): RoomEmptyMentionNoticeState {
+  return state.noticeKey === null ? state : { ...state, noticeKey: null };
+}
+
+export function showRoomEmptyMentionNotice(
+  state: RoomEmptyMentionNoticeState,
+  input: {
+    readonly wokeNobody: boolean;
+    readonly sentContextKey: string;
+    readonly sentGeneration: number;
+  },
+): RoomEmptyMentionNoticeState {
+  if (
+    !input.wokeNobody ||
+    state.contextKey !== input.sentContextKey ||
+    state.generation !== input.sentGeneration
+  ) {
+    return state;
+  }
+  return { ...state, noticeKey: state.contextKey };
+}
+
+export function roomEmptyMentionNoticeVisible(
+  state: RoomEmptyMentionNoticeState,
+  contextKey: string,
+): boolean {
+  return state.contextKey === contextKey && state.noticeKey === contextKey;
+}
+
 export interface RoomHomeFolderInput {
   readonly projectId: ProjectId;
   readonly hostThreadId?: Room["hostThreadId"] | null;

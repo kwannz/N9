@@ -23,9 +23,14 @@ import {
   roomHomeFolderLocked,
   roomMountedFolders,
   roomOrchestration,
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
+  roomEmptyMentionNoticeVisible,
   roomModelFailureKind,
   roomNoticeContextKey,
   roomPostWokeNobody,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
   roomThreadOpenable,
   textMentionsEveryone,
   roomTimelineAfterSequence,
@@ -931,6 +936,36 @@ describe("room thread openability and mention notices", () => {
         botMemberCount: 2,
       }),
     ).toBe("room:1:router:mentions:2");
+  });
+
+  it("keeps a notice through same-context sends, clears on A→B→A, and drops late old-context sends", () => {
+    let state = initialRoomEmptyMentionNoticeState("A");
+    const sent = state;
+    state = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(true);
+    state = clearRoomEmptyMentionNotice(state);
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(false);
+    state = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    state = syncRoomEmptyMentionNoticeContext(state, "B");
+    expect(state.noticeKey).toBeNull();
+    expect(roomEmptyMentionNoticeVisible(state, "B")).toBe(false);
+    state = syncRoomEmptyMentionNoticeContext(state, "A");
+    expect(state.generation).toBe(2);
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(false);
+    const late = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    expect(late).toBe(state);
   });
 
   it("only warns when a router mentions-policy post with bots woke nobody", () => {

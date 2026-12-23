@@ -1,3 +1,4 @@
+import { resolveProvidersForCwd } from "@n9tools/client-runtime/providerSkills";
 import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
@@ -88,6 +89,29 @@ export function isProviderOffered(input: {
  * policy allows, enabled for the project, installed and signed in; hidden models left out unless
  * selected; each provider's saved order. The current selection is always listed.
  */
+const configsForCwd = new WeakMap<ServerConfig, Map<string, ServerConfig>>();
+
+/** Reuses the config for a cwd so buildModelOptions keeps its WeakMap cache. */
+export function serverConfigForCwd<C extends ServerConfig | null | undefined>(
+  config: C,
+  cwd: string | null | undefined,
+): C {
+  if (!config) return config;
+  let byCwd = configsForCwd.get(config);
+  if (!byCwd) {
+    byCwd = new Map();
+    configsForCwd.set(config, byCwd);
+  }
+  const key = cwd ?? "";
+  let resolved = byCwd.get(key);
+  if (!resolved) {
+    const providers = resolveProvidersForCwd(config.providers, cwd ?? null);
+    resolved = providers === config.providers ? config : { ...config, providers };
+    byCwd.set(key, resolved);
+  }
+  return resolved as C;
+}
+
 export function buildModelOptions(
   config: ServerConfig | null,
   current: ModelSelection | null,

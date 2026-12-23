@@ -6177,6 +6177,48 @@ describe("room host model validation closure", () => {
     }),
   );
 
+  it.effect(
+    "reports provider_disabled before provider_unavailable for an unknown project instance",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const refused = yield* harness.rooms
+                .createRoom({
+                  name: "disabled unknown instance",
+                  projectId,
+                  modelSelection: selection("codex", "gpt-explicit"),
+                  replyPolicy: "mentions",
+                  handoffLimit: 4,
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(refused), "provider_disabled");
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            }),
+          {
+            defaultModelSelection: null,
+            providers: [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: ["claude-fallback"],
+              }),
+            ],
+            settingsOverrides: {
+              projectSettingsOverrides: {
+                [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+              },
+            } as never,
+          },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
   it.effect("uses a usable fallback when the default provider is disabled for the project", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
@@ -6411,23 +6453,28 @@ describe("room host model validation closure", () => {
         (harness) =>
           Effect.gen(function* () {
             yield* seedFolders;
-            const created = yield* harness.rooms.createRoom({
-              name: "antigravity suffix",
-              projectId,
-              modelSelection: selection("antigravity", "gemini-3.8-flash-high"),
-              replyPolicy: "mentions",
-              handoffLimit: 4,
-            });
-            const creates = yield* Ref.get(harness.threadCreates);
-            const hostCreate = creates.find(
-              (command) => command.threadId === created.room.hostThreadId,
-            );
-            assert.isDefined(hostCreate);
-            assert.deepStrictEqual(hostCreate!.modelSelection, {
-              instanceId: ProviderInstanceId.make("antigravity"),
-              model: "gemini-3.8-flash",
-              options: [{ id: "thinking", value: "high" }],
-            });
+            for (const [index, modelSelection] of [
+              selection("antigravity", "gemini-3.8-flash-high"),
+              selection("antigravity", "gemini-3.8-flash-high", []),
+            ].entries()) {
+              const created = yield* harness.rooms.createRoom({
+                name: `antigravity suffix ${index}`,
+                projectId,
+                modelSelection,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              const creates = yield* Ref.get(harness.threadCreates);
+              const hostCreate = creates.find(
+                (command) => command.threadId === created.room.hostThreadId,
+              );
+              assert.isDefined(hostCreate);
+              assert.deepStrictEqual(hostCreate!.modelSelection, {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                model: "gemini-3.8-flash",
+                options: [{ id: "thinking", value: "high" }],
+              });
+            }
           }),
         {
           defaultModelSelection: null,

@@ -2,7 +2,15 @@
 // 边界：只调用 rooms.postMessage；点名解析与投递由服务端负责，客户端不做本地路由。
 // 不变量：点发送即乐观上屏并清空输入；RPC 失败时回滚乐观消息、恢复草稿并显示原因；成功时通知回收本地乐观消息；同一时刻至多一个发送请求。
 import type { EnvironmentId, RoomId, RoomMember, RoomReplyPolicy } from "@n9tools/contracts";
-import { roomNoticeContextKey, roomPostWokeNobody } from "@n9tools/client-runtime/state/rooms";
+import {
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
+  roomEmptyMentionNoticeVisible,
+  roomNoticeContextKey,
+  roomPostWokeNobody,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
+} from "@n9tools/client-runtime/state/rooms";
 import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
@@ -43,7 +51,9 @@ export function RoomComposer(props: {
   const [closedToken, setClosedToken] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [emptyMentionNoticeKey, setEmptyMentionNoticeKey] = useState<string | null>(null);
+  const [emptyMentionNotice, setEmptyMentionNotice] = useState(() =>
+    initialRoomEmptyMentionNoticeState(""),
+  );
   const botMemberCount = props.members.filter((member) => member.kind === "bot").length;
   const noticeContextKey = roomNoticeContextKey({
     roomId: props.roomId,
@@ -51,11 +61,15 @@ export function RoomComposer(props: {
     replyPolicy: props.replyPolicy,
     botMemberCount,
   });
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale empty-mention notice when room policy context changes
+  const currentNoticeState = syncRoomEmptyMentionNoticeContext(
+    emptyMentionNotice,
+    noticeContextKey,
+  );
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale notice and advances the context generation when policy changes
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
-    setEmptyMentionNoticeKey((current) =>
-      current === null || current === noticeContextKey ? current : null,
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale notice and advances the context generation when policy changes
+    setEmptyMentionNotice((current) =>
+      syncRoomEmptyMentionNoticeContext(current, noticeContextKey),
     );
   }, [noticeContextKey]);
 
@@ -87,10 +101,11 @@ export function RoomComposer(props: {
     const localId = props.onPostStart(text);
     setSending(true);
     setError(null);
-    setEmptyMentionNoticeKey(null);
+    setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
     setDraft("");
     setCaret(0);
     setActiveIndex(0);
+    const sentNoticeState = currentNoticeState;
     const result = await post({
       environmentId: props.environmentId,
       input: { roomId: props.roomId, text },
@@ -112,7 +127,13 @@ export function RoomComposer(props: {
         recipients: result.value.recipients,
         queued: result.value.queued,
       });
-      setEmptyMentionNoticeKey(wokeNobody ? noticeContextKey : null);
+      setEmptyMentionNotice((current) =>
+        showRoomEmptyMentionNotice(current, {
+          wokeNobody,
+          sentContextKey: sentNoticeState.contextKey,
+          sentGeneration: sentNoticeState.generation,
+        }),
+      );
     }
     const utteranceNumber = result._tag === "Success" ? result.value.utteranceNumber : undefined;
     void props.onPostSettled(localId, utteranceNumber);
@@ -186,7 +207,7 @@ export function RoomComposer(props: {
             setCaret(event.currentTarget.selectionStart);
             setActiveIndex(0);
             setClosedToken(null);
-            setEmptyMentionNoticeKey(null);
+            setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
           }}
           onClick={(event) => setCaret(event.currentTarget.selectionStart)}
           onKeyDown={onKeyDown}
@@ -205,7 +226,7 @@ export function RoomComposer(props: {
           {error}
         </p>
       ) : null}
-      {emptyMentionNoticeKey === noticeContextKey ? (
+      {roomEmptyMentionNoticeVisible(currentNoticeState, noticeContextKey) ? (
         <p role="status" className="text-xs text-muted-foreground">
           <T>No member was mentioned. Add @member or @everyone to wake a bot.</T>
         </p>

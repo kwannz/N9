@@ -425,9 +425,9 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
 }
 
-type ProviderWorkspaceSnapshotRefreshInput = Parameters<
+export type ProviderWorkspaceSnapshotRefreshFamily = ReturnType<
   typeof createProviderWorkspaceSnapshotRefreshAtomFamily
->[0];
+>;
 
 /**
  * Keeps workspace snapshots for several provider instances fresh for one cwd. Reading the
@@ -435,26 +435,25 @@ type ProviderWorkspaceSnapshotRefreshInput = Parameters<
  * remounting room forms still trigger the missing snapshot scans.
  */
 export function createProviderWorkspaceSnapshotsRefreshAtomFamily(
-  input: ProviderWorkspaceSnapshotRefreshInput,
+  single: ProviderWorkspaceSnapshotRefreshFamily,
 ) {
-  const single = createProviderWorkspaceSnapshotRefreshAtomFamily(input);
   const idle: Atom.Atom<boolean> = Atom.make(false).pipe(
     Atom.withLabel("provider-workspace-snapshots-refresh:idle"),
   );
   const family = Atom.family((key: string) => {
-    const target = JSON.parse(key) as {
-      readonly environmentId: EnvironmentId;
-      readonly cwd: string;
-      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
-    };
+    const [environmentId, cwd, instanceIds] = JSON.parse(key) as [
+      EnvironmentId,
+      string,
+      ReadonlyArray<ProviderInstanceId>,
+    ];
     return Atom.make((get) => {
       let scanning = false;
-      for (const instanceId of target.instanceIds) {
+      for (const instanceId of instanceIds) {
         const state = get(
           single({
-            environmentId: target.environmentId,
+            environmentId,
             instanceId,
-            cwd: target.cwd,
+            cwd,
           }),
         );
         if (isProviderWorkspaceSnapshotScanning(state)) scanning = true;

@@ -14,10 +14,9 @@ const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotRefreshA
   providers: serverEnvironment.providersValueAtom,
   refreshProviders: serverEnvironment.refreshProviders,
 });
-const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily({
-  providers: serverEnvironment.providersValueAtom,
-  refreshProviders: serverEnvironment.refreshProviders,
-});
+const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily(
+  providerWorkspaceSnapshotRefresh,
+);
 
 export function useProviderWorkspaceSnapshotsScanning(input: {
   readonly environmentId: EnvironmentId | null;

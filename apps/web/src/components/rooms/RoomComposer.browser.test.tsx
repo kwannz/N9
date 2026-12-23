@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
     paused: false,
   } as RoomPostMessageResult,
   failure: null as string | null,
+  pending: false,
+  resolvePending: null as (() => void) | null,
 }));
 
 vi.mock(
@@ -49,13 +51,18 @@ vi.mock(
           if (state.failure !== null) {
             return Promise.resolve(AsyncResult.failure(Cause.fail(new Error(state.failure))));
           }
+          if (state.pending) {
+            return new Promise((resolve) => {
+              state.resolvePending = () => resolve(AsyncResult.success(state.result as never));
+            });
+          }
           return Promise.resolve(AsyncResult.success(state.result));
         },
     }) as never,
 );
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { RoomComposer } from "./RoomComposer";
 
 const environmentId = EnvironmentId.make("env");
@@ -99,6 +106,8 @@ function setup() {
     paused: false,
   };
   state.failure = null;
+  state.pending = false;
+  state.resolvePending = null;
 }
 
 interface ComposerOptions {
@@ -262,6 +271,25 @@ describe("RoomComposer", () => {
     await userEvent.type(input, "hello");
     await userEvent.click(page.getByRole("button", { name: "Send" }));
     await expect.poll(() => state.calls.length).toBe(1);
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+  });
+
+  it("drops a late send notice after the policy context changes", async () => {
+    setup();
+    state.result = { utteranceNumber: 1, recipients: [], queued: [], paused: false };
+    state.pending = true;
+    const rendered = await renderComposer({ replyPolicy: "mentions" });
+    await using _screen = rendered.screen;
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "hello");
+    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    await expect.poll(() => state.resolvePending).not.toBeNull();
+    await rendered.rerender({ replyPolicy: "all" });
+    await act(async () => {
+      state.resolvePending?.();
+    });
+    expect(page.getByRole("status").elements()).toHaveLength(0);
+    await rendered.rerender({ replyPolicy: "mentions" });
     expect(page.getByRole("status").elements()).toHaveLength(0);
   });
 

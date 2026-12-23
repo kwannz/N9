@@ -5,8 +5,8 @@
 import type { ModelSelection, ProjectId, ServerConfig } from "@n9tools/contracts";
 import {
   ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+  createRoomModelValidator,
   resolveRoomDefaultModelSelectionResult,
-  validateRoomModelSelection,
   type RoomModelIssue,
 } from "@n9tools/shared/roomModelDefaults";
 import type { LegacyProjectSettingsFields } from "@n9tools/shared/projectSettings";
@@ -73,6 +73,11 @@ export function roomFormModelState(
   const projectId = project?.id ?? null;
   const workspaceRoot = project?.workspaceRoot ?? null;
   const scopedConfig = serverConfigForCwd(current, workspaceRoot);
+  const validateModel = createRoomModelValidator({
+    settings: scopedConfig.settings,
+    providers: scopedConfig.providers,
+    projectId,
+  });
   const resolution = resolveRoomDefaultModelSelectionResult({
     settings: current.settings,
     providers: current.providers,
@@ -87,15 +92,7 @@ export function roomFormModelState(
     selectedModel ?? defaultSelection,
     undefined,
     projectId,
-  ).filter(
-    (option) =>
-      validateRoomModelSelection({
-        selection: option.selection,
-        settings: scopedConfig.settings,
-        providers: scopedConfig.providers,
-        projectId,
-      }).ok,
-  );
+  ).filter((option) => validateModel(option.selection).ok);
   const defaultOption =
     defaultSelection === null
       ? null

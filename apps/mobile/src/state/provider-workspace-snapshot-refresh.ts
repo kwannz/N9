@@ -11,7 +11,6 @@ export const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotR
   refreshProviders: serverEnvironment.refreshProviders,
 });
 
-export const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily({
-  providers: serverEnvironment.providersValueAtom,
-  refreshProviders: serverEnvironment.refreshProviders,
-});
+export const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily(
+  providerWorkspaceSnapshotRefresh,
+);

@@ -19,8 +19,8 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import {
+  createRoomModelValidator,
   resolveRoomDefaultModelSelectionResult,
-  validateRoomModelSelection,
 } from "@n9tools/shared/roomModelDefaults";
 import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
@@ -171,18 +171,15 @@ export function CreateRoomDialog(props: {
     : null;
   const projectDefaultSelection = resolution?.selection ?? null;
   const projectIssue = resolution?.issue ?? null;
+  const validateModel = createRoomModelValidator({
+    settings,
+    providers: scopedProviders,
+    projectId: primaryProjectId,
+    project: primaryProject,
+  });
   const modelChoices = botModelChoices(
     providerInstanceEntriesFor(scopedProviders, settings, primaryProjectId),
-  ).filter(
-    (choice) =>
-      validateRoomModelSelection({
-        selection: { instanceId: choice.instanceId, model: choice.model },
-        settings,
-        providers: scopedProviders,
-        projectId: primaryProjectId,
-        project: primaryProject,
-      }).ok,
-  );
+  ).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
   const matchesSelection = (
     choice: (typeof modelChoices)[number],
     selection: ModelSelection,

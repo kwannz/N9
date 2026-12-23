@@ -6,16 +6,21 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
+  roomEmptyMentionNoticeVisible,
   roomNoticeContextKey,
   roomOrchestration,
   roomPostWokeNobody,
   shouldRefreshRoomTimeline,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
 } from "@n9tools/client-runtime/state/rooms";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
@@ -413,7 +418,9 @@ function RoomTimelineScreen(props: {
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(props.initialError);
-  const [emptyMentionNoticeKey, setEmptyMentionNoticeKey] = useState<string | null>(null);
+  const [emptyMentionNotice, setEmptyMentionNotice] = useState(() =>
+    initialRoomEmptyMentionNoticeState(""),
+  );
 
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
@@ -476,10 +483,14 @@ function RoomTimelineScreen(props: {
     replyPolicy: noticeReplyPolicy,
     botMemberCount,
   });
+  const currentNoticeState = syncRoomEmptyMentionNoticeContext(
+    emptyMentionNotice,
+    noticeContextKey,
+  );
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
-    setEmptyMentionNoticeKey((current) =>
-      current === null || current === noticeContextKey ? current : null,
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale notice and advances the context generation when policy changes
+    setEmptyMentionNotice((current) =>
+      syncRoomEmptyMentionNoticeContext(current, noticeContextKey),
     );
   }, [noticeContextKey]);
 
@@ -608,7 +619,8 @@ function RoomTimelineScreen(props: {
     const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
-    setEmptyMentionNoticeKey(null);
+    const sentNoticeState = currentNoticeState;
+    setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
     // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
     setDraft("");
     setComposerKey((current) => current + 1);
@@ -650,7 +662,13 @@ function RoomTimelineScreen(props: {
       recipients: result.value.recipients,
       queued: result.value.queued,
     });
-    setEmptyMentionNoticeKey(wokeNobody ? noticeContextKey : null);
+    setEmptyMentionNotice((current) =>
+      showRoomEmptyMentionNotice(current, {
+        wokeNobody,
+        sentContextKey: sentNoticeState.contextKey,
+        sentGeneration: sentNoticeState.generation,
+      }),
+    );
     refreshTimeline();
     refreshContext();
   };
@@ -1056,12 +1074,12 @@ function RoomTimelineScreen(props: {
           multiline
           onTextChanged={(change) => {
             setDraft(change.text);
-            setEmptyMentionNoticeKey(null);
+            setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
           }}
           onBeforeTextChange={(edit) => (canChange ? edit.proposedText : edit.text)}
           layout={{ minHeight: 72 }}
         />
-        {emptyMentionNoticeKey === noticeContextKey ? (
+        {roomEmptyMentionNoticeVisible(currentNoticeState, noticeContextKey) ? (
           <Text fontSize={12} color={theme.muted} numberOfLines={0}>
             {m(msg("No member was mentioned. Add @member or @everyone to wake a bot."))}
           </Text>

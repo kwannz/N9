@@ -77,6 +77,17 @@ function validateAgainst(
       issue: issueFor("default_model_missing", ROOM_DEFAULT_MODEL_MISSING_MESSAGE, null),
     };
   }
+  if (!resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId)) {
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: issueFor(
+        "provider_disabled",
+        `Provider instance '${selection.instanceId}' is disabled for this project.`,
+        selection,
+      ),
+    };
+  }
   const provider = providerFor(selection, providers);
   if (provider === undefined) {
     return {
@@ -85,17 +96,6 @@ function validateAgainst(
       issue: issueFor(
         "provider_unavailable",
         `Provider instance '${selection.instanceId}' was not found.`,
-        selection,
-      ),
-    };
-  }
-  if (!resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId)) {
-    return {
-      ok: false,
-      normalizedSelection: null,
-      issue: issueFor(
-        "provider_disabled",
-        `Provider instance '${selection.instanceId}' is disabled for this project.`,
         selection,
       ),
     };
@@ -179,9 +179,7 @@ function validateAgainst(
   let options = normalized.options;
   if (antigravityTarget !== undefined) {
     const selections = new Map((options ?? []).map((option) => [option.id, option]));
-    if (options?.length !== 0) {
-      selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
-    }
+    selections.set(antigravityTarget.thinking.id, antigravityTarget.thinking);
     for (const option of options ?? []) selections.set(option.id, option);
     options = selections.size === 0 ? undefined : [...selections.values()];
   }
@@ -196,14 +194,17 @@ function validateAgainst(
   };
 }
 
-export function validateRoomModelSelection(input: {
-  readonly selection: ModelSelection | null;
+export interface RoomModelValidationContext {
   readonly settings: ServerSettings;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly projectId: ProjectId | null;
   readonly project?: RoomModelProject | null;
   readonly workspaceRoot?: string | undefined;
-}): RoomModelValidation {
+}
+
+export function createRoomModelValidator(
+  input: RoomModelValidationContext,
+): (selection: ModelSelection | null) => RoomModelValidation {
   const resolved = resolveProjectSettings(
     input.settings,
     input.projectId,
@@ -213,7 +214,13 @@ export function validateRoomModelSelection(input: {
     input.providers,
     input.workspaceRoot ?? input.project?.workspaceRoot,
   );
-  return validateAgainst(input.selection, resolved, providers, input.projectId);
+  return (selection) => validateAgainst(selection, resolved, providers, input.projectId);
+}
+
+export function validateRoomModelSelection(
+  input: RoomModelValidationContext & { readonly selection: ModelSelection | null },
+): RoomModelValidation {
+  return createRoomModelValidator(input)(input.selection);
 }
 
 export function resolveRoomDefaultModelSelectionResult(input: {

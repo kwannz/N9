@@ -16,7 +16,7 @@ import {
   roomFormModelState,
   roomModelMenuItems,
 } from "./newRoomForm.logic.ts";
-import type { ModelOption } from "../modelPicker/modelOptions.ts";
+import { serverConfigForCwd, type ModelOption } from "../modelPicker/modelOptions.ts";
 
 const provider = (
   instanceId: string,
@@ -202,6 +202,30 @@ describe("nitro room model defaults closure", () => {
     expect(loading.status).toBe("loading");
     expect(loading.defaultSelection).toBeNull();
     expect(loading.issue).toBeNull();
+  });
+
+  it("reuses the workspace-scoped config across renders", () => {
+    const base = provider("codex", ["global-model"]);
+    const config = fixture({
+      providers: [
+        {
+          ...base,
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/project",
+              checkedAt: "2026-01-01T00:00:00.000Z",
+              slashCommands: [],
+              skills: [],
+              models: [{ slug: "workspace-model", name: "Workspace Model", capabilities: null }],
+            },
+          ],
+        } as never,
+      ],
+    });
+    const first = serverConfigForCwd(config, "/workspace/project");
+    const second = serverConfigForCwd(config, "/workspace/project");
+    expect(first).toBe(second);
+    expect(first).not.toBe(config);
   });
 
   it("returns the default row to its catalog selection when pick matches alias+options default", () => {

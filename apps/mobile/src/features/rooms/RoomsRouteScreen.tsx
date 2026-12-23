@@ -6,16 +6,21 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
   roomMountedFolders,
+  roomEmptyMentionNoticeVisible,
   roomNoticeContextKey,
   roomOrchestration,
   roomPostWokeNobody,
   shouldRefreshRoomTimeline,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
 } from "@n9tools/client-runtime/state/rooms";
 import {
   MessageId,
@@ -383,7 +388,9 @@ function RoomTimelineScreen(props: {
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(props.initialError);
-  const [emptyMentionNoticeKey, setEmptyMentionNoticeKey] = useState<string | null>(null);
+  const [emptyMentionNotice, setEmptyMentionNotice] = useState(() =>
+    initialRoomEmptyMentionNoticeState(""),
+  );
 
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
@@ -447,11 +454,15 @@ function RoomTimelineScreen(props: {
     replyPolicy: noticeReplyPolicy,
     botMemberCount,
   });
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale empty-mention notice when room policy context changes
+  const currentNoticeState = syncRoomEmptyMentionNoticeContext(
+    emptyMentionNotice,
+    noticeContextKey,
+  );
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears the stale notice and advances the context generation when policy changes
   useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale empty-mention notice when room policy context changes
-    setEmptyMentionNoticeKey((current) =>
-      current === null || current === noticeContextKey ? current : null,
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale notice and advances the context generation when policy changes
+    setEmptyMentionNotice((current) =>
+      syncRoomEmptyMentionNoticeContext(current, noticeContextKey),
     );
   }, [noticeContextKey]);
 
@@ -568,7 +579,8 @@ function RoomTimelineScreen(props: {
     const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
-    setEmptyMentionNoticeKey(null);
+    const sentNoticeState = currentNoticeState;
+    setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
     // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
     setDraft("");
     setPendingMessages((current) => [
@@ -607,7 +619,13 @@ function RoomTimelineScreen(props: {
       recipients: result.value.recipients,
       queued: result.value.queued,
     });
-    setEmptyMentionNoticeKey(wokeNobody ? noticeContextKey : null);
+    setEmptyMentionNotice((current) =>
+      showRoomEmptyMentionNotice(current, {
+        wokeNobody,
+        sentContextKey: sentNoticeState.contextKey,
+        sentGeneration: sentNoticeState.generation,
+      }),
+    );
     refreshTimeline();
     refreshContext();
   };
@@ -989,7 +1007,7 @@ function RoomTimelineScreen(props: {
           value={draft}
           onChangeText={(value) => {
             setDraft(value);
-            setEmptyMentionNoticeKey(null);
+            setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
           }}
           editable={canChange}
           placeholder={
@@ -1001,7 +1019,7 @@ function RoomTimelineScreen(props: {
           }
           multiline
         />
-        {emptyMentionNoticeKey === noticeContextKey ? (
+        {roomEmptyMentionNoticeVisible(currentNoticeState, noticeContextKey) ? (
           <Text
             className="text-xs text-foreground-muted"
             accessibilityLiveRegion="polite"

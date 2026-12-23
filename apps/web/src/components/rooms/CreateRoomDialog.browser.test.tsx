@@ -11,6 +11,7 @@ import {
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -40,7 +41,12 @@ const n9Provider = provider("codex", "N9", [
 const codexProvider = provider("claudeAgent", "Codex", [{ slug: "gpt-5", name: "GPT" }]);
 
 const state = vi.hoisted(() => ({
-  projects: [] as ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
+  projects: [] as ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot?: string;
+  }>,
+  refreshCalls: [] as Array<unknown>,
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   commandMode: "success" as "success" | "failure",
   failure: null as string | null,
@@ -94,24 +100,25 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(
-  import("../chat/useProviderWorkspaceSnapshotRefresh"),
-  () => ({ useProviderWorkspaceSnapshotsScanning: () => false }) as never,
-);
-
 vi.mock(import("../../state/server"), async () => {
   const { Atom: AtomModule } = await import("effect/reactivity");
   return {
     serverEnvironment: {
       providersValueAtom: () => AtomModule.make(state.providers),
       configValueAtom: () => AtomModule.make(state.config),
-      refreshProviders: vi.fn(),
+      refreshProviders: {
+        label: "refresh-providers",
+        run: (_registry: unknown, input: unknown) => {
+          state.refreshCalls.push(input);
+          return Effect.succeed({ providers: state.providers ?? [] });
+        },
+      },
     },
   } as never;
 });
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { CreateRoomDialog } from "./CreateRoomDialog";
 
 const environmentId = EnvironmentId.make("env");
@@ -130,6 +137,7 @@ function setup() {
   state.providers = [];
   state.config = null;
   state.failureCode = null;
+  state.refreshCalls = [];
 }
 
 describe("CreateRoomDialog folders", () => {
@@ -527,6 +535,106 @@ describe("CreateRoomDialog folders", () => {
       .toBeVisible();
   });
 
+  it("shows a workspace-only default model through the real snapshot refresh path", async () => {
+    setup();
+    const workspaceRoot = "/workspace/home";
+    state.projects = [{ id: home, title: "Home app", workspaceRoot }];
+    const workspaceProvider = {
+      ...n9Provider,
+      workspaceSnapshots: [
+        {
+          cwd: workspaceRoot,
+          checkedAt: "2099-01-01T00:00:00.000Z",
+          slashCommands: [],
+          skills: [],
+          models: [
+            {
+              slug: "workspace-model",
+              name: "Workspace Model",
+              isCustom: false,
+              capabilities: null,
+            },
+          ],
+        },
+      ],
+    } as unknown as ServerProvider;
+    state.providers = [workspaceProvider];
+    state.config = {
+      environment: { capabilities: { providerWorkspaceSnapshotsOnDemand: true } },
+    };
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: n9Provider.instanceId,
+        model: "workspace-model",
+      },
+    } as never;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("N9 · Workspace Model");
+    expect(state.refreshCalls).toHaveLength(0);
+  });
+
+  it("refreshes the usage clock when the dialog opens", async () => {
+    using _timers = fakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    setup();
+    const limited = {
+      ...n9Provider,
+      usageLimits: {
+        checkedAt: "2026-01-01T00:00:00.000Z",
+        windows: [
+          {
+            id: "five_hour",
+            kind: "session",
+            label: "Session",
+            usedPercent: 100,
+            resetsAt: "2026-01-01T01:00:00.000Z",
+            windowDurationMins: 300,
+          },
+        ],
+      },
+    } as unknown as ServerProvider;
+    state.providers = [limited, codexProvider];
+    state.settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      defaultModelSelection: {
+        instanceId: n9Provider.instanceId,
+        model: "deepseek-chat",
+      },
+      fallbackModelSelection: {
+        instanceId: codexProvider.instanceId,
+        model: "gpt-5",
+      },
+    } as never;
+    const ui = (open: boolean) => (
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open={open}
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />
+    );
+    await using screen = await render(ui(true));
+    expect(page.getByRole("combobox", { name: "Default model" }).element().textContent).toContain(
+      "Codex · GPT",
+    );
+    await screen.rerender(ui(false));
+    vi.setSystemTime(Date.parse("2026-01-01T02:00:00.000Z"));
+    await screen.rerender(ui(true));
+    expect(page.getByRole("combobox", { name: "Default model" }).element().textContent).toContain(
+      "N9 · DeepSeek Chat",
+    );
+    expect(state.refreshCalls).toHaveLength(0);
+  });
   it.each([
     {
       code: "default_model_missing",
