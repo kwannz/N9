@@ -19,6 +19,8 @@ const state = vi.hoisted(() => ({
   config: null as unknown,
   createResult: null as unknown,
   createCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  createProjectCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  projectCreateResult: null as unknown,
   instantiateCalls: [] as Array<unknown>,
   navigationCalls: [] as Array<unknown>,
 }));
@@ -127,6 +129,7 @@ vi.mock("@effect/atom-react", async () => {
       if (atom?.__key === "snapshot") return state.snapshot;
       if (atom?.__key === "config") return state.config;
       if (atom?.__key === "templates") return AsyncResult.success({ templates: [] });
+      if (atom?.__key === "canCreateProject") return true;
       return null;
     },
   } as never;
@@ -138,6 +141,14 @@ vi.mock("../../state/shell", () => ({
 
 vi.mock("../../state/server", () => ({
   serverEnvironment: { configValueAtom: () => ({ __key: "config" }) },
+}));
+vi.mock("../../state/projects", () => ({
+  projectEnvironment: {
+    createNew: {
+      __key: "createProject",
+      permissionAtom: () => ({ __key: "canCreateProject" }),
+    },
+  },
 }));
 
 vi.mock("./roomAtoms", () => ({
@@ -157,6 +168,16 @@ vi.mock("../../state/use-atom-command", async () => {
       if (command.__key === "create") {
         state.createCalls.push(input as never);
         return state.createResult ?? AsyncResult.success({ room: { id: "room:new" } });
+      }
+      if (command.__key === "createProject") {
+        state.createProjectCalls.push(input as never);
+        return (
+          state.projectCreateResult ??
+          AsyncResult.success({
+            projectId: ProjectId.make("project:new"),
+            workspaceRoot: "/repo/new",
+          })
+        );
       }
       state.instantiateCalls.push(input);
       return AsyncResult.success(undefined);
@@ -199,6 +220,8 @@ function provider(
 function configure(defaultModelSelection: ModelSelection): void {
   state.createResult = null;
   state.createCalls = [];
+  state.createProjectCalls = [];
+  state.projectCreateResult = null;
   state.instantiateCalls = [];
   state.navigationCalls = [];
   state.snapshot = {
@@ -293,6 +316,7 @@ describe("NewRoomForm", () => {
         environmentId,
         input: {
           name: "ops room",
+          projectId,
           mountedFolders: [{ projectId, access: "read-write" }],
           replyPolicy: "mentions",
           handoffLimit: 8,
@@ -300,6 +324,53 @@ describe("NewRoomForm", () => {
             instanceId: ProviderInstanceId.make("codex"),
             model: "gpt-other",
           },
+        },
+      });
+    } finally {
+      rendered.dispose();
+    }
+  });
+
+  it("switches the bound project access and creates a project inline", async () => {
+    configure({ instanceId: ProviderInstanceId.make("codex"), model: "gpt-room" });
+    const rendered = renderForm();
+    try {
+      clickText(rendered.container, "Read-write");
+      const accessButton = rendered.container.querySelector<HTMLElement>(
+        'button[aria-label="Project access"]',
+      );
+      expect(accessButton?.textContent).toBe("Read-only");
+      clickText(rendered.container, "New project");
+      const projectInput = [...rendered.container.querySelectorAll("input")].find(
+        (input) => input.placeholder === "New project name",
+      );
+      expect(projectInput).toBeDefined();
+      await act(async () => {
+        setInputValue(projectInput!, "Fresh Repo");
+      });
+      clickText(rendered.container, "Create project");
+      await vi.waitFor(() => expect(state.createProjectCalls).toHaveLength(1));
+      expect(state.createProjectCalls[0]).toEqual({
+        environmentId,
+        input: { name: "Fresh Repo" },
+      });
+      await vi.waitFor(() => expect(rendered.container.textContent).toContain("Fresh Repo"));
+      const nameInput = [...rendered.container.querySelectorAll("input")].find(
+        (input) => input.placeholder !== "New project name",
+      );
+      await act(async () => {
+        setInputValue(nameInput!, "new repo room");
+      });
+      clickText(rendered.container, "Create");
+      await vi.waitFor(() => expect(state.createCalls).toHaveLength(1));
+      expect(state.createCalls[0]).toEqual({
+        environmentId,
+        input: {
+          name: "new repo room",
+          projectId: ProjectId.make("project:new"),
+          mountedFolders: [{ projectId: ProjectId.make("project:new"), access: "read-only" }],
+          replyPolicy: "mentions",
+          handoffLimit: 8,
         },
       });
     } finally {

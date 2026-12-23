@@ -286,9 +286,11 @@ const setupGroupRoom = (
       },
     });
 
+    const roundProjectId = ProjectId.make("proj-round-scratch");
     const created = yield* rooms.createRoom({
       name: "Wave1 Group Room",
-      folders: [],
+      projectId: roundProjectId,
+      mountedFolders: [{ projectId: roundProjectId, access: "read-write" }],
       replyPolicy: "mentions",
       handoffLimit: 8,
       runtimeModeCeiling: "approval-required",
@@ -408,7 +410,10 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         // Router mode regression: unchanged routing, zero room_rounds rows created.
         const routerRoom = yield* rooms.createRoom({
           name: "Router Regression Room",
-          folders: [],
+          projectId: ProjectId.make("proj-round-scratch"),
+          mountedFolders: [
+            { projectId: ProjectId.make("proj-round-scratch"), access: "read-write" },
+          ],
           replyPolicy: "mentions",
           handoffLimit: 8,
           runtimeModeCeiling: "approval-required",
@@ -983,36 +988,27 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         );
         assert.isTrue(Exit.isFailure(askExit));
 
-        // 3. removeFolder cancels active round and calls stopSessionsForRoom.
+        // 3. setFolderAccess downgrade cancels active round and calls stopSessionsForRoom.
         const rFolder = yield* setupGroupRoom(stateDir, () => ({
           mode: "group_engine",
           engineMode: "free_form",
           moderatorInstanceId: null,
           maxTurnsPerRound: 2,
         }));
-        yield* rooms.addFolder({
-          roomId: rFolder.roomId,
-          projectId: ProjectId.make("proj-a"),
-          access: "read-write",
-        });
-        yield* rooms.addFolder({
-          roomId: rFolder.roomId,
-          projectId: ProjectId.make("proj-b"),
-          access: "read-write",
-        });
         yield* rooms.postHumanMessage({ roomId: rFolder.roomId, text: "Work with folders" });
         const folderRound = yield* rooms.getActiveRound(rFolder.roomId);
         assert.strictEqual(folderRound?.status, "active");
         stoppedIsolatedRooms.length = 0;
 
-        yield* rooms.removeFolder({
+        yield* rooms.setFolderAccess({
           commandId: CommandId.make(`cmd-rm-folder-${yield* random.uuidV4()}`),
           roomId: rFolder.roomId,
-          projectId: ProjectId.make("proj-b"),
+          projectId: ProjectId.make("proj-round-scratch"),
+          access: "read-only",
         });
         const afterRmFolder = yield* readRoomRoundById(sql, folderRound!.roundId);
         assert.strictEqual(afterRmFolder?.status, "cancelled");
-        assert.strictEqual(afterRmFolder?.stopReason, "room_folder_removed");
+        assert.strictEqual(afterRmFolder?.stopReason, "room_folder_access_downgraded");
         assert.include(stoppedIsolatedRooms, rFolder.roomId);
 
         // 4. updateInstance narrowing folderAccess cancels active round and calls stopSessionsForRoom.
@@ -1022,11 +1018,6 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
           moderatorInstanceId: null,
           maxTurnsPerRound: 2,
         }));
-        yield* rooms.addFolder({
-          roomId: rNarrow.roomId,
-          projectId: ProjectId.make("proj-a"),
-          access: "read-write",
-        });
         yield* rooms.postHumanMessage({ roomId: rNarrow.roomId, text: "@Alpha inspect" });
         const narrowRound = yield* rooms.getActiveRound(rNarrow.roomId);
         assert.strictEqual(narrowRound?.status, "active");
@@ -1036,7 +1027,10 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
           commandId: CommandId.make(`cmd-narrow-${yield* random.uuidV4()}`),
           roomId: rNarrow.roomId,
           instanceId: rNarrow.alphaId,
-          folderAccess: { kind: "none" },
+          folderAccess: {
+            kind: "subset",
+            folders: [{ projectId: ProjectId.make("proj-round-scratch"), access: "read-only" }],
+          },
         });
         const afterNarrow = yield* readRoomRoundById(sql, narrowRound!.roundId);
         assert.strictEqual(afterNarrow?.status, "cancelled");

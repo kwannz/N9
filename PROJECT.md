@@ -27,7 +27,7 @@ git merge --no-ff vX.Y.Z
 
 同步时需要重点复核的 fork 相交文件：
 
-- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F027 条目）
+- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F028 条目）
 - `apps/server/src/rooms/RoomService.ts`、`apps/server/src/rooms/RoomMemberService.ts`、`apps/server/src/rooms/round/`
 - `apps/server/src/bots/BotService.ts`、`apps/server/src/bots/BotTemplateService.ts`
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
@@ -40,8 +40,8 @@ git merge --no-ff vX.Y.Z
 ### 2.1 Rooms 与 Bot 模板/实例隔离
 
 - BotTemplate 是可复用、带版本号的模板；Room 添加成员时从模板实例化隔离的 `RoomMemberInstance`（独立身份、会话、记忆与生命周期），模板变更不会静默影响已运行的成员。
-- 支持 0/1/N 项目文件夹挂载（含无目录纯群聊），锁定主 Home 文件夹；每个文件夹使用独立线程。
-- 成员实例支持本 Room 覆盖：显示名、`runtimeModeLimit`、`Allow MCP tools`、文件夹访问范围；有效权限取成员设置与房间上限中更严格者。
+- 一个 Room 只绑定一个项目（`rooms.project_binding = 'project'|'legacy'`，单个 `room_folders` 挂载与真实 `host_thread_id`），在项目工作区内运行；旧版 0/多文件夹/无宿主线程房间保留为只读历史，可通过 `rooms.bindProject` 绑定。
+- 成员实例支持本 Room 覆盖：显示名、`runtimeModeLimit`、`Allow MCP tools`、项目访问范围（不能排除房间绑定项目，也不能扩大房间权限）；有效权限取成员设置与房间上限中更严格者。
 - 模板默认软删、移出成员 tombstone；移除跨群全局 `bots.admin` 开关，改为 Room 级目录/能力授权；移出成员前中断在途 provider run。
 - 移除了仓库内 `n9-bots/` 个人样例目录，不再在运行期自动导入。
 
@@ -61,7 +61,15 @@ git merge --no-ff vX.Y.Z
 - 新增契约 `BotCreateInput` 的 `{ templateId }` / `{ spec }` 互斥 union 与 `{ kind: "bot_snapshot" }` 隐藏模板来源；隐藏快照不进入模板列表、`rooms.listBots`、`@` 提及、`rooms.summon`、`rooms.addMember` / `rooms.updateBot` / `rooms.instantiateMember`。
 - 上游特性（如 approve-stop-asking、computer-use、v0.4.0 ForkMigrations 懒加载清单）在同步时保留。
 
-## 3. Fork 迁移账本（F001–F027）
+### 2.4 Room–项目默认绑定（F028，M3/M4）
+
+- F028 迁移新增 `rooms.project_binding`（`project` / `legacy`）并回填 `room_human_utterances.thread_id`；单挂载且有真实宿主线程的旧房间归为 `project`，其余归为 `legacy`。
+- 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无待处理工作，幂等 `commandId`）绑定旧版房间。
+- 旧版房间历史保持可读，但新的发言、成员运行、恢复、定时任务等被拒绝并给出绑定提示；旧合成宿主消息仍显示为不可打开。
+- 项目归档不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作，Web 提供旧版房间绑定对话框。
+- 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不属于成员活动线程集合的 `thread` 路由参数。
+
+## 3. Fork 迁移账本（F001–F028）
 
 - 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。
 - F001–F015：fork 账本基线、本地问题与 Rooms/RoomContext、动态工作流、摘要/置顶/索引、文件夹/管理员 Bot、归档、定时任务、成员心跳、帖子等。
@@ -70,11 +78,12 @@ git merge --no-ff vX.Y.Z
 - F022：删除 `_legacy_*` 旧表。
 - F023–F025：RoomDispatch 台账、升级与 live 归一化。
 - F027：重建 `orchestration_v2_projection_threads_active_shell_idx`，在 `project_id` 后补入 `deleted_at`、`archived_at` 谓词列，使 `listOlderSettledThreads` 的旧线程分页与计数查询保持覆盖索引读取。
+- F028：新增 `rooms.project_binding`（`project`/`legacy`，默认 `legacy`）并回填单挂载且有真实宿主线程的房间为 `project`；新增 `room_human_utterances.thread_id` 并回填旧宿主线程引用。
 - 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
 
 ## 4. 关键代码位置
 
-- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F027`
+- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F028`
 - `apps/server/src/rooms/`（含 `round/`）
 - `apps/server/src/bots/`（`BotService.ts`、`BotTemplateService.ts`）
 - `apps/server/src/contextHub/`、`apps/server/src/dispatch/`

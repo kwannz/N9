@@ -145,6 +145,39 @@ export function effectiveInstanceFolders(
   }
 }
 
+/** Whether a member's folder grant includes the project a bound room belongs to. */
+export function memberFolderAccessIncludesProject(
+  memberAccess: MemberFolderAccess,
+  projectId: ProjectId,
+): boolean {
+  switch (memberAccess.kind) {
+    case "none":
+      return false;
+    case "all_mounted":
+      return true;
+    case "subset":
+      return memberAccess.folders.some((folder) => folder.projectId === projectId);
+    default: {
+      const _exhaustive: never = memberAccess;
+      return _exhaustive;
+    }
+  }
+}
+
+/**
+ * Effective folders for a room bound to one project: the bound project is never excluded by a
+ * member grant, so a stale `none`/excluding `subset` falls back to the room's own mount access.
+ */
+export function effectiveInstanceFoldersForBoundProject(
+  roomMounts: ReadonlyArray<Pick<RoomFolderMount, "projectId" | "access">>,
+  memberAccess: MemberFolderAccess,
+  boundProjectId: ProjectId,
+): ReadonlyArray<MemberFolderGrant> {
+  const effective = effectiveInstanceFolders(roomMounts, memberAccess);
+  if (effective.some((folder) => folder.projectId === boundProjectId)) return effective;
+  return roomMounts.map(({ projectId, access }) => ({ projectId, access }));
+}
+
 export const RoomMemberCapability = Schema.Literals([
   "room.read_timeline",
   "room.ask",
@@ -362,6 +395,11 @@ export const ROOM_ACTIONS = {
   "rooms.removeMemberInstance": {
     requiredScopes: [AuthProvidersManageScope],
     destructive: true,
+    allowBotCaller: false,
+  },
+  "rooms.bindProject": {
+    requiredScopes: [AuthProvidersManageScope],
+    destructive: false,
     allowBotCaller: false,
   },
   "rooms.addFolder": {

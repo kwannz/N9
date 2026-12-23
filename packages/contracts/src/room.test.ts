@@ -7,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   RoomAddMemberInput,
+  RoomBindProjectInput,
   RoomBot,
   RoomCreateInput,
   RoomSummary,
@@ -16,6 +17,7 @@ import {
   isSyntheticRoomHostThreadId,
   roomFolderIds,
   roomHasRealHostThread,
+  roomProjectBinding,
 } from "./room.ts";
 
 const decodeTimelineInput = Schema.decodeUnknownSync(RoomTimelineInput);
@@ -274,5 +276,61 @@ describe("room host thread and creation model contract", () => {
       modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
     });
     expect(decoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
+  });
+
+  it("decodes optional projectBinding and derives it for older servers", () => {
+    const decodeSummary = Schema.decodeUnknownSync(RoomSummary);
+    const withoutBinding = decodeSummary({
+      room,
+      members: [],
+      state,
+    });
+    expect(withoutBinding.room.projectBinding).toBeUndefined();
+    expect(roomProjectBinding(withoutBinding.room)).toBe("legacy");
+    expect(
+      roomProjectBinding({
+        folders: ["project-1"],
+        hostThreadId: "thread-real",
+        hasHostThread: true,
+      }),
+    ).toBe("project");
+    expect(
+      roomProjectBinding({
+        folders: ["project-1", "project-2"],
+        hostThreadId: "thread-real",
+        hasHostThread: true,
+      }),
+    ).toBe("legacy");
+    expect(roomProjectBinding({ isZeroFolder: true, hostThreadId: "room-host:room-1" })).toBe(
+      "legacy",
+    );
+    const withBinding = decodeSummary({
+      room: { ...room, projectBinding: "legacy" },
+      members: [],
+      state,
+    });
+    expect(withBinding.room.projectBinding).toBe("legacy");
+    expect(
+      roomProjectBinding({
+        projectBinding: "project",
+        folders: [],
+        hostThreadId: "room-host:room-1",
+      }),
+    ).toBe("project");
+  });
+
+  it("decodes bindProject input with optional access, model and commandId", () => {
+    const decodeBind = Schema.decodeUnknownSync(RoomBindProjectInput);
+    const decoded = decodeBind({ roomId: "room-1", projectId: "project-1" });
+    expect(decoded).toEqual({ roomId: "room-1", projectId: "project-1" });
+    const full = decodeBind({
+      roomId: "room-1",
+      projectId: "project-1",
+      access: "read-only",
+      modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
+      commandId: "bind-1",
+    });
+    expect(full.access).toBe("read-only");
+    expect(full.commandId).toBe("bind-1");
   });
 });

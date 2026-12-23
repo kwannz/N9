@@ -64,7 +64,12 @@ export type RoomContextRoom = Pick<
   Room,
   "id" | "projectId" | "folders" | "replyPolicy" | "handoffLimit"
 > &
-  Partial<Pick<Room, "mountedFolders" | "isZeroFolder" | "orchestration" | "hasHostThread">> & {
+  Partial<
+    Pick<
+      Room,
+      "mountedFolders" | "isZeroFolder" | "orchestration" | "hasHostThread" | "projectBinding"
+    >
+  > & {
     readonly hostThreadId?: Room["hostThreadId"] | null;
   };
 

@@ -19,7 +19,13 @@ import {
 import { BOT_WS_METHODS } from "./bot.ts";
 import { clientRpcRequiredScopes } from "./clientRpcPermissions.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
-import { ROOM_ACTIONS, effectiveInstanceFolders, type RoomFolderMount } from "./roomAccess.ts";
+import {
+  ROOM_ACTIONS,
+  effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
+  memberFolderAccessIncludesProject,
+  type RoomFolderMount,
+} from "./roomAccess.ts";
 
 const decodeBotTemplateId = Schema.decodeUnknownSync(BotTemplateId);
 const decodeBotTemplateSpec = Schema.decodeSync(BotTemplateSpec);
@@ -63,6 +69,41 @@ describe("roomAccess and BotTemplate contracts", () => {
       { projectId: projectA, access: "read-only" },
       { projectId: projectB, access: "read-only" },
     ]);
+  });
+
+  it("keeps a bound room's project in effective folders and reports grant inclusion", () => {
+    expect(memberFolderAccessIncludesProject({ kind: "all_mounted" }, projectA)).toBe(true);
+    expect(memberFolderAccessIncludesProject({ kind: "none" }, projectA)).toBe(false);
+    expect(
+      memberFolderAccessIncludesProject(
+        { kind: "subset", folders: [{ projectId: projectA, access: "read-only" }] },
+        projectA,
+      ),
+    ).toBe(true);
+    expect(
+      memberFolderAccessIncludesProject(
+        { kind: "subset", folders: [{ projectId: projectB, access: "read-write" }] },
+        projectA,
+      ),
+    ).toBe(false);
+
+    expect(effectiveInstanceFoldersForBoundProject(mounts, { kind: "none" }, projectA)).toEqual([
+      { projectId: projectA, access: "read-write" },
+      { projectId: projectB, access: "read-only" },
+    ]);
+    expect(
+      effectiveInstanceFoldersForBoundProject(
+        mounts,
+        {
+          kind: "subset",
+          folders: [{ projectId: projectA, access: "read-only" }],
+        },
+        projectA,
+      ),
+    ).toEqual([{ projectId: projectA, access: "read-only" }]);
+    expect(ROOM_ACTIONS["rooms.bindProject"].requiredScopes).toEqual([AuthProvidersManageScope]);
+    expect(ROOM_ACTIONS["rooms.bindProject"].allowBotCaller).toBe(false);
+    expect(clientRpcRequiredScopes("rooms.bindProject", {})).toEqual([AuthProvidersManageScope]);
   });
 
   it("enforces ROOM_ACTIONS scopes and blocks bot callers on all botTemplates.* actions", () => {

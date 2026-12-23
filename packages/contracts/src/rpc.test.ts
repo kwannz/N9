@@ -7,6 +7,7 @@ import * as fc from "fast-check";
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   clientRpcRequiredScopes,
   ProjectId,
   ProviderInstanceId,
@@ -82,6 +83,21 @@ describe("WebSocket RPC contracts", () => {
         }),
       ),
     ).toBe(true);
+  });
+
+  it("registers rooms.bindProject and guards project creation on the client", () => {
+    expect(WsRpcGroup.requests.has(WS_METHODS.roomsBindProject)).toBe(true);
+    expect(clientRpcRequiredScopes(WS_METHODS.roomsBindProject, {})).toEqual([
+      AuthProvidersManageScope,
+    ]);
+    expect(clientRpcRequiredScopes(WS_METHODS.projectsCreateNew, {})).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    const bind = WsRpcGroup.requests.get(WS_METHODS.roomsBindProject);
+    if (bind === undefined) throw new Error("rooms.bindProject is not registered");
+    const decode = Schema.decodeUnknownExit(bind.payloadSchema);
+    expect(Exit.isSuccess(decode({ roomId: "room-1", projectId: "project-1" }))).toBe(true);
+    expect(Exit.isFailure(decode({ roomId: "room-1" }))).toBe(true);
   });
 
   it("registers the thin room summary and member session controls behind orchestration operate", () => {

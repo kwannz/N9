@@ -1,13 +1,16 @@
 // 职责：房间成员的实例级配置编辑器：展示 pinnedVersion 与模板新版本，编辑运行模式上限、MCP 开关与目录授权子集。
 // 边界：只调用 rooms.updateMemberInstance / rooms.rotateMemberSession；不修改模板本身。
-import type {
-  BotTemplate,
-  EnvironmentId,
-  MemberFolderAccess,
-  Room,
-  RoomId,
-  RoomMemberOverrides,
-  RuntimeMode,
+import {
+  memberFolderAccessIncludesProject,
+  roomProjectBinding,
+  type BotTemplate,
+  type EnvironmentId,
+  type MemberFolderAccess,
+  type ProjectId,
+  type Room,
+  type RoomId,
+  type RoomMemberOverrides,
+  type RuntimeMode,
 } from "@n9tools/contracts";
 import { roomMountedFolders, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
@@ -31,13 +34,29 @@ interface MemberDraft {
   readonly folderAccess: MemberFolderAccess;
 }
 
-function draftFromMember(member: RoomInstanceMember): MemberDraft {
+function normalizeFolderAccess(
+  folderAccess: MemberFolderAccess,
+  boundProjectId: ProjectId | null,
+): MemberFolderAccess {
+  if (boundProjectId !== null && !memberFolderAccessIncludesProject(folderAccess, boundProjectId)) {
+    return { kind: "all_mounted" };
+  }
+  return folderAccess;
+}
+
+function draftFromMember(
+  member: RoomInstanceMember,
+  boundProjectId: ProjectId | null,
+): MemberDraft {
   const runtimeModeLimit = member.overrides?.runtimeModeLimit;
   const allowMcp = member.overrides?.allowMcp;
   return {
     runtimeModeLimit: runtimeModeLimit?.mode === "override" ? runtimeModeLimit.value : "inherit",
     allowMcp: allowMcp?.mode === "override" ? allowMcp.value : "inherit",
-    folderAccess: member.folderAccess ?? { kind: "all_mounted" },
+    folderAccess: normalizeFolderAccess(
+      member.folderAccess ?? { kind: "all_mounted" },
+      boundProjectId,
+    ),
   };
 }
 
@@ -48,7 +67,9 @@ function isRuntimeMode(value: unknown): value is RuntimeMode {
 export function MemberInstanceEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
-  readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder">;
+  readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
+    readonly projectBinding?: Room["projectBinding"];
+  };
   readonly member: RoomInstanceMember;
   readonly template: BotTemplate | null;
   readonly canEdit: boolean;
@@ -85,8 +106,9 @@ export function MemberInstanceEditor(props: {
   const upgradeOpen = upgradeOpenFor === memberScope;
   const setUpgradeOpen = (open: boolean) => setUpgradeOpenFor(open ? memberScope : null);
 
-  const saved = draftFromMember(props.member);
-  const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}`;
+  const boundProjectId = roomProjectBinding(props.room) === "project" ? props.room.projectId : null;
+  const saved = draftFromMember(props.member, boundProjectId);
+  const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}:${boundProjectId ?? ""}`;
   const draft = draftState?.key === baselineKey ? draftState.draft : saved;
   const dirty =
     draft.runtimeModeLimit !== saved.runtimeModeLimit ||
@@ -137,7 +159,7 @@ export function MemberInstanceEditor(props: {
       input: {
         roomId: props.roomId,
         instanceId: props.member.instanceId,
-        folderAccess: draft.folderAccess,
+        folderAccess: normalizeFolderAccess(draft.folderAccess, boundProjectId),
         overrides,
       },
     });
@@ -249,7 +271,10 @@ export function MemberInstanceEditor(props: {
       <MemberFolderAccessFields
         mounts={mounts}
         value={draft.folderAccess}
-        onChange={(next) => updateDraft({ folderAccess: next })}
+        boundProjectId={boundProjectId}
+        onChange={(next) =>
+          updateDraft({ folderAccess: normalizeFolderAccess(next, boundProjectId) })
+        }
         disabled={!props.canEdit || !canUpdate || busy}
       />
       <div className="flex items-center justify-end gap-1.5">

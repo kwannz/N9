@@ -255,6 +255,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.roomsGet]: "rooms",
   [WS_METHODS.roomsCreate]: "rooms",
   [WS_METHODS.roomsAddMember]: "rooms",
+  [WS_METHODS.roomsBindProject]: "rooms",
   [WS_METHODS.roomsAddFolder]: "rooms",
   [WS_METHODS.roomsRemoveFolder]: "rooms",
   [WS_METHODS.roomsSummon]: "rooms",

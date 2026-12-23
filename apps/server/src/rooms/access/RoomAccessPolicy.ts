@@ -13,6 +13,7 @@ import {
   RoomOrchestrationPolicy,
   RuntimeMode,
   effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
   type ThreadId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,7 @@ interface ThreadBindingRow {
   readonly archived_at: string | null;
   readonly capabilities_json: string;
   readonly orchestration_json: string;
+  readonly project_binding: string;
 }
 
 interface DeletedTombstoneRow {
@@ -77,6 +79,7 @@ interface DispatchThreadRow {
   readonly overrides_json: string | null;
   readonly folder_access_json: string | null;
   readonly capabilities_json: string | null;
+  readonly project_binding: string;
 }
 
 interface RoomFolderRow {
@@ -122,7 +125,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         rmi.capabilities_json,
         r.runtime_mode_ceiling,
         r.archived_at,
-        r.orchestration_json
+        r.orchestration_json,
+        r.project_binding
       FROM room_instance_threads rit
       JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
       JOIN rooms r ON r.room_id = rit.room_id
@@ -158,6 +162,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           r.runtime_mode_ceiling,
           r.archived_at,
           r.orchestration_json,
+          r.project_binding,
           r.paused,
           r.route_generation AS room_route_generation,
           rmi.status AS member_status,
@@ -186,6 +191,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
                 runtime_mode_ceiling: "approval-required",
                 archived_at: "unknown",
                 orchestration_json: "{}",
+                project_binding: "legacy",
                 paused: 1,
                 room_route_generation: 0,
                 member_status: null,
@@ -243,7 +249,18 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
               decodeFolderAccess,
               { kind: "none" },
             );
-      const dispatchEffective = effectiveInstanceFolders(dispatchMounts, dispatchMemberAccess);
+      const dispatchBoundProject =
+        dispatchRow.project_binding === "project" && dispatchRow.project_id !== null
+          ? ProjectId.make(dispatchRow.project_id)
+          : null;
+      const dispatchEffective =
+        dispatchBoundProject === null
+          ? effectiveInstanceFolders(dispatchMounts, dispatchMemberAccess)
+          : effectiveInstanceFoldersForBoundProject(
+              dispatchMounts,
+              dispatchMemberAccess,
+              dispatchBoundProject,
+            );
       const dispatchAllowed = new Map<ProjectId, RoomFolderAccessMode>(
         dispatchEffective.map((entry) => [entry.projectId, entry.access]),
       );
@@ -331,7 +348,11 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       decodeFolderAccess,
       { kind: "none" },
     );
-    const effectiveFolders = effectiveInstanceFolders(roomMounts, memberFolderAccess);
+    const boundProjectId = ProjectId.make(row.project_id);
+    const effectiveFolders =
+      row.project_binding === "project"
+        ? effectiveInstanceFoldersForBoundProject(roomMounts, memberFolderAccess, boundProjectId)
+        : effectiveInstanceFolders(roomMounts, memberFolderAccess);
     const allowedFolders = new Map<ProjectId, RoomFolderAccessMode>(
       effectiveFolders.map((entry) => [entry.projectId, entry.access]),
     );
@@ -363,7 +384,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
     );
 
     const isScratchZeroFolder =
-      row.binding_kind === "scratch" || roomMounts.length === 0 || allowedFolders.size === 0;
+      row.project_binding !== "project" &&
+      (row.binding_kind === "scratch" || roomMounts.length === 0 || allowedFolders.size === 0);
     const trimmedScratchDir = row.scratch_dir?.trim();
 
     return {
@@ -373,7 +395,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       effectiveRuntimeModeCeiling,
       allowedFolders,
       isScratchZeroFolder,
-      boundProjectId: ProjectId.make(row.project_id),
+      boundProjectId,
       ...(trimmedScratchDir !== undefined && trimmedScratchDir.length > 0
         ? { scratchDir: trimmedScratchDir }
         : {}),

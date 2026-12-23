@@ -127,6 +127,14 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    bindProject: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:bind-project",
+      tag: WS_METHODS.roomsBindProject,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
     addFolder: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:add-folder",
       tag: WS_METHODS.roomsAddFolder,

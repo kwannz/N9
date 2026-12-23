@@ -17,6 +17,7 @@ import {
   roomHandoffPausedNotice,
   roomMarkerOf,
   roomHasRealHostThread,
+  isSyntheticRoomHostThreadId,
 } from "@n9tools/contracts";
 
 import { isNoReply } from "./roomHeartbeat.ts";
@@ -87,18 +88,22 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
   // before any member thread commits its copy.
   const hostThreadOpenable = roomHasRealHostThread(input.room);
   for (const utterance of input.state.humanUtterances) {
+    const utteranceThreadId = utterance.threadId ?? input.room.hostThreadId;
+    const utteranceOpenable =
+      !isSyntheticRoomHostThreadId(utteranceThreadId) &&
+      (utteranceThreadId !== input.room.hostThreadId || hostThreadOpenable);
     items.push({
       type: "message",
       order: utterance.eventSequence,
       eventSequence: utterance.eventSequence,
       messageId: utterance.messageId,
-      threadId: input.room.hostThreadId,
+      threadId: utteranceThreadId,
       role: "user",
       author: { kind: "human", name: utterance.authorName },
       text: utterance.text,
       createdAt: utterance.createdAt,
       utteranceNumber: utterance.utteranceNumber,
-      ...(hostThreadOpenable ? {} : { openable: false }),
+      ...(utteranceOpenable ? {} : { openable: false }),
     });
   }
 

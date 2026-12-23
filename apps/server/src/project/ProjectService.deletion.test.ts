@@ -725,3 +725,65 @@ it.effect("property: a force-delete takes only what the confirm counted, or noth
     }).pipe(Effect.provide(layerServices));
   }).pipe(Effect.provide(layerDatabase)),
 );
+
+it.effect(
+  "refuses to delete a project used by a room even with force, while archiving stays allowed",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:room-protected");
+      const now = "2026-01-01T00:00:00.000Z";
+      yield* seedProject(projectId);
+      yield* sql`
+        INSERT INTO rooms (
+          room_id, name, human_name, host_thread_id, reply_policy, handoff_limit,
+          runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+          paused, archived_at, project_binding, created_at, updated_at
+        ) VALUES (
+          'room:bound-protected', 'Bound Room', 'You', 'thread:bound-host', 'mentions', 4,
+          'approval-required',
+          '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+          0, 0, 0, 0, NULL, 'project', ${now}, ${now}
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+        VALUES ('room:bound-protected', ${projectId}, 'read-write', ${now}, 0)
+      `;
+
+      yield* Effect.gen(function* () {
+        const service = yield* ProjectService.make;
+        for (const [suffix, force] of [
+          ["plain", false],
+          ["force", true],
+        ] as const) {
+          const refused = yield* service
+            .delete({
+              commandId: CommandId.make(`command:room-protected-${suffix}`),
+              projectId,
+              force,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(refused, ProjectService.ProjectInvalidError);
+          assert.include(refused.message, "Bound Room");
+          assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+        }
+
+        const archived = yield* service.update({
+          commandId: CommandId.make("command:room-protected-archive"),
+          projectId,
+          archived: true,
+        });
+        assert.isNotNull(archived.archivedAt);
+
+        yield* sql`DELETE FROM room_folders WHERE room_id = 'room:bound-protected'`;
+        yield* sql`DELETE FROM rooms WHERE room_id = 'room:bound-protected'`;
+        const deleted = yield* service.delete({
+          commandId: CommandId.make("command:room-protected-delete"),
+          projectId,
+          force: true,
+        });
+        assert.isNotNull(deleted.deletedAt);
+      }).pipe(Effect.provide(layerServices));
+    }).pipe(Effect.provide(layerDatabase)),
+);

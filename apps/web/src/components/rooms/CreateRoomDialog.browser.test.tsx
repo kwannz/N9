@@ -1,5 +1,5 @@
 // oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证组件在最小 query/command 原子替身下的布局、载荷与门控，隔离 WebSocket 运行时。
-// 职责：验证 CreateRoomDialog 的 0/1/N 目录选择、每目录权限切换、模型选择与不暴露兼容 projectId。
+// 职责：验证 CreateRoomDialog 的单项目选择/内联新建、项目访问权限、模型选择与双权限门控。
 // 边界：以最小 query/command 替身隔离 WebSocket 运行时。
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -54,6 +54,12 @@ const state = vi.hoisted(() => ({
   providers: [] as ReadonlyArray<unknown> | null,
   config: null as unknown,
   failureCode: null as string | null,
+  canCreateProject: true,
+  projectCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  projectMode: "success" as "success" | "failure",
+  projectFailure: "project failed",
+  createdProjectId: null as ProjectId | null,
+  createdWorkspaceRoot: "/workspace/new",
 }));
 
 vi.mock(
@@ -72,11 +78,39 @@ vi.mock(
 );
 
 vi.mock(
+  import("../../state/projects"),
+  () =>
+    ({
+      projectEnvironment: {
+        createNew: {
+          __key: "createProject",
+          permissionAtom: () => Atom.make(state.canCreateProject),
+        },
+      },
+    }) as never,
+);
+
+vi.mock(
   import("../../state/use-atom-command"),
   () =>
     ({
       useAtomCommand:
-        () => (value: { readonly environmentId: string; readonly input: unknown }) => {
+        (command: { readonly __key?: string }) =>
+        (value: { readonly environmentId: string; readonly input: unknown }) => {
+          if (command.__key === "createProject") {
+            state.projectCalls.push(value);
+            if (state.projectMode === "failure") {
+              return Promise.resolve(
+                AsyncResult.failure(Cause.fail(new Error(state.projectFailure))),
+              );
+            }
+            return Promise.resolve(
+              AsyncResult.success({
+                projectId: state.createdProjectId ?? api,
+                workspaceRoot: state.createdWorkspaceRoot,
+              } as never),
+            );
+          }
           state.calls.push(value);
           if (state.commandMode === "failure") {
             const failure =
@@ -138,10 +172,22 @@ function setup() {
   state.config = null;
   state.failureCode = null;
   state.refreshCalls = [];
+  state.canCreateProject = true;
+  state.projectCalls = [];
+  state.projectMode = "success";
+  state.projectFailure = "project failed";
+  state.createdProjectId = null;
+  state.createdWorkspaceRoot = "/workspace/new";
+}
+
+async function selectProject(name: string) {
+  await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+  await expect.element(page.getByRole("option", { name })).toBeVisible();
+  await userEvent.click(page.getByRole("option", { name }));
 }
 
 describe("CreateRoomDialog folders", () => {
-  it("defaults to a 0-folder chat room without falling back to projects[0]", async () => {
+  it("requires choosing a project when several are active instead of falling back to projects[0]", async () => {
     setup();
     const onCreated = vi.fn();
     await using _screen = await render(
@@ -153,23 +199,65 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
+    await expect.element(page.getByRole("button", { name: "Create room" })).toBeDisabled();
+    await selectProject("API");
+    await userEvent.click(page.getByRole("combobox", { name: "Project access: API" }));
+    await expect.element(page.getByRole("option", { name: "Read-only" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Read-only" }));
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
-    await expect
-      .poll(() => state.calls[0])
-      .toMatchObject({
-        input: {
-          name: "ops room",
-          mountedFolders: [],
-          replyPolicy: "mentions",
-          handoffLimit: 8,
-        },
-      });
-    expect("projectId" in (state.calls[0]!.input as object)).toBe(false);
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toMatchObject({
+      environmentId,
+      input: {
+        name: "ops room",
+        projectId: api,
+        mountedFolders: [{ projectId: api, access: "read-only" }],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      },
+    });
     expect(onCreated).toHaveBeenCalledWith("room:new");
   });
 
-  it("allows one read-only and N folders with per-folder access", async () => {
+  it("preselects the default project and sends a single project with its access", async () => {
     setup();
+    const onCreated = vi.fn();
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={onCreated}
+        defaultProjectId={home}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Project" }))
+      .toHaveTextContent("Home app");
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "delivery");
+    await userEvent.click(page.getByRole("combobox", { name: "Project access: Home app" }));
+    await expect.element(page.getByRole("option", { name: "Read-only" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Read-only" }));
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toEqual({
+      environmentId,
+      input: {
+        name: "delivery",
+        projectId: home,
+        mountedFolders: [{ projectId: home, access: "read-only" }],
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      },
+    });
+    expect(onCreated).toHaveBeenCalledWith("room:new");
+  });
+
+  it("auto-selects the only active project and allows inline creation when creating is permitted", async () => {
+    setup();
+    state.projects = [{ id: home, title: "Home app" }];
+    state.createdProjectId = api;
+    state.createdWorkspaceRoot = "/workspace/api";
     const onCreated = vi.fn();
     await using _screen = await render(
       <CreateRoomDialog
@@ -179,27 +267,76 @@ describe("CreateRoomDialog folders", () => {
         onCreated={onCreated}
       />,
     );
-    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "delivery");
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
-    await userEvent.click(page.getByRole("checkbox", { name: "API" }));
-    await userEvent.click(page.getByRole("combobox", { name: "Folder access: Home app" }));
-    await expect.element(page.getByRole("option", { name: "Read-only" })).toBeVisible();
-    await userEvent.click(page.getByRole("option", { name: "Read-only" }));
+    await expect
+      .element(page.getByRole("combobox", { name: "Project" }))
+      .toHaveTextContent("Home app");
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(page.getByRole("option", { name: "New project…" }));
+    const projectName = page.getByRole("textbox", { name: "New project name" });
+    await userEvent.type(projectName, "Fresh API");
+    await userEvent.click(page.getByRole("button", { name: "Create project" }));
+    await expect.poll(() => state.projectCalls.length).toBe(1);
+    expect(state.projectCalls[0]).toEqual({
+      environmentId,
+      input: { name: "Fresh API" },
+    });
+    await expect
+      .element(page.getByRole("combobox", { name: "Project" }))
+      .toHaveTextContent("Fresh API");
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "fresh room");
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect.poll(() => state.calls.length).toBe(1);
-    expect(state.calls[0]).toEqual({
+    expect(state.calls[0]).toMatchObject({
       environmentId,
       input: {
-        name: "delivery",
-        mountedFolders: [
-          { projectId: home, access: "read-only" },
-          { projectId: api, access: "read-write" },
-        ],
-        replyPolicy: "mentions",
-        handoffLimit: 8,
+        name: "fresh room",
+        projectId: api,
+        mountedFolders: [{ projectId: api, access: "read-write" }],
       },
     });
-    expect(onCreated).toHaveBeenCalledWith("room:new");
+  });
+
+  it("gates inline project creation on the project-create permission and keeps failures visible", async () => {
+    setup();
+    state.projects = [{ id: home, title: "Home app" }];
+    state.canCreateProject = false;
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+      />,
+    );
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(page.getByRole("option", { name: "New project…" }));
+    await userEvent.type(page.getByRole("textbox", { name: "New project name" }), "Blocked");
+    expect(page.getByRole("button", { name: "Create project" })).toBeDisabled();
+
+    expect(state.projectCalls).toHaveLength(0);
+  });
+
+  it("shows a failed inline project creation error and keeps the dialog open", async () => {
+    setup();
+    state.projects = [{ id: home, title: "Home app" }];
+    state.projectMode = "failure";
+    state.projectFailure = "Workspace already exists";
+    const onCreated = vi.fn();
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={onCreated}
+      />,
+    );
+    await userEvent.click(page.getByRole("combobox", { name: "Project" }));
+    await userEvent.click(page.getByRole("option", { name: "New project…" }));
+    await userEvent.type(page.getByRole("textbox", { name: "New project name" }), "Broken");
+    await userEvent.click(page.getByRole("button", { name: "Create project" }));
+    await expect.element(page.getByText("Workspace already exists")).toBeVisible();
+    expect(state.projectCalls).toHaveLength(1);
+    expect(onCreated).not.toHaveBeenCalled();
   });
 
   it("sends the model chosen in the dialog when no default model exists", async () => {
@@ -215,7 +352,7 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
     await expect
       .element(page.getByRole("option", { name: "N9 · DeepSeek Reasoner" }))
@@ -227,6 +364,7 @@ describe("CreateRoomDialog folders", () => {
       environmentId,
       input: {
         name: "ops room",
+        projectId: home,
         mountedFolders: [{ projectId: home, access: "read-write" }],
         replyPolicy: "mentions",
         handoffLimit: 8,
@@ -253,7 +391,7 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect
       .element(
@@ -294,7 +432,7 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "project default room");
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
       .toHaveTextContent("N9 · DeepSeek Reasoner");
@@ -304,6 +442,7 @@ describe("CreateRoomDialog folders", () => {
       environmentId,
       input: {
         name: "project default room",
+        projectId: home,
         mountedFolders: [{ projectId: home, access: "read-write" }],
         replyPolicy: "mentions",
         handoffLimit: 8,
@@ -330,7 +469,7 @@ describe("CreateRoomDialog folders", () => {
         onCreated={vi.fn()}
       />,
     );
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
     await expect.element(page.getByRole("option", { name: "N9 · DeepSeek Chat" })).toBeVisible();
     expect(page.getByRole("option", { name: "Codex · GPT" }).elements()).toHaveLength(0);
@@ -359,7 +498,7 @@ describe("CreateRoomDialog folders", () => {
         onCreated={vi.fn()}
       />,
     );
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
       .toHaveTextContent("Choose a model");
@@ -402,7 +541,7 @@ describe("CreateRoomDialog folders", () => {
         onCreated={vi.fn()}
       />,
     );
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "fallback room");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
@@ -413,6 +552,7 @@ describe("CreateRoomDialog folders", () => {
       environmentId,
       input: {
         name: "fallback room",
+        projectId: home,
         mountedFolders: [{ projectId: home, access: "read-write" }],
         replyPolicy: "mentions",
         handoffLimit: 8,
@@ -577,7 +717,7 @@ describe("CreateRoomDialog folders", () => {
         onCreated={vi.fn()}
       />,
     );
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
       .toHaveTextContent("N9 · Workspace Model");
@@ -680,7 +820,7 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
-    await userEvent.click(page.getByRole("checkbox", { name: "Home app" }));
+    await selectProject("Home app");
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect.element(page.getByText(failureCase.text)).toBeVisible();
     const link = page.getByRole("link", { name: "Open default model settings" });

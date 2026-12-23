@@ -6,8 +6,8 @@ Rooms are multi-agent group chats where you and several bots share one timeline,
 
 There are two ways to start a room.
 
-- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, optionally mount zero, one, or several project folders (each set to **Read-only** or **Read-write**), and pick the initial reply policy and handoff limit. Then add members from your [Bot templates](./bot-templates.md).
-- **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, such as `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of running a turn in your thread, N9 creates or reopens the room attached to that thread, adds the bots you named, and posts your message there. Replies appear in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
+- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, choose one active project (or create a new one inline) and set the room's **Read-only** or **Read-write** project access, then pick the initial reply policy and handoff limit. Then add members from your [Bot templates](./bot-templates.md). A room always belongs to exactly one project and works in that project's workspace.
+- **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, such as `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of running a turn in your thread, N9 creates or reopens the room attached to that thread's project, adds the bots you named, and posts your message there. Replies appear in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
 
 **Stop** pauses the room and issues fenced stops to active member runs and delegated tasks until you reply or choose **Resume**.
 
@@ -17,15 +17,15 @@ The **Rooms** page lists only your rooms. Each room row has its own chevron to e
 
 Select a member to open that member's session page. Its header shows the member's work status, latest run status and error, an explicit pending-approval count entry, current folder, and template version; **Open full thread** leads to the regular thread page for deeper controls. Link to a specific message thread with the `thread` query parameter (for example `/rooms/<roomId>?env=<id>&member=<memberId>&thread=<threadId>`), or switch between the member's folder threads from the header when more than one exists. Standalone Bots live on the separate **Bots** page (`/bots`), not in the room list.
 
-## Folders
+## Project binding
 
-A room can mount zero, one, or many project folders, each with its own access mode.
+A room belongs to exactly one active project. The room's host thread and its member threads run in that project's workspace; rooms cannot mount multiple projects or run as chat-only rooms with no project.
 
-- **Chat-only rooms (zero folders).** A room does not need a project folder. With no folders mounted, members run in isolated per-thread scratch directories with read-only workspace restrictions and cannot access host projects.
-- **Mounting and access modes.** Mount folders when creating the room or later from **Folders** in the **Context** panel. Each mounted folder is either **Read-only** or **Read-write**, and you can change that access mode at any time. Narrowing a folder to **Read-only** immediately clamps member runs and MCP access for that folder.
-- **Removing folders.** Removal is refused while work for that folder is still queued: stop the room or wait for active work to finish first. Removing a folder detaches its thread bindings, records the old folder threads as tombstoned in `room_deleted_tombstoned_threads`, and stops active work for that folder; the old threads remain as history, but the room access policy rejects running new turns on them. Mounting that folder again starts a new thread on later deliveries instead of reconnecting the old threads.
-- **Home folder lock.** Any room created with one or more folders (whether standalone via **New room**, summoned from a thread, or migrated) binds a host thread and locks its primary Home folder so it cannot be removed. Only a chat-only room created with zero folders has no bound host thread, so folders mounted onto it later can all be removed to return it to zero folders.
-- **Per-folder threads.** A bot picks which mounted folder to work in on each request or handoff, and reuses one thread per folder. In a multi-folder room, the member list shows where each bot works and lets you open its thread in each folder.
+- **Access mode.** Each room has one project access mode, **Read-only** or **Read-write**. Choose it when creating the room or change it at any time from **Project** in the **Context** panel. Narrowing the room to **Read-only** immediately clamps member runs and MCP access.
+- **Host thread.** Creating a room, summoning a room from one of your threads, or creating a room from a bot thread creates or reuses a real host thread in the bound project. New messages and member threads always run in that project rather than in scratch directories.
+- **Projects and archiving.** Archived projects cannot be used to create or bind a room. A room's header shows its project, and if the project is later archived the room shows a **Project archived** notice. A project referenced by any room cannot be deleted, even with force, until those rooms are deleted or rebound.
+- **No folder add/remove.** The **Context** panel shows the bound project and its access mode but does not let you add or remove folders; use **Project access** to change read-only/read-write instead.
+- **Legacy rooms.** Rooms created before project binding (zero-folder rooms, multi-folder rooms, or single-folder rooms without a host thread) remain as read-only history: their timeline and old host messages stay readable, but posting, member runs, and folder changes are refused with a prompt to bind. Use **Bind to project** in the **Context** panel to choose an active project, access mode, and optional default model. Binding requires the room to be stopped with no queued or active work; it creates or reuses a real host thread in the chosen project, detaches threads outside that project, normalizes member folder access, and keeps old history and old message links readable.
 
 ## Member instances and upgrades
 
@@ -38,7 +38,7 @@ Each member instance carries its own room-scoped settings:
 - **Display name.** Optional per-room label for this member.
 - **Runtime mode limit.** Inherit the template default or override it for this room. The effective limit is the stricter of the member's resolved limit (the template default or your local override) and the room ceiling (which defaults to **Approval required** when unset); managed-policy ceilings also apply when threads run.
 - **Allow MCP tools.** Inherit the template default, set **Allowed**, or set **Blocked** for this member.
-- **Folder access.** Choose **All mounted folders**, **Subset** (pick specific mounted folders and optionally narrow any of them to **Read-only**), or **None** (chat-only). Member folder grants can only stay equal to or narrow the room's mounted folder access; they never grant write access to a read-only mount or expose unmounted folders.
+- **Project access.** Choose **All mounted folders** or **Subset** to narrow the room's project to **Read-only**. A member of a project-bound room cannot exclude the bound project or gain more access than the room; grants never widen a read-only room or expose other projects.
 
 ### Manual 3-way upgrades
 
@@ -116,7 +116,7 @@ A scheduled task can post its prompt into a room as you instead of into a single
 
 Choose **Context** in the room header to inspect and manage room state beside the timeline.
 
-- **Folders.** View mounted folders, switch individual folders between **Read-only** and **Read-write**, add folders, or remove folders.
+- **Project.** View the bound project, switch its access between **Read-only** and **Read-write**, or bind a legacy room to a project. Add, remove, and per-folder controls are not available because a room belongs to one project.
 - **Orchestration.** Switch between **Router** and **Group engine** and edit their parameters.
 - **Rolling summary.** Four fixed sections: goal and status, settled conclusions, open questions, and current member activity. Structured handoff fields feed the conclusions deterministically.
 - **Watermark.** Displays `Watermark: <lastMessageId>` for the last message covered by the stored summary.
@@ -130,8 +130,8 @@ Choose **Context** in the room header to inspect and manage room state beside th
 
 Room access is strictly room-scoped and member-scoped. There is no global admin bot setting, and a template file on disk (`bot.json`) cannot grant admin privileges.
 
-- **3-state live MCP enforcement.** Non-room threads keep normal thread MCP rules. Active room members can only use MCP tools permitted by their member settings and within their allowed mounted folders and access modes; tools that spawn outside threads, mutate projects, or alter environment configuration are blocked. Removed (tombstoned) members, archived rooms, and members with MCP blocked or downgraded have active MCP sessions revoked immediately and fail closed with HTTP 403, paired with fenced stops of in-flight runs.
-- **Environment management actions.** Creating, archiving, or deleting rooms, mounting or changing folders, adding, editing, upgrading, or removing members, and changing orchestration require environment management permission.
+- **3-state live MCP enforcement.** Non-room threads keep normal thread MCP rules. Active room members can only use MCP tools permitted by their member settings and within their allowed project folders and access modes; tools that spawn outside threads, mutate projects, or alter environment configuration are blocked. Removed (tombstoned) members, archived rooms, and members with MCP blocked or downgraded have active MCP sessions revoked immediately and fail closed with HTTP 403, paired with fenced stops of in-flight runs.
+- **Environment management actions.** Creating, archiving, or deleting rooms, binding a legacy room or changing project access, adding, editing, upgrading, or removing members, and changing orchestration require environment management permission.
 - **Read-only clients.** Connections with read-only scopes can view rooms and the context panel, but the server rejects write operations.
 - **Guest links.** Guest links share a single thread over HTTP with no environment connection and cannot open rooms or call room actions.
 - **No mode escalation.** Pins, notes, and handoffs never raise a member's runtime mode above its effective limit.

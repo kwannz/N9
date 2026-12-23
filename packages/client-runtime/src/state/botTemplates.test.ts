@@ -108,6 +108,8 @@ describe("bot template atoms", () => {
       expect(command).toHaveProperty("run");
     }
     expect(rooms.memberNotes).toBeTypeOf("function");
+    expect(rooms.bindProject).toHaveProperty("run");
+    expect(rooms.bindProject.requiredScopes()).toEqual([AuthProvidersManageScope]);
     expect(rooms.updateOrchestration.requiredScopes()).toEqual([AuthProvidersManageScope]);
     expect(rooms.removeMemberInstance.requiredScopes()).toEqual([AuthProvidersManageScope]);
     expect(rooms.addMemberNote.requiredScopes()).toEqual([AuthOrchestrationOperateScope]);

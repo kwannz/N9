@@ -188,6 +188,7 @@ describe("fork migrations", () => {
         [25, "F025_RoomDispatchLiveNormalize"],
         [26, "F026_BotLifecycle"],
         [27, "F027_ActiveShellIndexCovering"],
+        [28, "F028_RoomProjectBinding"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -358,6 +359,7 @@ describe("fork migrations", () => {
         [25, "F025_RoomDispatchLiveNormalize"],
         [26, "F026_BotLifecycle"],
         [27, "F027_ActiveShellIndexCovering"],
+        [28, "F028_RoomProjectBinding"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -455,6 +457,7 @@ describe("fork migrations", () => {
         [25, "F025_RoomDispatchLiveNormalize"],
         [26, "F026_BotLifecycle"],
         [27, "F027_ActiveShellIndexCovering"],
+        [28, "F028_RoomProjectBinding"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

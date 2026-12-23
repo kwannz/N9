@@ -1,7 +1,7 @@
 /**
- * 职责：Nitro 端「新建群聊」表单：名称、0/1/N 个项目目录及每目录 read-only / read-write 权限、要加入的模板、可选模型。
- * 边界：先 rooms.create（不带 hostThreadId；服务端仅在挂载目录时创建宿主线程并解析默认模型），再逐个 rooms.instantiateMember；不在本地拼房间。
- * 核心不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 "__chat__"；房间建成后即使有模板实例化失败也打开它。
+ * 职责：Nitro 端「新建群聊」表单：名称、单个绑定项目（可选内联新建）与访问权限、要加入的模板、可选模型。
+ * 边界：先 rooms.create（传 projectId 和唯一 mount；服务端创建真实宿主线程并解析默认模型），再逐个 rooms.instantiateMember；不在本地拼房间。
+ * 核心不变量：房间必须绑定一个 active 项目，不再允许 0 目录创建；房间建成后即使有模板实例化失败也打开它。
  */
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -29,6 +29,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { environmentSnapshotAtom } from "../../state/environments.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { providerWorkspaceSnapshotsRefresh } from "../../state/providerWorkspace.ts";
 import { FilterMenuChip } from "../../ui/MenuChips.tsx";
@@ -36,9 +37,10 @@ import { Button } from "../../ui/Button.tsx";
 import { roomFormModelField, roomFormModelState, roomModelMenuItems } from "./newRoomForm.logic.ts";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms.ts";
 
-interface FolderSelection {
-  readonly projectId: ProjectId;
-  readonly access: RoomFolderAccessMode;
+interface CreatedProject {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot?: string | undefined;
 }
 
 export function NewRoomForm(props: {
@@ -52,17 +54,26 @@ export function NewRoomForm(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const projects = (snapshot?.projects ?? [])
-    .filter((project) => (project.archivedAt ?? null) === null)
-    .toSorted((left, right) => left.title.localeCompare(right.title));
+  const snapshotProjects = (snapshot?.projects ?? []).filter(
+    (project) => (project.archivedAt ?? null) === null,
+  );
   const templates =
     AsyncResult.getOrElse(
       useAtomValue(botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} })),
       () => null,
     )?.templates ?? [];
   const activeTemplates = templates.filter((template) => template.status === "active");
+  const canCreateProject = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(props.environmentId),
+  );
   const [name, setName] = useState("");
-  const [folders, setFolders] = useState<ReadonlyArray<FolderSelection>>([]);
+  const [chosenProjectId, setChosenProjectId] = useState<ProjectId | null>(null);
+  const [access, setAccess] = useState<RoomFolderAccessMode>("read-write");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [createdProjects, setCreatedProjects] = useState<ReadonlyArray<CreatedProject>>([]);
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
   const [templateIds, setTemplateIds] = useState<ReadonlySet<BotTemplateId>>(new Set());
   const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
@@ -70,12 +81,32 @@ export function NewRoomForm(props: {
     readonly message: string;
     readonly showModelSettings: boolean;
   } | null>(null);
-  const canCreate = !busy && name.trim().length > 0;
-  const primaryProjectId = folders[0]?.projectId ?? null;
+  const projectsById = new Map<ProjectId, (typeof snapshotProjects)[number] | CreatedProject>();
+  for (const project of snapshotProjects) projectsById.set(project.id, project);
+  for (const project of createdProjects) {
+    if (!projectsById.has(project.id)) projectsById.set(project.id, project);
+  }
+  const projects = [...projectsById.values()].toSorted((left, right) =>
+    left.title.localeCompare(right.title),
+  );
+  const activeIds = new Set(projects.map((project) => project.id));
+  const primaryProjectId =
+    chosenProjectId !== null && activeIds.has(chosenProjectId)
+      ? chosenProjectId
+      : projects.length === 1
+        ? (projects[0]!.id ?? null)
+        : null;
   const primaryProject =
     primaryProjectId === null
       ? null
-      : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
+      : (projects.find((project) => project.id === primaryProjectId) ?? null);
+  const showProjectForm = creatingProject || projects.length === 0;
+  const canCreate =
+    !busy &&
+    name.trim().length > 0 &&
+    primaryProjectId !== null &&
+    !creatingProject &&
+    projects.length > 0;
   const workspaceSnapshotsEnabled =
     config?.environment?.capabilities?.providerWorkspaceSnapshotsOnDemand === true &&
     primaryProject?.workspaceRoot !== undefined;
@@ -120,21 +151,30 @@ export function NewRoomForm(props: {
     defaultLabel: m(msg("Use project default")),
   });
 
-  const toggleFolder = (projectId: ProjectId) => {
-    setFolders((current) =>
-      current.some((folder) => folder.projectId === projectId)
-        ? current.filter((folder) => folder.projectId !== projectId)
-        : [...current, { projectId, access: "read-write" }],
-    );
+  const submitProject = async () => {
+    const projectName = newProjectName.trim();
+    if (projectName.length === 0 || projectBusy || !canCreateProject) return;
+    setProjectBusy(true);
+    setProjectError(null);
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.createNew, {
+      environmentId: props.environmentId,
+      input: { name: projectName },
+    });
+    setProjectBusy(false);
+    if (result._tag !== "Success") {
+      const failure = Cause.squash(result.cause);
+      setProjectError(errorDisplayMessage(failure, m) ?? m(msg("The room request failed.")));
+      return;
+    }
+    const { projectId: createdId, workspaceRoot } = result.value;
+    setCreatedProjects((current) => [
+      ...current.filter((project) => project.id !== createdId),
+      { id: createdId, title: projectName, workspaceRoot },
+    ]);
+    setChosenProjectId(createdId);
+    setCreatingProject(false);
+    setNewProjectName("");
   };
-  const toggleAccess = (projectId: ProjectId) =>
-    setFolders((current) =>
-      current.map((folder) =>
-        folder.projectId === projectId
-          ? { ...folder, access: folder.access === "read-only" ? "read-write" : "read-only" }
-          : folder,
-      ),
-    );
   const toggleTemplate = (templateId: BotTemplateId) =>
     setTemplateIds((current) => {
       const next = new Set(current);
@@ -147,11 +187,13 @@ export function NewRoomForm(props: {
     if (!canCreate || busy) return;
     setBusy(true);
     setError(null);
+    if (primaryProjectId === null) return;
     const created = await runAtomCommand(appAtomRegistry, roomEnvironment.create, {
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        mountedFolders: folders.map(({ projectId, access }) => ({ projectId, access })),
+        projectId: primaryProjectId,
+        mountedFolders: [{ projectId: primaryProjectId, access }],
         replyPolicy: "mentions",
         handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
         ...roomFormModelField(modelState.explicitSelection),
@@ -223,53 +265,105 @@ export function NewRoomForm(props: {
       />
       <View layout={{ gap: 4 }}>
         <Text fontSize={12} color={theme.secondary}>
-          {m(msg("Folders (optional)"))}
+          {m(msg("Project"))}
         </Text>
-        {projects.length === 0 ? (
-          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
-            {m(msg("No projects available. You can still create a chat-only room."))}
-          </Text>
+        {showProjectForm ? (
+          <View
+            layout={{ gap: 8, padding: 10 }}
+            style={{ background: theme.subtle, cornerRadius: 12 }}
+          >
+            {projects.length === 0 ? (
+              <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+                {m(msg("No active projects. Create one to host this room."))}
+              </Text>
+            ) : null}
+            <TextInput
+              placeholder={m(msg("New project name"))}
+              onTextChanged={(change) => setNewProjectName(change.text)}
+            />
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Button
+                compact
+                tone="primary"
+                label={m(msg("Create project"))}
+                onPress={() => void submitProject()}
+                disabled={projectBusy || !canCreateProject || newProjectName.trim().length === 0}
+              />
+              {projects.length === 0 ? null : (
+                <Button
+                  compact
+                  label={m(msg("Use existing project"))}
+                  onPress={() => {
+                    setProjectError(null);
+                    setCreatingProject(false);
+                    setNewProjectName("");
+                  }}
+                />
+              )}
+            </View>
+            {projectError === null ? null : (
+              <Text fontSize={11} color={theme.danger} numberOfLines={0}>
+                {projectError}
+              </Text>
+            )}
+          </View>
         ) : (
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-            {projects.map((project) => {
-              const selected = folders.find((folder) => folder.projectId === project.id);
-              return (
-                <View
-                  key={project.id}
-                  layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-                >
+          <View layout={{ gap: 6 }}>
+            <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+              {projects.map((project) => {
+                const selected = project.id === primaryProjectId;
+                return (
                   <Pressable
-                    onPress={() => toggleFolder(project.id)}
+                    key={project.id}
+                    onPress={() => setChosenProjectId(project.id)}
                     layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
                     style={{
-                      background: selected !== undefined ? theme.primary : theme.subtle,
+                      background: selected ? theme.primary : theme.subtle,
                       cornerRadius: 12,
                     }}
                   >
                     <Text
                       fontSize={13}
                       fontWeight="medium"
-                      color={selected !== undefined ? theme.primaryForeground : theme.secondary}
+                      color={selected ? theme.primaryForeground : theme.secondary}
                     >
                       {project.title}
                     </Text>
                   </Pressable>
-                  {selected === undefined ? null : (
-                    <Pressable
-                      onPress={() => toggleAccess(project.id)}
-                      layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-                      style={{ background: theme.subtle, cornerRadius: 10 }}
-                    >
-                      <Text fontSize={11} color={theme.muted}>
-                        {selected.access === "read-only"
-                          ? m(msg("Read-only"))
-                          : m(msg("Read-write"))}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              );
-            })}
+                );
+              })}
+              <Pressable
+                onPress={() => {
+                  setProjectError(null);
+                  setCreatingProject(true);
+                }}
+                layout={{ paddingLeft: 10, paddingRight: 10, paddingTop: 5, paddingBottom: 5 }}
+                style={{ background: theme.subtle, cornerRadius: 12 }}
+              >
+                <Text fontSize={13} fontWeight="medium" color={theme.secondary}>
+                  {m(msg("New project"))}
+                </Text>
+              </Pressable>
+            </View>
+            {primaryProjectId === null ? null : (
+              <Pressable
+                onPress={() =>
+                  setAccess((current) => (current === "read-only" ? "read-write" : "read-only"))
+                }
+                layout={{
+                  alignSelf: "flex-start",
+                  paddingLeft: 6,
+                  paddingRight: 6,
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                }}
+                style={{ background: theme.subtle, cornerRadius: 10 }}
+              >
+                <Text fontSize={11} color={theme.muted}>
+                  {access === "read-only" ? m(msg("Read-only")) : m(msg("Read-write"))}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -313,11 +407,7 @@ export function NewRoomForm(props: {
               }}
             />
             <Text fontSize={11} color={theme.muted} numberOfLines={0}>
-              {m(
-                msg(
-                  "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
-                ),
-              )}
+              {m(msg("Used by the room's host thread in the selected project."))}
             </Text>
           </>
         )}

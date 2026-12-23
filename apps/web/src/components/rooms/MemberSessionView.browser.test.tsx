@@ -268,6 +268,40 @@ describe("MemberSessionView", () => {
     });
   });
 
+  it("ignores a requested thread that is not one of the member's active threads", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary({
+      members: [
+        makeMember({
+          threadId: ThreadId.make("thread:scout"),
+          threads: [
+            { projectId: ProjectId.make("project:home"), threadId: ThreadId.make("thread:scout") },
+          ],
+        }),
+      ],
+    });
+    state.snapshot = {
+      projects: [{ id: ProjectId.make("project:home"), title: "game" }],
+      threads: [
+        { id: ThreadId.make("thread:scout"), status: "idle" },
+        { id: ThreadId.make("thread:foreign"), status: "idle" },
+      ],
+      archivedThreads: [],
+    };
+    await using _screen = await render(
+      <MemberSessionView
+        environmentId={environmentId}
+        roomId={roomId}
+        memberId={memberId}
+        threadId="thread:foreign"
+      />,
+    );
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-thread", "thread:scout");
+  });
+
   it("shows pending approval count and entry", async () => {
     state.links = [];
     state.navigations = [];

@@ -3,6 +3,7 @@
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
 //         已归档房间只读，只能还原或删除。
 import {
+  roomProjectBinding,
   type EnvironmentId,
   type MessageId,
   type ProjectId,
@@ -439,6 +440,12 @@ export function RoomView(props: {
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
     m(msg("Unavailable folder"));
   const folderCount = roomMountedFolders(room).length;
+  const projectBinding = roomProjectBinding(room);
+  const boundProject =
+    projectBinding === "project"
+      ? (snapshot?.projects.find((project) => project.id === room.projectId) ?? null)
+      : null;
+  const boundProjectArchived = projectBinding === "project" && boundProject?.archivedAt != null;
   const templateHeadById = new Map(
     (templatesQuery.data?.templates ?? [])
       .filter((template) => template.status === "active")
@@ -772,6 +779,31 @@ export function RoomView(props: {
               <T>Active</T>
             )}
           </span>
+          {projectBinding === "project" ? (
+            <span
+              data-room-project={room.projectId}
+              className={
+                boundProjectArchived
+                  ? "rounded-full bg-warning/15 px-1.5 py-0.5 text-warning-foreground"
+                  : undefined
+              }
+            >
+              {boundProject?.title ?? m(msg("Unavailable project"))}
+              {boundProjectArchived ? (
+                <>
+                  {" · "}
+                  <T>Project archived</T>
+                </>
+              ) : null}
+            </span>
+          ) : (
+            <span
+              data-room-legacy
+              className="rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground"
+            >
+              <T>Legacy room · bind to a project</T>
+            </span>
+          )}
         </div>
         {showMemberRoster ? (
           <ul

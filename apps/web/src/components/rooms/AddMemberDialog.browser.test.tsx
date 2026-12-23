@@ -178,6 +178,28 @@ function roomSummary(): RoomSummary {
   } as unknown as RoomSummary;
 }
 
+function boundRoomSummary(): RoomSummary {
+  const base = roomSummary();
+  return {
+    ...base,
+    room: {
+      ...base.room,
+      projectId: home,
+      folders: [home],
+      hostThreadId: "thread:host",
+      projectBinding: "project",
+      mountedFolders: [
+        {
+          projectId: home,
+          access: "read-write",
+          mountedAt: "2026-01-01T00:00:00.000Z",
+          sortOrder: 0,
+        },
+      ],
+    },
+  } as unknown as RoomSummary;
+}
+
 describe("AddMemberDialog", () => {
   it("renders a bounded flex scroll form and lists only active templates", async () => {
     state.templates = [reviewerTemplate, oldTemplate];
@@ -238,6 +260,42 @@ describe("AddMemberDialog", () => {
           displayName: "Reviewer One",
           folderAccess: { kind: "subset", folders: [{ projectId: home, access: "read-write" }] },
           overrides: { allowMcp: { mode: "override", value: false } },
+        },
+      });
+  });
+
+  it("keeps the bound project in member access", async () => {
+    state.templates = [reviewerTemplate];
+    state.calls = [];
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={boundRoomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Template" }));
+    await expect.element(page.getByRole("option", { name: "Reviewer" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Reviewer" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Folder access" }));
+    expect(page.getByRole("option", { name: "No folders" }).elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("option", { name: "Selected folders" }));
+    const checkbox = page.getByRole("checkbox", { name: "Home app" });
+    await expect.element(checkbox).toBeChecked();
+    await expect.element(checkbox).toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Add member" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId: "room:1",
+          templateId: "tpl:reviewer",
+          version: 2,
+          copySeedNotes: true,
+          folderAccess: { kind: "subset", folders: [{ projectId: home, access: "read-write" }] },
         },
       });
   });

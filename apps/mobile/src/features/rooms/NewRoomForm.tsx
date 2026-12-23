@@ -1,7 +1,7 @@
 /**
- * 职责：手机端「新建群聊」表单：名称、0/1/N 个项目目录及每目录 read-only / read-write 权限、要加入的模板、可选模型。
- * 边界：先 rooms.create（不带 hostThreadId；服务端仅在挂载目录时创建宿主线程并解析默认模型），再逐个 rooms.instantiateMember；不在本地拼房间。
- * 核心不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 "__chat__"；房间建成后即使有模板实例化失败也打开它。
+ * 职责：手机端「新建群聊」表单：名称、单个绑定项目（可选内联新建）与访问权限、要加入的模板、可选模型。
+ * 边界：先 rooms.create（传 projectId 和唯一 mount；服务端创建真实宿主线程并解析默认模型），再逐个 rooms.instantiateMember；不在本地拼房间。
+ * 核心不变量：房间必须绑定一个 active 项目，不再允许 0 目录创建；房间建成后即使有模板实例化失败也打开它。
  */
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
@@ -31,13 +31,15 @@ import { groupByProvider } from "../../lib/modelOptions";
 import { serverEnvironment } from "../../state/server";
 import { providerWorkspaceSnapshotsRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { environmentSnapshotAtom } from "../../state/shell";
+import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { roomFormModelField, roomFormModelState } from "./newRoomForm.logic";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 
-interface FolderSelection {
-  readonly projectId: ProjectId;
-  readonly access: RoomFolderAccessMode;
+interface CreatedProject {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot?: string | undefined;
 }
 
 export function NewRoomForm(props: {
@@ -50,7 +52,7 @@ export function NewRoomForm(props: {
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const projects = (snapshot?.projects ?? []).filter(
+  const snapshotProjects = (snapshot?.projects ?? []).filter(
     (project) => (project.archivedAt ?? null) === null,
   );
   const templates =
@@ -60,11 +62,21 @@ export function NewRoomForm(props: {
     )?.templates ?? [];
   const activeTemplates = templates.filter((template) => template.status === "active");
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
+  const createProject = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
+  const canCreateProject = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(props.environmentId),
+  );
   const instantiateMember = useAtomCommand(roomEnvironment.instantiateMember, {
     reportFailure: false,
   });
   const [name, setName] = useState("");
-  const [folders, setFolders] = useState<ReadonlyArray<FolderSelection>>([]);
+  const [chosenProjectId, setChosenProjectId] = useState<ProjectId | null>(null);
+  const [access, setAccess] = useState<RoomFolderAccessMode>("read-write");
+  const [creatingProject, setCreatingProject] = useState(false);
+  const [newProjectName, setNewProjectName] = useState("");
+  const [createdProjects, setCreatedProjects] = useState<ReadonlyArray<CreatedProject>>([]);
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
   const [templateIds, setTemplateIds] = useState<ReadonlySet<BotTemplateId>>(new Set());
   const [selectedModel, setSelectedModel] = useState<ModelSelection | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,12 +84,32 @@ export function NewRoomForm(props: {
     readonly message: string;
     readonly showModelSettings: boolean;
   } | null>(null);
-  const canCreate = !busy && name.trim().length > 0;
-  const primaryProjectId = folders[0]?.projectId ?? null;
+  const projectsById = new Map<ProjectId, (typeof snapshotProjects)[number] | CreatedProject>();
+  for (const project of snapshotProjects) projectsById.set(project.id, project);
+  for (const project of createdProjects) {
+    if (!projectsById.has(project.id)) projectsById.set(project.id, project);
+  }
+  const projects = [...projectsById.values()].sort((left, right) =>
+    left.title.localeCompare(right.title),
+  );
+  const activeIds = new Set(projects.map((project) => project.id));
+  const primaryProjectId =
+    chosenProjectId !== null && activeIds.has(chosenProjectId)
+      ? chosenProjectId
+      : projects.length === 1
+        ? (projects[0]!.id ?? null)
+        : null;
   const primaryProject =
     primaryProjectId === null
       ? null
-      : (snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null);
+      : (projects.find((project) => project.id === primaryProjectId) ?? null);
+  const showProjectForm = creatingProject || projects.length === 0;
+  const canCreate =
+    !busy &&
+    name.trim().length > 0 &&
+    primaryProjectId !== null &&
+    !creatingProject &&
+    projects.length > 0;
   const workspaceSnapshotsEnabled =
     config?.environment?.capabilities?.providerWorkspaceSnapshotsOnDemand === true &&
     primaryProject?.workspaceRoot !== undefined;
@@ -137,21 +169,30 @@ export function NewRoomForm(props: {
     })),
   ];
 
-  const toggleFolder = (projectId: ProjectId) => {
-    setFolders((current) =>
-      current.some((folder) => folder.projectId === projectId)
-        ? current.filter((folder) => folder.projectId !== projectId)
-        : [...current, { projectId, access: "read-write" }],
-    );
+  const submitProject = async () => {
+    const projectName = newProjectName.trim();
+    if (projectName.length === 0 || projectBusy || !canCreateProject) return;
+    setProjectBusy(true);
+    setProjectError(null);
+    const result = await createProject({
+      environmentId: props.environmentId,
+      input: { name: projectName },
+    });
+    setProjectBusy(false);
+    if (result._tag !== "Success") {
+      const failure = Cause.squash(result.cause);
+      setProjectError(errorDisplayMessage(failure, m) ?? m(msg("The room request failed.")));
+      return;
+    }
+    const { projectId: createdId, workspaceRoot } = result.value;
+    setCreatedProjects((current) => [
+      ...current.filter((project) => project.id !== createdId),
+      { id: createdId, title: projectName, workspaceRoot },
+    ]);
+    setChosenProjectId(createdId);
+    setCreatingProject(false);
+    setNewProjectName("");
   };
-  const toggleAccess = (projectId: ProjectId) =>
-    setFolders((current) =>
-      current.map((folder) =>
-        folder.projectId === projectId
-          ? { ...folder, access: folder.access === "read-only" ? "read-write" : "read-only" }
-          : folder,
-      ),
-    );
   const toggleTemplate = (templateId: BotTemplateId) =>
     setTemplateIds((current) => {
       const next = new Set(current);
@@ -164,11 +205,13 @@ export function NewRoomForm(props: {
     if (!canCreate) return;
     setBusy(true);
     setError(null);
+    if (primaryProjectId === null) return;
     const created = await create({
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        mountedFolders: folders.map(({ projectId, access }) => ({ projectId, access })),
+        projectId: primaryProjectId,
+        mountedFolders: [{ projectId: primaryProjectId, access }],
         replyPolicy: "mentions",
         handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
         ...roomFormModelField(modelState.explicitSelection),
@@ -230,54 +273,110 @@ export function NewRoomForm(props: {
       <Text className="font-n9-medium text-sm text-foreground">{m(msg("New room"))}</Text>
       <TextInput value={name} onChangeText={setName} placeholder={m(msg("Name"))} autoFocus />
       <View className="gap-1">
-        <Text className="text-xs text-foreground-secondary">{m(msg("Folders (optional)"))}</Text>
-        {projects.length === 0 ? (
-          <Text className="text-xs text-foreground-muted">
-            {m(msg("No projects available. You can still create a chat-only room."))}
-          </Text>
+        <Text className="text-xs text-foreground-secondary">{m(msg("Project"))}</Text>
+        {showProjectForm ? (
+          <View className="gap-2 rounded-xl border border-border-subtle bg-subtle/40 p-2.5">
+            {projects.length === 0 ? (
+              <Text className="text-xs text-foreground-muted">
+                {m(msg("No active projects. Create one to host this room."))}
+              </Text>
+            ) : null}
+            <TextInput
+              value={newProjectName}
+              onChangeText={setNewProjectName}
+              placeholder={m(msg("New project name"))}
+            />
+            <View className="flex-row items-center gap-2">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={m(msg("Create project"))}
+                accessibilityState={{
+                  disabled: projectBusy || !canCreateProject || newProjectName.trim().length === 0,
+                }}
+                disabled={projectBusy || !canCreateProject || newProjectName.trim().length === 0}
+                onPress={() => void submitProject()}
+                className={cn(
+                  "rounded-full bg-primary px-3 py-1.5",
+                  projectBusy || !canCreateProject || newProjectName.trim().length === 0
+                    ? "opacity-50"
+                    : "",
+                )}
+              >
+                <Text className="font-n9-medium text-xs text-primary-foreground">
+                  {m(msg("Create project"))}
+                </Text>
+              </Pressable>
+              {projects.length === 0 ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setProjectError(null);
+                    setCreatingProject(false);
+                    setNewProjectName("");
+                  }}
+                >
+                  <Text className="text-xs text-foreground-secondary">
+                    {m(msg("Use existing project"))}
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+            {projectError === null ? null : (
+              <Text className="text-xs text-danger-foreground">{projectError}</Text>
+            )}
+          </View>
         ) : (
-          <View className="flex-row flex-wrap gap-1.5">
-            {projects.map((project) => {
-              const selected = folders.find((folder) => folder.projectId === project.id);
-              return (
-                <View key={project.id} className="flex-row items-center gap-2">
+          <View className="gap-2">
+            <View className="flex-row flex-wrap gap-1.5">
+              {projects.map((project) => {
+                const selected = project.id === primaryProjectId;
+                return (
                   <Pressable
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: selected !== undefined }}
-                    onPress={() => toggleFolder(project.id)}
+                    key={project.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => setChosenProjectId(project.id)}
                     className={cn(
                       "rounded-full px-3 py-1.5",
-                      selected !== undefined ? "bg-primary" : "bg-subtle",
+                      selected ? "bg-primary" : "bg-subtle",
                     )}
                   >
                     <Text
                       className={cn(
                         "font-n9-medium text-xs",
-                        selected !== undefined
-                          ? "text-primary-foreground"
-                          : "text-foreground-secondary",
+                        selected ? "text-primary-foreground" : "text-foreground-secondary",
                       )}
                     >
                       {project.title}
                     </Text>
                   </Pressable>
-                  {selected === undefined ? null : (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={m(msg("Folder access"))}
-                      onPress={() => toggleAccess(project.id)}
-                      className="rounded-full bg-subtle px-2.5 py-1"
-                    >
-                      <Text className="text-xs text-foreground-secondary">
-                        {selected.access === "read-only"
-                          ? m(msg("Read-only"))
-                          : m(msg("Read-write"))}
-                      </Text>
-                    </Pressable>
-                  )}
-                </View>
-              );
-            })}
+                );
+              })}
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setProjectError(null);
+                  setCreatingProject(true);
+                }}
+                className="rounded-full bg-subtle px-3 py-1.5"
+              >
+                <Text className="text-xs text-foreground-secondary">{m(msg("New project"))}</Text>
+              </Pressable>
+            </View>
+            {primaryProjectId === null ? null : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={m(msg("Project access"))}
+                onPress={() =>
+                  setAccess((current) => (current === "read-only" ? "read-write" : "read-only"))
+                }
+                className="self-start rounded-full bg-subtle px-2.5 py-1"
+              >
+                <Text className="text-xs text-foreground-secondary">
+                  {access === "read-only" ? m(msg("Read-only")) : m(msg("Read-write"))}
+                </Text>
+              </Pressable>
+            )}
           </View>
         )}
       </View>
@@ -321,11 +420,7 @@ export function NewRoomForm(props: {
               </View>
             </Menu>
             <Text className="text-xs text-foreground-muted">
-              {m(
-                msg(
-                  "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
-                ),
-              )}
+              {m(msg("Used by the room's host thread in the selected project."))}
             </Text>
           </>
         )}

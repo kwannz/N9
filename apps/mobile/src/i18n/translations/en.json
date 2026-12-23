@@ -1533,7 +1533,6 @@
     ["number"],
     " stay open."
   ],
-  "1f189417a74c6700": "No projects available. You can still create a chat-only room.",
   "1f18ce565b54190e": [
     [
       "count",
@@ -2832,7 +2831,6 @@
   "35a2947ad2c83f4d": "Read existing terminal output and status.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "35aeafc51ae40ad1": "Default branch",
-  "35b081b261e4eb79": "Folders (optional)",
   "35b40dd99a4a2512": [
     [
       "status",
@@ -5274,7 +5272,6 @@
   "6456979deb338e10": "Remove some attachments or context items from the draft, then paste again.",
   "645c4ef157beeaf7": "Could not refresh models",
   "64629676edaa5096": "renamed this",
-  "64676a8f3e510312": "No folders mounted. This is a chat-only room.",
   "6468f143714ade18": [
     [
       "count",
@@ -5924,7 +5921,6 @@
     ]
   ],
   "6e5333e2ae0c75fd": "Appearance",
-  "6e5a9f37b20607ca": "Folders",
   "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
   "6e7f53f8debf9323": "URL",
   "6e8122bde65de7f1": "Search commands, projects, and threads…",
@@ -7604,7 +7600,6 @@
     }
   ],
   "8b4f05c25f96a235": "Stop now",
-  "8b5bbdb65a618ede": "Add folder",
   "8b6b79702f5776bd": "Rename thread",
   "8b792eeab644546b": "Dialog response",
   "8b883c038d6b98a6": "Could not reject machine",
@@ -12313,7 +12308,6 @@
     " needs a human check for password sign-in. Use browser sign-in instead."
   ],
   "dc510037e375cc91": "Update N9 on this environment to pair directly.",
-  "dc65f67f2a102b5c": "Folder access",
   "dc6af53d84b061d9": [
     [
       "count",
@@ -14343,12 +14337,19 @@
   "e9877c44338aee68": "Choose a default model in Settings before creating a room in this folder.",
   "6a8eb002d70c2a5f": "Default model",
   "96ae6672e460e753": "No model available",
-  "f2d78b606cf0ef17": "Used by the room's host thread when folders are mounted. 0-folder chat rooms need no model.",
   "4d6e99a8f2d89906": "Open provider settings",
   "55800370906519db": "No member was mentioned. Add @member or @everyone to wake a bot.",
   "bfe26ebd9eb97d4f": "Default",
   "60b87e401c498e23": "The selected provider is disabled for this project. Choose another model or update its project settings.",
   "a1904d4f4d8fea2a": "The selected provider is unavailable. Choose another model or check provider settings.",
   "bc8d4b4522223c98": "The selected model is not available for its provider. Choose another model or update the provider.",
-  "533173fcc72c928d": "The selected model options are not supported. Choose another model or reset its options."
+  "533173fcc72c928d": "The selected model options are not supported. Choose another model or reset its options.",
+  "8fbdec1002420210": "No active projects. Create one to host this room.",
+  "ad4de444e26b9760": "New project name",
+  "fce8201c05e0f572": "Use existing project",
+  "333ff48022f76bf7": "Used by the room's host thread in the selected project.",
+  "1d69d587157dc09b": "The bound project is unavailable.",
+  "fa429e5a9020f726": "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+  "a3ca24a173ea6e1c": "No folders mounted on this legacy room.",
+  "fe18a0686d106b06": "Project access"
 }

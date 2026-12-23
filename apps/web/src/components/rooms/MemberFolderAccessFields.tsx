@@ -1,6 +1,11 @@
 // 职责：成员目录授权子集编辑控件：选择全部挂载、无目录或指定目录子集及权限。
 // 边界：只编辑 MemberFolderAccess 值，不直接发请求。
-import type { MemberFolderAccess, ProjectId, RoomFolderAccessMode } from "@n9tools/contracts";
+import {
+  memberFolderAccessIncludesProject,
+  type MemberFolderAccess,
+  type ProjectId,
+  type RoomFolderAccessMode,
+} from "@n9tools/contracts";
 import { T, useGT } from "gt-react";
 
 import { Checkbox } from "../ui/checkbox";
@@ -21,16 +26,23 @@ export interface MemberFolderMountOption {
 export function MemberFolderAccessFields(props: {
   readonly mounts: ReadonlyArray<MemberFolderMountOption>;
   readonly value: MemberFolderAccess;
+  /** When set, the room is bound to this project, so grants may not exclude it. */
+  readonly boundProjectId?: ProjectId | null;
   readonly onChange: (next: MemberFolderAccess) => void;
   readonly disabled?: boolean;
 }) {
   const gt = useGT();
   const disabled = props.disabled === true;
   const noMounts = props.mounts.length === 0;
+  const boundProjectId = props.boundProjectId ?? null;
+  const normalizedValue: MemberFolderAccess =
+    boundProjectId !== null && !memberFolderAccessIncludesProject(props.value, boundProjectId)
+      ? { kind: "all_mounted" }
+      : props.value;
   const setMode = (mode: MemberFolderAccess["kind"]) => {
     if (mode === "all_mounted") props.onChange({ kind: "all_mounted" });
-    else if (mode === "none") props.onChange({ kind: "none" });
-    else props.onChange(startSubsetAccess(props.mounts));
+    else if (mode === "none" && boundProjectId === null) props.onChange({ kind: "none" });
+    else if (mode === "subset") props.onChange(startSubsetAccess(props.mounts));
   };
   return (
     <div className="flex flex-col gap-1.5 text-sm">
@@ -38,7 +50,7 @@ export function MemberFolderAccessFields(props: {
         <T>Folder access</T>
       </span>
       <Select
-        value={props.value.kind}
+        value={normalizedValue.kind}
         disabled={disabled}
         onValueChange={(value) => {
           if (value === "all_mounted" || value === "none" || value === "subset") {
@@ -48,9 +60,9 @@ export function MemberFolderAccessFields(props: {
       >
         <SelectTrigger aria-label={gt`Folder access`}>
           <SelectValue>
-            {props.value.kind === "all_mounted" ? (
+            {normalizedValue.kind === "all_mounted" ? (
               <T>All mounted folders</T>
-            ) : props.value.kind === "none" ? (
+            ) : normalizedValue.kind === "none" ? (
               <T>No folders</T>
             ) : (
               <T>Selected folders</T>
@@ -61,23 +73,26 @@ export function MemberFolderAccessFields(props: {
           <SelectItem value="all_mounted">
             <T>All mounted folders</T>
           </SelectItem>
-          <SelectItem value="none">
-            <T>No folders</T>
-          </SelectItem>
+          {boundProjectId === null ? (
+            <SelectItem value="none">
+              <T>No folders</T>
+            </SelectItem>
+          ) : null}
           <SelectItem value="subset" disabled={noMounts}>
             <T>Selected folders</T>
           </SelectItem>
         </SelectPopup>
       </Select>
-      {props.value.kind === "subset" ? (
+      {normalizedValue.kind === "subset" ? (
         noMounts ? (
           <p className="text-xs text-muted-foreground">
             <T>No folders mounted. This is a chat-only room.</T>
           </p>
         ) : (
           props.mounts.map((mount) => {
-            const grant = memberFolderAccessMode(props.value, mount.projectId);
+            const grant = memberFolderAccessMode(normalizedValue, mount.projectId);
             const effectiveGrant = mount.access === "read-only" ? "read-only" : grant;
+            const lockedBound = boundProjectId === mount.projectId;
             return (
               <label
                 key={mount.projectId}
@@ -85,9 +100,9 @@ export function MemberFolderAccessFields(props: {
               >
                 <Checkbox
                   checked={grant !== null}
-                  disabled={disabled}
+                  disabled={disabled || lockedBound}
                   onCheckedChange={(checked) =>
-                    props.onChange(toggleSubsetFolder(props.value, mount, checked === true))
+                    props.onChange(toggleSubsetFolder(normalizedValue, mount, checked === true))
                   }
                 />
                 <span className="truncate">{mount.title}</span>
@@ -97,7 +112,9 @@ export function MemberFolderAccessFields(props: {
                     disabled={disabled}
                     onValueChange={(mode) => {
                       if (mode === "read-only" || mode === "read-write") {
-                        props.onChange(setSubsetFolderAccess(props.value, mount.projectId, mode));
+                        props.onChange(
+                          setSubsetFolderAccess(normalizedValue, mount.projectId, mode),
+                        );
                       }
                     }}
                   >

@@ -26,6 +26,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -213,6 +214,7 @@ export class ProjectService extends Context.Service<
 const FOLDER_SYNC_INTERVAL_MS = 30_000;
 
 export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
   const workspacePaths = yield* WorkspacePaths.WorkspacePaths;
@@ -968,6 +970,25 @@ export const make = Effect.gen(function* () {
 
       const isFirstDelete = existing.value.deletedAt === null;
       if (isFirstDelete) {
+        const roomRows = yield* sql<{ readonly room_id: string; readonly name: string }>`
+          SELECT DISTINCT r.room_id, r.name
+          FROM rooms r
+          JOIN room_folders f ON f.room_id = r.room_id
+          WHERE f.project_id = ${projectId}
+          ORDER BY r.created_at DESC, r.room_id ASC
+          LIMIT 5
+        `.pipe(
+          Effect.mapError(
+            (cause) => new ProjectOperationError({ operation: "read-project", projectId, cause }),
+          ),
+        );
+        if (roomRows.length > 0) {
+          const names = roomRows.map((room) => room.name).join(", ");
+          return yield* new ProjectInvalidError({
+            projectId,
+            detail: `This project is used by ${roomRows.length === 1 ? "a room" : "rooms"}: ${names}. Bind or delete those rooms before deleting the project.`,
+          });
+        }
         yield* deleteChildThreads(input);
       }
       yield* commit({ type: "project.delete", commandId: input.commandId, projectId });

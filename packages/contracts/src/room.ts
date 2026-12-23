@@ -88,6 +88,10 @@ export const RoomBot = Schema.Struct({
 });
 export type RoomBot = typeof RoomBot.Type;
 
+/** Whether a room is bound to one project or is legacy data from the 0/1/N-folder era. */
+export const RoomProjectBinding = Schema.Literals(["project", "legacy"]);
+export type RoomProjectBinding = typeof RoomProjectBinding.Type;
+
 export const Room = Schema.Struct({
   id: RoomId,
   name: TrimmedNonEmptyString,
@@ -124,6 +128,11 @@ export const Room = Schema.Struct({
   isZeroFolder: Schema.optional(Schema.Boolean),
   /** True when the host thread is backed by a real thread; zero-folder rooms have none. */
   hasHostThread: Schema.optional(Schema.Boolean),
+  /**
+   * Explicit storage state: `project` rooms have one mounted project and a real host thread;
+   * `legacy` rooms predate project binding and are read-only until bound. Older servers omit it.
+   */
+  projectBinding: Schema.optional(RoomProjectBinding),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -143,6 +152,21 @@ export function roomHasRealHostThread(room: {
 }): boolean {
   if (room.hasHostThread === false || room.hostThreadId == null) return false;
   return !isSyntheticRoomHostThreadId(room.hostThreadId);
+}
+
+/** The room's binding state, deriving it from the old shape when an older server omits it. */
+export function roomProjectBinding(room: {
+  readonly projectBinding?: "project" | "legacy" | undefined;
+  readonly folders?: ReadonlyArray<string> | undefined;
+  readonly hostThreadId?: string | null | undefined;
+  readonly hasHostThread?: boolean | null | undefined;
+  readonly isZeroFolder?: boolean | null | undefined;
+}): "project" | "legacy" {
+  if (room.projectBinding === "project" || room.projectBinding === "legacy") {
+    return room.projectBinding;
+  }
+  if (room.isZeroFolder === true) return "legacy";
+  return roomHasRealHostThread(room) && (room.folders?.length ?? 0) === 1 ? "project" : "legacy";
 }
 
 /** The room's folders, home first, tolerating servers that predate multi-folder rooms. */
@@ -402,6 +426,8 @@ export const RoomHumanUtterance = Schema.Struct({
   text: Schema.String,
   /** The orchestration event sequence current when the utterance was accepted. */
   eventSequence: NonNegativeInt,
+  /** The host thread current when the utterance was accepted; absent means the room's host thread. */
+  threadId: Schema.optional(ThreadId),
   createdAt: IsoDateTime,
 });
 export type RoomHumanUtterance = typeof RoomHumanUtterance.Type;
@@ -660,11 +686,14 @@ export type RoomListBotsResult = typeof RoomListBotsResult.Type;
 
 export const RoomCreateInput = Schema.Struct({
   name: TrimmedNonEmptyString,
-  /** Optional home folder; omit together with `folders` and `mountedFolders` for a 0-folder room. */
+  /**
+   * The project this room belongs to. Required by current servers; kept optional on the wire so
+   * older clients still decode and get a clear validation error instead.
+   */
   projectId: Schema.optional(ProjectId),
-  /** More folders the room manages besides its home; duplicates and the home are ignored. */
+  /** Deprecated single-folder compatibility form; must be absent, empty, or just `projectId`. */
   folders: Schema.optional(Schema.Array(ProjectId)),
-  /** Explicit folder mounts with read-only / read-write access. */
+  /** Explicit single mount; must be absent, empty, or the one project named by `projectId`. */
   mountedFolders: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -675,7 +704,7 @@ export const RoomCreateInput = Schema.Struct({
   ),
   /**
    * The human thread the room speaks through; it is the room's canonical human member.
-   * Omit it for a standalone or 0-folder room.
+   * Must live in `projectId`; omit to create a fresh host thread in that project.
    */
   hostThreadId: Schema.optional(ThreadId),
   replyPolicy: RoomReplyPolicy,
@@ -687,14 +716,30 @@ export const RoomCreateInput = Schema.Struct({
   /** Human display name in the room; defaults to the host thread's title. */
   hostName: Schema.optional(TrimmedNonEmptyString),
   /**
-   * Model for the host thread created when folders are mounted. Falls back to
-   * the folder's/default model settings; 0-folder rooms have no host thread.
+   * Model for the host thread created in `projectId`. Falls back to the project/global
+   * default model settings.
    */
   modelSelection: Schema.optional(ModelSelection),
   /** Idempotency key for room creation. */
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomCreateInput = typeof RoomCreateInput.Type;
+
+/** Converts a legacy room (0/1/N folders) into a room bound to one project. */
+export const RoomBindProjectInput = Schema.Struct({
+  roomId: RoomId,
+  projectId: ProjectId,
+  /** Access mode for the bound project; defaults to the existing mount's access or read-write. */
+  access: Schema.optional(RoomFolderAccessMode),
+  /** Model for the host thread created when the legacy room has no reusable host. */
+  modelSelection: Schema.optional(ModelSelection),
+  /** Idempotency key for binding. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomBindProjectInput = typeof RoomBindProjectInput.Type;
+
+export const RoomBindProjectResult = RoomSummary;
+export type RoomBindProjectResult = typeof RoomBindProjectResult.Type;
 
 export const RoomAddMemberInput = Schema.Struct({
   roomId: RoomId,

@@ -3461,6 +3461,8 @@ export const layerWsRpc = (
           withRoomMembers("rooms.removeMemberInstance", (service) =>
             service.removeInstance(input).pipe(Effect.andThen(rooms.getRoom(input.roomId))),
           ),
+        [WS_METHODS.roomsBindProject]: (input) =>
+          withRoomAction("rooms.bindProject", () => rooms.bindProject(input)),
         [WS_METHODS.roomsAddFolder]: (input) =>
           withRoomAction("rooms.addFolder", () => rooms.addFolder(input)),
         [WS_METHODS.roomsRemoveFolder]: (input) =>

@@ -18,6 +18,7 @@ import {
 import { Atom, AsyncResult } from "effect/reactivity";
 // oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证面板在最小 query/command 原子替身下的统计展示、权限禁用与命令载荷，隔离 WebSocket 运行时。
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import "~/index.css";
@@ -326,4 +327,66 @@ it("opens the member session link and focuses the requested member editor", asyn
   await expect.element(button).toBeVisible();
   await button.click();
   expect(onOpenMemberSession).toHaveBeenCalledWith(bot.memberId);
+});
+
+it("normalizes bound-room member folder grants and hides excluding options", async () => {
+  state.overview = overview();
+  state.calls = [];
+  const project = ProjectId.make("project");
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={{
+        id: roomId,
+        projectId: project,
+        folders: [project],
+        mountedFolders: [
+          {
+            projectId: project,
+            access: "read-write",
+            mountedAt: "2026-01-01T00:00:00.000Z",
+            sortOrder: 0,
+          },
+        ],
+        isZeroFolder: false,
+        projectBinding: "project",
+        hostThreadId: hostThreadId as never,
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+      }}
+      members={[host, { ...bot, folderAccess: { kind: "none" } }]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+  const access = screen.getByRole("combobox", { name: "Folder access" });
+  await expect.element(access).toHaveTextContent("All mounted folders");
+  await userEvent.click(access);
+  await expect.element(page.getByRole("option", { name: "Selected folders" })).toBeVisible();
+  expect(page.getByRole("option", { name: "No folders" }).elements()).toHaveLength(0);
+  await userEvent.click(page.getByRole("option", { name: "Selected folders" }));
+  const checkbox = page.getByRole("checkbox");
+  await expect.element(checkbox).toBeDisabled();
+  await expect.element(checkbox).toBeChecked();
+  await userEvent.click(page.getByRole("combobox", { name: "Folder access: Unavailable folder" }));
+  await expect.element(page.getByRole("option", { name: "Read-only" })).toBeVisible();
+  await userEvent.click(page.getByRole("option", { name: "Read-only" }));
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await expect
+    .poll(() => state.calls.find((call) => call.command === "updateMemberInstance")?.value)
+    .toMatchObject({
+      environmentId,
+      input: {
+        roomId,
+        instanceId: bot.instanceId,
+        folderAccess: {
+          kind: "subset",
+          folders: [{ projectId: project, access: "read-only" }],
+        },
+      },
+    });
 });

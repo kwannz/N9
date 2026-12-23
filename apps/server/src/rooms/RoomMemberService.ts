@@ -24,7 +24,9 @@ import {
   ThreadId,
   canonicalJsonDigest,
   effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
   isRuntimeModeAbove,
+  memberFolderAccessIncludesProject,
   type RoomAddBotMemberInput,
   type RoomAddMemberNoteInput,
   type RoomFolderAccessMode,
@@ -563,6 +565,38 @@ const makeRoomMemberService = Effect.gen(function* () {
     };
   });
 
+  const boundProjectIdOfRoom = Effect.fn("RoomMemberService.boundProjectIdOfRoom")(function* (
+    roomId: RoomId,
+  ) {
+    const roomRows = yield* sql<{ readonly project_binding: string }>`
+        SELECT project_binding FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `;
+    if (roomRows[0]?.project_binding !== "project") return null;
+    const folderRows = yield* sql<{ readonly project_id: string }>`
+        SELECT project_id FROM room_folders
+        WHERE room_id = ${roomId}
+        ORDER BY sort_order ASC, project_id ASC
+        LIMIT 1
+      `;
+    return folderRows[0] === undefined ? null : ProjectId.make(folderRows[0].project_id);
+  }, Effect.mapError(mapSqlError));
+
+  const assertMemberFolderAccessForRoom = Effect.fn(
+    "RoomMemberService.assertMemberFolderAccessForRoom",
+  )(function* (roomId: RoomId, folderAccess: MemberFolderAccess) {
+    const boundProjectId = yield* boundProjectIdOfRoom(roomId);
+    if (
+      boundProjectId !== null &&
+      !memberFolderAccessIncludesProject(folderAccess, boundProjectId)
+    ) {
+      return yield* new RoomError({
+        code: "invalid_request",
+        message:
+          "A member of a project-bound room must keep the room's project in its folder access.",
+      });
+    }
+  });
+
   const resolveStopThreads = Effect.gen(function* () {
     const maybeThreads = yield* Effect.serviceOption(
       ThreadManagementService.ThreadManagementService,
@@ -735,16 +769,25 @@ const makeRoomMemberService = Effect.gen(function* () {
         FROM room_folders
         WHERE room_id = ${roomId}
         ORDER BY sort_order ASC, project_id ASC
-      `.pipe(Effect.mapError(mapSqlError));
+      `;
       const roomMounts = folderRows.map((row) => ({
         projectId: ProjectId.make(row.project_id),
         access: row.access === "read-only" ? ("read-only" as const) : ("read-write" as const),
       }));
-      const effectiveFolders = effectiveInstanceFolders(roomMounts, folderAccess);
+      const bindingRows = yield* sql<{ readonly project_binding: string }>`
+        SELECT project_binding FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `;
+      const boundProjectId =
+        bindingRows[0]?.project_binding === "project" ? (roomMounts[0]?.projectId ?? null) : null;
+      const effectiveFolders =
+        boundProjectId === null
+          ? effectiveInstanceFolders(roomMounts, folderAccess)
+          : effectiveInstanceFoldersForBoundProject(roomMounts, folderAccess, boundProjectId);
       return new Map<string, RoomFolderAccessMode>(
         effectiveFolders.map((entry) => [entry.projectId as string, entry.access]),
       );
     },
+    Effect.mapError(mapSqlError),
   );
 
   const readLiveMemberPolicy = Effect.fn("RoomMemberService.readLiveMemberPolicy")(function* (
@@ -1054,6 +1097,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 const folderAccess: MemberFolderAccess = input.folderAccess ?? {
                   kind: "all_mounted",
                 };
+                yield* assertMemberFolderAccessForRoom(input.roomId, folderAccess);
                 const capabilities = input.capabilities ?? DEFAULT_MEMBER_CAPABILITIES;
                 const overrides: RoomMemberOverrides = input.overrides ?? {};
 
@@ -1225,6 +1269,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 const now = yield* nowIso;
                 const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
                 const folderAccess = input.folderAccess ?? { kind: "all_mounted" };
+                yield* assertMemberFolderAccessForRoom(input.roomId, folderAccess);
                 const capabilities = input.capabilities ?? DEFAULT_MEMBER_CAPABILITIES;
                 yield* sql`
                 INSERT INTO room_member_instances (
@@ -1367,6 +1412,9 @@ const makeRoomMemberService = Effect.gen(function* () {
 
                 const nextOverrides = input.overrides ?? current.overrides;
                 const nextFolderAccess = input.folderAccess ?? current.folderAccess;
+                if (input.folderAccess !== undefined) {
+                  yield* assertMemberFolderAccessForRoom(input.roomId, input.folderAccess);
+                }
                 const nextCapabilities = input.capabilities ?? current.capabilities;
                 const now = yield* nowIso;
 

@@ -35,6 +35,8 @@ import {
   BotId,
   RoomAcceptPendingInput,
   RoomAddMemberInput,
+  RoomBindProjectInput,
+  RoomBindProjectResult,
   RoomBot,
   RoomBotNote,
   RoomCreateBotInput,
@@ -994,6 +996,7 @@ export const WS_METHODS = {
   roomsPreviewMemberUpgrade: "rooms.previewMemberUpgrade",
   roomsUpgradeMemberInstance: "rooms.upgradeMemberInstance",
   roomsRemoveMemberInstance: "rooms.removeMemberInstance",
+  roomsBindProject: "rooms.bindProject",
   roomsAddFolder: "rooms.addFolder",
   roomsRemoveFolder: "rooms.removeFolder",
   roomsSetFolderAccess: "rooms.setFolderAccess",
@@ -2311,6 +2314,12 @@ const WsRoomsAddMemberRpc = Rpc.make(WS_METHODS.roomsAddMember, {
 const WsRoomsRemoveMemberRpc = Rpc.make(WS_METHODS.roomsRemoveMember, {
   payload: RoomRemoveMemberInput,
   success: RoomSummary,
+  error: RoomError,
+});
+
+const WsRoomsBindProjectRpc = Rpc.make(WS_METHODS.roomsBindProject, {
+  payload: RoomBindProjectInput,
+  success: RoomBindProjectResult,
   error: RoomError,
 });
 
@@ -3854,6 +3863,7 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsCreateRpc,
   WsRoomsAddMemberRpc,
   WsRoomsRemoveMemberRpc,
+  WsRoomsBindProjectRpc,
   WsRoomsAddFolderRpc,
   WsRoomsRemoveFolderRpc,
   WsRoomsSummonRpc,

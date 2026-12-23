@@ -1,6 +1,6 @@
-// 职责：建群对话框：名称、按需挂载的 0/1/N 个目录及每目录权限、回复策略与移交上限；创建后把新房间交给页面选中。
-// 边界：只调用 rooms.create，且不带宿主线程：服务端仅在挂载至少一个目录时为房间创建宿主线程；0 目录房间没有真实宿主线程。
-// 不变量：允许 0 目录纯群聊且绝不回退 projects[0] 或 projectId "__chat__"；名称非空；移交上限为非负整数。
+// 职责：建群对话框：名称、绑定项目（可选内联新建）及项目访问权限、默认模型、回复策略与移交上限；创建后把新房间交给页面选中。
+// 边界：只调用 rooms.create 与 projects.createNew；新房间必须绑定单个 active 项目，由其创建真实宿主线程；旧 0/N 目录形态不再可新建。
+// 不变量：项目必填且只能一个；不静默回退 projects[0]（唯一 active 项目可预选）；名称非空；移交上限为非负整数。
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   type EnvironmentId,
@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
+import { projectEnvironment } from "../../state/projects";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import {
   createRoomModelValidator,
@@ -28,6 +29,7 @@ import {
   DEFAULT_MODEL_ROOM_ERROR,
   type RoomModelFailureKind,
 } from "@n9tools/client-runtime/state/rooms";
+import { squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { useProviderWorkspaceSnapshotsScanning } from "../chat/useProviderWorkspaceSnapshotRefresh";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -40,22 +42,26 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
-interface RoomFolderSelection {
-  readonly projectId: ProjectId;
-  readonly access: RoomFolderAccessMode;
+interface CreatedProject {
+  readonly id: ProjectId;
+  readonly title: string;
+  readonly workspaceRoot?: string;
 }
 
 interface CreateRoomFormState {
   readonly name: string;
+  /** An explicit project choice; empty means derive from default/auto selection. */
+  readonly projectId: string;
+  readonly projectAccess: RoomFolderAccessMode;
+  readonly creatingProject: boolean;
+  readonly newProjectName: string;
+  readonly createdProjects: ReadonlyArray<CreatedProject>;
   readonly modelKey: string;
-  /** Folders mounted on the new room; empty means a chat-only room. */
-  readonly folders: ReadonlyArray<RoomFolderSelection>;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly submitting: boolean;
@@ -65,8 +71,12 @@ interface CreateRoomFormState {
 
 const EMPTY_FORM: CreateRoomFormState = {
   name: "",
+  projectId: "",
+  projectAccess: "read-write",
+  creatingProject: false,
+  newProjectName: "",
+  createdProjects: [],
   modelKey: "",
-  folders: [],
   replyPolicy: "mentions",
   handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
@@ -79,23 +89,23 @@ export function CreateRoomDialog(props: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly onCreated: (roomId: string) => void;
-  /** Folder offered first, e.g. the project of the thread the person came from. */
+  /** Project offered first, e.g. the project of the thread the person came from. */
   readonly defaultProjectId?: ProjectId | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
+  const createProject = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
+  const canCreateProject = useAtomValue(
+    projectEnvironment.createNew.permissionAtom(props.environmentId),
+  );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
   const providersValue = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
   const providers = providersValue ?? [];
   const providersLoaded = providersValue !== null;
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const initialForm: CreateRoomFormState =
-    props.defaultProjectId == null
-      ? EMPTY_FORM
-      : { ...EMPTY_FORM, folders: [{ projectId: props.defaultProjectId, access: "read-write" }] };
   const scopeKey = `${props.environmentId}\u0000${props.open ? "open" : "closed"}\u0000${props.defaultProjectId ?? ""}`;
   const [now, setNow] = useState(() => Date.now());
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- refreshes the usage-window clock when the dialog opens
@@ -107,12 +117,20 @@ export function CreateRoomDialog(props: {
   const [storedForm, setStoredForm] = useState<{
     readonly scope: string;
     readonly form: CreateRoomFormState;
-  }>(() => ({ scope: scopeKey, form: initialForm }));
-  const form = storedForm.scope === scopeKey ? storedForm.form : initialForm;
+  }>(() => ({ scope: scopeKey, form: EMPTY_FORM }));
+  const form = storedForm.scope === scopeKey ? storedForm.form : EMPTY_FORM;
   const updateForm = (patch: Partial<CreateRoomFormState>) => {
     setStoredForm((current) => {
-      const base = current.scope === scopeKey ? current.form : initialForm;
+      const base = current.scope === scopeKey ? current.form : EMPTY_FORM;
       return { scope: scopeKey, form: { ...base, ...patch } };
+    });
+  };
+  const updateFormWith = (
+    transform: (current: CreateRoomFormState) => Partial<CreateRoomFormState>,
+  ) => {
+    setStoredForm((current) => {
+      const base = current.scope === scopeKey ? current.form : EMPTY_FORM;
+      return { scope: scopeKey, form: { ...base, ...transform(base) } };
     });
   };
   const activeScopeRef = useRef(scopeKey);
@@ -129,17 +147,56 @@ export function CreateRoomDialog(props: {
     };
   }, []);
 
-  const { name, modelKey, folders, replyPolicy, handoffLimit, submitting, error, errorKind } = form;
-  const projects = (snapshot?.projects ?? [])
-    .filter((project) => (project.archivedAt ?? null) === null)
-    .toSorted((left, right) => left.title.localeCompare(right.title));
-  const selected = folders.filter((folder) =>
-    projects.some((project) => project.id === folder.projectId),
+  const {
+    name,
+    projectId: chosenProjectId,
+    projectAccess,
+    creatingProject,
+    newProjectName,
+    createdProjects,
+    modelKey,
+    replyPolicy,
+    handoffLimit,
+    submitting,
+    error,
+    errorKind,
+  } = form;
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const snapshotProjects = (snapshot?.projects ?? []).filter(
+    (project) => (project.archivedAt ?? null) === null,
   );
-  // The first mounted folder is the primary project that owns the host thread and its default model.
-  const primaryProjectId = selected[0]?.projectId ?? null;
+  const projectsById = new Map<ProjectId, CreatedProject | (typeof snapshotProjects)[number]>();
+  for (const project of snapshotProjects) projectsById.set(project.id, project);
+  for (const project of createdProjects) {
+    if (!projectsById.has(project.id)) projectsById.set(project.id, project);
+  }
+  const projects = [...projectsById.values()].toSorted((left, right) =>
+    left.title.localeCompare(right.title),
+  );
+  const activeProjects = projects as ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot?: string;
+    readonly archivedAt?: string | null;
+  }>;
+  const activeIds = new Set(activeProjects.map((project) => project.id));
+  const defaultProjectId =
+    props.defaultProjectId != null && activeIds.has(props.defaultProjectId)
+      ? props.defaultProjectId
+      : null;
+  const storedProjectId =
+    chosenProjectId.length > 0 && activeIds.has(chosenProjectId as ProjectId)
+      ? (chosenProjectId as ProjectId)
+      : null;
+  const autoProjectId =
+    activeProjects.length === 1 ? (activeProjects[0]?.id ?? null) : defaultProjectId;
+  const effectiveProjectId = storedProjectId ?? defaultProjectId ?? autoProjectId;
   const primaryProject =
-    snapshot?.projects.find((project) => project.id === primaryProjectId) ?? null;
+    effectiveProjectId === null
+      ? null
+      : (activeProjects.find((project) => project.id === effectiveProjectId) ?? null);
+  const showProjectForm = creatingProject || activeProjects.length === 0;
   const scopedProviders = withWorkspaceProviderModels(providers, primaryProject?.workspaceRoot);
   const workspaceSnapshotEnabled =
     props.open &&
@@ -164,7 +221,7 @@ export function CreateRoomDialog(props: {
     ? resolveRoomDefaultModelSelectionResult({
         settings,
         providers,
-        projectId: primaryProjectId,
+        projectId: effectiveProjectId,
         project: primaryProject,
         now,
       })
@@ -174,11 +231,11 @@ export function CreateRoomDialog(props: {
   const validateModel = createRoomModelValidator({
     settings,
     providers: scopedProviders,
-    projectId: primaryProjectId,
+    projectId: effectiveProjectId,
     project: primaryProject,
   });
   const modelChoices = botModelChoices(
-    providerInstanceEntriesFor(scopedProviders, settings, primaryProjectId),
+    providerInstanceEntriesFor(scopedProviders, settings, effectiveProjectId),
   ).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
   const matchesSelection = (
     choice: (typeof modelChoices)[number],
@@ -216,23 +273,67 @@ export function CreateRoomDialog(props: {
         ? null
         : { instanceId: chosenModel.instanceId, model: chosenModel.model };
   const limit = Number.parseInt(handoffLimit, 10);
-  const valid = name.trim().length > 0 && Number.isFinite(limit) && limit >= 0 && !submitting;
+  const valid =
+    name.trim().length > 0 &&
+    Number.isFinite(limit) &&
+    limit >= 0 &&
+    !submitting &&
+    !showProjectForm &&
+    effectiveProjectId !== null;
 
   const resetAndClose = () => {
     if (submitting) return;
-    setStoredForm({ scope: scopeKey, form: initialForm });
+    setProjectError(null);
+    setProjectBusy(false);
+    setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
     props.onOpenChange(false);
   };
 
+  const submitProject = async () => {
+    const projectName = newProjectName.trim();
+    if (projectName.length === 0 || projectBusy || !canCreateProject) return;
+    const submitScope = scopeKey;
+    setProjectBusy(true);
+    setProjectError(null);
+    const result = await createProject({
+      environmentId: props.environmentId,
+      input: { name: projectName },
+    });
+    if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
+    setProjectBusy(false);
+    if (result._tag !== "Success") {
+      const failure = squashAtomCommandFailure(result);
+      setProjectError(
+        failure instanceof Error && failure.message.trim().length > 0
+          ? failure.message
+          : messages(msg("Could not create the project")),
+      );
+      return;
+    }
+    const { projectId, workspaceRoot } = result.value;
+    updateFormWith((current) => ({
+      projectId: String(projectId),
+      creatingProject: false,
+      newProjectName: "",
+      createdProjects: [
+        ...current.createdProjects.filter((project) => project.id !== projectId),
+        { id: projectId, title: projectName, workspaceRoot },
+      ],
+      error: null,
+      errorKind: null,
+    }));
+  };
+
   const submit = async () => {
-    if (!valid) return;
+    if (!valid || effectiveProjectId === null) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null, errorKind: null });
     const result = await create({
       environmentId: props.environmentId,
       input: {
         name: name.trim(),
-        mountedFolders: selected.map(({ projectId, access }) => ({ projectId, access })),
+        projectId: effectiveProjectId,
+        mountedFolders: [{ projectId: effectiveProjectId, access: projectAccess }],
         replyPolicy,
         handoffLimit: limit,
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
@@ -244,7 +345,7 @@ export function CreateRoomDialog(props: {
       updateForm({ submitting: false, error: failure.message, errorKind: failure.kind });
       return;
     }
-    setStoredForm({ scope: submitScope, form: initialForm });
+    setStoredForm({ scope: submitScope, form: EMPTY_FORM });
     if (result._tag === "Success") {
       props.onCreated(result.value.room.id);
     }
@@ -292,7 +393,10 @@ export function CreateRoomDialog(props: {
       open={props.open}
       onOpenChange={(open) => {
         if (!open && submitting) return;
-        if (!open) setStoredForm({ scope: scopeKey, form: initialForm });
+        if (!open) {
+          setProjectError(null);
+          setStoredForm({ scope: scopeKey, form: EMPTY_FORM });
+        }
         props.onOpenChange(open);
       }}
     >
@@ -310,8 +414,8 @@ export function CreateRoomDialog(props: {
             </DialogTitle>
             <DialogDescription>
               <T>
-                A room gathers bots around your messages. Bots work in the room's folders; each
-                mounted folder has its own read-only or read-write access.
+                A room belongs to one project and works in its workspace. Pick an active project and
+                a read-only or read-write access for this room.
               </T>
             </DialogDescription>
           </DialogHeader>
@@ -330,80 +434,129 @@ export function CreateRoomDialog(props: {
             </label>
             <fieldset className="flex flex-col gap-1.5 text-sm">
               <legend className="mb-1.5 font-medium">
-                <T>Folders (optional)</T>
+                <T>Project</T>
               </legend>
-              {projects.length === 0 ? (
-                <span className="text-xs text-muted-foreground">
-                  <T>No projects available. You can still create a chat-only room.</T>
-                </span>
-              ) : (
-                <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto">
-                  {projects.map((project) => {
-                    const selectedFolder =
-                      selected.find((folder) => folder.projectId === project.id) ?? null;
-                    return (
-                      <div key={project.id} className="flex items-center gap-2">
-                        <label className="flex cursor-pointer items-center gap-2">
-                          <Checkbox
-                            checked={selectedFolder !== null}
-                            disabled={submitting}
-                            onCheckedChange={(checked) =>
-                              updateForm({
-                                folders:
-                                  checked === true
-                                    ? [
-                                        ...selected.filter(
-                                          (folder) => folder.projectId !== project.id,
-                                        ),
-                                        { projectId: project.id, access: "read-write" },
-                                      ]
-                                    : selected.filter((folder) => folder.projectId !== project.id),
-                              })
-                            }
-                          />
-                          <span className="truncate">{project.title}</span>
-                        </label>
-                        {selectedFolder === null ? null : (
-                          <Select
-                            value={selectedFolder.access}
-                            disabled={submitting}
-                            onValueChange={(value) =>
-                              updateForm({
-                                folders: selected.map((folder) =>
-                                  folder.projectId === project.id && value === "read-only"
-                                    ? { ...folder, access: "read-only" }
-                                    : folder.projectId === project.id && value === "read-write"
-                                      ? { ...folder, access: "read-write" }
-                                      : folder,
-                                ),
-                              })
-                            }
-                          >
-                            <SelectTrigger aria-label={`${gt`Folder access`}: ${project.title}`}>
-                              <SelectValue>
-                                {selectedFolder.access === "read-only" ? (
-                                  <T>Read-only</T>
-                                ) : (
-                                  <T>Read-write</T>
-                                )}
-                              </SelectValue>
-                            </SelectTrigger>
-                            <SelectPopup>
-                              <SelectItem value="read-only">
-                                <T>Read-only</T>
-                              </SelectItem>
-                              <SelectItem value="read-write">
-                                <T>Read-write</T>
-                              </SelectItem>
-                            </SelectPopup>
-                          </Select>
-                        )}
-                      </div>
-                    );
-                  })}
+              {showProjectForm ? (
+                <div className="flex flex-col gap-2 rounded-md border border-border/60 p-2.5">
+                  {activeProjects.length === 0 ? (
+                    <span className="text-muted-foreground text-xs">
+                      <T>No active projects. Create one to host this room.</T>
+                    </span>
+                  ) : null}
+                  <Input
+                    value={newProjectName}
+                    disabled={projectBusy || submitting}
+                    onChange={(event) => updateForm({ newProjectName: event.currentTarget.value })}
+                    placeholder={gt`New project name`}
+                    aria-label={gt`New project name`}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="compact"
+                      variant="outline"
+                      disabled={
+                        projectBusy ||
+                        submitting ||
+                        !canCreateProject ||
+                        newProjectName.trim().length === 0
+                      }
+                      onClick={() => void submitProject()}
+                    >
+                      <T>Create project</T>
+                    </Button>
+                    {activeProjects.length === 0 ? null : (
+                      <Button
+                        type="button"
+                        size="compact"
+                        variant="ghost"
+                        disabled={projectBusy || submitting}
+                        onClick={() => {
+                          setProjectError(null);
+                          updateForm({ creatingProject: false, newProjectName: "" });
+                        }}
+                      >
+                        <T>Use existing project</T>
+                      </Button>
+                    )}
+                  </div>
+                  {projectError === null ? null : (
+                    <p role="alert" className="text-destructive text-xs">
+                      {projectError}
+                    </p>
+                  )}
                 </div>
+              ) : (
+                <>
+                  <Select
+                    value={effectiveProjectId ?? ""}
+                    disabled={submitting}
+                    onValueChange={(value) => {
+                      if (typeof value !== "string") return;
+                      if (value === "__new__") {
+                        setProjectError(null);
+                        updateForm({ creatingProject: true, newProjectName: "" });
+                        return;
+                      }
+                      updateForm({ projectId: value });
+                    }}
+                  >
+                    <SelectTrigger aria-label={gt`Project`}>
+                      <SelectValue>
+                        {primaryProject === null ? <T>Choose a project</T> : primaryProject.title}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectPopup>
+                      {activeProjects.map((project) => (
+                        <SelectItem key={project.id} value={project.id}>
+                          {project.title}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value="__new__">
+                        <T>New project…</T>
+                      </SelectItem>
+                    </SelectPopup>
+                  </Select>
+                  {primaryProject?.workspaceRoot === undefined ? null : (
+                    <span className="truncate text-muted-foreground text-xs">
+                      {primaryProject.workspaceRoot}
+                    </span>
+                  )}
+                </>
               )}
             </fieldset>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Project access</T>
+              </span>
+              <Select
+                value={projectAccess}
+                disabled={submitting}
+                onValueChange={(value) => {
+                  if (value === "read-only" || value === "read-write") {
+                    updateForm({ projectAccess: value });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  aria-label={`${gt`Project access`}${
+                    primaryProject === null ? "" : `: ${primaryProject.title}`
+                  }`}
+                >
+                  <SelectValue>
+                    {projectAccess === "read-only" ? <T>Read-only</T> : <T>Read-write</T>}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  <SelectItem value="read-only">
+                    <T>Read-only</T>
+                  </SelectItem>
+                  <SelectItem value="read-write">
+                    <T>Read-write</T>
+                  </SelectItem>
+                </SelectPopup>
+              </Select>
+            </label>
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Default model</T>
@@ -444,10 +597,7 @@ export function CreateRoomDialog(props: {
                     </SelectPopup>
                   </Select>
                   <span className="text-muted-foreground text-xs">
-                    <T>
-                      Used by the room's host thread when folders are mounted. 0-folder chat rooms
-                      need no model.
-                    </T>
+                    <T>Used by the room's host thread in the selected project.</T>
                   </span>
                 </>
               )}

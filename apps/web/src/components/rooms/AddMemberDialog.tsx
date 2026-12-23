@@ -2,8 +2,11 @@
 // 边界：调用 rooms.instantiateMember 创建房间自有成员，或调用 rooms.addBotMember 加入独立生命周期的 Bot。
 // 不变量：表单主体在任意内容高度下由有界 DialogPanel/ScrollArea 滚动，错误提示与底部按钮永不被裁切。
 import {
+  memberFolderAccessIncludesProject,
+  roomProjectBinding,
   type EnvironmentId,
   type MemberFolderAccess,
+  type ProjectId,
   type RoomMemberOverrides,
   type RoomSummary,
   type RuntimeMode,
@@ -64,6 +67,15 @@ const EMPTY_FORM: AddMemberFormState = {
   error: null,
 };
 
+function normalizeFolderAccess(
+  folderAccess: MemberFolderAccess,
+  boundProjectId: ProjectId | null,
+): MemberFolderAccess {
+  return boundProjectId !== null && !memberFolderAccessIncludesProject(folderAccess, boundProjectId)
+    ? { kind: "all_mounted" }
+    : folderAccess;
+}
+
 export function AddMemberDialog(props: {
   readonly environmentId: EnvironmentId;
   readonly room: RoomSummary;
@@ -89,6 +101,8 @@ export function AddMemberDialog(props: {
     reportFailure: false,
   });
   const canAddBot = useAtomValue(roomEnvironment.addBotMember.permissionAtom(props.environmentId));
+  const boundProjectId =
+    roomProjectBinding(props.room.room) === "project" ? props.room.room.projectId : null;
   const [joinBotId, setJoinBotId] = useState("");
   const activeBotList = activeBots(botsQuery.data?.bots ?? []);
   const selectedJoinBot = activeBotList.find((bot) => bot.botId === joinBotId) ?? null;
@@ -103,7 +117,7 @@ export function AddMemberDialog(props: {
         roomId: props.room.room.id,
         botId: selectedJoinBot.botId as import("@n9tools/contracts").BotId,
         ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
-        folderAccess,
+        folderAccess: normalizeFolderAccess(folderAccess, boundProjectId),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
@@ -209,7 +223,7 @@ export function AddMemberDialog(props: {
         version: selectedVersion,
         copySeedNotes: true,
         ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
-        folderAccess,
+        folderAccess: normalizeFolderAccess(folderAccess, boundProjectId),
         ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
       },
     });
@@ -467,7 +481,8 @@ export function AddMemberDialog(props: {
             </label>
             <MemberFolderAccessFields
               mounts={mountOptions}
-              value={folderAccess}
+              value={normalizeFolderAccess(folderAccess, boundProjectId)}
+              boundProjectId={boundProjectId}
               onChange={(next) => updateForm({ folderAccess: next })}
               disabled={submitting || selectedTemplate === null}
             />

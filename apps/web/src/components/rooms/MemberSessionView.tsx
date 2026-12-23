@@ -5,6 +5,7 @@ import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   isPendingRoomThreadId,
   roomMemberSessionState,
+  roomMemberThreadIds,
   roomMountedFolders,
   type RoomMemberWorkStatus,
 } from "@n9tools/client-runtime/state/rooms";
@@ -133,7 +134,13 @@ export function MemberSessionView(props: {
     mounts.length === 0
       ? m(msg("No folder"))
       : (snapshot?.projects.find((project) => project.id === projectId)?.title ?? projectId);
-  const requestedThreadId = props.threadId ?? null;
+  const memberThreadIdSet = new Set(
+    roomMemberThreadIds(member).filter((threadId) => !isPendingRoomThreadId(threadId)),
+  );
+  const requestedThreadId =
+    props.threadId != null && memberThreadIdSet.has(props.threadId as RoomMember["threadId"])
+      ? (props.threadId as RoomMember["threadId"])
+      : null;
   const threadOptions: Array<{
     readonly threadId: RoomMember["threadId"];
     readonly label: string;
@@ -149,25 +156,7 @@ export function MemberSessionView(props: {
     member.threadId,
     mounts.length === 0 ? room.projectId : roomMemberCurrentFolder(member, room),
   );
-  if (
-    requestedThreadId !== null &&
-    !isPendingRoomThreadId(requestedThreadId) &&
-    !seenThreadIds.has(requestedThreadId)
-  ) {
-    const snapshotThread =
-      snapshot?.threads.find((thread) => thread.id === requestedThreadId) ??
-      snapshot?.archivedThreads.find((thread) => thread.id === requestedThreadId);
-    addThreadOption(
-      requestedThreadId as RoomMember["threadId"],
-      snapshotThread?.projectId ??
-        (mounts.length === 0 ? room.projectId : roomMemberCurrentFolder(member, room)),
-    );
-  }
-  const activeThreadId =
-    requestedThreadId !== null &&
-    threadOptions.some((option) => option.threadId === requestedThreadId)
-      ? (requestedThreadId as RoomMember["threadId"])
-      : session.threadId;
+  const activeThreadId = requestedThreadId ?? session.threadId;
   const activeSession =
     activeThreadId === null || activeThreadId === session.threadId
       ? session
