@@ -26,10 +26,12 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   mcpServerVariableRecord,
   type ProviderInstanceId,
+  type RuntimeRequestId,
   type ServerProviderModel,
   type ServerProviderSkill,
   type ThreadId,
@@ -88,6 +90,8 @@ const CURSOR_DRIVER_KIND = CursorAgentSdk.CURSOR_PROVIDER;
 export const CURSOR_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(CURSOR_DRIVER_KIND);
 
 export interface CursorRuntimeAgentPolicy {
+  /** The user decides every command and file change, whatever the sandbox allows. */
+  readonly askEveryTime: boolean;
   readonly autoReview: boolean;
   readonly sandboxEnabled: boolean;
 }
@@ -103,17 +107,23 @@ export function cursorRuntimeAgentPolicy(
     typeof runtimePolicy.sandboxPolicy.type === "string"
       ? runtimePolicy.sandboxPolicy.type
       : undefined;
+  const askEveryTime =
+    runtimePolicy.runtimeMode === "approval-required" && runtimePolicy.approvalPolicy !== "never";
+  // Auto-review replaces the SDK's approval mode, so it would let Supervised run without asking.
   const autoReview =
-    runtimePolicy.approvalPolicy === undefined
-      ? runtimePolicy.runtimeMode === "approval-required" || runtimePolicy.runtimeMode === "auto"
-      : runtimePolicy.approvalPolicy !== "never";
+    !askEveryTime &&
+    (runtimePolicy.approvalPolicy === undefined
+      ? runtimePolicy.runtimeMode === "auto"
+      : runtimePolicy.approvalPolicy !== "never");
   return {
+    askEveryTime,
     autoReview,
-    // The Windows SDK has no filesystem sandbox; omit the default only when
+    // The Windows SDK has no filesystem sandbox; omit the default only when the user or
     // Auto-review still gates execution. Explicit policies remain authoritative.
     sandboxEnabled:
       runtimePolicy.sandboxPolicy === undefined
-        ? runtimePolicy.runtimeMode !== "full-access" && !(platform === "win32" && autoReview)
+        ? runtimePolicy.runtimeMode !== "full-access" &&
+          !(platform === "win32" && (askEveryTime || autoReview))
         : sandboxPolicyType !== "dangerFullAccess",
   };
 }
@@ -271,6 +281,7 @@ export function makeCursorAgentOptions(input: {
         : CURSOR_AGENT_SETTING_SOURCES.filter((source) => source !== "project"),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
+        ...(policy.askEveryTime ? { approvalMode: "ask-every-time" as const } : {}),
       },
       enableAgentRetries: true,
     },
@@ -885,6 +896,14 @@ const CURSOR_POST_TURN_RETRY_ERRORS = new Set([
   "Connection failed repeatedly",
 ]);
 
+interface PendingCursorApproval {
+  readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+  readonly request: OrchestrationV2RuntimeRequest;
+  readonly node: OrchestrationV2ExecutionNode;
+  readonly item: OrchestrationV2TurnItem;
+  readonly decision: Deferred.Deferred<CursorAgentSdk.CursorApprovalDecision>;
+}
+
 interface ActiveCursorToolCall {
   readonly callId: string;
   toolCall: ToolCall;
@@ -1249,6 +1268,148 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             context.itemOrdinals.set(nativeItemId, ordinal);
             return ordinal;
           });
+
+        const pendingApprovals = new Map<RuntimeRequestId, PendingCursorApproval>();
+        const emitApproval = Effect.fnUntraced(function* (
+          approval: Pick<PendingCursorApproval, "item" | "node" | "request">,
+        ) {
+          // The request comes last: an automatic answer reads its node and item.
+          yield* emitProviderEvent({
+            type: "node.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            node: approval.node,
+          });
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            turnItem: approval.item,
+          });
+          yield* emitProviderEvent({
+            type: "runtime_request.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            threadId: approval.node.threadId,
+            runtimeRequest: approval.request,
+          });
+        });
+        const settleApproval = Effect.fnUntraced(function* (
+          approval: PendingCursorApproval,
+          response: Pick<
+            ProviderAdapter.ProviderAdapterV2RuntimeRequestResponseInput,
+            "decision" | "feedback"
+          > | null,
+        ) {
+          if (!pendingApprovals.delete(approval.request.id)) return;
+          const now = yield* DateTime.now;
+          const status = response === null ? ("cancelled" as const) : ("completed" as const);
+          yield* emitApproval({
+            node: { ...approval.node, status, completedAt: now },
+            item: { ...approval.item, status, completedAt: now, updatedAt: now },
+            request: {
+              ...approval.request,
+              ...(response?.decision === undefined ? {} : { decision: response.decision }),
+              ...(response?.feedback === undefined ? {} : { feedback: response.feedback }),
+              status: response === null ? "cancelled" : "resolved",
+              resolvedAt: now,
+              responseCapability: {
+                type: "not_resumable",
+                reason: "This Grok Build request has ended.",
+              },
+            },
+          });
+          yield* Deferred.succeed(approval.decision, {
+            approved: response?.decision === "accept",
+            ...(response?.feedback === undefined ? {} : { reason: response.feedback }),
+          });
+        });
+        const cancelApprovals = (context: ActiveCursorTurn) =>
+          Effect.forEach(
+            [...pendingApprovals.values()].filter(
+              (approval) => approval.providerTurnId === context.providerTurnId,
+            ),
+            (approval) => settleApproval(approval, null),
+            { discard: true },
+          );
+        const askApproval = Effect.fn("CursorAdapterV2.askApproval")(function* (
+          context: ActiveCursorTurn,
+          approval: CursorAgentSdk.CursorApprovalRequest,
+        ) {
+          // N9's authenticated MCP endpoint enforces its own scope, so no mode asks about it.
+          if (approval.mcpServer === N9_MCP_SERVER) return { approved: true };
+          if (context.interrupted || context.finalized) return { approved: false };
+          const { providerTurnId } = context;
+          const requestId = yield* idAllocator.allocate.runtimeRequest({
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            providerTurnId,
+          });
+          const nodeId = idAllocator.derive.approvalNode({ requestId });
+          const now = yield* DateTime.now;
+          const { runId, rootNodeId, threadId, providerThread } = context.input;
+          const pending: PendingCursorApproval = {
+            providerTurnId,
+            decision: yield* Deferred.make<CursorAgentSdk.CursorApprovalDecision>(),
+            request: {
+              id: requestId,
+              nodeId,
+              providerTurnId,
+              nativeRequestRef: null,
+              kind: approval.kind,
+              status: "pending",
+              responseCapability: {
+                type: "live",
+                providerSessionId: input.providerSessionId,
+                supportsFeedback: true,
+              },
+              createdAt: now,
+              resolvedAt: null,
+            },
+            node: {
+              id: nodeId,
+              threadId,
+              runId,
+              parentNodeId: rootNodeId,
+              rootNodeId,
+              kind: "approval_request",
+              status: "waiting",
+              countsForRun: false,
+              providerThreadId: providerThread.id,
+              providerTurnId,
+              nativeItemRef: null,
+              runtimeRequestId: requestId,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: null,
+            },
+            item: {
+              id: idAllocator.derive.approvalTurnItem({ requestId }),
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: providerThread.id,
+              providerTurnId,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, `approval:${requestId}`),
+              status: "waiting",
+              title: null,
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              type: "approval_request",
+              requestId,
+              requestKind: approval.kind,
+              prompt: approval.prompt,
+              options: [
+                { decision: "decline", label: "Decline" },
+                { decision: "accept", label: "Approve" },
+              ],
+            },
+          };
+          pendingApprovals.set(requestId, pending);
+          yield* emitApproval(pending);
+          // A stop between the first check and here has already cancelled the approvals it knew.
+          if (context.interrupted || context.finalized) yield* settleApproval(pending, null);
+          return yield* Deferred.await(pending.decision);
+        });
 
         const emitNotice = Effect.fnUntraced(function* (context: ActiveCursorTurn, text: string) {
           const nativeItemId = `notice:${context.run.runId}:${context.itemOrdinals.size}`;
@@ -2587,6 +2748,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             return;
           }
           input.context.finalized = true;
+          yield* cancelApprovals(input.context);
           const completedAt = yield* DateTime.now;
           for (const tool of input.context.tools.values()) {
             yield* emitToolArtifacts({
@@ -3039,6 +3201,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
+            const opened = yield* Deferred.make<ActiveCursorTurn>();
             let starting = true;
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
@@ -3109,6 +3272,16 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                     }
                     return handleInteractionUpdate(context, update);
                   },
+                  onApproval: (approval) =>
+                    Deferred.await(opened).pipe(
+                      Effect.flatMap((turn) => askApproval(turn, approval)),
+                      Effect.catch((cause) =>
+                        Effect.logWarning("orchestration-v2.cursor-approval-failed", {
+                          providerSessionId: input.providerSessionId,
+                          cause,
+                        }).pipe(Effect.as({ approved: false })),
+                      ),
+                    ),
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
                 })
@@ -3243,6 +3416,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             for (const update of pendingUpdates) {
               yield* handleInteractionUpdate(context, update);
             }
+            yield* Deferred.succeed(opened, context);
 
             yield* sdkRun.wait.pipe(
               Effect.flatMap((result) =>
@@ -3354,6 +3528,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
 
         const closeSession = Effect.fnUntraced(function* () {
           yield* stopBackgroundShells();
+          for (const approval of pendingApprovals.values()) yield* settleApproval(approval, null);
           const existing = yield* Ref.get(liveAgent);
           if (existing !== null) {
             yield* existing.session.close.pipe(Effect.ignore);
@@ -3608,6 +3783,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 });
               }
               context.interrupted = true;
+              yield* cancelApprovals(context);
               yield* context.run.cancel;
               const stopped = yield* Deferred.await(context.completed).pipe(
                 Effect.timeoutOption("10 seconds"),
@@ -3635,17 +3811,22 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ),
               ),
           ),
-          respondToRuntimeRequest: (requestInput) =>
-            Effect.fail(
-              new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                driver: CursorAgentSdk.CURSOR_PROVIDER,
-                requestId: requestInput.requestId,
-                cause: new ProviderAdapter.ProviderAdapterProtocolError({
+          respondToRuntimeRequest: Effect.fn("CursorAdapterV2.respondToRuntimeRequest")(
+            function* (requestInput) {
+              const approval = pendingApprovals.get(requestInput.requestId);
+              if (approval === undefined) {
+                return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                   driver: CursorAgentSdk.CURSOR_PROVIDER,
-                  detail: "Cursor Agent SDK does not expose interactive approval requests.",
-                }),
-              }),
-            ),
+                  requestId: requestInput.requestId,
+                  cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CursorAgentSdk.CURSOR_PROVIDER,
+                    detail: "This Grok Build approval request is no longer pending.",
+                  }),
+                });
+              }
+              yield* settleApproval(approval, requestInput);
+            },
+          ),
           readThreadSnapshot: Effect.fn("CursorAdapterV2.readThreadSnapshot")(
             function* (snapshotInput) {
               const requestedAgentId = nativeThreadId(snapshotInput.providerThread);

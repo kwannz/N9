@@ -130,6 +130,22 @@ export interface CursorAgentSdkSendInput<Error> {
   readonly onBackgroundShell?: (event: CursorBackgroundShellEvent) => Effect.Effect<void>;
   /** Runs as the SDK enters each slow step of preparing the run, before the run starts. */
   readonly onStartupPhase?: (phase: string) => Effect.Effect<void>;
+  /** Decides each action the SDK's permission rules leave to the user. Without it they are denied. */
+  readonly onApproval?: (request: CursorApprovalRequest) => Effect.Effect<CursorApprovalDecision>;
+}
+
+export interface CursorApprovalRequest {
+  readonly toolCallId: string | undefined;
+  readonly kind: "command" | "file-read" | "file-change" | "permission";
+  /** The command, path or tool the user decides about. */
+  readonly prompt: string;
+  /** Set when the action is a tool of this MCP server. */
+  readonly mcpServer?: string;
+}
+
+export interface CursorApprovalDecision {
+  readonly approved: boolean;
+  readonly reason?: string;
 }
 
 interface CursorBackgroundShellRef {
@@ -529,6 +545,68 @@ function listeningForStartupPhases<A>(listener: (phase: string) => void, start: 
   return startupPhaseListener.run(listener, start);
 }
 
+// The SDK has no way to ask the user, so it denies what its rules leave to them. The @cursor/sdk
+// patch asks this hook first; undefined keeps the denial. Async context finds the send, because
+// a request names only its tool call and agents with equal options share one executor.
+const APPROVAL_HOOK = Symbol.for("@cursor/sdk.requestApproval");
+const approvalListener = new NodeAsyncHooks.AsyncLocalStorage<
+  (request: CursorApprovalRequest) => Promise<CursorApprovalDecision>
+>();
+
+const CursorNativeApproval = Schema.Struct({
+  type: Schema.String,
+  toolCallId: Schema.optional(Schema.String),
+  details: Schema.Struct({
+    command: Schema.optional(Schema.String),
+    path: Schema.optional(Schema.String),
+    toolName: Schema.optional(Schema.String),
+    providerIdentifier: Schema.optional(Schema.String),
+  }),
+});
+const decodeCursorNativeApproval = Schema.decodeUnknownOption(CursorNativeApproval);
+
+function cursorApprovalRequest(native: unknown): CursorApprovalRequest | undefined {
+  const decoded = Option.getOrUndefined(decodeCursorNativeApproval(native));
+  if (decoded === undefined) return undefined;
+  const { type, toolCallId, details } = decoded;
+  switch (type) {
+    case "shell":
+      return { toolCallId, kind: "command", prompt: details.command ?? "" };
+    case "read":
+      return { toolCallId, kind: "file-read", prompt: details.path ?? "" };
+    case "write":
+      return { toolCallId, kind: "file-change", prompt: details.path ?? "" };
+    case "delete":
+      return { toolCallId, kind: "file-change", prompt: `Delete ${details.path ?? ""}` };
+    case "mcp": {
+      const server = details.providerIdentifier;
+      const tool = details.toolName ?? "";
+      return {
+        toolCallId,
+        kind: "permission",
+        prompt: server === undefined ? tool : `${server}: ${tool}`,
+        ...(server === undefined ? {} : { mcpServer: server }),
+      };
+    }
+    default:
+      return undefined;
+  }
+}
+
+function listeningForApprovals<A>(
+  listener: (request: CursorApprovalRequest) => Promise<CursorApprovalDecision>,
+  start: () => A,
+): A {
+  const hooks = globalThis as Record<symbol, unknown>;
+  hooks[APPROVAL_HOOK] ??= async (native: unknown) => {
+    const listen = approvalListener.getStore();
+    const request = listen === undefined ? undefined : cursorApprovalRequest(native);
+    if (listen === undefined || request === undefined) return undefined;
+    return listen(request).catch(() => ({ approved: false }));
+  };
+  return approvalListener.run(listener, start);
+}
+
 // The SDK kills an agent's background shells when its run ends and reports their exit to no one.
 // The @cursor/sdk patch offers each new one to this hook; true keeps it past the run.
 const BACKGROUND_SHELL_HOOK = Symbol.for("@cursor/sdk.backgroundShell");
@@ -829,15 +907,22 @@ export const makeCursorAgentSdkRunner = Effect.fn("makeCursorAgentSdkRunner")(fu
             }
             return agent.resumeTurn(options);
           };
-          const onStartupPhase = sendInput.onStartupPhase;
+          const { onApproval, onStartupPhase } = sendInput;
+          const startApprovableRun = () =>
+            onApproval === undefined
+              ? startSdkRun()
+              : listeningForApprovals(
+                  (request) => Effect.runPromiseWith(context)(onApproval(request)),
+                  startSdkRun,
+                );
           const startRun = () =>
             Effect.tryPromise({
               try: () =>
                 onStartupPhase === undefined
-                  ? startSdkRun()
+                  ? startApprovableRun()
                   : listeningForStartupPhases((phase) => {
                       void Effect.runPromiseWith(context)(onStartupPhase(phase));
-                    }, startSdkRun),
+                    }, startApprovableRun),
               catch: (cause) =>
                 runnerError(cause, sendInput.resume === true ? "run.resume" : "run.start"),
             });

@@ -22,7 +22,7 @@ Threads from the retired Grok Build ACP integration remain readable in N9. To co
 - **Subagents**: `task` subagents appear as read-only child threads; message the parent thread to interact.
 - **Forking**: Uses a [portable handoff](./portable-handoffs.md) into a fresh Grok Build session.
 - **Cloud agents**: Not yet supported—runs operate locally in your N9 workspace.
-- **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation when the SDK's Auto-review is enabled, while **Auto-accept edits** cannot start on Windows.
+- **Permissions**: **Full access** disables the SDK's sandbox; restricted modes enable it. An approved command still runs inside the sandbox; if it needs more, the agent asks to run it again without one. On Windows, the Cursor SDK has no filesystem sandbox, so **Auto** and **Supervised** run without filesystem isolation (**Supervised** still asks first), while **Auto-accept edits** cannot start on Windows.
 
 ## MCP servers and plugins
 
