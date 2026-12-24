@@ -1,6 +1,6 @@
 // 职责：网关浏览器登录（设备码，RFC 8628）的轮询循环，web/desktop/mobile/mobile-nitro 共用。
 // 边界：纯客户端调度；每次轮询与失败分类由调用方注入，网关报文只经服务端 devicePoll。
-// 不变量：pending/slow_down 按网关给的间隔继续；可重试失败（网关暂不可达）按指数退避继续、不超过设备码有效期；
+// 不变量：pending/slow_down 按网关给的间隔继续；网关暂不可达或与 N9 服务端断连（手机切到浏览器时常见）按指数退避继续、不超过设备码有效期；
 // denied/expired/不可重试失败立即结束；每次等待至少 1 秒，绝不空转；中止后只回 cancelled。
 import type { GatewayDevicePollResult, GatewayDeviceStartResult } from "@n9tools/contracts";
 import * as Clock from "effect/Clock";
@@ -15,15 +15,20 @@ export type GatewayDeviceLoginOutcome<F> =
 
 type PollReply<F> =
   | { readonly ok: true; readonly value: GatewayDevicePollResult }
-  | { readonly ok: false; readonly failure: F };
+  | {
+      readonly ok: false;
+      readonly failure: F;
+      /** The reply was lost with the connection to the N9 server, so nothing says the code is spent. */
+      readonly connectionLost?: boolean;
+    };
 
 /** Longest wait between polls while the gateway is unreachable. */
 const DEVICE_POLL_MAX_BACKOFF_SECONDS = 60;
 
 /**
  * Polls a started browser sign-in until the user approves, denies or lets it expire. Each poll
- * waits the interval the gateway last asked for; a `retryable` failure doubles the wait instead of
- * ending the sign-in. Aborting `signal` resolves `cancelled`.
+ * waits the interval the gateway last asked for; a `retryable` failure or a lost connection doubles
+ * the wait instead of ending the sign-in. Aborting `signal` resolves `cancelled`.
  */
 export const pollGatewayDeviceLogin = <F>(options: {
   readonly started: GatewayDeviceStartResult;
@@ -41,7 +46,7 @@ export const pollGatewayDeviceLogin = <F>(options: {
         if ((yield* Clock.currentTimeMillis) > deadline) return { _tag: "expired" } as const;
         const reply = yield* Effect.promise(options.poll);
         if (!reply.ok) {
-          if (!options.retryable(reply.failure)) {
+          if (reply.connectionLost !== true && !options.retryable(reply.failure)) {
             return { _tag: "failed", failure: reply.failure } as const;
           }
           intervalSeconds = Math.min(DEVICE_POLL_MAX_BACKOFF_SECONDS, intervalSeconds * 2);

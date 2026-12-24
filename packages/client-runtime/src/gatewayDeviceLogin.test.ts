@@ -13,7 +13,11 @@ const MAX_BACKOFF_SECONDS = 60;
 
 type Reply =
   | { readonly ok: true; readonly value: GatewayDevicePollResult }
-  | { readonly ok: false; readonly failure: "network_error" | "gateway_error" };
+  | {
+      readonly ok: false;
+      readonly failure: "network_error" | "gateway_error";
+      readonly connectionLost?: boolean;
+    };
 
 const DONE: GatewayDevicePollResult = {
   _tag: "done",
@@ -26,6 +30,10 @@ const pending = (intervalSeconds: number): Reply => ({
   value: { _tag: "pending", intervalSeconds },
 });
 const offline: Reply = { ok: false, failure: "network_error" };
+/** The reply never arrived: the app was in the background while the user signed in in the browser. */
+const dropped: Reply = { ok: false, failure: "gateway_error", connectionLost: true };
+const keepsTheCode = (reply: Reply) =>
+  !reply.ok && (reply.failure === "network_error" || reply.connectionLost === true);
 
 const run = async (replies: ReadonlyArray<Reply>, expiresInSeconds = 1_000_000) => {
   const polledAt: number[] = [];
@@ -60,6 +68,7 @@ const run = async (replies: ReadonlyArray<Reply>, expiresInSeconds = 1_000_000) 
 const replyArb: fc.Arbitrary<Reply> = fc.oneof(
   fc.integer({ min: 0, max: 30 }).map(pending),
   fc.constant(offline),
+  fc.constant(dropped),
   fc.constant<Reply>({ ok: false, failure: "gateway_error" }),
   fc.constantFrom<Reply>(
     { ok: true, value: { _tag: "denied" } },
@@ -88,6 +97,12 @@ describe("pollGatewayDeviceLogin", () => {
     expect(polledAt).toEqual([5_000, 15_000, 35_000, 40_000]);
   });
 
+  it("witness: a connection lost while the app is in the background does not end the sign-in", async () => {
+    const { outcome, polledAt } = await run([dropped, dropped, { ok: true, value: DONE }]);
+    expect(outcome).toEqual(DONE);
+    expect(polledAt).toEqual([5_000, 15_000, 35_000]);
+  });
+
   it("witness: a denial, an unretryable failure and the deadline each end the sign-in", async () => {
     expect((await run([pending(5), { ok: true, value: { _tag: "denied" } }])).outcome).toEqual({
       _tag: "denied",
@@ -108,8 +123,7 @@ describe("pollGatewayDeviceLogin", () => {
         const { outcome, polledAt } = await run(replies);
         const end = replies.findIndex(
           (reply) =>
-            (reply.ok && reply.value._tag !== "pending") ||
-            (!reply.ok && reply.failure !== "network_error"),
+            (reply.ok && reply.value._tag !== "pending") || (!reply.ok && !keepsTheCode(reply)),
         );
         if (end < 0) expect(outcome).toEqual({ _tag: "cancelled" });
         else {

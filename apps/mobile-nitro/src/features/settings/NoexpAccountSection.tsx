@@ -6,6 +6,7 @@ import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-login";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
@@ -205,7 +206,11 @@ export function GatewayAccountSection(props: {
         );
         return result._tag === "Success"
           ? { ok: true, value: result.value }
-          : { ok: false, failure: squashAtomCommandFailure(result) };
+          : {
+              ok: false,
+              failure: squashAtomCommandFailure(result),
+              connectionLost: isAtomCommandOutcomeUnknown(result),
+            };
       },
       retryable: (failure) => isNoexpLoginError(failure) && failure.reason === "network_error",
     });

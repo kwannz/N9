@@ -13,6 +13,7 @@ import {
   AuthProvidersManageScope,
   formatGatewayBalance,
   GATEWAY_ACCOUNTS,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   type GatewayAccountStatus,
   type GatewayStatusResult,
@@ -161,7 +162,7 @@ export function BerserkAccountScreen() {
               icon="person.badge.plus"
               title={m(msg("Create an account"))}
               chevron
-              onPress={() => openUrl(`${GATEWAY_ACCOUNTS[GATEWAY].origin}/register`)}
+              onPress={() => openUrl(gatewaySiteUrl(GATEWAY, "/register"))}
             />
           </GroupedSection>
         </>

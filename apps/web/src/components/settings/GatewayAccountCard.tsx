@@ -4,11 +4,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-login";
 import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
+import { isAtomCommandOutcomeUnknown } from "@n9tools/client-runtime/state/runtime";
 import {
   resolveProviderInstanceEnabled,
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
   gatewayKeysUrl,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -356,7 +358,11 @@ export function GatewayAccountCard({
         });
         return result._tag === "Success"
           ? { ok: true, value: result.value }
-          : { ok: false, failure: failureReason(result.cause) };
+          : {
+              ok: false,
+              failure: failureReason(result.cause),
+              connectionLost: isAtomCommandOutcomeUnknown(result),
+            };
       },
       retryable: (failure) => failure === "network_error",
     });
@@ -552,11 +558,11 @@ export function GatewayAccountCard({
               environmentId={environmentId}
               gateway={gateway}
               target={originValid ? { gateway, ...originInput } : null}
-              registerUrl={`${normalizedOrigin}/register`}
+              registerUrl={gatewaySiteUrl(gateway, "/register", normalizedOrigin)}
               onDone={finish}
               onSignIn={() => {
                 setMode("account");
-                setPasswordForm(true);
+                setPasswordForm(false);
                 setError(null);
               }}
             />
@@ -642,7 +648,9 @@ export function GatewayAccountCard({
                   size="xs"
                   variant="ghost-muted"
                   onClick={() =>
-                    void ensureLocalApi().shell.openExternal(`${pageOrigin}/forgot-password`)
+                    void ensureLocalApi().shell.openExternal(
+                      gatewaySiteUrl(gateway, "/forgot-password", pageOrigin),
+                    )
                   }
                 >
                   {gt`Forgot password?`}
