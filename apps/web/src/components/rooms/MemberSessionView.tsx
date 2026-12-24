@@ -31,6 +31,8 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
+import { isRecentWokenThread } from "./memberWake";
+import { WakeMemberButton } from "./WakeMemberButton";
 
 function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
@@ -144,9 +146,22 @@ export function MemberSessionView(props: {
   const memberThreadIdSet = new Set(
     roomMemberThreadIds(member).filter((threadId) => !isPendingRoomThreadId(threadId)),
   );
-  const requestedThreadId =
-    props.threadId != null && memberThreadIdSet.has(props.threadId as RoomMember["threadId"])
+  const routeThreadId =
+    props.threadId != null && !isPendingRoomThreadId(props.threadId as RoomMember["threadId"])
       ? (props.threadId as RoomMember["threadId"])
+      : null;
+  const requestedThreadId =
+    routeThreadId !== null &&
+    (memberThreadIdSet.has(routeThreadId) ||
+      isRecentWokenThread(
+        {
+          environmentId: props.environmentId,
+          roomId: props.roomId,
+          memberId: props.memberId,
+        },
+        routeThreadId,
+      ))
+      ? routeThreadId
       : null;
   const threadOptions: Array<{
     readonly threadId: RoomMember["threadId"];
@@ -305,6 +320,31 @@ export function MemberSessionView(props: {
               <T>Open full thread</T>
             </Button>
           )}
+          {member.kind === "bot" ? (
+            <WakeMemberButton
+              environmentId={props.environmentId}
+              roomId={props.roomId}
+              room={room}
+              paused={summary.state.paused}
+              pending={summary.state.pending}
+              member={member}
+              sessionStatus={activeSession.status}
+              showHint
+              onWoken={(threadId) => {
+                if (threadId === null) return;
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: {
+                    env: props.environmentId,
+                    member: props.memberId,
+                    thread: threadId,
+                  },
+                  replace: true,
+                });
+              }}
+            />
+          ) : null}
           <Button
             size="compact"
             variant="outline"
@@ -348,23 +388,25 @@ export function MemberSessionView(props: {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
           <p className="max-w-sm text-muted-foreground text-sm">
             <T>
-              This member has not started work yet. Go back to the room and @mention it (or
-              @everyone) to start its first session.
+              This member has not started work yet. Wake it to start its first session, or go back
+              to the room and @mention it (or @everyone).
             </T>
           </p>
-          <Button
-            size="compact"
-            variant="outline"
-            render={
-              <Link
-                to="/rooms/$roomId"
-                params={{ roomId: props.roomId }}
-                search={{ env: props.environmentId }}
-              />
-            }
-          >
-            <T>Back to room</T>
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/rooms/$roomId"
+                  params={{ roomId: props.roomId }}
+                  search={{ env: props.environmentId }}
+                />
+              }
+            >
+              <T>Back to room</T>
+            </Button>
+          </div>
         </div>
       ) : (
         <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">

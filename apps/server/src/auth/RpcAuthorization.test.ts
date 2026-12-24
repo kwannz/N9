@@ -1175,6 +1175,12 @@ describe("bots RPC authorization matrix", () => {
       expect(requiredScopeForRpcMethod(operateMethod)).toBe(AuthOrchestrationOperateScope);
     }
     expect(requiredScopeForRpcMethod("rooms.addBotMember")).toBe(AuthProvidersManageScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.roomsWakeMember)).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    expect(clientRpcRequiredScopes(WS_METHODS.roomsWakeMember, undefined)).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
     expect(clientRpcRequiredScopes(WS_METHODS.botsCreate, undefined)).toEqual([
       AuthProvidersManageScope,
     ]);

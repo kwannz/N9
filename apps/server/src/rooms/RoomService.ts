@@ -51,6 +51,8 @@ import {
   type RoomUpdateOrchestrationInput,
   type RoomSummonInput,
   type RoomSummonResult,
+  type RoomWakeMemberInput,
+  RoomWakeMemberResult,
   ModelSelection,
   ProjectId,
   ProviderDriverKind,
@@ -169,6 +171,7 @@ import {
   isNoReply,
   nextHeartbeatAt,
   ROOM_ASK_DEFAULT_DEADLINE_MS,
+  wakeText,
 } from "./roomHeartbeat.ts";
 import {
   appendBotNote,
@@ -177,12 +180,14 @@ import {
   readInstanceNotePartitions,
 } from "./botNotes.ts";
 import {
+  applyMemberOverridesToBaseline,
   memberThreadRuntimeCeiling,
   minRuntimeMode,
   resolveEffectiveMemberConfig,
   threadAllowsElevatedRuntimeMode,
   threadRuntimeModeTransition,
 } from "./memberUpgrade.ts";
+import { applyPendingThreadModelSelections } from "./modelPropagation.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
   collectAndTombstoneRoomDispatchThreads,
@@ -259,6 +264,17 @@ const folderAccessDecode = Schema.decodeUnknownOption(MemberFolderAccess);
 const capabilitiesDecode = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
 const orchestrationDecode = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
 const runtimeModeDecode = Schema.decodeUnknownOption(RuntimeMode);
+const wakeMemberResultDecode = Schema.decodeUnknownOption(RoomWakeMemberResult);
+const WAKE_RECEIPT_PENDING_JSON = JSON.stringify({ __n9WakeReceiptPending: 1 });
+const isPendingWakeReceipt = (raw: string): boolean => {
+  const parsed = parseJson(raw);
+  return (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    (parsed as { readonly __n9WakeReceiptPending?: unknown }).__n9WakeReceiptPending === 1
+  );
+};
+const wakeCommandLock = makeRoomWriteLock();
 
 const ZERO_FOLDER_COMPAT_PROJECT_ID = ProjectId.make("__chat__");
 
@@ -659,6 +675,10 @@ export interface RoomServiceShape {
   readonly runHeartbeatNow: (
     input: RoomRunHeartbeatNowInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
+  /** Starts one wake turn in the member's thread, creating that thread when it has none yet. */
+  readonly wakeMember: (
+    input: RoomWakeMemberInput,
+  ) => Effect.Effect<RoomWakeMemberResult, RoomError>;
   /** A bot's status update on the timeline. It wakes nobody and is allowed while stopped. */
   readonly post: (input: {
     readonly room: string;
@@ -685,6 +705,14 @@ const fail = (code: RoomErrorCode, message: string) =>
   Effect.fail(new RoomError({ code, message }));
 
 const isRoomError = Schema.is(RoomError);
+const DELIVERY_MARKER_READ_FAILURE_MESSAGE =
+  "The room store could not read a room delivery marker.";
+const isDeliveryMarkerReadFailure = (cause: Cause.Cause<unknown>): boolean => {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isNone(failure)) return false;
+  const value = failure.value;
+  return isRoomError(value) && value.message === DELIVERY_MARKER_READ_FAILURE_MESSAGE;
+};
 
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
@@ -3178,6 +3206,47 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     placement: Extract<DeliveryPlacement, { readonly kind: "thread" }>,
   ) {
     const targetThreadId = placement.threadId;
+    const deliveredRows = yield* sql<{
+      readonly delivery_id: string;
+      readonly thread_id: string;
+      readonly member_id: string;
+    }>`
+      SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
+      WHERE room_id = ${loaded.room.id} AND delivery_id = ${entry.deliveryId}
+      LIMIT 1
+    `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
+    const deliveredRow = deliveredRows[0];
+    const storedThreadId =
+      deliveredRow === undefined ? null : ThreadId.make(deliveredRow.thread_id);
+    if (storedThreadId !== null) {
+      const storedShell = yield* threadShell(storedThreadId);
+      if (storedShell !== null && storedShell.deletedAt === null) {
+        if (deliveredRow!.thread_id !== String(targetThreadId)) {
+          yield* Effect.logWarning("Room delivered entry thread mismatch; using stored thread", {
+            roomId: loaded.room.id,
+            deliveryId: entry.deliveryId,
+            storedThreadId: deliveredRow!.thread_id,
+            placementThreadId: String(targetThreadId),
+          });
+        }
+        if (member.threadId !== storedThreadId) {
+          yield* sql`
+            UPDATE room_member_instances SET current_thread_id = ${storedThreadId}
+            WHERE room_id = ${loaded.room.id} AND instance_id = ${member.memberId}
+          `.pipe(Effect.mapError(toRoomError("update member current thread")));
+        }
+        return {
+          ...member,
+          threadId: storedThreadId,
+          threads: [
+            ...member.threads.filter((thread) => thread.projectId !== placement.projectId),
+            { projectId: placement.projectId, threadId: storedThreadId },
+          ],
+        } satisfies RoomMember;
+      }
+      // Stored thread is gone: fall through to normal delivery so the new placement
+      // creates its thread before touching current_thread_id.
+    }
     // Reserve the room_instance_threads binding BEFORE thread.create so ThreadAccessPolicyPort
     // enforces room policy from the moment thread.create runs; never touch current_thread_id or
     // tombstone the prior thread before thread.create succeeds, and restore any prior binding row
@@ -3419,6 +3488,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const forcedRotation =
       persistedForced || (yield* Effect.sync(() => pendingSessionRotations.has(rotationKey)));
     const shouldRotate = decision.rotate || forcedRotation;
+    yield* applyPendingThreadModelSelections({
+      threads,
+      threadId: targetThreadId,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply a pending model before delivery", {
+          threadId: targetThreadId,
+          cause: String(cause),
+        }),
+      ),
+    );
     const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -3481,19 +3562,35 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     // compaction that completed during the member's turn look newer than the rotation and rotate
     // every remaining queued entry again.
     const deliveredAt = yield* nowIso;
-    const nextCounters = decision.rotate
-      ? recordRotation(counters, deliveredAt)
-      : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
-    // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
-    yield* provideSql(
-      saveMemberSessionCounters({
-        roomId: loaded.room.id,
-        memberId: member.memberId,
-        threadId: targetThreadId,
-        counters: nextCounters,
-        updatedAt: deliveredAt,
-      }),
-    ).pipe(Effect.ignore);
+    const deliveryAlreadyMarked = deliveredRow !== undefined;
+    const deliveredMarker = deliveryAlreadyMarked
+      ? yield* sql<{ readonly delivery_id: string }>`
+          UPDATE room_delivered_entries
+          SET member_id = ${member.memberId}, thread_id = ${targetThreadId}
+          WHERE room_id = ${loaded.room.id} AND delivery_id = ${entry.deliveryId}
+          RETURNING delivery_id
+        `.pipe(Effect.mapError(toRoomError("record a room delivery")))
+      : yield* sql<{ readonly delivery_id: string }>`
+          INSERT INTO room_delivered_entries (room_id, delivery_id, member_id, thread_id, created_at)
+          VALUES (${loaded.room.id}, ${entry.deliveryId}, ${member.memberId}, ${targetThreadId}, ${deliveredAt})
+          ON CONFLICT(room_id, delivery_id) DO NOTHING
+          RETURNING delivery_id
+        `.pipe(Effect.mapError(toRoomError("record a room delivery")));
+    if (!deliveryAlreadyMarked && deliveredMarker.length > 0) {
+      const nextCounters = decision.rotate
+        ? recordRotation(counters, deliveredAt)
+        : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
+      // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
+      yield* provideSql(
+        saveMemberSessionCounters({
+          roomId: loaded.room.id,
+          memberId: member.memberId,
+          threadId: targetThreadId,
+          counters: nextCounters,
+          updatedAt: deliveredAt,
+        }),
+      ).pipe(Effect.ignore);
+    }
     if (targetThreadId !== member.threadId) {
       yield* sql`
         UPDATE room_member_instances SET current_thread_id = ${targetThreadId}
@@ -4547,26 +4644,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               if (Option.isNone(parsedOverrides)) {
                 return yield* fail("invalid_request", `Bot '${botId}' overrides are unreadable.`);
               }
-              const overrides = parsedOverrides.value;
-              const effective =
-                overrides.defaultModel?.mode === "override"
-                  ? overrides.defaultModel.value
-                  : baselineSpec.defaultModel;
-              const normalizedSelection = yield* validateRoomModelForProject(projectId, effective);
-              const normalizedBaseline =
-                overrides.defaultModel?.mode === "override"
-                  ? baselineSpec
-                  : { ...baselineSpec, defaultModel: normalizedSelection };
-              const normalizedOverrides =
-                overrides.defaultModel?.mode === "override"
-                  ? {
-                      ...overrides,
-                      defaultModel: {
-                        mode: "override" as const,
-                        value: normalizedSelection,
-                      },
-                    }
-                  : overrides;
+              const effectiveBaseline = applyMemberOverridesToBaseline(
+                baselineSpec,
+                parsedOverrides.value,
+              );
+              const normalizedSelection = yield* validateRoomModelForProject(
+                projectId,
+                effectiveBaseline.defaultModel,
+              );
+              const normalizedBaseline = {
+                ...effectiveBaseline,
+                defaultModel: normalizedSelection,
+              };
+              const normalizedOverrides = {} as RoomMemberOverrides;
               const activeNames = yield* sql<{ readonly display_name: string }>`
           SELECT display_name FROM room_member_instances
           WHERE room_id = ${roomId} AND status <> 'removed'
@@ -4584,12 +4674,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               yield* sql`
           INSERT INTO room_member_instances (
             instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
-            display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+            display_name, display_name_source, baseline_json, overrides_json, folder_access_json, capabilities_json,
             current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
             created_at, updated_at, source_bot_id
           ) VALUES (
             ${instanceId}, ${roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)}, 'active',
-            ${displayName}, ${json(normalizedBaseline)}, ${json(normalizedOverrides)}, ${json(folderAccess)},
+            ${displayName}, 'bot', ${json(normalizedBaseline)}, ${json(normalizedOverrides)}, ${json(folderAccess)},
             ${json(DEFAULT_MEMBER_CAPABILITIES)}, NULL, NULL, ${now}, NULL, NULL,
             ${now}, ${now}, ${botId}
           )
@@ -5039,6 +5129,25 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* getRoom(createdRoomId);
   });
 
+  const applyRoomPendingModelSyncs = Effect.fn("RoomService.applyRoomPendingModelSyncs")(function* (
+    roomId: RoomId,
+    options: { readonly allowStopped?: boolean } = {},
+  ) {
+    yield* applyPendingThreadModelSelections({
+      threads,
+      roomId,
+      allowStopped: options.allowStopped === true,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply pending model syncs", {
+          roomId,
+          cause: String(cause),
+        }),
+      ),
+    );
+  });
+
   const bindProject = Effect.fn("RoomService.bindProject")(function* (input: RoomBindProjectInput) {
     yield* authorizeAction("rooms.bindProject");
     return yield* lockRoom(
@@ -5080,6 +5189,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             }
             const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
             yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
+            yield* applyRoomPendingModelSyncs(input.roomId);
             return yield* getRoom(input.roomId);
           }
         }
@@ -5334,6 +5444,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     `.pipe(Effect.orElseSucceed(() => undefined));
                   }
                 }
+                if (detachedThreadIds.size > 0) {
+                  yield* sql`
+                    DELETE FROM room_member_pending_model_sync
+                    WHERE thread_id IN ${sql.in([...detachedThreadIds])}
+                  `.pipe(Effect.mapError(toRoomError("clear detached thread model syncs")));
+                }
 
                 yield* sql`
                   UPDATE room_member_instances
@@ -5432,6 +5548,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
+        yield* applyRoomPendingModelSyncs(input.roomId, { allowStopped: true });
         return yield* getRoom(input.roomId);
       }),
     );
@@ -5983,6 +6100,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 SELECT thread_id
                 FROM room_instance_threads
                 WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_member_pending_model_sync
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_delivered_entries
+                WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
               `;
               const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
                 roomId: input.roomId,
@@ -6654,11 +6779,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         yield* authorizeAction("rooms.unarchive");
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt === null) return yield* getRoom(roomId);
         yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${roomId}`.pipe(
           Effect.mapError(toRoomError("restore a room")),
         );
         const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         yield* syncRoomThreadRuntimeModes(roomId, ceiling, ceiling);
+        yield* applyRoomPendingModelSyncs(roomId, { allowStopped: true });
         return yield* getRoom(roomId);
       }),
     );
@@ -6742,6 +6869,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 "room_instance_notes",
                 "room_instance_threads",
                 "room_member_instances",
+                "room_member_pending_model_sync",
+                "room_delivered_entries",
                 "room_human_utterances",
                 "room_folders",
                 "room_route_state",
@@ -6779,11 +6908,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const now = yield* nowIso;
         const next = resumeRoom(loaded.state);
+        // Persist the resumed state before applying pending model syncs so room state
+        // checks see paused=0.
+        yield* saveRouteState(next, now);
         // Resume changes the stored summary's status line even when no new message arrived.
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: next }, { force: true });
-        if (loaded.room.orchestration?.mode === "group_engine") {
-          yield* saveRouteState(next, now);
-        } else {
+        yield* applyRoomPendingModelSyncs(roomId);
+        if (loaded.room.orchestration?.mode !== "group_engine") {
           yield* drainRoom({ ...loaded, state: next }, now);
         }
         return yield* getRoom(roomId);
@@ -7050,6 +7181,259 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
 
   let postCounter = 0;
+  const deletePendingWakeReceipt = Effect.fn("RoomService.deletePendingWakeReceipt")(function* (
+    commandId: string,
+  ) {
+    yield* sql`
+      DELETE FROM room_command_receipts
+      WHERE command_id = ${commandId} AND result_json = ${WAKE_RECEIPT_PENDING_JSON}
+    `.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not clear a pending wake receipt", {
+          commandId,
+          cause: String(cause),
+        }),
+      ),
+    );
+  });
+  const wakeMember = Effect.fn("RoomService.wakeMember")(function* (input: RoomWakeMemberInput) {
+    yield* authorizeAction("rooms.wakeMember");
+    const commandId = input.commandId?.trim();
+    const hasCommandId = commandId !== undefined && commandId.length > 0;
+    const execute = lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        const requestHash = canonicalJsonDigest({
+          roomId: input.roomId,
+          memberId: input.memberId,
+        });
+        type WakeReceiptRow = {
+          readonly domain: string;
+          readonly scope_id: string;
+          readonly action: string;
+          readonly request_hash: string;
+          readonly result_json: string;
+        };
+        const readReceipt = () =>
+          sql<WakeReceiptRow>`
+            SELECT domain, scope_id, action, request_hash, result_json
+            FROM room_command_receipts
+            WHERE command_id = ${commandId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check a wake receipt")));
+        const mismatchReceipt = (receipt: WakeReceiptRow) =>
+          receipt.domain !== "room" ||
+          receipt.scope_id !== input.roomId ||
+          receipt.action !== "rooms.wakeMember" ||
+          receipt.request_hash !== requestHash;
+        if (hasCommandId && commandId !== undefined) {
+          const receipt = (yield* readReceipt())[0];
+          if (receipt !== undefined) {
+            if (mismatchReceipt(receipt)) {
+              return yield* fail(
+                "conflict",
+                `commandId '${commandId}' was already used for a different room action or payload.`,
+              );
+            }
+            if (isPendingWakeReceipt(receipt.result_json)) {
+              const deliveryId = roomDeliveryId(input.roomId, `wake:${commandId}`, input.memberId);
+              const deliveredRows = yield* sql<{
+                readonly delivery_id: string;
+                readonly thread_id: string;
+                readonly member_id: string;
+              }>`
+                SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
+                WHERE room_id = ${loaded.room.id} AND delivery_id = ${deliveryId}
+                LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
+              const deliveredRow = deliveredRows[0];
+              if (
+                deliveredRow !== undefined &&
+                deliveredRow.member_id === String(input.memberId) &&
+                deliveredRow.thread_id.length > 0
+              ) {
+                const storedThreadId = ThreadId.make(deliveredRow.thread_id);
+                const storedShell = yield* threadShell(storedThreadId);
+                const deliveredMember = loaded.members.find(
+                  (candidate) => candidate.memberId === input.memberId,
+                );
+                if (
+                  storedShell !== null &&
+                  storedShell.deletedAt === null &&
+                  deliveredMember !== undefined
+                ) {
+                  if (deliveredMember.threadId !== storedThreadId) {
+                    yield* sql`
+                      UPDATE room_member_instances SET current_thread_id = ${storedThreadId}
+                      WHERE room_id = ${loaded.room.id} AND instance_id = ${input.memberId}
+                    `.pipe(Effect.mapError(toRoomError("sync a member's current thread")));
+                  }
+                  const result: RoomWakeMemberResult = {
+                    roomId: loaded.room.id,
+                    memberId: input.memberId,
+                    threadId: storedThreadId,
+                  };
+                  yield* sql`
+                    UPDATE room_command_receipts
+                    SET result_json = ${json(result)}
+                    WHERE command_id = ${commandId}
+                  `.pipe(Effect.mapError(toRoomError("finalize a wake receipt")));
+                  return result;
+                }
+                yield* Effect.logWarning(
+                  "Room wake delivery marker points to an unavailable thread; retrying delivery",
+                  {
+                    roomId: loaded.room.id,
+                    deliveryId,
+                    threadId: storedThreadId,
+                  },
+                );
+              }
+              yield* deletePendingWakeReceipt(commandId);
+            } else {
+              const decoded = wakeMemberResultDecode(parseJson(receipt.result_json));
+              if (Option.isSome(decoded)) return decoded.value;
+              return yield* fail("internal", "The stored wake receipt could not be read.");
+            }
+          }
+        }
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Direct wake is not supported in group_engine mode.",
+          );
+        }
+        if (loaded.state.paused) {
+          return yield* fail("paused", "This room is stopped. Resume it first.");
+        }
+        const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
+        if (member === undefined) {
+          const removed = yield* sql<{ readonly status: string }>`
+            SELECT status FROM room_member_instances
+            WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("read a member's status")));
+          if (removed[0]?.status === "removed") {
+            return yield* fail("conflict", "That member was removed from this room.");
+          }
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only bot members can be woken.");
+        }
+        if (loaded.state.pending.some((entry) => entry.targetMemberId === member.memberId)) {
+          return yield* fail(
+            "conflict",
+            "This member already has queued work. Wait for it to finish before waking it.",
+          );
+        }
+        if (!(yield* memberReady(member))) {
+          return yield* fail(
+            "conflict",
+            "This member is already running. Wait for it to finish before waking it.",
+          );
+        }
+        yield* ensureSummaryBeforeDelivery(loaded);
+        const createdAt = yield* nowIso;
+        const sourceKey = hasCommandId ? `wake:${commandId}` : `wake:${yield* random.uuidV4()}`;
+        const deliveryId = roomDeliveryId(input.roomId, sourceKey, member.memberId);
+        const authorName =
+          loaded.members.find((candidate) => candidate.kind === "human")?.name ?? "User";
+        const entry: RoomPendingDelivery = {
+          deliveryId,
+          sequence: loaded.state.lastSequence + 1,
+          sourceKey,
+          sourceMessageId: deliveryId,
+          targetMemberId: member.memberId,
+          kind: "wake",
+          text: wakeText({ roomName: loaded.room.name, memberName: member.name }),
+          author: { kind: "human", name: authorName },
+          runtimeModeCeiling: null,
+          status: "pending",
+          epoch: loaded.state.epoch,
+          createdAt,
+        };
+        const placement = yield* placeDelivery(loaded, member, entry);
+        if (placement.kind === "drop") {
+          if (hasCommandId) yield* deletePendingWakeReceipt(commandId);
+          return yield* fail(
+            "invalid_request",
+            "This member has no available folder or default model to wake in.",
+          );
+        }
+        if (hasCommandId && commandId !== undefined) {
+          const reservation = yield* sql`
+            INSERT INTO room_command_receipts (
+              command_id, domain, scope_id, action, request_hash, result_json, created_at
+            ) VALUES (
+              ${commandId}, 'room', ${input.roomId}, 'rooms.wakeMember', ${requestHash},
+              ${WAKE_RECEIPT_PENDING_JSON}, ${createdAt}
+            )
+          `.pipe(
+            Effect.as({ kind: "inserted" as const }),
+            Effect.catchCause((cause) =>
+              Effect.gen(function* () {
+                const existing = (yield* readReceipt())[0];
+                if (existing === undefined) {
+                  if (String(cause).includes("UNIQUE constraint failed")) {
+                    return { kind: "conflict" as const };
+                  }
+                  return yield* toRoomError("reserve a wake receipt")(cause);
+                }
+                if (mismatchReceipt(existing)) {
+                  return yield* fail(
+                    "conflict",
+                    `commandId '${commandId}' was already used for a different room action or payload.`,
+                  );
+                }
+                if (isPendingWakeReceipt(existing.result_json)) {
+                  return { kind: "conflict" as const };
+                }
+                const decoded = wakeMemberResultDecode(parseJson(existing.result_json));
+                if (Option.isSome(decoded)) {
+                  return { kind: "result" as const, result: decoded.value };
+                }
+                return yield* fail("internal", "The stored wake receipt could not be read.");
+              }),
+            ),
+          );
+          if (reservation.kind === "conflict") {
+            return yield* fail("conflict", "This wake command is already being processed.");
+          }
+          if (reservation.kind === "result") {
+            return reservation.result;
+          }
+        }
+        const delivered = yield* dispatchEntry(loaded, member, entry, placement).pipe(
+          Effect.catchCause((cause) =>
+            (hasCommandId && commandId !== undefined && !isDeliveryMarkerReadFailure(cause)
+              ? deletePendingWakeReceipt(commandId)
+              : Effect.void
+            ).pipe(Effect.andThen(Effect.failCause(cause))),
+          ),
+        );
+        const result: RoomWakeMemberResult = {
+          roomId: loaded.room.id,
+          memberId: member.memberId,
+          threadId: delivered.threadId,
+        };
+        if (hasCommandId) {
+          yield* sql`
+            UPDATE room_command_receipts
+            SET result_json = ${json(result)}
+            WHERE command_id = ${commandId}
+          `.pipe(Effect.mapError(toRoomError("save a wake receipt")));
+        }
+        return result;
+      }),
+    );
+    if (!hasCommandId) return yield* execute;
+    return yield* wakeCommandLock.withRoomWrite(`wake:${commandId}`, execute);
+  });
+
   const post = Effect.fn("RoomService.post")(function* (input: {
     readonly room: string;
     readonly text: string;
@@ -7890,6 +8274,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         deferredActions: [],
       })),
     );
+    yield* applyPendingThreadModelSelections({
+      threads,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply pending model syncs during startup", {
+          cause: String(cause),
+        }),
+      ),
+    );
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
@@ -7924,12 +8318,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             });
           }
           if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
-            return observeMemberMessage({
-              type: "run_terminal",
+            return applyPendingThreadModelSelections({
+              threads,
               threadId,
-              runId: event.payload.id,
-              status: event.payload.status,
-            });
+              validation: { settings: serverSettings, providerRegistry },
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Room could not apply a pending model after run terminal", {
+                  threadId,
+                  cause: String(cause),
+                }),
+              ),
+              Effect.andThen(
+                observeMemberMessage({
+                  type: "run_terminal",
+                  threadId,
+                  runId: event.payload.id,
+                  status: event.payload.status,
+                }),
+              ),
+            );
           }
           return Effect.void;
         }).pipe(
@@ -7999,6 +8407,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     observeMemberMessage,
     updateMemberHeartbeat,
     runHeartbeatNow,
+    wakeMember,
     post,
     getActiveRound,
     listRounds,

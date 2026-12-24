@@ -269,7 +269,7 @@ export const RoomStopReason = Schema.Literals(["user", "handoff_limit"]);
 export type RoomStopReason = typeof RoomStopReason.Type;
 
 /**
- * `heartbeat`, `nudge` and `ask_expired` are server-authored: they never count as handoffs and
+ * `heartbeat`, `nudge`, `ask_expired` and `wake` are server-authored: they never count as handoffs and
  * carry no other bot's words.
  */
 export const RoomDeliveryKind = Schema.Literals([
@@ -280,6 +280,7 @@ export const RoomDeliveryKind = Schema.Literals([
   "heartbeat",
   "nudge",
   "ask_expired",
+  "wake",
 ]);
 export type RoomDeliveryKind = typeof RoomDeliveryKind.Type;
 
@@ -794,6 +795,21 @@ export const RoomRunHeartbeatNowInput = Schema.Struct({
   memberId: RoomMemberId,
 });
 export type RoomRunHeartbeatNowInput = typeof RoomRunHeartbeatNowInput.Type;
+
+/** Starts one wake turn for a bot member, ensuring its thread exists first. */
+export const RoomWakeMemberInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomWakeMemberInput = typeof RoomWakeMemberInput.Type;
+
+export const RoomWakeMemberResult = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  threadId: ThreadId,
+});
+export type RoomWakeMemberResult = typeof RoomWakeMemberResult.Type;
 
 export const RoomRemoveMemberInput = Schema.Struct({
   roomId: RoomId,

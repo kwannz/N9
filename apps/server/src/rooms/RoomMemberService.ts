@@ -75,6 +75,7 @@ import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import { IsolatedTurnSessionPort } from "./round/IsolatedTurnSessionPort.ts";
 import { cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import {
+  applyMemberOverridesToBaseline,
   applyUpgradeResolutions,
   diffTemplateUpgrade,
   memberThreadRuntimeCeiling,
@@ -732,6 +733,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         ThreadId.make(row.thread_id),
         modelUpdate.previous,
         modelUpdate.next,
+        { roomId, instanceId },
       );
       if (pendingUpdate !== null) updates.push(pendingUpdate);
     }
@@ -1462,6 +1464,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                 displayName: input.displayName ?? null,
                 folderAccess: input.folderAccess ?? null,
                 capabilities: input.capabilities ?? null,
+                overrides: input.overrides ?? null,
+                modelSelection: input.modelSelection ?? null,
               },
               postCommit: () => ({ stopFences }),
               run: Effect.gen(function* () {
@@ -1506,6 +1510,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                     message: `Bot '${input.botId}' is already in room '${input.roomId}'.`,
                   });
                 }
+                const customName = input.displayName !== undefined;
                 const baseDisplayName = (input.displayName ?? bot.name).trim();
                 if (baseDisplayName.length === 0 || baseDisplayName.toLowerCase() === "everyone") {
                   return yield* new RoomError({
@@ -1543,19 +1548,34 @@ const makeRoomMemberService = Effect.gen(function* () {
                   decodeUnknownJson(bot.overrides_json).pipe(Option.flatMap(decodeOverrides)),
                   () => ({}) as RoomMemberOverrides,
                 );
+                if (
+                  input.modelSelection !== undefined &&
+                  input.overrides?.defaultModel !== undefined
+                ) {
+                  return yield* new RoomError({
+                    code: "invalid_request",
+                    message:
+                      "Provide either modelSelection or overrides.defaultModel for a Bot member, not both.",
+                  });
+                }
+                const requestedOverrides: RoomMemberOverrides = {
+                  ...input.overrides,
+                  ...(input.modelSelection === undefined
+                    ? {}
+                    : {
+                        defaultModel: {
+                          mode: "override" as const,
+                          value: input.modelSelection,
+                        },
+                      }),
+                };
                 const normalized = yield* normalizeMemberModel(
                   input.roomId,
-                  baselineSpec.value,
-                  parsedOverrides,
+                  applyMemberOverridesToBaseline(baselineSpec.value, parsedOverrides),
+                  requestedOverrides,
                 );
-                const baselineJson =
-                  normalized.baseline === baselineSpec.value
-                    ? bot.baseline_json
-                    : encodeUnknownJson(normalized.baseline);
-                const overridesJson =
-                  normalized.overrides === parsedOverrides
-                    ? bot.overrides_json
-                    : encodeUnknownJson(normalized.overrides);
+                const baselineJson = encodeUnknownJson(normalized.baseline);
+                const overridesJson = encodeUnknownJson(normalized.overrides);
                 const now = yield* nowIso;
                 const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
                 const folderAccess = input.folderAccess ?? { kind: "all_mounted" };
@@ -1564,12 +1584,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                 yield* sql`
                 INSERT INTO room_member_instances (
                   instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
-                  display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
-                  current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
-                  created_at, updated_at, source_bot_id
+                  display_name, display_name_source, baseline_json, overrides_json,
+                  folder_access_json, capabilities_json, current_thread_id, heartbeat_json,
+                  joined_at, removed_at, removed_at_sequence, created_at, updated_at, source_bot_id
                 ) VALUES (
                   ${instanceId}, ${input.roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)},
-                  'active', ${displayName}, ${baselineJson}, ${overridesJson},
+                  'active', ${displayName}, ${customName ? "custom" : "bot"}, ${baselineJson}, ${overridesJson},
                   ${encodeUnknownJson(folderAccess)}, ${encodeUnknownJson(capabilities)}, NULL, NULL,
                   ${now}, NULL, NULL, ${now}, ${now}, ${input.botId}
                 )
@@ -1748,6 +1768,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   UPDATE room_member_instances
                   SET
                     display_name = ${nextDisplayName},
+                    display_name_source = COALESCE(${metadataChanged ? "custom" : null}, display_name_source),
                     baseline_json = COALESCE(${
                       nextBaseline === current.baseline ? null : encodeUnknownJson(nextBaseline)
                     }, baseline_json),
@@ -1839,6 +1860,10 @@ const makeRoomMemberService = Effect.gen(function* () {
                         DELETE FROM room_timeline_run_owners
                         WHERE room_id = ${input.roomId}
                           AND thread_id IN ${sql.in(detachedIds)}
+                      `.pipe(Effect.mapError(mapSqlError));
+                      yield* sql`
+                        DELETE FROM room_member_pending_model_sync
+                        WHERE thread_id IN ${sql.in(detachedIds)}
                       `.pipe(Effect.mapError(mapSqlError));
                       if (
                         current.currentThreadId !== null &&
@@ -2616,6 +2641,14 @@ const makeRoomMemberService = Effect.gen(function* () {
                     WHERE room_id = ${input.roomId} AND thread_id = ${t.thread_id}
                   `.pipe(Effect.mapError(mapSqlError));
                 }
+                yield* sql`
+                  DELETE FROM room_member_pending_model_sync
+                  WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+                `.pipe(Effect.mapError(mapSqlError));
+                yield* sql`
+                  DELETE FROM room_delivered_entries
+                  WHERE room_id = ${input.roomId} AND member_id = ${input.instanceId}
+                `.pipe(Effect.mapError(mapSqlError));
                 if (routeRows[0] !== undefined) {
                   const filterOut = (
                     raw: string,

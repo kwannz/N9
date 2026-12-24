@@ -15,6 +15,8 @@ import {
   MessageId,
   ProjectId,
   RoomError,
+  RoomId,
+  RoomMemberInstanceId,
   RuntimeMode,
   ThreadId,
   botContextBlockRecord,
@@ -45,7 +47,6 @@ import {
   type BotUpgradeInput,
   type OrchestrationMessageContext,
   type RoomActionName,
-  type RoomId,
   RoomMemberOverrides,
   type RoomMemberUpgradeResolution,
 } from "@n9tools/contracts";
@@ -69,6 +70,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import {
+  applyMemberOverridesToBaseline,
   applyUpgradeResolutions,
   memberThreadRuntimeCeiling,
   resolveEffectiveMemberConfig,
@@ -146,10 +148,12 @@ interface MembershipSyncRow {
   readonly instance_id: string;
   readonly room_id: string;
   readonly display_name: string;
+  readonly display_name_source: string;
   readonly status: string;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
   readonly project_binding: string;
+  readonly paused: number;
   readonly host_thread_id: string | null;
   readonly host_runtime_mode: string | null;
   readonly baseline_json: string;
@@ -355,34 +359,6 @@ const rawRuntimeLimit = (baseline: BotTemplateSpec, overrides: RoomMemberOverrid
 const effectiveConfig = (baseline: BotTemplateSpec, overrides: RoomMemberOverrides) =>
   resolveEffectiveMemberConfig(baseline, overrides, rawRuntimeLimit(baseline, overrides));
 
-const MEMBER_OVERRIDE_SYNC_FIELDS = [
-  "displayName",
-  "persona",
-  "defaultModel",
-  "runtimeModeLimit",
-  "avatar",
-  "systemPrompt",
-  "specialty",
-  "allowMcp",
-  "allowedTools",
-] as const satisfies ReadonlyArray<keyof RoomMemberOverrides>;
-
-const mergeMemberOverridesForBotSync = (
-  current: RoomMemberOverrides,
-  previousBot: RoomMemberOverrides,
-  nextBot: RoomMemberOverrides,
-): RoomMemberOverrides => {
-  const merged: Record<string, unknown> = {};
-  for (const field of MEMBER_OVERRIDE_SYNC_FIELDS) {
-    const preserveLocal =
-      canonicalJsonDigest(current[field] ?? null) !==
-      canonicalJsonDigest(previousBot[field] ?? null);
-    const chosen = preserveLocal ? current[field] : nextBot[field];
-    if (chosen !== undefined) merged[field] = chosen;
-  }
-  return merged as RoomMemberOverrides;
-};
-
 const byteLength = (value: string): number => new TextEncoder().encode(value).length;
 const json = (value: unknown): string => JSON.stringify(value);
 
@@ -551,6 +527,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     readonly now: string;
     readonly orgCeiling: RuntimeMode | undefined;
     readonly threads: ThreadManagementService.ThreadManagementService["Service"] | undefined;
+    readonly validationDeps: ModelValidationDependencies;
   },
 ) {
   const nameChanged = params.previousName !== params.nextName;
@@ -568,10 +545,15 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       templateId: params.nextTemplateId,
     });
   if (!nameChanged && !configChanged) return { clamps: [], stopFences: [] };
+  const nextEffectiveBaseline = applyMemberOverridesToBaseline(
+    params.nextBaseline,
+    params.nextOverrides,
+  );
+  const validationContext = yield* loadModelValidationContext(params.validationDeps);
   const rows = yield* sql<MembershipSyncRow>`
-    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, rmi.status,
-           r.runtime_mode_ceiling, r.archived_at, r.project_binding,
-           r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
+    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, rmi.display_name_source,
+           rmi.status, r.runtime_mode_ceiling, r.archived_at, r.project_binding,
+           r.paused, r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
            rmi.baseline_json, rmi.overrides_json
     FROM room_member_instances rmi
     JOIN rooms r ON r.room_id = rmi.room_id
@@ -584,13 +566,51 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
   for (const row of rows) {
     const currentBaseline = yield* decodeSpec(row.baseline_json);
     const currentOverrides = yield* parseOverrides(row.overrides_json);
-    const mergedOverrides = mergeMemberOverridesForBotSync(
-      currentOverrides,
-      params.previousOverrides,
-      params.nextOverrides,
+    const ceiling = Option.getOrElse(
+      decodeRuntimeMode(row.runtime_mode_ceiling),
+      () => "approval-required" as const,
     );
-    const mergedOverridesJson = json(mergedOverrides);
-    if (nameChanged) {
+    const hostRuntimeMode = yield* hostRuntimeModeFor(
+      params.threads,
+      row.host_thread_id,
+      row.host_runtime_mode,
+    );
+    const boundedCeiling = memberThreadRuntimeCeiling(ceiling, hostRuntimeMode, params.orgCeiling);
+    const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, boundedCeiling);
+    const candidateAfter = resolveEffectiveMemberConfig(
+      nextEffectiveBaseline,
+      currentOverrides,
+      boundedCeiling,
+    );
+    let projectModelValid = true;
+    if (row.project_binding === "project") {
+      const folders = yield* sql<{
+        readonly project_id: string;
+        readonly workspace_root: string | null;
+      }>`
+        SELECT f.project_id, p.workspace_root
+        FROM room_folders f
+        LEFT JOIN projection_projects p
+          ON p.project_id = f.project_id AND p.deleted_at IS NULL
+        WHERE f.room_id = ${row.room_id}
+        ORDER BY f.sort_order ASC, f.project_id ASC
+        LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+      const folder = folders[0];
+      projectModelValid =
+        folder !== undefined &&
+        validateModelSelection(validationContext, candidateAfter.defaultModel, {
+          projectId: ProjectId.make(folder.project_id),
+          allowProjectEnabled: false,
+          workspaceRoot: folder.workspace_root ?? undefined,
+        }).ok;
+    }
+    const appliedBaseline = projectModelValid
+      ? nextEffectiveBaseline
+      : { ...nextEffectiveBaseline, defaultModel: currentBaseline.defaultModel };
+    const appliedBaselineJson = json(appliedBaseline);
+    let nextDisplayName = row.display_name;
+    if (nameChanged && row.display_name_source !== "custom") {
       const conflicts = yield* sql<{ readonly instance_id: string }>`
         SELECT instance_id FROM room_member_instances
         WHERE room_id = ${row.room_id} AND status <> 'removed'
@@ -604,41 +624,39 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
           `An active member named '${params.nextName}' already exists in room '${row.room_id}'.`,
         );
       }
+      nextDisplayName = params.nextName;
     }
+    const after = resolveEffectiveMemberConfig(appliedBaseline, currentOverrides, boundedCeiling);
     yield* sql`
       UPDATE room_member_instances
-      SET display_name = ${params.nextName}, template_id = ${params.nextTemplateId},
-          pinned_version = ${params.nextPinnedVersion}, baseline_json = ${params.nextBaselineJson},
-          overrides_json = ${mergedOverridesJson}, updated_at = ${params.now}
+      SET display_name = ${nextDisplayName}, template_id = ${params.nextTemplateId},
+          pinned_version = ${params.nextPinnedVersion}, baseline_json = ${appliedBaselineJson},
+          overrides_json = ${json(currentOverrides)}, updated_at = ${params.now}
       WHERE room_id = ${row.room_id} AND instance_id = ${row.instance_id}
     `.pipe(Effect.mapError(mapSqlError));
-    const ceiling = Option.getOrElse(
-      decodeRuntimeMode(row.runtime_mode_ceiling),
-      () => "approval-required" as const,
-    );
-    const hostRuntimeMode = yield* hostRuntimeModeFor(
-      params.threads,
-      row.host_thread_id,
-      row.host_runtime_mode,
-    );
-    const boundedCeiling = memberThreadRuntimeCeiling(ceiling, hostRuntimeMode, params.orgCeiling);
-    const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, boundedCeiling);
-    const after = resolveEffectiveMemberConfig(
-      params.nextBaseline,
-      mergedOverrides,
-      boundedCeiling,
-    );
+    yield* sql`
+      UPDATE rooms
+      SET route_generation = route_generation + 1,
+          metadata_version = metadata_version + ${row.display_name_source !== "custom" && nameChanged ? 1 : 0},
+          updated_at = ${params.now}
+      WHERE room_id = ${row.room_id}
+    `.pipe(Effect.mapError(mapSqlError));
     const revokeMcp = before.allowMcp && !after.allowMcp;
     const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
     const modeChanged = before.effectiveRuntimeModeLimit !== after.effectiveRuntimeModeLimit;
     const propagationAllowed =
-      row.status === "active" && row.archived_at === null && row.project_binding === "project";
+      row.status === "active" &&
+      row.archived_at === null &&
+      row.project_binding === "project" &&
+      row.paused === 0;
     const raising = isRuntimeModeAbove(
       after.effectiveRuntimeModeLimit,
       before.effectiveRuntimeModeLimit,
     );
-    const needsSync = modeChanged || revokeMcp || modelChanged;
-    if (needsSync && (propagationAllowed || !raising || revokeMcp || modelChanged)) {
+    const clampNeeded = propagationAllowed
+      ? modeChanged || revokeMcp || modelChanged
+      : (modeChanged && !raising) || revokeMcp || modelChanged;
+    if (clampNeeded) {
       clamps.push({
         roomId: row.room_id,
         instanceId: row.instance_id,
@@ -650,61 +668,53 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
           : {}),
       });
     }
-    yield* sql`
-      UPDATE rooms
-      SET route_generation = route_generation + 1,
-          metadata_version = metadata_version + ${nameChanged ? 1 : 0},
-          updated_at = ${params.now}
-      WHERE room_id = ${row.room_id}
-    `.pipe(Effect.mapError(mapSqlError));
-    const roomStateRows = yield* sql<{
-      readonly epoch: number;
-      readonly route_generation: number;
-    }>`
-      SELECT epoch, route_generation FROM rooms
-      WHERE room_id = ${row.room_id}
-      LIMIT 1
-    `.pipe(Effect.mapError(mapSqlError));
-    const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
-      roomId: row.room_id,
-      nowIso: params.now,
-    }).pipe(Effect.mapError(mapSqlError));
-    for (const dispatchRow of roomDispatchRows) {
-      if (dispatchRow.thread_id.startsWith("pending:")) continue;
-      const read =
-        params.threads === undefined
-          ? { records: null, captureUnknown: true as const }
-          : yield* params.threads
-              .getThreadRecords(ThreadId.make(dispatchRow.thread_id), [
-                "runs",
-                "providerThreads",
-                "providerTurns",
-              ])
-              .pipe(
-                Effect.map((records) => ({ records, captureUnknown: false as const })),
-                Effect.catchCause(() =>
-                  Effect.succeed({ records: null, captureUnknown: true as const }),
-                ),
-              );
-      const fence = captureThreadStopFence({
-        threadId: ThreadId.make(dispatchRow.thread_id),
-        records: read.records as unknown as ThreadStopRecords,
-        captureUnknown: read.captureUnknown,
-        roomId: row.room_id as RoomId,
-        epoch: roomStateRows[0]?.epoch ?? 0,
-        routeGeneration: roomStateRows[0]?.route_generation ?? 0,
-      });
-      stopFences.push(fence);
-      yield* persistThreadStopIntent(sql, fence, {
-        stopDelegatedTasks: true,
-        reason: "Bot configuration changed",
+    if (propagationAllowed) {
+      const roomStateRows = yield* sql<{
+        readonly epoch: number;
+        readonly route_generation: number;
+      }>`
+        SELECT epoch, route_generation FROM rooms WHERE room_id = ${row.room_id} LIMIT 1
+      `.pipe(Effect.mapError(mapSqlError));
+      const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+        roomId: row.room_id,
         nowIso: params.now,
       }).pipe(Effect.mapError(mapSqlError));
+      for (const dispatchRow of roomDispatchRows) {
+        if (dispatchRow.thread_id.startsWith("pending:")) continue;
+        const read =
+          params.threads === undefined
+            ? { records: null, captureUnknown: true as const }
+            : yield* params.threads
+                .getThreadRecords(ThreadId.make(dispatchRow.thread_id), [
+                  "runs",
+                  "providerThreads",
+                  "providerTurns",
+                ])
+                .pipe(
+                  Effect.map((records) => ({ records, captureUnknown: false as const })),
+                  Effect.catchCause(() =>
+                    Effect.succeed({ records: null, captureUnknown: true as const }),
+                  ),
+                );
+        const fence = captureThreadStopFence({
+          threadId: ThreadId.make(dispatchRow.thread_id),
+          records: read.records as unknown as ThreadStopRecords,
+          captureUnknown: read.captureUnknown,
+          roomId: row.room_id as RoomId,
+          epoch: roomStateRows[0]?.epoch ?? 0,
+          routeGeneration: roomStateRows[0]?.route_generation ?? 0,
+        });
+        stopFences.push(fence);
+        yield* persistThreadStopIntent(sql, fence, {
+          stopDelegatedTasks: true,
+          reason: "Bot configuration changed",
+          nowIso: params.now,
+        }).pipe(Effect.mapError(mapSqlError));
+      }
     }
   }
   return { clamps, stopFences };
 });
-
 const seedNotes = Effect.fn("BotService.seedNotes")(function* (
   sql: SqlClient.SqlClient,
   botId: string,
@@ -1021,13 +1031,14 @@ const makeBotService = Effect.gen(function* () {
       readonly archived_at: string | null;
       readonly project_binding: string;
       readonly status: string;
+      readonly paused: number;
       readonly host_thread_id: string | null;
       readonly host_runtime_mode: string | null;
       readonly baseline_json: string;
       readonly overrides_json: string;
       readonly folder_access_json: string;
     }>`
-      SELECT r.runtime_mode_ceiling, r.archived_at, r.project_binding, rmi.status,
+      SELECT r.runtime_mode_ceiling, r.archived_at, r.project_binding, rmi.status, r.paused,
              r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
              rmi.baseline_json, rmi.overrides_json, rmi.folder_access_json
       FROM rooms r
@@ -1072,6 +1083,7 @@ const makeBotService = Effect.gen(function* () {
     return {
       status: row.status,
       archived: row.archived_at !== null,
+      paused: row.paused === 1,
       projectBinding: row.project_binding,
       ceiling: memberThreadRuntimeCeiling(
         Option.getOrElse(
@@ -1094,6 +1106,7 @@ const makeBotService = Effect.gen(function* () {
     const replayed = options.replayed === true;
     const threads = resolveThreads();
     if (threads === undefined) return;
+    const validationContext = yield* loadModelValidationContext(modelValidationDeps);
     const mcpServices = {
       ...(Option.isSome(maybeProviderSessions)
         ? { providerSessions: maybeProviderSessions.value }
@@ -1120,6 +1133,7 @@ const makeBotService = Effect.gen(function* () {
         live !== null &&
         live.status === "active" &&
         !live.archived &&
+        !live.paused &&
         live.projectBinding === "project";
       const liveCeiling =
         live === null
@@ -1142,13 +1156,37 @@ const makeBotService = Effect.gen(function* () {
         if (entry.revokeMcp) {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
-        if (entry.modelUpdate !== undefined) {
-          const update = threadModelUpdate(
-            threadId,
-            entry.modelUpdate.previous,
-            entry.modelUpdate.next,
-          );
-          if (update !== null) updates.push(update);
+        if (entry.modelUpdate !== undefined && live !== null) {
+          let modelAllowed = true;
+          if (live.projectBinding === "project") {
+            const workspaces = yield* sql<{ readonly workspace_root: string | null }>`
+              SELECT workspace_root FROM projection_projects
+              WHERE project_id = ${row.project_id} AND deleted_at IS NULL
+              LIMIT 1
+            `.pipe(Effect.orElseSucceed(() => []));
+            modelAllowed = validateModelSelection(validationContext, entry.modelUpdate.next, {
+              projectId: ProjectId.make(row.project_id),
+              allowProjectEnabled: false,
+              workspaceRoot: workspaces[0]?.workspace_root ?? undefined,
+            }).ok;
+          }
+          if (modelAllowed) {
+            const update = threadModelUpdate(
+              threadId,
+              entry.modelUpdate.previous,
+              entry.modelUpdate.next,
+              {
+                roomId: RoomId.make(entry.roomId),
+                instanceId: RoomMemberInstanceId.make(entry.instanceId),
+              },
+            );
+            if (update !== null) updates.push(update);
+          } else {
+            yield* Effect.logWarning(
+              "BotService: skipped member thread model sync for project-disabled model",
+              { roomId: entry.roomId, threadId },
+            );
+          }
         }
         if (live !== null && liveCeiling !== null) {
           const upwardAllowed = modeSyncAllowed && !replayed && liveCeiling === entry.targetCeiling;
@@ -1176,10 +1214,24 @@ const makeBotService = Effect.gen(function* () {
     }
     const standalone = plan.standalone;
     if (standalone !== null) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM bot_threads
+      const rows = yield* sql<{ readonly thread_id: string; readonly project_id: string | null }>`
+        SELECT thread_id, project_id FROM bot_threads
         WHERE bot_id = ${plan.botId} AND status = 'active'
-      `.pipe(Effect.orElseSucceed(() => []));
+      `.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("BotService: failed to read standalone bot threads", {
+            botId: plan.botId,
+            cause: String(cause),
+          }).pipe(
+            Effect.as(
+              [] as ReadonlyArray<{
+                readonly thread_id: string;
+                readonly project_id: string | null;
+              }>,
+            ),
+          ),
+        ),
+      );
       const botRows = yield* sql<{
         readonly baseline_json: string;
         readonly overrides_json: string;
@@ -1207,12 +1259,75 @@ const makeBotService = Effect.gen(function* () {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
         if (standalone.modelUpdate !== undefined) {
-          const update = threadModelUpdate(
-            threadId,
-            standalone.modelUpdate.previous,
-            standalone.modelUpdate.next,
-          );
-          if (update !== null) updates.push(update);
+          let modelAllowed = false;
+          if (row.project_id === null) {
+            yield* Effect.logWarning(
+              "BotService: skipped standalone thread model sync for missing project",
+              { threadId },
+            );
+          } else {
+            const workspaces:
+              | {
+                  readonly kind: "ok";
+                  readonly rows: ReadonlyArray<{ readonly workspace_root: string | null }>;
+                }
+              | { readonly kind: "error" } = yield* sql<{ readonly workspace_root: string | null }>`
+                SELECT workspace_root FROM projection_projects
+                WHERE project_id = ${row.project_id} AND deleted_at IS NULL
+                LIMIT 1
+              `.pipe(
+              Effect.map(
+                (
+                  workspaceRows,
+                ): {
+                  readonly kind: "ok";
+                  readonly rows: ReadonlyArray<{ readonly workspace_root: string | null }>;
+                } => ({
+                  kind: "ok",
+                  rows: workspaceRows,
+                }),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("BotService: failed to read standalone thread project", {
+                  threadId,
+                  projectId: row.project_id,
+                  cause: String(cause),
+                }).pipe(Effect.as({ kind: "error" as const })),
+              ),
+            );
+            if (workspaces.kind === "error") {
+              modelAllowed = false;
+            } else if (workspaces.rows.length === 0) {
+              yield* Effect.logWarning(
+                "BotService: skipped standalone thread model sync for missing project",
+                { threadId, projectId: row.project_id },
+              );
+            } else {
+              modelAllowed = validateModelSelection(
+                validationContext,
+                standalone.modelUpdate.next,
+                {
+                  projectId: ProjectId.make(row.project_id),
+                  allowProjectEnabled: false,
+                  workspaceRoot: workspaces.rows[0]?.workspace_root ?? undefined,
+                },
+              ).ok;
+              if (!modelAllowed) {
+                yield* Effect.logWarning(
+                  "BotService: skipped standalone thread model sync for project-disabled model",
+                  { threadId, projectId: row.project_id },
+                );
+              }
+            }
+          }
+          if (modelAllowed) {
+            const update = threadModelUpdate(
+              threadId,
+              standalone.modelUpdate.previous,
+              standalone.modelUpdate.next,
+            );
+            if (update !== null) updates.push(update);
+          }
         }
         if (liveStandaloneCeiling !== null) {
           yield* syncThreadRuntimeMode(
@@ -1288,6 +1403,17 @@ const makeBotService = Effect.gen(function* () {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM room_member_pending_model_sync
+            WHERE thread_id IN (
+              SELECT thread_id FROM bot_threads
+              WHERE bot_id = ${bot.botId} AND status = 'active'
+            )
+               OR thread_id = (
+                 SELECT standalone_thread_id FROM bots
+                 WHERE bot_id = ${bot.botId} AND standalone_thread_id IS NOT NULL
+               )
+          `;
           yield* sql`
             UPDATE bot_threads SET status = 'rotated', rotated_at = ${now}
             WHERE bot_id = ${bot.botId} AND status = 'active'
@@ -1605,6 +1731,7 @@ const makeBotService = Effect.gen(function* () {
               now,
               orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
               threads: resolveThreads(),
+              validationDeps: modelValidationDeps,
             });
             const bot = yield* botFromRow({
               ...row,
@@ -1654,6 +1781,16 @@ const makeBotService = Effect.gen(function* () {
             const row = yield* loadRow(sql, input.botId);
             if (row === undefined)
               return yield* fail("not_found", `Bot '${input.botId}' was not found.`);
+            yield* sql`
+              DELETE FROM room_member_pending_model_sync
+              WHERE thread_id IN (
+                SELECT thread_id FROM bot_threads WHERE bot_id = ${input.botId}
+              )
+                 OR thread_id = (
+                   SELECT standalone_thread_id FROM bots
+                   WHERE bot_id = ${input.botId} AND standalone_thread_id IS NOT NULL
+                 )
+            `.pipe(Effect.mapError(mapSqlError));
             if (mode === "hard") {
               const bound = yield* sql<{ readonly instance_id: string }>`
                   SELECT instance_id FROM room_member_instances
@@ -1750,6 +1887,7 @@ const makeBotService = Effect.gen(function* () {
                 now,
                 orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
                 threads: resolveThreads(),
+                validationDeps: modelValidationDeps,
               });
               return {
                 value: bot,
@@ -1848,6 +1986,7 @@ const makeBotService = Effect.gen(function* () {
               now,
               orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
               threads: resolveThreads(),
+              validationDeps: modelValidationDeps,
             });
             const bot = yield* botFromRow({
               ...row,

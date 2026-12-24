@@ -6,6 +6,7 @@ import {
   roomProjectBinding,
   type EnvironmentId,
   type MemberFolderAccess,
+  type ModelSelection,
   type ProjectId,
   type RoomMemberOverrides,
   type RoomSummary,
@@ -14,12 +15,16 @@ import {
 import { activeBotTemplates } from "@n9tools/client-runtime/state/bot-templates";
 import { activeBots } from "@n9tools/client-runtime/state/bots";
 import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
+import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -35,8 +40,10 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { MemberFolderAccessFields } from "./MemberFolderAccessFields";
+import { MemberModelFields } from "./MemberModelFields";
+import { modelSelectionForDraft, modelSelectionLabelWithReasoning } from "./memberModelDraft";
 import { botEnvironment, botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
-import { roomCommandFailure } from "./roomCommandResult";
+import { roomCommandFailureLocalized } from "./roomCommandResult";
 
 interface AddMemberFormState {
   readonly templateId: string;
@@ -45,6 +52,10 @@ interface AddMemberFormState {
   readonly runtimeModeLimit: RuntimeMode | "inherit";
   readonly allowMcp: boolean | "inherit";
   readonly folderAccess: MemberFolderAccess;
+  readonly modelKey: string;
+  readonly reasoningValue: string | null;
+  readonly botModelKey: string;
+  readonly botReasoningValue: string | null;
   readonly submitting: boolean;
   readonly error: string | null;
 }
@@ -63,6 +74,10 @@ const EMPTY_FORM: AddMemberFormState = {
   runtimeModeLimit: "inherit",
   allowMcp: "inherit",
   folderAccess: { kind: "all_mounted" },
+  modelKey: "inherit",
+  reasoningValue: null,
+  botModelKey: "inherit",
+  botReasoningValue: null,
   submitting: false,
   error: null,
 };
@@ -85,6 +100,9 @@ export function AddMemberDialog(props: {
   const gt = useGT();
   const m = useMessages();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const settings = useEnvironmentSettings(props.environmentId);
+  const rawModelProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const templatesQuery = useEnvironmentQuery(
     botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
@@ -103,14 +121,37 @@ export function AddMemberDialog(props: {
   const canAddBot = useAtomValue(roomEnvironment.addBotMember.permissionAtom(props.environmentId));
   const boundProjectId =
     roomProjectBinding(props.room.room) === "project" ? props.room.room.projectId : null;
+  const boundProjectWorkspaceRoot =
+    boundProjectId === null
+      ? undefined
+      : snapshot?.projects.find((project) => project.id === boundProjectId)?.workspaceRoot;
+  const modelProviders = withWorkspaceProviderModels(rawModelProviders, boundProjectWorkspaceRoot);
+  const modelChoices = botModelChoices(modelProviders, settings, {
+    projectId: boundProjectId,
+    includeProjectEnabledInstances: true,
+  });
   const [joinBotId, setJoinBotId] = useState("");
   const activeBotList = activeBots(botsQuery.data?.bots ?? []);
   const selectedJoinBot = activeBotList.find((bot) => bot.botId === joinBotId) ?? null;
+  const joinBotBaseline: ModelSelection | null =
+    selectedJoinBot === null
+      ? null
+      : selectedJoinBot.overrides?.defaultModel?.mode === "override"
+        ? selectedJoinBot.overrides.defaultModel.value
+        : selectedJoinBot.baseline.defaultModel;
 
   const submitJoinBot = async () => {
     if (selectedJoinBot === null || submitting) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null });
+    const selection = modelSelectionForDraft({
+      modelKey: botModelKey,
+      reasoningValue: botReasoningValue,
+      choices: modelChoices,
+      savedOverride: null,
+    });
+    const overrides: RoomMemberOverrides =
+      selection === null ? {} : { defaultModel: { mode: "override" as const, value: selection } };
     const result = await addBotMember({
       environmentId: props.environmentId,
       input: {
@@ -118,10 +159,11 @@ export function AddMemberDialog(props: {
         botId: selectedJoinBot.botId as import("@n9tools/contracts").BotId,
         ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
         folderAccess: normalizeFolderAccess(folderAccess, boundProjectId),
+        ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-    const failure = roomCommandFailure(result);
+    const failure = roomCommandFailureLocalized(result, m);
     if (failure !== null) {
       updateForm({ submitting: false, error: failure });
       return;
@@ -165,6 +207,10 @@ export function AddMemberDialog(props: {
     runtimeModeLimit,
     allowMcp,
     folderAccess,
+    modelKey,
+    reasoningValue,
+    botModelKey,
+    botReasoningValue,
     submitting,
     error,
   } = form;
@@ -203,6 +249,34 @@ export function AddMemberDialog(props: {
       : { runtimeModeLimit: { mode: "override" as const, value: runtimeModeLimit } }),
     ...(allowMcp === "inherit" ? {} : { allowMcp: { mode: "override" as const, value: allowMcp } }),
   };
+  const selectedVersionEntry =
+    selectedVersion === null
+      ? null
+      : ((versionQuery.data?.versions.find((entry) => entry.version === selectedVersion) as
+          | { readonly spec?: { readonly defaultModel?: ModelSelection } }
+          | undefined) ?? null);
+  const templateBaseline: ModelSelection | null =
+    selectedVersionEntry?.spec?.defaultModel ?? selectedTemplate?.spec.defaultModel ?? null;
+  const templateModelSelection =
+    selectedTemplate === null
+      ? null
+      : modelSelectionForDraft({
+          modelKey,
+          reasoningValue,
+          choices: modelChoices,
+          savedOverride: null,
+        });
+  const templateEffectiveModel = templateModelSelection ?? templateBaseline;
+  const joinBotModelSelection =
+    selectedJoinBot === null
+      ? null
+      : modelSelectionForDraft({
+          modelKey: botModelKey,
+          reasoningValue: botReasoningValue,
+          choices: modelChoices,
+          savedOverride: null,
+        });
+  const joinBotEffectiveModel = joinBotModelSelection ?? joinBotBaseline;
   const valid = selectedTemplate !== null && selectedVersion !== null && !submitting;
 
   const resetAndClose = () => {
@@ -215,6 +289,12 @@ export function AddMemberDialog(props: {
     if (!valid || selectedTemplate === null || selectedVersion === null) return;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null });
+    const submittedOverrides: RoomMemberOverrides = {
+      ...overrides,
+      ...(templateModelSelection === null
+        ? {}
+        : { defaultModel: { mode: "override" as const, value: templateModelSelection } }),
+    };
     const result = await instantiateMember({
       environmentId: props.environmentId,
       input: {
@@ -224,11 +304,11 @@ export function AddMemberDialog(props: {
         copySeedNotes: true,
         ...(displayName.trim().length > 0 ? { displayName: displayName.trim() } : {}),
         folderAccess: normalizeFolderAccess(folderAccess, boundProjectId),
-        ...(Object.keys(overrides).length > 0 ? { overrides } : {}),
+        ...(Object.keys(submittedOverrides).length > 0 ? { overrides: submittedOverrides } : {}),
       },
     });
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-    const failure = roomCommandFailure(result);
+    const failure = roomCommandFailureLocalized(result, m);
     if (failure !== null) {
       updateForm({ submitting: false, error: failure });
       return;
@@ -284,7 +364,10 @@ export function AddMemberDialog(props: {
               <Select
                 value={joinBotId}
                 disabled={submitting}
-                onValueChange={(value) => setJoinBotId(String(value))}
+                onValueChange={(value) => {
+                  setJoinBotId(String(value));
+                  updateForm({ botModelKey: "inherit", botReasoningValue: null });
+                }}
               >
                 <SelectTrigger aria-label={gt`Bot`}>
                   <SelectValue>
@@ -299,6 +382,37 @@ export function AddMemberDialog(props: {
                   ))}
                 </SelectPopup>
               </Select>
+              {selectedJoinBot === null ? null : (
+                <>
+                  <MemberModelFields
+                    choices={modelChoices}
+                    providers={modelProviders}
+                    settings={settings}
+                    inheritModel={joinBotBaseline}
+                    inheritLabel={m(msg("Bot default"))}
+                    modelKey={botModelKey}
+                    reasoningValue={botReasoningValue}
+                    savedOverride={null}
+                    disabled={submitting}
+                    onChange={(next) =>
+                      updateForm({
+                        botModelKey: next.modelKey,
+                        botReasoningValue: next.reasoningValue,
+                      })
+                    }
+                  />
+                  {joinBotEffectiveModel === null ? null : (
+                    <p className="text-muted-foreground text-xs" data-member-model-summary>
+                      {modelSelectionLabelWithReasoning(
+                        joinBotEffectiveModel,
+                        modelChoices,
+                        modelProviders,
+                        settings,
+                      )}
+                    </p>
+                  )}
+                </>
+              )}
               <span className="text-muted-foreground text-xs">
                 <T>Existing Bots keep their own memory and standalone session.</T>
               </span>
@@ -321,7 +435,12 @@ export function AddMemberDialog(props: {
                 value={templateId}
                 disabled={submitting}
                 onValueChange={(value) => {
-                  updateForm({ templateId: String(value), version: "" });
+                  updateForm({
+                    templateId: String(value),
+                    version: "",
+                    modelKey: "inherit",
+                    reasoningValue: null,
+                  });
                 }}
               >
                 <SelectTrigger aria-label={gt`Template`}>
@@ -406,6 +525,37 @@ export function AddMemberDialog(props: {
                 </SelectPopup>
               </Select>
             </label>
+            {selectedTemplate === null ? null : (
+              <>
+                <MemberModelFields
+                  choices={modelChoices}
+                  providers={modelProviders}
+                  settings={settings}
+                  inheritModel={templateBaseline}
+                  inheritLabel={m(msg("Template default"))}
+                  modelKey={modelKey}
+                  reasoningValue={reasoningValue}
+                  savedOverride={null}
+                  disabled={submitting}
+                  onChange={(next) =>
+                    updateForm({
+                      modelKey: next.modelKey,
+                      reasoningValue: next.reasoningValue,
+                    })
+                  }
+                />
+                {templateEffectiveModel === null ? null : (
+                  <p className="text-muted-foreground text-xs" data-member-model-summary>
+                    {modelSelectionLabelWithReasoning(
+                      templateEffectiveModel,
+                      modelChoices,
+                      modelProviders,
+                      settings,
+                    )}
+                  </p>
+                )}
+              </>
+            )}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Runtime mode limit</T>

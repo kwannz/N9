@@ -6258,7 +6258,7 @@ it.effect(
           yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 29`;
           assert.deepStrictEqual(
             (yield* runForkMigrations()).map(([, name]) => name),
-            ["F029_RoomRuntimeModeCeilingBackfill"],
+            ["F029_RoomRuntimeModeCeilingBackfill", "F030_MemberModelSyncAndWakeProgress"],
           );
           assert.strictEqual(
             (yield* orchestrator.getThreadRecords(threadId, [])).thread.runtimeMode,

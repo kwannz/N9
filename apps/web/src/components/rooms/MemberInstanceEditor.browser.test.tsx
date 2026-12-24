@@ -187,6 +187,25 @@ const setup = () => {
       models: [
         { slug: "pinned-model", name: "Pinned Model", isCustom: false, capabilities: null },
         { slug: "head-model", name: "Head Model", isCustom: false, capabilities: null },
+        {
+          slug: "reasoned-model",
+          name: "Reasoned Model",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "effort",
+                label: "Effort",
+                type: "select",
+                options: [
+                  { id: "low", label: "Low" },
+                  { id: "high", label: "High" },
+                ],
+                currentValue: "low",
+              },
+            ],
+          },
+        },
       ],
       slashCommands: [],
       skills: [],
@@ -449,5 +468,120 @@ describe("MemberInstanceEditor", () => {
       .toHaveTextContent("Limited by the room permission ceiling to Auto.");
     expect(document.querySelector("[data-member-runtime-mode-policy]")).toBeNull();
     expect(document.querySelector("[data-member-runtime-mode-host]")).toBeNull();
+  });
+
+  it("saves a changed reasoning level on the same model and shows it in the summary", async () => {
+    setup();
+    const reasonedModel = { instanceId: n9, model: "reasoned-model" };
+    const member = {
+      ...baseMember,
+      defaultModel: reasonedModel,
+      baselineDefaultModel: reasonedModel,
+      overrides: {
+        defaultModel: {
+          mode: "override" as const,
+          value: { ...reasonedModel, options: [{ id: "effort", value: "low" as const }] },
+        },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={room}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-model-summary]") as HTMLElement)
+      .toHaveTextContent("N9 · Reasoned Model (n9) · Low");
+    await userEvent.click(page.getByRole("combobox", { name: "Reasoning level" }));
+    await userEvent.click(page.getByRole("option", { name: "High" }));
+    await expect
+      .element(document.querySelector("[data-member-model-summary]") as HTMLElement)
+      .toHaveTextContent("N9 · Reasoned Model (n9) · High");
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        command: "updateMemberInstance",
+        value: {
+          environmentId,
+          input: {
+            roomId,
+            instanceId: baseMember.instanceId,
+            folderAccess: { kind: "all_mounted" },
+            overrides: {
+              defaultModel: {
+                mode: "override",
+                value: {
+                  instanceId: n9,
+                  model: "reasoned-model",
+                  options: [{ id: "effort", value: "high" }],
+                },
+              },
+            },
+          },
+        },
+      });
+  });
+  it("shows the Bot effective default as inherit and clears a local override", async () => {
+    setup();
+    const botDefault = {
+      instanceId: n9,
+      model: "reasoned-model",
+      options: [{ id: "effort", value: "high" as const }],
+    };
+    const member = {
+      ...baseMember,
+      sourceBotId: BotId.make("bot:scout"),
+      origin: "bot_member" as const,
+      defaultModel: { instanceId: n9, model: "head-model" },
+      baselineDefaultModel: botDefault,
+      overrides: {
+        defaultModel: {
+          mode: "override" as const,
+          value: { instanceId: n9, model: "head-model" },
+        },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={room}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    const inheritOption = page.getByRole("option", {
+      name: "Bot default · N9 · Reasoned Model (n9) · High",
+    });
+    await expect.element(inheritOption).toBeVisible();
+    await userEvent.click(inheritOption);
+    await expect
+      .element(document.querySelector("[data-member-model-summary]") as HTMLElement)
+      .toHaveTextContent("N9 · Reasoned Model (n9) · High");
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        command: "updateMemberInstance",
+        value: {
+          environmentId,
+          input: {
+            roomId,
+            instanceId: baseMember.instanceId,
+            folderAccess: { kind: "all_mounted" },
+            overrides: { defaultModel: { mode: "inherit" } },
+          },
+        },
+      });
   });
 });

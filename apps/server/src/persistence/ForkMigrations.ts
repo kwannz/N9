@@ -66,6 +66,10 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
     "F029_RoomRuntimeModeCeilingBackfill",
     () => import("./ForkMigrations/F029_RoomRuntimeModeCeilingBackfill.ts"),
   ],
+  [
+    "F030_MemberModelSyncAndWakeProgress",
+    () => import("./ForkMigrations/F030_MemberModelSyncAndWakeProgress.ts"),
+  ],
 ];
 
 const forkMigrationId = (name: string): number => {

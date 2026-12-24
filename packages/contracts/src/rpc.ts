@@ -65,6 +65,8 @@ import {
   RoomUpdateBotInput,
   RoomUpdateMemberHeartbeatInput,
   RoomRunHeartbeatNowInput,
+  RoomWakeMemberInput,
+  RoomWakeMemberResult,
   RoomWorkLedger,
 } from "./room.ts";
 import {
@@ -1025,6 +1027,7 @@ export const WS_METHODS = {
   roomsRemoveBotNote: "rooms.removeBotNote",
   roomsUpdateMemberHeartbeat: "rooms.updateMemberHeartbeat",
   roomsRunHeartbeatNow: "rooms.runHeartbeatNow",
+  roomsWakeMember: "rooms.wakeMember",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -2564,6 +2567,12 @@ const WsRoomsRunHeartbeatNowRpc = Rpc.make(WS_METHODS.roomsRunHeartbeatNow, {
   error: RoomError,
 });
 
+const WsRoomsWakeMemberRpc = Rpc.make(WS_METHODS.roomsWakeMember, {
+  payload: RoomWakeMemberInput,
+  success: RoomWakeMemberResult,
+  error: RoomError,
+});
+
 const WsRoomsInstantiateMemberRpc = Rpc.make(WS_METHODS.roomsInstantiateMember, {
   payload: RoomInstantiateMemberInput,
   success: RoomMemberInstance,
@@ -3886,6 +3895,7 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsRemoveBotNoteRpc,
   WsRoomsUpdateMemberHeartbeatRpc,
   WsRoomsRunHeartbeatNowRpc,
+  WsRoomsWakeMemberRpc,
   WsRoomsInstantiateMemberRpc,
   WsRoomsUpdateMemberInstanceRpc,
   WsRoomsPreviewMemberUpgradeRpc,

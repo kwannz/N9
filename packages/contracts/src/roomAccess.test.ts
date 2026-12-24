@@ -169,6 +169,10 @@ describe("roomAccess and BotTemplate contracts", () => {
       AuthOrchestrationOperateScope,
     ]);
     expect(ROOM_ACTIONS["rooms.addBotMember"].requiredScopes).toEqual([AuthProvidersManageScope]);
+    expect(ROOM_ACTIONS["rooms.wakeMember"].requiredScopes).toEqual([
+      AuthOrchestrationOperateScope,
+    ]);
+    expect(ROOM_ACTIONS["rooms.wakeMember"].allowBotCaller).toBe(false);
     const methods: ReadonlyArray<keyof typeof ROOM_ACTIONS> = [
       ...Object.values(BOT_WS_METHODS),
       "rooms.addBotMember",

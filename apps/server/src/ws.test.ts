@@ -7323,7 +7323,11 @@ it.effect("workflows.start runs the shipped process-bug-fix playbook for its thr
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, layerWorkflowRpcTest)), Effect.scoped),
 );
 
-const roomTags = [WS_METHODS.roomsRebuildSummary, WS_METHODS.roomsRotateMemberSession] as const;
+const roomTags = [
+  WS_METHODS.roomsRebuildSummary,
+  WS_METHODS.roomsRotateMemberSession,
+  WS_METHODS.roomsWakeMember,
+] as const;
 const roomRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (
@@ -7379,6 +7383,15 @@ const roomRpcServices = (calls: Array<unknown>) =>
             deliveredBytesSinceRotation: 0,
             rotationCount: 1,
             lastRotationAt: "2026-01-01T00:00:00.000Z",
+          };
+        }),
+      wakeMember: (input) =>
+        Effect.sync(() => {
+          calls.push({ operation: "wakeMember", roomId: input.roomId, memberId: input.memberId });
+          return {
+            roomId: input.roomId,
+            memberId: input.memberId,
+            threadId: ThreadId.make("thread:woken"),
           };
         }),
     }),
@@ -7472,6 +7485,35 @@ it.effect("routes rooms.rebuildSummary and rooms.rotateMemberSession behind oper
       { operation: "rebuildSummary", roomId },
       { operation: "rotateMemberSession", roomId, memberId },
     ]);
+  }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
+);
+
+it.effect("routes rooms.wakeMember behind operate scope", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const roomId = RoomId.make("room-1");
+    const memberId = RoomMemberId.make("bot:red");
+    const readClient = yield* makeRoomClient([AuthOrchestrationReadScope], calls);
+    const refused = yield* readClient[WS_METHODS.roomsWakeMember]({
+      roomId,
+      memberId,
+      commandId: "wake-1",
+    }).pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "EnvironmentAuthorizationError");
+    assert.deepEqual(calls, []);
+
+    const operateClient = yield* makeRoomClient([AuthOrchestrationOperateScope], calls);
+    const woken = yield* operateClient[WS_METHODS.roomsWakeMember]({
+      roomId,
+      memberId,
+      commandId: "wake-1",
+    });
+    assert.deepEqual(woken, {
+      roomId,
+      memberId,
+      threadId: ThreadId.make("thread:woken"),
+    });
+    assert.deepEqual(calls, [{ operation: "wakeMember", roomId, memberId }]);
   }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
 );
 
