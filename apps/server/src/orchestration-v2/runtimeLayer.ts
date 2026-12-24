@@ -259,6 +259,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSessionManagerProvided,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
+      RoomAccessPolicy.layer,
       ThreadForkService.layer,
     ),
   ),
@@ -394,6 +395,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
             layerRoomSharedInfrastructure,
             layerManagedProjectFoldersProvided,
             layerThreadManagementProvided,
+            RoomAccessPolicy.layer,
           ),
         ),
       ),
@@ -566,7 +568,6 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(BotTemplateService.layer),
   Layer.provideMerge(layerBotServiceProduction),
   Layer.provideMerge(layerRoomRouter),
-  Layer.provideMerge(RoomAccessPolicy.layer),
   Layer.provideMerge(ContextHubService.layer),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerRoomSharedInfrastructure),
@@ -574,4 +575,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
+  // Must stay at the base of layerProduction so memoized Orchestrator/RoomService/Scheduler
+  // fibers built by ResourceCleanupService and layerRoomRouter inherit ThreadAccessPolicyPort.
+  Layer.provideMerge(RoomAccessPolicy.layer),
 );
