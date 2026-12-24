@@ -136,7 +136,7 @@ export function GatewayCreateAccountLink({
   const { account } = useGatewayAccount(environmentId, gateway);
   return (
     <a
-      href={gatewayTopUpUrl(gateway, account?.origin)}
+      href={gatewaySiteUrl(gateway, "/register", account?.origin)}
       target="_blank"
       rel="noopener noreferrer"
       className={className}
