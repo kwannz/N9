@@ -3,7 +3,7 @@
 // 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净；
 //          微任务风暴与嵌套 session 都不能绕过看门狗与调用上限。
 import * as fc from "fast-check";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { runWorkflow, startWorkflow, type DynamicWorkflowRunResult } from "./runtime.ts";
 import { MAX_JOB_STEPS_PER_BATCH, MAX_WORKFLOW_CALLS_PER_RUN } from "./limits.ts";
 import type { JournalEntry } from "./journal.ts";
@@ -1173,44 +1173,39 @@ it("lets the host event loop run while the guest floods microtasks", async () =>
 });
 
 it("does not give a nested workflow() a fresh watchdog window", async () => {
-  const limitMs = 60;
-  const spinScript = (iterations: number): string =>
-    script(
-      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index\nreturn sum`,
+  // 虚拟时钟：看门狗每查一次时间走 1ms，窗口只由访客执行量决定，与机器快慢无关。
+  let now = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1));
+  try {
+    const limitMs = 60;
+    const spin = (iterations: number): string =>
+      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index`;
+    const run = (body: string, inner = "return 0") =>
+      runWorkflow({
+        script: script(body),
+        agentPort: textPort().port,
+        idleExecutionLimitMs: limitMs,
+        loadWorkflow: {
+          async load() {
+            return { script: script(inner) };
+          },
+        },
+      });
+    // 倍增到“单独跑得完、两倍就跑不完”的执行量。
+    let iterations = 20_000;
+    while ((await run(spin(iterations * 2))).status === "completed") iterations *= 2;
+    expect((await run(spin(iterations))).status).toBe("completed");
+
+    const result = await run(
+      `${spin(iterations)}\nawait workflow("inner", {})\nreturn "unreachable"`,
+      spin(iterations),
     );
-  const completes = async (iterations: number, budgetMs: number): Promise<boolean> => {
-    const result = await runWorkflow({
-      script: spinScript(iterations),
-      agentPort: textPort().port,
-      idleExecutionLimitMs: budgetMs,
-    });
-    return result.status === "completed";
-  };
-  // 用看门狗自己标定这台机器的吞吐：倍增探到“刚好在窗口内跑不完”的量级，不读墙钟。
-  let capacity = 20_000;
-  for (let step = 0; step < 7; step += 1) {
-    if (!(await completes(capacity * 2, limitMs))) break;
-    capacity *= 2;
+    // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
+    expect(result.status).toBe("failed");
+    expect(result.error?.message).toMatch(/interrupt/u);
+  } finally {
+    clock.mockRestore();
   }
-  const iterations = Math.max(1_000, capacity);
-  const result = await runWorkflow({
-    script: script(
-      `let sum = 0
-for (let index = 0; index < ${iterations}; index += 1) sum += index
-await workflow("inner", {})
-return "unreachable"`,
-    ),
-    agentPort: textPort().port,
-    idleExecutionLimitMs: limitMs,
-    loadWorkflow: {
-      async load() {
-        return { script: spinScript(iterations) };
-      },
-    },
-  });
-  // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
-  expect(result.status).toBe("failed");
-  expect(result.error?.message).toMatch(/interrupt/u);
 });
 
 it("caps workflow() calls per run", async () => {
@@ -1587,7 +1582,7 @@ return { nested, blocked }`);
 });
 
 it("replays a multi-step concurrent chain in its original completion order", async () => {
-  const delays: Record<string, number> = { A1: 25, A2: 1, B1: 3, B2: 3, B3: 3, C: 1 };
+  const lastOfB = Promise.withResolvers<void>();
   const source = script(`const results = await Promise.all([
   (async () => { const a1 = await agent("A1"); const a2 = await agent("A2"); return [a1, a2] })(),
   (async () => { const b1 = await agent("B1"); const b2 = await agent("B2"); const b3 = await agent("B3"); return [b1, b2, b3] })()
@@ -1600,7 +1595,12 @@ return { results, stopped }`);
     maxConcurrency: 8,
     agentPort: {
       async agent(request: AgentRequest): Promise<AgentOutcome> {
-        await sleep(delays[request.prompt] ?? 1);
+        if (request.prompt === "A1") {
+          await lastOfB.promise;
+          // 让出宏任务，B3 的结果先落进日志。
+          await sleep(1);
+        }
+        if (request.prompt === "B3") lastOfB.resolve();
         if (request.prompt === "C") return { status: "error", message: "C exploded" };
         return { status: "ok", value: `v:${request.prompt}` };
       },
