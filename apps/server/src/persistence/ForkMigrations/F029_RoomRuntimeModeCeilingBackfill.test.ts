@@ -614,14 +614,16 @@ describe("F029 Room runtime mode ceiling backfill", () => {
       });
 
       const executed = yield* runForkMigrations();
-      assert.deepStrictEqual(
+      assert.include(
         executed.map(([, name]) => name),
-        ["F029_RoomRuntimeModeCeilingBackfill"],
+        "F029_RoomRuntimeModeCeilingBackfill",
       );
       assert.strictEqual(yield* ceilingOf(sql, "room:override-wins"), "auto");
       assert.strictEqual(yield* ceilingOf(sql, "room:invalid-override"), "approval-required");
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM fork_sql_migrations ORDER BY migration_id DESC LIMIT 1
+        SELECT migration_id, name FROM fork_sql_migrations
+        WHERE name = 'F029_RoomRuntimeModeCeilingBackfill'
+        LIMIT 1
       `;
       assert.strictEqual(ledger[0]?.migration_id, 29);
       assert.strictEqual(ledger[0]?.name, "F029_RoomRuntimeModeCeilingBackfill");
