@@ -129,6 +129,8 @@ interface MembershipSyncRow {
   readonly room_id: string;
   readonly display_name: string;
   readonly runtime_mode_ceiling: string;
+  readonly baseline_json: string;
+  readonly overrides_json: string;
 }
 
 interface ModelUpdatePlan {
@@ -169,15 +171,14 @@ const normalizeBotModel = Effect.fn("BotService.normalizeBotModel")(function* (
     return { baseline, overrides, effective };
   }
   const context = yield* loadModelValidationContext;
-  if (context === null) return { baseline, overrides, effective };
   const check = validateModelSelection(context, effective, {
     projectId: null,
     allowProjectEnabled: true,
   });
-  if (check === null || !check.ok || check.normalizedSelection === null) {
+  if (!check.ok || check.normalizedSelection === null) {
     return yield* fail(
-      check?.issue?.code ?? "invalid_request",
-      check?.issue?.message ?? "Invalid model selection.",
+      check.issue?.code ?? "invalid_request",
+      check.issue?.message ?? "Invalid model selection.",
     );
   }
   const normalized = check.normalizedSelection;
@@ -328,6 +329,34 @@ const rawRuntimeLimit = (baseline: BotTemplateSpec, overrides: RoomMemberOverrid
 
 const effectiveConfig = (baseline: BotTemplateSpec, overrides: RoomMemberOverrides) =>
   resolveEffectiveMemberConfig(baseline, overrides, rawRuntimeLimit(baseline, overrides));
+
+const MEMBER_OVERRIDE_SYNC_FIELDS = [
+  "displayName",
+  "persona",
+  "defaultModel",
+  "runtimeModeLimit",
+  "avatar",
+  "systemPrompt",
+  "specialty",
+  "allowMcp",
+  "allowedTools",
+] as const satisfies ReadonlyArray<keyof RoomMemberOverrides>;
+
+const mergeMemberOverridesForBotSync = (
+  current: RoomMemberOverrides,
+  previousBot: RoomMemberOverrides,
+  nextBot: RoomMemberOverrides,
+): RoomMemberOverrides => {
+  const merged: Record<string, unknown> = {};
+  for (const field of MEMBER_OVERRIDE_SYNC_FIELDS) {
+    const preserveLocal =
+      canonicalJsonDigest(current[field] ?? null) !==
+      canonicalJsonDigest(previousBot[field] ?? null);
+    const chosen = preserveLocal ? current[field] : nextBot[field];
+    if (chosen !== undefined) merged[field] = chosen;
+  }
+  return merged as RoomMemberOverrides;
+};
 
 const byteLength = (value: string): number => new TextEncoder().encode(value).length;
 const json = (value: unknown): string => JSON.stringify(value);
@@ -486,7 +515,8 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     });
   if (!nameChanged && !configChanged) return { clamps: [], stopFences: [] };
   const rows = yield* sql<MembershipSyncRow>`
-    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, r.runtime_mode_ceiling
+    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, r.runtime_mode_ceiling,
+           rmi.baseline_json, rmi.overrides_json
     FROM room_member_instances rmi
     JOIN rooms r ON r.room_id = rmi.room_id
     WHERE rmi.source_bot_id = ${params.botId} AND rmi.status <> 'removed'
@@ -494,6 +524,14 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
   const clamps: Array<MembershipClamp> = [];
   const stopFences: Array<ThreadStopFence> = [];
   for (const row of rows) {
+    const currentBaseline = yield* decodeSpec(row.baseline_json);
+    const currentOverrides = yield* parseOverrides(row.overrides_json);
+    const mergedOverrides = mergeMemberOverridesForBotSync(
+      currentOverrides,
+      params.previousOverrides,
+      params.nextOverrides,
+    );
+    const mergedOverridesJson = json(mergedOverrides);
     if (nameChanged) {
       const conflicts = yield* sql<{ readonly instance_id: string }>`
         SELECT instance_id FROM room_member_instances
@@ -513,19 +551,15 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       UPDATE room_member_instances
       SET display_name = ${params.nextName}, template_id = ${params.nextTemplateId},
           pinned_version = ${params.nextPinnedVersion}, baseline_json = ${params.nextBaselineJson},
-          overrides_json = ${params.nextOverridesJson}, updated_at = ${params.now}
+          overrides_json = ${mergedOverridesJson}, updated_at = ${params.now}
       WHERE room_id = ${row.room_id} AND instance_id = ${row.instance_id}
     `.pipe(Effect.mapError(mapSqlError));
     const ceiling = Option.getOrElse(
       decodeRuntimeMode(row.runtime_mode_ceiling),
       () => "approval-required" as const,
     );
-    const before = resolveEffectiveMemberConfig(
-      params.previousBaseline,
-      params.previousOverrides,
-      ceiling,
-    );
-    const after = resolveEffectiveMemberConfig(params.nextBaseline, params.nextOverrides, ceiling);
+    const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, ceiling);
+    const after = resolveEffectiveMemberConfig(params.nextBaseline, mergedOverrides, ceiling);
     const revokeMcp = before.allowMcp && !after.allowMcp;
     const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
     if (

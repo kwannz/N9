@@ -13,7 +13,7 @@ import {
   type RoomMemberOverrides,
   type RuntimeMode,
 } from "@n9tools/contracts";
-import { createModelSelection } from "@n9tools/shared/model";
+import { createModelSelection, withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { roomMountedFolders, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
@@ -134,8 +134,14 @@ export function MemberInstanceEditor(props: {
   const m = useMessages();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
-  const modelProviders =
+  const boundProjectId = roomProjectBinding(props.room) === "project" ? props.room.projectId : null;
+  const boundProjectWorkspaceRoot =
+    boundProjectId === null
+      ? undefined
+      : snapshot?.projects.find((project) => project.id === boundProjectId)?.workspaceRoot;
+  const rawModelProviders =
     useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const modelProviders = withWorkspaceProviderModels(rawModelProviders, boundProjectWorkspaceRoot);
   const canUpdate = useAtomValue(
     roomEnvironment.updateMemberInstance.permissionAtom(props.environmentId),
   );
@@ -164,7 +170,6 @@ export function MemberInstanceEditor(props: {
   const upgradeOpen = upgradeOpenFor === memberScope;
   const setUpgradeOpen = (open: boolean) => setUpgradeOpenFor(open ? memberScope : null);
 
-  const boundProjectId = roomProjectBinding(props.room) === "project" ? props.room.projectId : null;
   const modelChoices = botModelChoices(modelProviders, settings, {
     projectId: boundProjectId,
     includeProjectEnabledInstances: true,
@@ -172,7 +177,11 @@ export function MemberInstanceEditor(props: {
   const saved = draftFromMember(props.member, boundProjectId, modelChoices);
   const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}:${boundProjectId ?? ""}`;
   const draft = draftState?.key === baselineKey ? draftState.draft : saved;
-  const baselineModel = props.template?.spec.defaultModel ?? props.member.defaultModel ?? null;
+  const baselineModel =
+    props.member.baselineDefaultModel ??
+    props.member.defaultModel ??
+    props.template?.spec.defaultModel ??
+    null;
   const savedModelOverride =
     props.member.overrides?.defaultModel?.mode === "override"
       ? props.member.overrides.defaultModel.value

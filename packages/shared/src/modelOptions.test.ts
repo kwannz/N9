@@ -119,7 +119,37 @@ describe("providerModelChoices", () => {
         },
       },
     });
-    expect(choices.map((choice) => choice.key)).toEqual(["n9:n9-harness/deepseek-flash"]);
+    expect(choices.map((choice) => choice.key)).toEqual([
+      "n9:n9-harness/deepseek-flash",
+      "n9:old-custom",
+    ]);
+    expect(choices.find((choice) => choice.key === "n9:n9-harness/deepseek-flash")?.name).toBe(
+      "DeepSeek Flash",
+    );
+  });
+
+  it("keeps hidden custom models visible while still hiding hidden built-ins", () => {
+    const hiddenCustomSettings = {
+      ...settings,
+      providerModelPreferences: {
+        ...settings.providerModelPreferences,
+        [claude]: {
+          hiddenModels: ["claude-opus-5-5", "deepseek-v4.1-flash"],
+          modelOrder: [],
+        },
+      },
+    };
+    expect(
+      providerModelChoices({ providers: [provider], settings: hiddenCustomSettings }).map(
+        (choice) => choice.key,
+      ),
+    ).toEqual([`${claude}:deepseek-v4.1-flash`]);
+    expect(
+      pickDefaultProviderInstanceModel(provider.models, {
+        hiddenModels: ["claude-opus-5-5", "deepseek-v4.1-flash"],
+        modelOrder: [],
+      }),
+    ).toBe("deepseek-v4.1-flash");
   });
 
   it("keeps project-enabled custom instances visible when no project is selected", () => {
@@ -155,6 +185,19 @@ describe("pickDefaultProviderInstanceModel", () => {
         modelOrder: [],
       }),
     ).toBe("deepseek-v4.1-flash");
+  });
+
+  it("does not fall back to a hidden built-in when every model is hidden", () => {
+    const builtInsOnly = {
+      ...provider,
+      models: provider.models.filter((model) => model.isCustom !== true),
+    } as unknown as ServerProvider;
+    expect(
+      pickDefaultProviderInstanceModel(builtInsOnly.models, {
+        hiddenModels: ["claude-opus-5-5"],
+        modelOrder: [],
+      }),
+    ).toBeUndefined();
   });
 });
 
@@ -221,5 +264,184 @@ describe("validateRoomModelSelection", () => {
       allowProjectEnabled: true,
     });
     expect(emptyCheck.ok).toBe(false);
+  });
+
+  it("returns stable issue codes for each rejection branch", () => {
+    const base = {
+      settings,
+      providers: [provider],
+      projectId: null,
+      allowProjectEnabled: true,
+    };
+    const check = (selection: Parameters<typeof validateRoomModelSelection>[0]["selection"]) =>
+      validateRoomModelSelection({ ...base, selection });
+    expect(check(null).issue?.code).toBe("default_model_missing");
+    const disabled = {
+      ...settings,
+      providerInstances: {
+        ...settings.providerInstances,
+        [claude]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: false,
+          config: {},
+        },
+      },
+    };
+    expect(
+      validateRoomModelSelection({
+        ...base,
+        settings: disabled,
+        selection: { instanceId: claude, model: "deepseek-flash" },
+      }).issue?.code,
+    ).toBe("provider_disabled");
+    const missingInstance = ProviderInstanceId.make("missing-instance");
+    expect(
+      validateRoomModelSelection({
+        ...base,
+        settings: {
+          ...settings,
+          providerInstances: {
+            ...settings.providerInstances,
+            [missingInstance]: {
+              driver: ProviderDriverKind.make("codex"),
+              enabled: true,
+              config: {},
+            },
+          },
+        },
+        selection: { instanceId: missingInstance, model: "any-model" },
+      }).issue?.code,
+    ).toBe("provider_unavailable");
+    expect(
+      validateRoomModelSelection({
+        ...base,
+        selection: { instanceId: claude, model: "missing-model" },
+      }).issue?.code,
+    ).toBe("model_unavailable");
+    expect(
+      validateRoomModelSelection({
+        ...base,
+        selection: { instanceId: claude, model: "gpt-image-1" },
+      }).issue?.code,
+    ).toBe("model_unavailable");
+    expect(
+      validateRoomModelSelection({
+        ...base,
+        selection: {
+          instanceId: claude,
+          model: "deepseek-flash",
+          options: [{ id: "effort", value: "turbo" }],
+        },
+      }).issue?.code,
+    ).toBe("invalid_model_options");
+  });
+
+  it("uses explicit model capability instead of slug tokens for catalog switches", () => {
+    const acp = ProviderInstanceId.make("acpRegistry");
+    const acpSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [acp]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const catalogProvider = {
+      ...provider,
+      instanceId: acp,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      models: [
+        {
+          slug: "catalog-target",
+          name: "Catalog Target",
+          isCustom: false,
+          isLegacy: true,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "catalog",
+                label: "Catalog",
+                type: "select",
+                options: [
+                  { id: "first", label: "First" },
+                  { id: "second", label: "Second" },
+                ],
+                currentValue: "first",
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider;
+    expect(
+      validateRoomModelSelection({
+        selection: {
+          instanceId: acp,
+          model: "unlisted-target",
+          options: [{ id: "catalog", value: "second" }],
+        },
+        settings: acpSettings,
+        providers: [catalogProvider],
+        projectId: null,
+        allowProjectEnabled: true,
+      }).ok,
+    ).toBe(false);
+    const nonTextCatalogProvider = {
+      ...catalogProvider,
+      models: catalogProvider.models.map((model) => ({
+        ...model,
+        isLegacy: false,
+        supportsTextGeneration: false,
+      })),
+    } as unknown as ServerProvider;
+    expect(
+      validateRoomModelSelection({
+        selection: {
+          instanceId: acp,
+          model: "unlisted-target",
+          options: [{ id: "catalog", value: "second" }],
+        },
+        settings: acpSettings,
+        providers: [nonTextCatalogProvider],
+        projectId: null,
+        allowProjectEnabled: true,
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts an empty runtime catalog snapshot for a runtime-catalog driver", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const codexProvider = {
+      ...provider,
+      instanceId: codex,
+      driver: ProviderDriverKind.make("codex"),
+      models: [],
+    } as unknown as ServerProvider;
+    const codexSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [codex]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const check = validateRoomModelSelection({
+      selection: { instanceId: codex, model: "temporary-model" },
+      settings: codexSettings,
+      providers: [codexProvider],
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    expect(check.ok).toBe(true);
+    expect(check.normalizedSelection).toEqual({
+      instanceId: codex,
+      model: "temporary-model",
+    });
   });
 });

@@ -66,8 +66,49 @@ const testProvider = {
     {
       slug: "deepseek-chat",
       name: "DeepSeek Chat",
+      aliases: ["deepseek-flash"],
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+    {
+      slug: "env-default-model",
+      name: "Env Default Model",
       isCustom: false,
       capabilities: null,
+    },
+    {
+      slug: "legacy-model",
+      name: "Legacy Model",
+      isCustom: false,
+      isLegacy: true,
+      capabilities: null,
+    },
+    {
+      slug: "gpt-image-1",
+      name: "GPT Image 1",
+      isCustom: false,
+      supportsTextGeneration: false,
+      capabilities: null,
+    },
+    {
+      slug: "model-with-options",
+      name: "Model With Options",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            currentValue: "low",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+          },
+        ],
+      },
     },
   ],
 } as unknown as ServerProvider;
@@ -88,6 +129,10 @@ const withTemplateDb = <A, E>(
         Layer.provideMerge(
           Layer.mergeAll(
             ServerSettings.layerTest({
+              defaultModelSelection: {
+                instanceId: ProviderInstanceId.make("n9"),
+                model: "env-default-model",
+              },
               providerInstances: {
                 [ProviderInstanceId.make("n9")]: {
                   driver: ProviderDriverKind.make("n9"),
@@ -399,6 +444,80 @@ describe("BotTemplateService", () => {
       ),
   );
 
+  it.effect("validates and normalizes template default models", () =>
+    withTemplateDb((service) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const insertSource = (id: string, defaultModel: BotTemplateSpec["defaultModel"]) =>
+          Effect.gen(function* () {
+            const specJson = JSON.stringify({ ...baseSpec, defaultModel });
+            yield* sql`
+              INSERT INTO bot_templates (
+                template_id, name, name_key, status, head_version, source_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                ${id}, ${id}, ${id}, 'active', 1, '{"kind":"manual"}',
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+              )
+            `;
+            yield* sql`
+              INSERT INTO bot_template_versions (
+                template_id, version, spec_json, content_hash, change_note, created_at
+              ) VALUES (
+                ${id}, 1, ${specJson}, 'hash-1',
+                NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+          });
+        yield* insertSource("tpl:alias-source", {
+          instanceId: ProviderInstanceId.make("n9"),
+          model: "deepseek-flash",
+        });
+        yield* insertSource("tpl:bad-source", {
+          instanceId: ProviderInstanceId.make("n9"),
+          model: "gpt-image-1",
+        });
+        const n9 = ProviderInstanceId.make("n9");
+        const cases = [
+          ["unknown", { instanceId: n9, model: "missing-model" }, "model_unavailable"],
+          ["legacy", { instanceId: n9, model: "legacy-model" }, "model_unavailable"],
+          ["image", { instanceId: n9, model: "gpt-image-1" }, "model_unavailable"],
+          [
+            "options",
+            {
+              instanceId: n9,
+              model: "model-with-options",
+              options: [{ id: "effort", value: "turbo" }],
+            },
+            "invalid_model_options",
+          ],
+        ] as const;
+        for (const [label, defaultModel, code] of cases) {
+          const rejected = yield* service
+            .create({ name: `bad-${label}`, spec: { ...baseSpec, defaultModel } })
+            .pipe(Effect.flip);
+          expect(rejected.code).toBe(code);
+        }
+        const badClone = yield* service
+          .clone({
+            sourceTemplateId: BotTemplateId.make("tpl:bad-source"),
+            name: "Bad clone",
+          })
+          .pipe(Effect.flip);
+        expect(badClone.code).toBe("model_unavailable");
+        expect(badClone.message).toContain("gpt-image-1");
+        const cloned = yield* service.clone({
+          sourceTemplateId: BotTemplateId.make("tpl:alias-source"),
+          name: "Alias clone",
+        });
+        expect(cloned.spec.defaultModel).toEqual({
+          instanceId: ProviderInstanceId.make("n9"),
+          model: "deepseek-chat",
+        });
+      }).pipe(Effect.provideService(CurrentCaller, makeOwnerCaller())),
+    ),
+  );
+
   it.effect("fails closed when caller is missing, bot_mcp, or lacks filesystem scopes", () =>
     withTemplateDb((service) =>
       Effect.gen(function* () {
@@ -440,7 +559,10 @@ describe("BotTemplateService", () => {
             );
           expect(imported.template.name).toBe("ImportedBot");
           expect(imported.template.spec.persona).toBe("Imported persona");
-          expect(imported.template.spec.defaultModel).toEqual(baseSpec.defaultModel);
+          expect(imported.template.spec.defaultModel).toEqual({
+            instanceId: ProviderInstanceId.make("n9"),
+            model: "env-default-model",
+          });
 
           const exportTarget = NodePath.join(tempDir, "out");
           const missingFsWrite = yield* service

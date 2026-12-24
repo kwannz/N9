@@ -225,6 +225,8 @@ const makeIntegrationLayer = (input: {
     roomServiceLayer,
     isolatedPortLayer,
     NodeCrypto.layer,
+    settingsLayer,
+    providerLayer,
   );
 };
 

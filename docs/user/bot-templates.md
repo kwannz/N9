@@ -29,7 +29,7 @@ Saving edits to an existing template creates a new numbered version (`v1`, `v2`,
 
 ## Clone a template
 
-Choose **Clone** on an active template to create a new independent template with a different name. You can clone from the latest version or from any earlier version in its history. The cloned template starts at `v1` and keeps a record of the source template and version it came from.
+Choose **Clone** on an active template to create a new independent template with a different name. You can clone from the latest version or from any earlier version in its history. The cloned template starts at `v1` and keeps a record of the source template and version it came from. Cloning validates and normalizes the default model against the current provider catalog, and rejects unavailable, disabled, legacy, image-only, or invalid-option selections.
 
 ## Delete and restore templates
 

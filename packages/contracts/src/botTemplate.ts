@@ -105,6 +105,11 @@ export const BotTemplateErrorCode = Schema.Literals([
   "in_use",
   "unsafe_path",
   "bundle_limit_exceeded",
+  "default_model_missing",
+  "provider_disabled",
+  "provider_unavailable",
+  "model_unavailable",
+  "invalid_model_options",
   "internal",
 ]);
 export type BotTemplateErrorCode = typeof BotTemplateErrorCode.Type;

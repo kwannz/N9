@@ -253,6 +253,8 @@ export const RoomMember = Schema.Struct({
   overrides: Schema.optional(RoomMemberOverrides),
   /** Effective default model resolved from the pinned baseline and member overrides. */
   defaultModel: Schema.optional(ModelSelection),
+  /** Pinned baseline default model, independent of member overrides. */
+  baselineDefaultModel: Schema.optional(ModelSelection),
   /** `template_member` rows carry null; `bot_member` rows reference a Bot entity. */
   origin: Schema.optional(Schema.Literals(["template_member", "bot_member"])),
   sourceBotId: Schema.optional(Schema.NullOr(BotId)),

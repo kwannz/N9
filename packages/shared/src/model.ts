@@ -442,10 +442,25 @@ export interface CustomModelDefinition {
 const decodeCustomModelCapabilities = Schema.decodeUnknownOption(ModelCapabilities);
 
 const N9_HARNESS_MODEL_PREFIX = "n9-harness/";
+const RUNTIME_MODEL_CATALOG_DRIVERS: ReadonlySet<string> = new Set([
+  "codex",
+  "opencode",
+  "antigravity",
+  "cursor",
+  "pi",
+  "n9",
+  "acpRegistry",
+]);
+
+// Runtime catalog drivers can briefly publish an empty model list while a refresh is in flight.
+export function hasRuntimeModelCatalog(provider: ProviderDriverKind): boolean {
+  return RUNTIME_MODEL_CATALOG_DRIVERS.has(provider);
+}
+
 const IMAGE_ONLY_MODEL_PATTERN =
   /(?:^|[/_.:-])(gpt-image|dall-e|imagen|image|images|stable-diffusion|sdxl|flux|midjourney|ideogram|seedream|recraft|kandinsky|wanx)(?:$|[/_.:-])/iu;
 const NON_TEXT_MODEL_PATTERN =
-  /(?:^|[/_.:-])(embedding|embeddings|embed|rerank|moderation|whisper|tts|speech|transcribe|transcription|audio|video|sora)(?:$|[/_.:-])/iu;
+  /(?:^|[/_.:-])(embedding|embeddings|embed|rerank|moderation|whisper|tts|speech|transcribe|transcription|sora)(?:$|[/_.:-])/iu;
 
 export function isImageOnlyModelSlug(model: string): boolean {
   return IMAGE_ONLY_MODEL_PATTERN.test(model.trim());
@@ -460,6 +475,7 @@ export function modelSupportsTextGeneration(input: {
   readonly name?: string | null | undefined;
   readonly supportsTextGeneration?: boolean | null | undefined;
 }): boolean {
+  if (input.supportsTextGeneration === true) return true;
   if (input.supportsTextGeneration === false) return false;
   const slug = input.slug?.trim() ?? input.name?.trim() ?? "";
   return slug.length > 0 && !isNonTextModelSlug(slug);

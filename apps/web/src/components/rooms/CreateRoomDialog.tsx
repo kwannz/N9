@@ -23,6 +23,7 @@ import {
   resolveRoomDefaultModelSelectionResult,
 } from "@n9tools/shared/roomModelDefaults";
 import { withWorkspaceProviderModels } from "@n9tools/shared/model";
+import { formatModelSelectionLabel } from "../../providerInstances";
 import { botModelChoiceMatchesModel, botModelChoices } from "../chat/threadN9BotsPanel.logic";
 import {
   DEFAULT_MODEL_ROOM_ERROR,
@@ -268,19 +269,12 @@ export function CreateRoomDialog(props: {
     choice.displayName !== undefined && choice.name !== undefined
       ? `${choice.displayName} · ${choice.name}`
       : choice.label;
-  const modelChoiceBaseCounts = new Map<string, number>();
-  for (const choice of modelChoices) {
-    const base = modelChoiceBaseLabel(choice);
-    modelChoiceBaseCounts.set(base, (modelChoiceBaseCounts.get(base) ?? 0) + 1);
-  }
-  const modelChoiceLabel = (choice: (typeof modelChoices)[number]): string => {
-    const base = modelChoiceBaseLabel(choice);
-    return (modelChoiceBaseCounts.get(base) ?? 0) > 1 ? `${base} (${choice.instanceId})` : base;
-  };
+  const modelChoiceLabel = (choice: (typeof modelChoices)[number]): string =>
+    `${modelChoiceBaseLabel(choice)} (${choice.instanceId})`;
   const selectedModelLabel =
     selectedModelChoice === null
       ? projectDefaultSelection !== null
-        ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
+        ? formatModelSelectionLabel(projectDefaultSelection, scopedProviders, settings)
         : messages(msg("Choose a model"))
       : modelChoiceLabel(selectedModelChoice);
   const modelLoading = !providersLoaded || (workspaceScanning && projectDefaultSelection === null);

@@ -216,15 +216,14 @@ const makeBotTemplateService = Effect.gen(function* () {
       return spec;
     }
     const context = yield* loadModelValidationContext;
-    if (context === null) return spec;
     const check = validateModelSelection(context, spec.defaultModel, {
       projectId: null,
       allowProjectEnabled: true,
     });
-    if (check === null || !check.ok || check.normalizedSelection === null) {
+    if (!check.ok || check.normalizedSelection === null) {
       return yield* new BotTemplateError({
-        code: "invalid_request",
-        message: check?.issue?.message ?? "Invalid model selection.",
+        code: check.issue?.code ?? "invalid_request",
+        message: check.issue?.message ?? "Invalid model selection.",
       });
     }
     return { ...spec, defaultModel: check.normalizedSelection };
@@ -722,7 +721,9 @@ const makeBotTemplateService = Effect.gen(function* () {
           }
 
           yield* assertActiveNameAvailable(trimmedName);
-          const clonedSpec = yield* decodeSpecFromRow(input.sourceTemplateId, versionRow.spec_json);
+          const clonedSpec = yield* normalizeTemplateModel(
+            yield* decodeSpecFromRow(input.sourceTemplateId, versionRow.spec_json),
+          );
           const templateId = BotTemplateId.make(`tpl:${NodeCrypto.randomUUID()}`);
           const contentHash = botTemplateSpecContentHash(clonedSpec);
           const source: BotTemplateSource = {

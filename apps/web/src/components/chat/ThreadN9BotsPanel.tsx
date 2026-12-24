@@ -22,6 +22,7 @@ import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatModelSelectionLabel } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
@@ -391,7 +392,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                 const selectedKey = (overrideChoice ?? templateChoice)?.key ?? "";
                 const unavailableLabel =
                   templateChoice === null
-                    ? `${template.spec.defaultModel.model} · ${template.spec.defaultModel.instanceId} (${messages(msg("Currently unavailable"))})`
+                    ? `${formatModelSelectionLabel(template.spec.defaultModel, providers, settings)} (${messages(msg("Currently unavailable"))})`
                     : templateChoice.label;
                 const selectedChoice =
                   modelChoices.find((choice) => choice.key === selectedKey) ?? null;

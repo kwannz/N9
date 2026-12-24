@@ -630,6 +630,17 @@ const makeRoomMemberService = Effect.gen(function* () {
     return folderRows[0] === undefined ? null : ProjectId.make(folderRows[0].project_id);
   }, Effect.mapError(mapSqlError));
 
+  const projectWorkspaceRoot = Effect.fn("RoomMemberService.projectWorkspaceRoot")(function* (
+    projectId: ProjectId,
+  ) {
+    const rows = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${projectId} AND deleted_at IS NULL
+        LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    return rows[0]?.workspace_root;
+  });
+
   const normalizeMemberModel = Effect.fn("RoomMemberService.normalizeMemberModel")(function* (
     roomId: RoomId,
     baseline: BotTemplateSpec,
@@ -644,16 +655,17 @@ const makeRoomMemberService = Effect.gen(function* () {
       return { baseline, overrides, effective };
     }
     const context = yield* loadModelValidationContext;
-    if (context === null) return { baseline, overrides, effective };
     const projectId = yield* boundProjectIdOfRoom(roomId).pipe(Effect.orElseSucceed(() => null));
+    const workspaceRoot = projectId === null ? undefined : yield* projectWorkspaceRoot(projectId);
     const check = validateModelSelection(context, effective, {
       projectId,
       allowProjectEnabled: projectId === null,
+      workspaceRoot,
     });
-    if (check === null || !check.ok || check.normalizedSelection === null) {
+    if (!check.ok || check.normalizedSelection === null) {
       return yield* new RoomError({
-        code: check?.issue?.code ?? "invalid_request",
-        message: check?.issue?.message ?? "Invalid model selection.",
+        code: check.issue?.code ?? "invalid_request",
+        message: check.issue?.message ?? "Invalid model selection.",
       });
     }
     const normalized = check.normalizedSelection;

@@ -1,5 +1,5 @@
 // 职责：为 Bot、模板与房间成员操作提供统一的服务端模型校验、规范化与默认模型解析。
-// 边界：读取当前环境设置与 provider 快照；服务缺失时跳过校验由调用方决定 fail-closed。
+// 边界：读取当前环境设置与 provider 快照；校验上下文缺失时由调用方 fail-closed 拒绝请求。
 import {
   type ModelSelection,
   type ProjectId,
@@ -30,6 +30,7 @@ export interface ModelValidationContextValue {
 export interface ValidateModelOptions {
   readonly projectId?: ProjectId | null | undefined;
   readonly allowProjectEnabled?: boolean | undefined;
+  readonly workspaceRoot?: string | undefined;
 }
 
 export const loadModelValidationContext = Effect.gen(function* () {
@@ -51,13 +52,28 @@ export function validateModelSelection(
   context: ModelValidationContextValue | null,
   selection: ModelSelection | null,
   options: ValidateModelOptions = {},
-): RoomModelValidation | null {
-  if (context === null) return null;
+): RoomModelValidation {
+  if (context === null) {
+    const message =
+      selection === null
+        ? ROOM_DEFAULT_MODEL_MISSING_MESSAGE
+        : `Model '${selection.model}' with provider instance '${selection.instanceId}' cannot be validated because the provider catalog and settings are unavailable.`;
+    return {
+      ok: false,
+      normalizedSelection: null,
+      issue: {
+        code: selection === null ? "default_model_missing" : "provider_unavailable",
+        message,
+        selection,
+      },
+    };
+  }
   return validateRoomModelSelection({
     selection,
     settings: context.settings,
     providers: context.providers,
     projectId: options.projectId ?? null,
+    workspaceRoot: options.workspaceRoot,
     allowProjectEnabled: options.allowProjectEnabled === true,
   });
 }

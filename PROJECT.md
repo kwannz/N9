@@ -71,11 +71,11 @@ git merge --no-ff vX.Y.Z
 
 ### 2.5 Agent 模型适配（2026-12）
 
-- Bot 模板、Bot 实体与房间成员实例统一从 `ServerProvider[]`、`settings.providerInstances` 与 `providerModelPreferences` 派生模型选项，保留 `slug`、`aliases`、`options` 与 `capabilities`，过滤隐藏、legacy、非文本及纯图像模型；项目级启用的自定义实例在 `projectId=null` 的选择器中仍可见。
-- 模板/Bot/成员保存默认模型时由服务端校验并规范化 alias 为 advertised slug（兼容裸 `n9-harness/` 前缀），保留 options；旧模型未变更时，无关编辑不触发拒绝。
-- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型变更时，仅对当前模型仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`。
+- Bot 模板、Bot 实体与房间成员实例统一从 `ServerProvider[]`、`settings.providerInstances` 与 `providerModelPreferences` 派生模型选项，保留 `slug`、`aliases`、`options` 与 `capabilities`，过滤隐藏、legacy、非文本及纯图像模型（`hiddenModels` 对自定义模型豁免）；项目级启用的自定义实例在 `projectId=null` 的选择器中仍可见。
+- 模板/Bot/成员的创建、更新、克隆、summon 与成员添加等全部写入路径均由服务端统一校验并规范化 alias 为 advertised slug（兼容大小写与裸 `n9-harness/` 前缀），保留 options；旧模型未变更时，无关编辑不触发拒绝；校验上下文缺失时 fail-closed。
+- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型变更时，仅对规范化后仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`，跳过已删除线程并记录读取/派发失败。
 - Worker dispatch 缺失 explicit/lease 模型时读取成员 effective defaultModel，再回落项目默认；无可用模型时 fail-closed 报错，不再使用 `n9/deepseek-chat` 硬编码。
-- 模板/Bot/成员摘要与选择器显示 `实例名 · 模型名 (instanceId)`；模板导入若省略 `defaultModel`，由服务端解析环境默认模型。
+- 模板/Bot/成员摘要与选择器显示 `实例名 · 模型名 (instanceId)`；成员编辑器使用成员 pinned baseline 的默认模型。
 
 ## 3. Fork 迁移账本（F001–F028）
 

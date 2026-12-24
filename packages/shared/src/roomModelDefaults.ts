@@ -11,6 +11,7 @@ import {
   advertisedProviderModel,
   advertisedProviderModelError,
   antigravitySuffixedProviderModel,
+  hasRuntimeModelCatalog,
   modelSupportsTextGeneration,
   normalizeProviderModelOptions,
   providerModelCatalogSwitchedByOptions,
@@ -137,26 +138,34 @@ function validateAgainst(
   }
   const antigravityTarget = antigravitySuffixedProviderModel(provider, selection.model);
   const requestedModel = antigravityTarget?.model ?? selection.model;
+  const providerEmptyCatalog = provider.models.length === 0;
   const catalogModel = providerModelCatalogSwitchedByOptions(
     provider,
     requestedModel,
     selection.options,
   );
   const advertised = advertisedProviderModel(provider, requestedModel);
-  if (advertised === undefined && catalogModel === undefined) {
+  if (
+    advertised === undefined &&
+    catalogModel === undefined &&
+    (!providerEmptyCatalog || !hasRuntimeModelCatalog(provider.driver))
+  ) {
     const detail = advertisedProviderModelError(provider, requestedModel);
     return {
       ok: false,
       normalizedSelection: null,
       issue: issueFor(
         "model_unavailable",
-        `Model '${selection.model}' is not available for provider instance '${provider.instanceId}'.${detail === null ? "" : ` ${detail}`}`,
+        providerEmptyCatalog
+          ? `Model '${selection.model}' cannot be verified for provider instance '${provider.instanceId}': the provider has not advertised a model catalog yet.`
+          : `Model '${selection.model}' is not available for provider instance '${provider.instanceId}'.${detail === null ? "" : ` ${detail}`}`,
         selection,
       ),
     };
   }
   const model =
     advertised ??
+    catalogModel ??
     (antigravityTarget === undefined
       ? undefined
       : provider.models.find((candidate) => candidate.slug === requestedModel));
@@ -172,12 +181,13 @@ function validateAgainst(
     };
   }
   if (
-    model?.supportsTextGeneration === false ||
-    !modelSupportsTextGeneration({
-      slug: model?.slug ?? requestedModel,
-      name: model?.name,
-      supportsTextGeneration: model?.supportsTextGeneration,
-    })
+    !(providerEmptyCatalog && model === undefined) &&
+    (model?.supportsTextGeneration === false ||
+      !modelSupportsTextGeneration({
+        slug: model?.slug ?? requestedModel,
+        name: model?.name,
+        supportsTextGeneration: model?.supportsTextGeneration,
+      }))
   ) {
     return {
       ok: false,

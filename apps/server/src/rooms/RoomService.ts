@@ -1006,6 +1006,41 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     },
   );
 
+  const validateRoomModelForProject = Effect.fn("RoomService.validateRoomModelForProject")(
+    function* (projectId: ProjectId, selection: ModelSelection | null) {
+      const rows = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${projectId} AND deleted_at IS NULL
+        LIMIT 1
+      `.pipe(Effect.mapError(toRoomError("read a project")));
+      const project = rows[0];
+      if (project === undefined) {
+        return yield* fail("not_found", "That project folder was not found.");
+      }
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(toRoomError("read settings")),
+      );
+      const rawProviders = yield* providerRegistry.getProviders;
+      const providers = withWorkspaceProviderModels(rawProviders, project.workspace_root);
+      const check = validateRoomModelSelection({
+        selection,
+        settings,
+        providers,
+        projectId,
+        workspaceRoot: project.workspace_root,
+        allowProjectEnabled: true,
+      });
+      if (!check.ok || check.normalizedSelection === null) {
+        const issue = check.issue ?? {
+          code: "default_model_missing",
+          message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+        };
+        return yield* fail(issue.code, issue.message);
+      }
+      return check.normalizedSelection;
+    },
+  );
+
   const allocateZeroFolderScratch = Effect.fn("RoomService.allocateZeroFolderScratch")(function* (
     _roomId: RoomId,
     threadId: ThreadId,
@@ -1299,12 +1334,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       row.status === "removed" ? "removed" : row.status === "paused" ? "paused" : "active";
     const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
     const baseline = baselineSpecJsonDecode(row.baseline_json);
+    const baselineDefaultModel = Option.isSome(baseline) ? baseline.value.defaultModel : undefined;
     const defaultModel =
       overrides.defaultModel?.mode === "override"
         ? overrides.defaultModel.value
-        : Option.isSome(baseline)
-          ? baseline.value.defaultModel
-          : undefined;
+        : baselineDefaultModel;
     return {
       roomId: RoomId.make(row.room_id),
       memberId: RoomMemberId.make(row.instance_id),
@@ -1323,6 +1357,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       capabilities: [...capabilities],
       overrides,
       ...(defaultModel === undefined ? {} : { defaultModel }),
+      ...(baselineDefaultModel === undefined ? {} : { baselineDefaultModel }),
       origin: sourceBotId === null ? "template_member" : "bot_member",
       sourceBotId,
     };
@@ -2692,8 +2727,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           } satisfies DeliveryPlacement;
         }
       }
-      const modelSelection = instanceConfig?.effective.defaultModel;
-      if (modelSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+      const effectiveSelection = instanceConfig?.effective.defaultModel;
+      if (effectiveSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+      const modelSelection = yield* validateRoomModelForProject(
+        loaded.room.projectId,
+        effectiveSelection,
+      );
       const baseScratchThreadId = ThreadId.make(
         `thread:room-member-${fnv1aHex(`${loaded.room.id}\u0000${member.memberId}\u0000scratch\u0000${entry.deliveryId}`)}`,
       );
@@ -2827,8 +2866,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         create: null,
       } satisfies DeliveryPlacement;
     }
-    const modelSelection = instanceConfig?.effective.defaultModel;
-    if (modelSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+    const effectiveSelection = instanceConfig?.effective.defaultModel;
+    if (effectiveSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+    const modelSelection = yield* validateRoomModelForProject(
+      loaded.room.projectId,
+      effectiveSelection,
+    );
     const projectTitle = (yield* readProjects([folder]))[0]?.title ?? folder;
     const home = folder === loaded.room.projectId;
     return {
@@ -4166,6 +4209,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     roomId: RoomId,
     botId: string,
   ) {
+    const loadedRoom = yield* loadRoom(roomId);
+    if (loadedRoom.room.projectBinding !== "project") return yield* legacyBindingRequired;
     return yield* lockRoom(
       roomId,
       Effect.gen(function* () {
@@ -4199,6 +4244,37 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("check Bot membership")));
               if (existing.length > 0) return;
+              const parsedBaseline = baselineSpecJsonDecode(bot.baseline_json);
+              if (Option.isNone(parsedBaseline)) {
+                return yield* fail("invalid_request", `Bot '${botId}' baseline is unreadable.`);
+              }
+              const baselineSpec = parsedBaseline.value;
+              const overrides = Option.getOrElse(
+                memberOverridesJsonDecode(bot.overrides_json),
+                (): RoomMemberOverrides => ({}),
+              );
+              const effective =
+                overrides.defaultModel?.mode === "override"
+                  ? overrides.defaultModel.value
+                  : baselineSpec.defaultModel;
+              const normalizedSelection = yield* validateRoomModelForProject(
+                loadedRoom.room.projectId,
+                effective,
+              );
+              const normalizedBaseline =
+                overrides.defaultModel?.mode === "override"
+                  ? baselineSpec
+                  : { ...baselineSpec, defaultModel: normalizedSelection };
+              const normalizedOverrides =
+                overrides.defaultModel?.mode === "override"
+                  ? {
+                      ...overrides,
+                      defaultModel: {
+                        mode: "override" as const,
+                        value: normalizedSelection,
+                      },
+                    }
+                  : overrides;
               const activeNames = yield* sql<{ readonly display_name: string }>`
           SELECT display_name FROM room_member_instances
           WHERE room_id = ${roomId} AND status <> 'removed'
@@ -4221,7 +4297,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             created_at, updated_at, source_bot_id
           ) VALUES (
             ${instanceId}, ${roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)}, 'active',
-            ${displayName}, ${bot.baseline_json}, ${bot.overrides_json}, ${json(folderAccess)},
+            ${displayName}, ${json(normalizedBaseline)}, ${json(normalizedOverrides)}, ${json(folderAccess)},
             ${json(DEFAULT_MEMBER_CAPABILITIES)}, NULL, NULL, ${now}, NULL, NULL,
             ${now}, ${now}, ${botId}
           )
@@ -5234,6 +5310,22 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const folderAccess: MemberFolderAccess = isZeroFolder
           ? { kind: "none" }
           : { kind: "all_mounted" };
+        const parsedBotSpec = templateSpecDecode(parseJson(botRow.spec_json));
+        if (Option.isNone(parsedBotSpec)) {
+          return yield* fail(
+            "invalid_request",
+            `Bot ${input.botId} has an unreadable template spec.`,
+          );
+        }
+        const modelSelection = yield* validateRoomModelForProject(
+          loaded.room.projectId,
+          input.modelSelection ?? bot.defaultModel,
+        );
+        const normalizedBaselineJson = json({
+          ...parsedBotSpec.value,
+          defaultModel: modelSelection,
+        });
+        const normalizedOverridesJson = "{}";
         let fences: ReadonlyArray<ThreadStopFence> = [];
 
         if (input.threadId === undefined) {
@@ -5253,21 +5345,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 primaryFolder?.access === "read-only" ? "approval-required" : undefined,
                 hostShell?.runtimeMode,
               );
-          const defaults = yield* newThreadDefaults(loaded.room.projectId);
-          const modelCheck = validateRoomModelSelection({
-            selection: input.modelSelection ?? bot.defaultModel,
-            settings: defaults.settings,
-            providers: defaults.providers,
-            projectId: loaded.room.projectId,
-          });
-          if (!modelCheck.ok || modelCheck.normalizedSelection === null) {
-            const issue = modelCheck.issue ?? {
-              code: "default_model_missing",
-              message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
-            };
-            return yield* fail(issue.code, issue.message);
-          }
-          const modelSelection = modelCheck.normalizedSelection;
           const newThreadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
           if (isZeroFolder) {
             const allocated = yield* allocateZeroFolderScratch(
@@ -5336,7 +5413,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                       )
                       VALUES (
                         ${instanceId}, ${input.roomId}, NULL, ${botRow.template_id}, ${botRow.head_version},
-                        'active', ${bot.name}, ${botRow.spec_json}, '{}', ${json(folderAccess)},
+                        'active', ${bot.name}, ${normalizedBaselineJson}, ${normalizedOverridesJson}, ${json(folderAccess)},
                         ${json(DEFAULT_MEMBER_CAPABILITIES)}, ${newThreadId}, NULL, ${now}, NULL, NULL,
                         ${now}, ${now}
                       )
@@ -5482,7 +5559,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   )
                   VALUES (
                     ${instanceId}, ${input.roomId}, NULL, ${botRow.template_id}, ${botRow.head_version},
-                    'active', ${bot.name}, ${botRow.spec_json}, '{}', ${json(folderAccess)},
+                    'active', ${bot.name}, ${normalizedBaselineJson}, ${normalizedOverridesJson}, ${json(folderAccess)},
                     ${json(DEFAULT_MEMBER_CAPABILITIES)}, ${existingThreadId}, NULL, ${now}, NULL, NULL,
                     ${now}, ${now}
                   )

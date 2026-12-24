@@ -12,7 +12,9 @@ import {
   DispatchError,
   DispatchTaskId,
   GitCommandError,
+  ProviderInstanceId,
   RoomId,
+  RoomMemberInstanceId,
   RunId,
   type ProjectId,
 } from "@n9tools/contracts";
@@ -3175,6 +3177,111 @@ describe("R4 closure place and cleanup lifecycle", () => {
         effectId: cleanupClaimed.value.id,
       });
       assert.equal(control.deletedBranches[0]?.refName, expectedBranch);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("dispatch worker model selection", () => {
+  const memberInstanceId = RoomMemberInstanceId.make("rmi:worker-1");
+  const insertMemberFixture = (sql: SqlClient.SqlClient) =>
+    Effect.gen(function* () {
+      const spec = {
+        persona: "member",
+        defaultModel: { instanceId: ProviderInstanceId.make("n9"), model: "member-model" },
+        runtimeModeLimit: "approval-required",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      const specJson = JSON.stringify(spec);
+      const now = "2026-09-01T00:00:00.000Z";
+      yield* sql`
+        INSERT OR REPLACE INTO bot_templates (
+          template_id, name, name_key, status, head_version, source_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          'tpl:dispatch-member', 'Member', 'member', 'active', 1, '{"kind":"manual"}',
+          ${now}, ${now}, NULL
+        )
+      `;
+      yield* sql`
+        INSERT OR REPLACE INTO bot_template_versions (
+          template_id, version, spec_json, content_hash, change_note, created_at
+        ) VALUES (
+          'tpl:dispatch-member', 1, ${specJson}, 'hash-1', NULL, ${now}
+        )
+      `;
+      yield* sql`
+        INSERT OR REPLACE INTO room_member_instances (
+          instance_id, room_id, template_id, pinned_version, status, display_name,
+          baseline_json, overrides_json, folder_access_json, capabilities_json,
+          joined_at, created_at, updated_at
+        ) VALUES (
+          ${memberInstanceId}, ${ROOM}, 'tpl:dispatch-member', 1, 'active', 'member',
+          ${specJson}, '{}', '{"kind":"all_mounted"}',
+          '["room.read_timeline","room.ask","room.tell","room.pin.write","room.note.write"]',
+          ${now}, ${now}, ${now}
+        )
+      `;
+    });
+
+  it.effect("uses member effective defaultModel when explicit/lease model is absent", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertMemberFixture(sql);
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const service = yield* DispatchService.DispatchService;
+      yield* provideTestCaller(
+        service.bind({ roomId: ROOM, bindingId: BINDING, nodes: [node], expectedVersion: 0 }),
+      );
+      yield* provideTestCaller(
+        service.launch({
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          instanceId: memberInstanceId,
+        }),
+      );
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      yield* effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id });
+      assert.isTrue(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" }));
+      assert.deepEqual(control.launchCalls[0]!.modelSelection, {
+        instanceId: ProviderInstanceId.make("n9"),
+        model: "member-model",
+      });
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("fails closed when no explicit, member, or project default model exists", () => {
+    const control = makeControl();
+    const { layer } = makeDispatchTestLayer(control);
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE projection_projects SET default_model_selection_json = NULL WHERE project_id = ${PROJECT}`;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* bindAndLaunch();
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const failure = yield* effects
+        .place(claimed.value.request, { willRetry: true, effectId: claimed.value.id })
+        .pipe(Effect.flip);
+      assert.equal(failure.code, "invalid_request");
+      assert.include(failure.message, "No model selection is available");
+      assert.equal(control.launchCalls.length, 0);
     }).pipe(Effect.provide(layer));
   });
 });

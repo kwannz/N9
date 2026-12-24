@@ -534,6 +534,22 @@ const withHarness = <A, E>(
         ),
       ),
     );
+    const settingsLayer = ServerSettings.layerTest({
+      defaultModelSelection:
+        options.defaultModelSelection === undefined ? model : options.defaultModelSelection,
+      ...options.settingsOverrides,
+    });
+    const providerLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+      getProviders: Effect.succeed(
+        options.providers ?? [
+          providerFixture({
+            instanceId: "claudeAgent",
+            driver: "claudeAgent",
+            models: ["claude-opus-5-5"],
+          }),
+        ],
+      ),
+    } as never);
     const baseLayer = RoomService.layerWithOptions({
       botsRootDir: null,
       ...(options.stopWaitTimeoutMs === undefined
@@ -544,26 +560,8 @@ const withHarness = <A, E>(
       Layer.provide(database),
       Layer.provide(secureRandom),
       Layer.provide(managedFoldersLayer),
-      Layer.provide(
-        ServerSettings.layerTest({
-          defaultModelSelection:
-            options.defaultModelSelection === undefined ? model : options.defaultModelSelection,
-          ...options.settingsOverrides,
-        }),
-      ),
-      Layer.provide(
-        Layer.succeed(ProviderRegistry.ProviderRegistry, {
-          getProviders: Effect.succeed(
-            options.providers ?? [
-              providerFixture({
-                instanceId: "claudeAgent",
-                driver: "claudeAgent",
-                models: ["claude-opus-5-5"],
-              }),
-            ],
-          ),
-        } as never),
-      ),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
     );
     const mcpLayer =
       options.trackMcp === undefined
@@ -589,7 +587,11 @@ const withHarness = <A, E>(
             } as never),
           );
     const layer = baseLayer.pipe(Layer.provide(mcpLayer));
-    const botsLayer = BotService.layer.pipe(Layer.provide(database));
+    const botsLayer = BotService.layer.pipe(
+      Layer.provide(database),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
+    );
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const setupSql = yield* SqlClient.SqlClient;
@@ -626,7 +628,9 @@ const withHarness = <A, E>(
       });
     }).pipe(
       Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
-      Effect.provide(Layer.mergeAll(database, layer, mcpLayer, botsLayer)),
+      Effect.provide(
+        Layer.mergeAll(database, layer, mcpLayer, botsLayer, settingsLayer, providerLayer),
+      ),
     );
   });
 
@@ -7867,6 +7871,127 @@ describe("room host model validation closure", () => {
     }),
   );
 
+  it.effect(
+    "summon validates and normalizes instantiated Bot models before inserting a member",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const effortDescriptor = {
+          id: "effort",
+          label: "Effort",
+          type: "select" as const,
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+          currentValue: "low",
+        };
+        const baseSpec: BotTemplateSpec = {
+          persona: "Scout persona",
+          defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+          runtimeModeLimit: "approval-required",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const created = yield* harness.bots.create({
+                spec: baseSpec,
+                name: "Scout",
+                copySeedNotes: false,
+              });
+              const setBotModel = (defaultModel: ModelSelection, overrides = {}) =>
+                sql`
+                  UPDATE bots
+                  SET baseline_json = ${JSON.stringify({ ...baseSpec, defaultModel })},
+                      overrides_json = ${JSON.stringify(overrides)}
+                  WHERE bot_id = ${created.botId}
+                `;
+              yield* setBotModel(selection("claudeAgent", "gpt-image-1"));
+              const imageError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(imageError), "model_unavailable");
+              assert.include(imageError.message, "gpt-image-1");
+
+              yield* setBotModel(selection("claudeAgent", "claude-legacy"));
+              const legacyError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(legacyError), "model_unavailable");
+              assert.include(legacyError.message, "claude-legacy");
+
+              yield* setBotModel(
+                selection("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "turbo" }]),
+              );
+              const optionsError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(optionsError), "invalid_model_options");
+
+              yield* setBotModel(selection("claudeAgent", "opus"));
+              const summoned = yield* harness.rooms.summon({
+                threadId: hostThread,
+                text: "@Scout hi",
+              });
+              const member = summoned.room.members.find(
+                (candidate) => candidate.kind === "bot" && candidate.name === "Scout",
+              );
+              assert.isDefined(member);
+              assert.deepStrictEqual(
+                member!.defaultModel,
+                selection("claudeAgent", "claude-opus-5-5"),
+              );
+              const rows = yield* sql<{
+                readonly baseline_json: string;
+                readonly overrides_json: string;
+              }>`
+                SELECT baseline_json, overrides_json
+                FROM room_member_instances
+                WHERE room_id = ${summoned.room.room.id}
+                LIMIT 1
+              `;
+              assert.lengthOf(rows, 1);
+              assert.deepStrictEqual(
+                (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+                selection("claudeAgent", "claude-opus-5-5"),
+              );
+              assert.strictEqual(rows[0]!.overrides_json, "{}");
+            }),
+          {
+            providers: [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: [
+                  {
+                    slug: "claude-opus-5-5",
+                    aliases: ["opus"],
+                    capabilities: { optionDescriptors: [effortDescriptor] },
+                  },
+                  {
+                    slug: "claude-legacy",
+                    isLegacy: true,
+                    capabilities: null,
+                  },
+                  {
+                    slug: "gpt-image-1",
+                    supportsTextGeneration: false,
+                    capabilities: null,
+                  },
+                ],
+              }),
+            ],
+          },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
   it.effect("accepts an ACP model switched by options", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
@@ -7924,6 +8049,148 @@ describe("room host model validation closure", () => {
               [String(projectId)]: { providerInstances: { acp: { enabled: true } } },
             },
           } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("persists normalized addMember selections in member spec and thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const effortDescriptor = {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+        currentValue: "low",
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "approval-required",
+            });
+            const rejected = yield* harness.rooms
+              .addMember({
+                roomId: room.room.id,
+                botId: red.id,
+                modelSelection: selection("claudeAgent", "opus", [
+                  { id: "effort", value: "turbo" },
+                ]),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "invalid_model_options");
+            const added = yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+              modelSelection: selection("claudeAgent", "opus"),
+            });
+            const member = added.members.find((candidate) => candidate.kind === "bot");
+            assert.isDefined(member);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json
+              FROM room_member_instances
+              WHERE room_id = ${room.room.id}
+              LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            assert.strictEqual(rows[0]!.overrides_json, "{}");
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                {
+                  slug: "claude-opus-5-5",
+                  aliases: ["opus"],
+                  capabilities: { optionDescriptors: [effortDescriptor] },
+                },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects invalid member models before creating a new thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "approval-required",
+            });
+            yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+            });
+            const invalidBaseline = JSON.stringify({
+              persona: "reviewer",
+              defaultModel: { instanceId: "claudeAgent", model: "claude-legacy" },
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            });
+            yield* sql`
+              UPDATE room_member_instances
+              SET baseline_json = ${invalidBaseline}, current_thread_id = NULL
+              WHERE room_id = ${room.room.id}
+            `;
+            yield* sql`
+              DELETE FROM room_instance_threads
+              WHERE room_id = ${room.room.id}
+            `;
+            const before = (yield* Ref.get(harness.threadCreates)).length;
+            const rejected = yield* harness.rooms
+              .postHumanMessage({ roomId: room.room.id, text: "@red hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "model_unavailable");
+            assert.include(rejected.message, "legacy model");
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, before);
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [{ slug: "claude-opus-5-5" }, { slug: "claude-legacy", isLegacy: true }],
+            }),
+          ],
         },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

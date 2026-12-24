@@ -4,6 +4,7 @@ import type {
   BotTemplate,
   BotTemplateVersionNumber,
   EnvironmentId,
+  ModelSelection,
   RoomId,
   RoomMemberInstanceId,
   RoomMemberUpgradeField,
@@ -11,9 +12,13 @@ import type {
   RoomMemberUpgradeResolution,
   RoomMemberUpgradeResolutionChoice,
 } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatModelSelectionLabel } from "../../providerInstances";
+import { serverEnvironment } from "../../state/server";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
@@ -69,6 +74,21 @@ export function MemberUpgradeDialog(props: {
   readonly canUpgrade: boolean;
 }) {
   const m = useMessages();
+  const settings = useEnvironmentSettings(props.environmentId);
+  const modelProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const formatFieldValue = (field: RoomMemberUpgradeField, value: unknown): string => {
+    if (
+      field === "defaultModel" &&
+      typeof value === "object" &&
+      value !== null &&
+      typeof (value as { readonly model?: unknown }).model === "string" &&
+      typeof (value as { readonly instanceId?: unknown }).instanceId === "string"
+    ) {
+      return formatModelSelectionLabel(value as ModelSelection, modelProviders, settings);
+    }
+    return formatUpgradeFieldValue(value);
+  };
   const scopeKey = `${props.open ? "open" : "closed"}:${props.environmentId}:${props.roomId}:${props.instanceId}:${props.template.headVersion}:${props.pinnedVersion}`;
   const [stored, setStored] = useState<{
     readonly key: string;
@@ -227,13 +247,13 @@ export function MemberUpgradeDialog(props: {
                     >
                       <p className="font-medium text-sm">{m(FIELD_LABELS[field])}</p>
                       <p className="text-xs text-muted-foreground">
-                        {`${formatUpgradeFieldValue(baseline)} → ${formatUpgradeFieldValue(target)}`}
+                        {`${formatFieldValue(field, baseline)} → ${formatFieldValue(field, target)}`}
                       </p>
                       {conflict === null ? null : (
                         <>
                           <p className="text-xs text-muted-foreground">
                             {m(
-                              msg`Local override: ${{ value: formatUpgradeFieldValue(conflict.localOverrideValue) }}`,
+                              msg`Local override: ${{ value: formatFieldValue(field, conflict.localOverrideValue) }}`,
                             )}
                           </p>
                           <div role="radiogroup" aria-label={m(msg("Conflict resolution"))}>

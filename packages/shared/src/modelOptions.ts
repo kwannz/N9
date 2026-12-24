@@ -181,18 +181,7 @@ function mergedProviderModels(
     ? readCustomModelEntries(config?.["customModels"])
     : undefined;
   const merged = new Map<string, ProviderModelEntryModel>();
-  for (const model of provider.models) {
-    if (
-      explicitCustomModels !== undefined &&
-      model.isCustom === true &&
-      !explicitCustomModels.some(
-        (custom) => custom.slug === model.slug || providerModelMatchesModelName(model, custom.slug),
-      )
-    ) {
-      continue;
-    }
-    merged.set(model.slug, model);
-  }
+  for (const model of provider.models) merged.set(model.slug, model);
   for (const custom of explicitCustomModels ?? []) {
     const existing = [...merged.entries()].find(
       ([, model]) => model.isCustom === true && providerModelMatchesModelName(model, custom.slug),
@@ -201,7 +190,7 @@ function mergedProviderModels(
       const [slug, model] = existing;
       merged.set(slug, {
         ...model,
-        name: custom.name,
+        name: custom.name !== custom.slug ? custom.name : model.name,
         capabilities: custom.capabilities ?? model.capabilities,
         supportsTextGeneration: custom.supportsTextGeneration ?? model.supportsTextGeneration,
       });
@@ -237,15 +226,13 @@ export function pickDefaultProviderInstanceModel(
       }),
   );
   const orderedVisible = sortModels(
-    selectable.filter((model) => !hiddenModels.has(model.slug)),
+    selectable.filter((model) => model.isCustom === true || !hiddenModels.has(model.slug)),
     modelOrder,
   );
   const defaultModel = orderedVisible.find((model) => model.isDefault === true);
   if (defaultModel !== undefined) return defaultModel.slug;
   const visible = orderedVisible.find((model) => model.isCustom !== true) ?? orderedVisible[0];
-  if (visible !== undefined) return visible.slug;
-  const orderedSelectable = sortModels(selectable, modelOrder);
-  return orderedSelectable[0]?.slug;
+  return visible?.slug;
 }
 
 export function providerInstanceModels(
@@ -292,7 +279,7 @@ export function providerModelChoicesFromEntries(
           name: model.name,
           supportsTextGeneration: model.supportsTextGeneration,
         }) &&
-        (includeHidden || !hiddenModels.has(model.slug)),
+        (includeHidden || model.isCustom === true || !hiddenModels.has(model.slug)),
     );
     for (const model of sortModels(models, modelOrder)) {
       const slug = model.slug.trim();
@@ -361,7 +348,7 @@ export function providerModelChoices(
           name: model.name,
           supportsTextGeneration: model.supportsTextGeneration,
         }) &&
-        (includeHidden || !hiddenModels.has(model.slug)),
+        (includeHidden || model.isCustom === true || !hiddenModels.has(model.slug)),
     );
     for (const model of sortModels(models, modelOrder)) {
       const slug = model.slug.trim();

@@ -352,9 +352,9 @@ describe("CreateRoomDialog folders", () => {
     await selectProject("Home app");
     await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
     await expect
-      .element(page.getByRole("option", { name: "N9 · DeepSeek Reasoner" }))
+      .element(page.getByRole("option", { name: "N9 · DeepSeek Reasoner (codex)" }))
       .toBeVisible();
-    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Reasoner" }));
+    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Reasoner (codex)" }));
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect.poll(() => state.calls.length).toBe(1);
     expect(state.calls[0]).toEqual({
@@ -432,7 +432,7 @@ describe("CreateRoomDialog folders", () => {
     await selectProject("Home app");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
-      .toHaveTextContent("N9 · DeepSeek Reasoner");
+      .toHaveTextContent("N9 · DeepSeek Reasoner (codex)");
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect.poll(() => state.calls.length).toBe(1);
     expect(state.calls[0]).toEqual({
@@ -468,8 +468,12 @@ describe("CreateRoomDialog folders", () => {
     );
     await selectProject("Home app");
     await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
-    await expect.element(page.getByRole("option", { name: "N9 · DeepSeek Chat" })).toBeVisible();
-    expect(page.getByRole("option", { name: "Codex · GPT" }).elements()).toHaveLength(0);
+    await expect
+      .element(page.getByRole("option", { name: "N9 · DeepSeek Chat (codex)" }))
+      .toBeVisible();
+    expect(page.getByRole("option", { name: "Codex · GPT (claudeAgent)" }).elements()).toHaveLength(
+      0,
+    );
   });
 
   it("does not select a provider disabled for the primary project as the default", async () => {
@@ -542,7 +546,7 @@ describe("CreateRoomDialog folders", () => {
     await userEvent.type(page.getByRole("textbox", { name: "Name" }), "fallback room");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
-      .toHaveTextContent("Codex · GPT");
+      .toHaveTextContent("Codex · GPT (claudeAgent)");
     await userEvent.click(page.getByRole("button", { name: "Create room" }));
     await expect.poll(() => state.calls.length).toBe(1);
     expect(state.calls[0]).toMatchObject({
@@ -638,7 +642,7 @@ describe("CreateRoomDialog folders", () => {
     );
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
-      .toHaveTextContent("gemini-3.8-flash-high · antigravity");
+      .toHaveTextContent("Antigravity · gemini-3.8-flash-high (antigravity)");
   });
 
   it("does not offer models from a provider whose catalog is retained after an error", async () => {
@@ -720,7 +724,7 @@ describe("CreateRoomDialog folders", () => {
     await selectProject("Home app");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
-      .toHaveTextContent("N9 · Workspace Model");
+      .toHaveTextContent("N9 · Workspace Model (codex)");
     expect(state.refreshCalls).toHaveLength(0);
   });
 
@@ -765,13 +769,13 @@ describe("CreateRoomDialog folders", () => {
     );
     await using screen = await render(ui(true));
     expect(page.getByRole("combobox", { name: "Default model" }).element().textContent).toContain(
-      "Codex · GPT",
+      "Codex · GPT (claudeAgent)",
     );
     await screen.rerender(ui(false));
     vi.setSystemTime(Date.parse("2026-01-01T02:00:00.000Z"));
     await screen.rerender(ui(true));
     expect(page.getByRole("combobox", { name: "Default model" }).element().textContent).toContain(
-      "N9 · DeepSeek Chat",
+      "N9 · DeepSeek Chat (codex)",
     );
     expect(state.refreshCalls).toHaveLength(0);
   });
@@ -883,10 +887,10 @@ describe("CreateRoomDialog folders", () => {
       />,
     );
     await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
-    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Chat" }));
+    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Chat (codex)" }));
     await selectProject("API");
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
-      .toHaveTextContent("Codex · GPT");
+      .toHaveTextContent("Codex · GPT (claudeAgent)");
   });
 });
