@@ -16,6 +16,7 @@ import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  isRuntimeModeAbove,
   type ModelSelection,
   ProviderInstanceId,
   type ServerProvider,
@@ -134,11 +135,13 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         const rooms = await fetchRooms({ environmentId, input: {} });
         return rooms._tag === "Success" && threadLimitsRoomBots(rooms.value.rooms, thread.id);
       },
-      save: () =>
-        setThreadRuntimeMode({
+      save: () => {
+        setThreadError(thread.id, null);
+        return setThreadRuntimeMode({
           environmentId,
           input: { threadId: thread.id, runtimeMode: mode, createdAt: new Date().toISOString() },
-        }),
+        });
+      },
       showFailure: (error) =>
         setThreadError(
           thread.id,
@@ -147,7 +150,10 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     });
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
-    if (mode === runtimeMode) return;
+    // Picking the shown mode again retries a lower one the running thread refused.
+    const unsavedLower =
+      activeThread !== undefined && isRuntimeModeAbove(activeThread.runtimeMode, mode);
+    if (mode === runtimeMode && !unsavedLower) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
     if (!isLocalDraftThread && activeThread && typeof composerDraftTarget !== "string") {
       void pickThreadRuntimeMode(composerDraftTarget, activeThread, mode);

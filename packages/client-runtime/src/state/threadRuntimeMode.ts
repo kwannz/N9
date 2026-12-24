@@ -79,9 +79,11 @@ export async function pickRuntimeMode(
 ): Promise<void> {
   const { mode, pick, thread } = input;
   pick.set(mode);
+  let limitsRoomBots: boolean | undefined;
   if (!savesLowerModeNow(input)) {
     if (!thread || !isRuntimeModeAbove(thread.runtimeMode, mode)) return;
-    if (!(await input.limitsRoomBots()) || pick.current() !== mode) return;
+    limitsRoomBots = await input.limitsRoomBots();
+    if (!limitsRoomBots || pick.current() !== mode) return;
   }
   const result = await input.save();
   if (result._tag === "Success") {
@@ -92,6 +94,6 @@ export async function pickRuntimeMode(
   if (isAtomCommandInterrupted(result)) return;
   // A session that really runs in full access cannot change mid-turn; the next message saves it.
   // The room's bots keep their mode until then, so there the person has to know.
-  if (wasBlockedByActiveTurn(error) && !(await input.limitsRoomBots())) return;
+  if (wasBlockedByActiveTurn(error) && !(limitsRoomBots ?? (await input.limitsRoomBots()))) return;
   input.showFailure(error);
 }

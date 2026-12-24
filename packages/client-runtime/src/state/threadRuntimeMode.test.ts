@@ -181,16 +181,24 @@ it("leaves a room's limit alone when the person picks again before the rooms are
   expect(picked()).toBe("full-access");
 });
 
-it("says so when a running turn keeps a room's limit from going down", async () => {
+it.each([
+  ["in full access", running],
+  ["in a mode the next message would save", { ...running, runtimeMode: "auto" as const }],
+])("says so when a running turn %s keeps a room's limit from going down", async (_case, thread) => {
   const { input, picked, failures } = setup();
+  let roomReads = 0;
   await pickRuntimeMode({
     ...input,
     mode: "approval-required",
-    thread: running,
+    thread,
     capabilities: capable,
-    limitsRoomBots: async () => true,
+    limitsRoomBots: async () => {
+      roomReads += 1;
+      return true;
+    },
     save: async () => refused({ blockedByActiveTurn: true }),
   });
   expect(picked()).toBe("approval-required");
   expect(failures).toMatchObject([{ message: "Refused" }]);
+  expect(roomReads).toBe(1);
 });

@@ -126,9 +126,8 @@ export function ComposerPermissionsSection(props: {
       <MenuPrimitive.RadioGroup
         aria-label={gt`Permissions`}
         value={props.runtimeMode}
-        onValueChange={(value: RuntimeMode) => {
-          if (value !== props.runtimeMode) props.onRuntimeModeChange(value);
-        }}
+        // Also fires for the checked mode: the composer retries a lower one that was not saved.
+        onValueChange={(value: RuntimeMode) => props.onRuntimeModeChange(value)}
         className="flex rounded-lg bg-input/40 p-0.5"
         // Menus navigate with Up/Down only; the row reads horizontally, so Left/Right move too.
         onKeyDown={(event) => {
