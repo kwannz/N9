@@ -733,6 +733,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         ThreadId.make(row.thread_id),
         modelUpdate.previous,
         modelUpdate.next,
+        { roomId, instanceId },
       );
       if (pendingUpdate !== null) updates.push(pendingUpdate);
     }
@@ -2636,6 +2637,14 @@ const makeRoomMemberService = Effect.gen(function* () {
                     WHERE room_id = ${input.roomId} AND thread_id = ${t.thread_id}
                   `.pipe(Effect.mapError(mapSqlError));
                 }
+                yield* sql`
+                  DELETE FROM room_member_pending_model_sync
+                  WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+                `.pipe(Effect.mapError(mapSqlError));
+                yield* sql`
+                  DELETE FROM room_delivered_entries
+                  WHERE room_id = ${input.roomId} AND member_id = ${input.instanceId}
+                `.pipe(Effect.mapError(mapSqlError));
                 if (routeRows[0] !== undefined) {
                   const filterOut = (
                     raw: string,

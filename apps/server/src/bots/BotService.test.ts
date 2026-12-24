@@ -272,6 +272,7 @@ const makeHarness = (options?: {
     readonly forgotten: Array<string>;
   };
   readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly providers?: ReadonlyArray<ServerProvider>;
 }) => {
   const fakeThreads = makeFakeThreads();
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -332,7 +333,7 @@ const makeHarness = (options?: {
           ),
       options?.managedPolicy,
     ),
-    ProviderRegistryMock.layer([testProvider]),
+    ProviderRegistryMock.layer(options?.providers ?? [testProvider]),
   );
   const layer = Layer.mergeAll(
     shared,
@@ -1665,7 +1666,7 @@ describe("BotService", () => {
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 
-  it.effect("clamps runtime downgrades but skips model propagation in archived rooms", () => {
+  it.effect("clamps runtime downgrades and defers model sync in archived rooms", () => {
     const tracker = {
       revoked: [] as Array<string>,
       cleared: [] as Array<string>,
@@ -1731,6 +1732,28 @@ describe("BotService", () => {
             command["threadId"] === "thread:archived-clamp",
         ),
       ).toBe(false);
+      const pending = yield* sql<{
+        readonly thread_id: string;
+        readonly room_id: string;
+        readonly instance_id: string;
+        readonly previous_json: string;
+        readonly next_json: string;
+      }>`
+        SELECT thread_id, room_id, instance_id, previous_json, next_json
+        FROM room_member_pending_model_sync
+        WHERE thread_id = 'thread:archived-clamp'
+      `;
+      expect(pending).toHaveLength(1);
+      expect(pending[0]?.room_id).toBe(roomId);
+      expect(pending[0]?.instance_id).toBe(member.instanceId);
+      expect(JSON.parse(pending[0]!.previous_json)).toEqual({
+        instanceId: "n9",
+        model: "deepseek-chat",
+      });
+      expect(JSON.parse(pending[0]!.next_json)).toEqual({
+        instanceId: "n9",
+        model: "deepseek-reasoner",
+      });
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 
@@ -2239,6 +2262,403 @@ describe("BotService", () => {
         SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = 'thread:manual'
       `;
       expect(remaining).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+  it.effect("applies non-model Bot updates when the project disables the member model", () => {
+    const tracker = {
+      revoked: [] as Array<string>,
+      cleared: [] as Array<string>,
+      forgotten: [] as Array<string>,
+    };
+    const projectB = ProjectId.make("proj:b");
+    const roomInvalid = RoomId.make("room:test-invalid");
+    const codexProvider = {
+      ...testProvider,
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      models: [{ slug: "gpt-x", name: "GPT-X", isCustom: false, capabilities: null }],
+      workspaceSnapshots: [],
+    } as unknown as ServerProvider;
+    const harness = makeHarness({
+      mcpTracker: tracker,
+      providers: [testProvider, codexProvider],
+      settingsOverrides: {
+        providerInstances: {
+          [ProviderInstanceId.make("n9")]: {
+            driver: ProviderDriverKind.make("n9"),
+            enabled: true,
+            config: {},
+          },
+          [ProviderInstanceId.make("codex")]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            config: {},
+          },
+        },
+      },
+    });
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+
+      yield* insertProject(sql, ProjectId.make("proj:test"), "/tmp/workspace-a");
+      yield* insertProject(sql, projectB, "/tmp/workspace-b");
+      yield* insertRoom(sql, roomId, "full-access", "thread:room-host-valid", projectB);
+      yield* insertRoom(sql, roomInvalid, "full-access", "thread:room-host-invalid", projectB);
+
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      const memberValid = yield* members.addBotMember({
+        roomId,
+        botId: bot.botId as BotId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-x" },
+          },
+        },
+      });
+      const memberInvalid = yield* members.addBotMember({
+        roomId: roomInvalid,
+        botId: bot.botId as BotId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status,
+          thread_id, scratch_dir, created_at
+        ) VALUES
+          (${roomId}, ${memberValid.instanceId}, ${projectB}, 'mounted', 'active',
+           'thread:override-valid', NULL, '2026-01-01T00:00:00.000Z'),
+          (${roomInvalid}, ${memberInvalid.instanceId}, ${projectB}, 'mounted', 'active',
+           'thread:no-override', NULL, '2026-01-01T00:00:00.000Z')
+      `;
+      yield* insertRoomDispatch(sql, roomId, {
+        dispatchId: "dispatch:valid",
+        threadId: "thread:dispatch-valid",
+      });
+      yield* insertRoomDispatch(sql, roomInvalid, {
+        dispatchId: "dispatch:invalid",
+        threadId: "thread:dispatch-invalid",
+      });
+      harness.shells.set("thread:override-valid", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-x" },
+        projectId: projectB,
+      });
+      harness.shells.set("thread:no-override", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+        projectId: projectB,
+      });
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectB]: {
+            providerInstances: { [ProviderInstanceId.make("n9")]: { enabled: false } },
+          },
+        },
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        name: "Renamed",
+        overrides: {
+          allowMcp: { mode: "override", value: false },
+          runtimeModeLimit: { mode: "override", value: "auto" },
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      const byId = new Map(
+        (yield* sql<{
+          readonly instance_id: string;
+          readonly display_name: string;
+          readonly display_name_source: string;
+          readonly baseline_json: string;
+          readonly overrides_json: string;
+        }>`
+          SELECT instance_id, display_name, display_name_source, baseline_json, overrides_json
+          FROM room_member_instances
+          WHERE room_id IN (${roomId}, ${roomInvalid})
+        `).map((row) => [row.instance_id, row] as const),
+      );
+      expect(byId.get(memberValid.instanceId)).toMatchObject({
+        display_name: "Renamed",
+        display_name_source: "bot",
+      });
+      expect(JSON.parse(byId.get(memberValid.instanceId)!.baseline_json).defaultModel).toEqual({
+        instanceId: ProviderInstanceId.make("n9"),
+        model: "deepseek-reasoner",
+      });
+      expect(JSON.parse(byId.get(memberValid.instanceId)!.overrides_json)).toEqual({
+        defaultModel: { mode: "override", value: { instanceId: "codex", model: "gpt-x" } },
+      });
+      expect(byId.get(memberInvalid.instanceId)).toMatchObject({
+        display_name: "Renamed",
+        display_name_source: "bot",
+      });
+      expect(JSON.parse(byId.get(memberInvalid.instanceId)!.baseline_json).defaultModel).toEqual({
+        instanceId: "n9",
+        model: "deepseek-chat",
+      });
+      for (const row of byId.values()) {
+        const baseline = JSON.parse(row.baseline_json) as {
+          readonly allowMcp?: unknown;
+          readonly runtimeModeLimit?: unknown;
+        };
+        expect(baseline.allowMcp).toBe(false);
+        expect(baseline.runtimeModeLimit).toBe("auto");
+      }
+      expect(harness.shells.get("thread:override-valid")?.runtimeMode).toBe("auto");
+      expect(harness.shells.get("thread:no-override")?.runtimeMode).toBe("auto");
+      expect(harness.shells.get("thread:override-valid")?.modelSelection).toEqual({
+        instanceId: "codex",
+        model: "gpt-x",
+      });
+      expect(JSON.parse(byId.get(memberInvalid.instanceId)!.overrides_json)).toEqual({
+        defaultModel: { mode: "override", value: { instanceId: "n9", model: "deepseek-reasoner" } },
+      });
+      expect(harness.shells.get("thread:no-override")?.modelSelection).toEqual({
+        instanceId: "n9",
+        model: "deepseek-reasoner",
+      });
+      expect(tracker.revoked).toContain("thread:override-valid");
+      expect(tracker.revoked).toContain("thread:no-override");
+      expect(
+        harness.commands.some((command) => command["type"] === "thread.model-selection.set"),
+      ).toBe(false);
+      const tombstones = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_deleted_tombstoned_threads
+        WHERE thread_id IN ('thread:dispatch-valid', 'thread:dispatch-invalid')
+        ORDER BY thread_id ASC
+      `;
+      expect(tombstones.map((row) => row.thread_id)).toEqual([
+        "thread:dispatch-invalid",
+        "thread:dispatch-valid",
+      ]);
+      const stoppedThreadIds = harness.commands
+        .filter((command) => command["type"] === "thread.stop")
+        .map((command) => String(command["threadId"]));
+      expect(stoppedThreadIds).toContain("thread:dispatch-valid");
+      expect(stoppedThreadIds).toContain("thread:dispatch-invalid");
+      const pending = yield* sql`SELECT thread_id FROM room_member_pending_model_sync`;
+      expect(pending).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+  it.effect("keeps auto-numbered Bot member names on unrelated Bot updates", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const otherBot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Other",
+        copySeedNotes: true,
+      });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* members.addBotMember({
+        roomId,
+        botId: otherBot.botId as BotId,
+        displayName: "Scout",
+      });
+      yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      const [suffixed] = yield* sql<{
+        readonly display_name: string;
+        readonly display_name_source: string;
+      }>`
+        SELECT display_name, display_name_source FROM room_member_instances
+        WHERE room_id = ${roomId} AND source_bot_id = ${bot.botId}
+      `;
+      expect(suffixed).toEqual({ display_name: "Scout 2", display_name_source: "bot" });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: { allowMcp: { mode: "override", value: false } },
+      });
+      const [afterUnrelated] = yield* sql<{
+        readonly display_name: string;
+        readonly display_name_source: string;
+      }>`
+        SELECT display_name, display_name_source FROM room_member_instances
+        WHERE room_id = ${roomId} AND source_bot_id = ${bot.botId}
+      `;
+      expect(afterUnrelated).toEqual({ display_name: "Scout 2", display_name_source: "bot" });
+      yield* bots.update({ botId: bot.botId, name: "Scout Prime" });
+      const [renamed] = yield* sql<{
+        readonly display_name: string;
+      }>`
+        SELECT display_name FROM room_member_instances
+        WHERE room_id = ${roomId} AND source_bot_id = ${bot.botId}
+      `;
+      expect(renamed?.display_name).toBe("Scout Prime");
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+  it.effect("validates standalone Bot model syncs against the thread project", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql, ProjectId.make("proj:test"), "/tmp/repo");
+      const bot = yield* bots.create({
+        templateId: (yield* templates.create({ name: "Builder", spec: baseSpec })).templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* sql`
+        INSERT INTO bot_threads (
+          bot_id, thread_id, project_id, binding_kind, status, created_at, rotated_at
+        ) VALUES (
+          ${bot.botId}, 'thread:standalone', ${ProjectId.make("proj:test")}, 'mounted',
+          'active', '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+      yield* sql`UPDATE bots SET standalone_thread_id = 'thread:standalone' WHERE bot_id = ${bot.botId}`;
+      harness.shells.set("thread:standalone", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+        projectId: "proj:test",
+      });
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [ProjectId.make("proj:test")]: {
+            providerInstances: { [ProviderInstanceId.make("n9")]: { enabled: false } },
+          },
+        },
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      expect(harness.shells.get("thread:standalone")?.modelSelection).toEqual({
+        instanceId: "n9",
+        model: "deepseek-chat",
+      });
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.model-selection.set" &&
+            command["threadId"] === "thread:standalone",
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+  it.effect("defers model sync from template upgrades in stopped rooms", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status,
+          thread_id, scratch_dir, created_at
+        ) VALUES (
+          ${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active',
+          'thread:upgrade-stopped', NULL, '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* sql`UPDATE rooms SET paused = 1 WHERE room_id = ${roomId}`;
+      harness.shells.set("thread:upgrade-stopped", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        modelSelection: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+        projectId: "proj:test",
+      });
+      yield* templates.update({
+        templateId: template.templateId,
+        expectedHeadVersion: 1,
+        spec: {
+          ...baseSpec,
+          defaultModel: {
+            instanceId: ProviderInstanceId.make("n9"),
+            model: "deepseek-reasoner",
+          },
+        },
+      });
+      yield* bots.upgrade({
+        botId: bot.botId,
+        targetVersion: 2,
+        expectedPinnedVersion: 1,
+      });
+      const [row] = yield* sql<{ readonly baseline_json: string }>`
+        SELECT baseline_json FROM room_member_instances
+        WHERE room_id = ${roomId} AND instance_id = ${member.instanceId}
+      `;
+      expect(JSON.parse(row!.baseline_json).defaultModel).toEqual({
+        instanceId: "n9",
+        model: "deepseek-reasoner",
+      });
+      expect(
+        harness.commands.some((command) => command["type"] === "thread.model-selection.set"),
+      ).toBe(false);
+      const pending = yield* sql<{
+        readonly thread_id: string;
+        readonly room_id: string;
+        readonly instance_id: string;
+        readonly previous_json: string;
+        readonly next_json: string;
+      }>`
+        SELECT thread_id, room_id, instance_id, previous_json, next_json
+        FROM room_member_pending_model_sync
+        WHERE thread_id = 'thread:upgrade-stopped'
+      `;
+      expect(pending).toHaveLength(1);
+      expect(pending[0]?.room_id).toBe(roomId);
+      expect(pending[0]?.instance_id).toBe(member.instanceId);
+      expect(JSON.parse(pending[0]!.next_json)).toEqual({
+        instanceId: "n9",
+        model: "deepseek-reasoner",
+      });
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 });

@@ -50,19 +50,47 @@ export function memberWakeBlock(input: {
   return null;
 }
 
-const recentWokenThreads = new Map<string, string>();
+export const WOKEN_THREAD_TTL_MS = 2 * 60 * 1000;
+
+interface RecentWokenThread {
+  readonly threadId: string;
+  readonly expiresAt: number;
+}
+
+const recentWokenThreads = new Map<string, RecentWokenThread>();
+
+function scopeKey(key: {
+  readonly environmentId: string;
+  readonly roomId: string;
+  readonly memberId: string;
+}): string {
+  return `${key.environmentId}:${key.roomId}:${key.memberId}`;
+}
+
+function pruneExpiredWokenThreads(now: number): void {
+  for (const [key, entry] of recentWokenThreads) {
+    if (entry.expiresAt <= now) recentWokenThreads.delete(key);
+  }
+}
 
 export function rememberWokenThread(
   key: { readonly environmentId: string; readonly roomId: string; readonly memberId: string },
   threadId: string | null,
+  now: number = Date.now(),
 ): void {
-  if (threadId === null) return;
-  recentWokenThreads.set(`${key.environmentId}:${key.roomId}:${key.memberId}`, threadId);
+  pruneExpiredWokenThreads(now);
+  if (threadId === null) {
+    recentWokenThreads.delete(scopeKey(key));
+    return;
+  }
+  recentWokenThreads.set(scopeKey(key), { threadId, expiresAt: now + WOKEN_THREAD_TTL_MS });
 }
 
 export function isRecentWokenThread(
   key: { readonly environmentId: string; readonly roomId: string; readonly memberId: string },
   threadId: string,
+  now: number = Date.now(),
 ): boolean {
-  return recentWokenThreads.get(`${key.environmentId}:${key.roomId}:${key.memberId}`) === threadId;
+  pruneExpiredWokenThreads(now);
+  return recentWokenThreads.get(scopeKey(key))?.threadId === threadId;
 }

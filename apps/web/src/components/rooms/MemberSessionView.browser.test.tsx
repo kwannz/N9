@@ -147,6 +147,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 import "~/index.css";
 import { render } from "../../../test/render";
 import { MemberSessionView } from "./MemberSessionView";
+import { isRecentWokenThread, rememberWokenThread, WOKEN_THREAD_TTL_MS } from "./memberWake";
 
 const environmentId = EnvironmentId.make("env");
 const roomId = RoomId.make("room:1");
@@ -583,7 +584,96 @@ describe("MemberSessionView states", () => {
     }
   });
 
-  it("accepts the returned thread before the room refresh includes it", async () => {
+  it("accepts a woken thread recorded by the Wake button before the room refresh includes it", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, null);
+    {
+      await using _first = await render(
+        <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Wake" }));
+      await expect
+        .poll(() => state.navigations)
+        .toContainEqual({
+          to: "/rooms/$roomId",
+          params: { roomId },
+          search: { env: environmentId, member: memberId, thread: "thread:woken" },
+          replace: true,
+        });
+      expect(isRecentWokenThread(scope, "thread:woken")).toBe(true);
+    }
+    {
+      await using _screen = await render(
+        <MemberSessionView
+          environmentId={environmentId}
+          roomId={roomId}
+          memberId={memberId}
+          threadId="thread:woken"
+        />,
+      );
+      await expect
+        .element(page.getByTestId("chat-view"))
+        .toHaveAttribute("data-thread", "thread:woken");
+      expect(page.getByText(/This member has not started work yet/).elements()).toHaveLength(0);
+    }
+    rememberWokenThread(scope, null);
+  });
+
+  it("ignores a foreign route thread parameter", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, null);
+    await using _screen = await render(
+      <MemberSessionView
+        environmentId={environmentId}
+        roomId={roomId}
+        memberId={memberId}
+        threadId="thread:foreign"
+      />,
+    );
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-thread", "thread:scout");
+  });
+
+  it("ignores an expired remembered wake thread", async () => {
     state.links = [];
     state.summary = makeSummary();
     state.snapshot = {
@@ -602,6 +692,8 @@ describe("MemberSessionView states", () => {
       ],
       archivedThreads: [],
     };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, "thread:woken", 1_000_000_000_000 - WOKEN_THREAD_TTL_MS - 1);
     await using _screen = await render(
       <MemberSessionView
         environmentId={environmentId}
@@ -612,10 +704,9 @@ describe("MemberSessionView states", () => {
     );
     await expect
       .element(page.getByTestId("chat-view"))
-      .toHaveAttribute("data-thread", "thread:woken");
-    expect(page.getByText(/This member has not started work yet/).elements()).toHaveLength(0);
+      .toHaveAttribute("data-thread", "thread:scout");
+    rememberWokenThread(scope, null);
   });
-
   it("reuses the same commandId when retrying a failed wake", async () => {
     state.links = [];
     state.wakeCalls = [];

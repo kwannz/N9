@@ -15,6 +15,8 @@ import {
   MessageId,
   ProjectId,
   RoomError,
+  RoomId,
+  RoomMemberInstanceId,
   RuntimeMode,
   ThreadId,
   botContextBlockRecord,
@@ -45,7 +47,6 @@ import {
   type BotUpgradeInput,
   type OrchestrationMessageContext,
   type RoomActionName,
-  type RoomId,
   RoomMemberOverrides,
   type RoomMemberUpgradeResolution,
 } from "@n9tools/contracts";
@@ -548,7 +549,6 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     params.nextBaseline,
     params.nextOverrides,
   );
-  const nextEffectiveBaselineJson = json(nextEffectiveBaseline);
   const validationContext = yield* loadModelValidationContext(params.validationDeps);
   const rows = yield* sql<MembershipSyncRow>`
     SELECT rmi.instance_id, rmi.room_id, rmi.display_name, rmi.display_name_source,
@@ -577,6 +577,12 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     );
     const boundedCeiling = memberThreadRuntimeCeiling(ceiling, hostRuntimeMode, params.orgCeiling);
     const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, boundedCeiling);
+    const candidateAfter = resolveEffectiveMemberConfig(
+      nextEffectiveBaseline,
+      currentOverrides,
+      boundedCeiling,
+    );
+    let projectModelValid = true;
     if (row.project_binding === "project") {
       const folders = yield* sql<{
         readonly project_id: string;
@@ -591,14 +597,18 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
         LIMIT 1
       `.pipe(Effect.orElseSucceed(() => []));
       const folder = folders[0];
-      if (folder === undefined) continue;
-      const check = validateModelSelection(validationContext, nextEffectiveBaseline.defaultModel, {
-        projectId: ProjectId.make(folder.project_id),
-        allowProjectEnabled: false,
-        workspaceRoot: folder.workspace_root ?? undefined,
-      });
-      if (!check.ok) continue;
+      projectModelValid =
+        folder !== undefined &&
+        validateModelSelection(validationContext, candidateAfter.defaultModel, {
+          projectId: ProjectId.make(folder.project_id),
+          allowProjectEnabled: false,
+          workspaceRoot: folder.workspace_root ?? undefined,
+        }).ok;
     }
+    const appliedBaseline = projectModelValid
+      ? nextEffectiveBaseline
+      : { ...nextEffectiveBaseline, defaultModel: currentBaseline.defaultModel };
+    const appliedBaselineJson = json(appliedBaseline);
     let nextDisplayName = row.display_name;
     if (nameChanged && row.display_name_source !== "custom") {
       const conflicts = yield* sql<{ readonly instance_id: string }>`
@@ -616,15 +626,11 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       }
       nextDisplayName = params.nextName;
     }
-    const after = resolveEffectiveMemberConfig(
-      nextEffectiveBaseline,
-      currentOverrides,
-      boundedCeiling,
-    );
+    const after = resolveEffectiveMemberConfig(appliedBaseline, currentOverrides, boundedCeiling);
     yield* sql`
       UPDATE room_member_instances
       SET display_name = ${nextDisplayName}, template_id = ${params.nextTemplateId},
-          pinned_version = ${params.nextPinnedVersion}, baseline_json = ${nextEffectiveBaselineJson},
+          pinned_version = ${params.nextPinnedVersion}, baseline_json = ${appliedBaselineJson},
           overrides_json = ${json(currentOverrides)}, updated_at = ${params.now}
       WHERE room_id = ${row.room_id} AND instance_id = ${row.instance_id}
     `.pipe(Effect.mapError(mapSqlError));
@@ -647,17 +653,17 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       after.effectiveRuntimeModeLimit,
       before.effectiveRuntimeModeLimit,
     );
-    if (
-      (modeChanged || revokeMcp || modelChanged) &&
-      (propagationAllowed || !raising || revokeMcp)
-    ) {
+    const clampNeeded = propagationAllowed
+      ? modeChanged || revokeMcp || modelChanged
+      : (modeChanged && !raising) || revokeMcp || modelChanged;
+    if (clampNeeded) {
       clamps.push({
         roomId: row.room_id,
         instanceId: row.instance_id,
         previousCeiling: before.effectiveRuntimeModeLimit,
         targetCeiling: after.effectiveRuntimeModeLimit,
         revokeMcp,
-        ...(modelChanged && propagationAllowed
+        ...(modelChanged
           ? { modelUpdate: { previous: before.defaultModel, next: after.defaultModel } }
           : {}),
       });
@@ -1150,24 +1156,36 @@ const makeBotService = Effect.gen(function* () {
         if (entry.revokeMcp) {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
-        if (entry.modelUpdate !== undefined && modeSyncAllowed) {
-          const workspaces = yield* sql<{ readonly workspace_root: string | null }>`
-            SELECT workspace_root FROM projection_projects
-            WHERE project_id = ${row.project_id} AND deleted_at IS NULL
-            LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
-          const check = validateModelSelection(validationContext, entry.modelUpdate.next, {
-            projectId: ProjectId.make(row.project_id),
-            allowProjectEnabled: false,
-            workspaceRoot: workspaces[0]?.workspace_root ?? undefined,
-          });
-          if (check.ok) {
+        if (entry.modelUpdate !== undefined && live !== null) {
+          let modelAllowed = true;
+          if (live.projectBinding === "project") {
+            const workspaces = yield* sql<{ readonly workspace_root: string | null }>`
+              SELECT workspace_root FROM projection_projects
+              WHERE project_id = ${row.project_id} AND deleted_at IS NULL
+              LIMIT 1
+            `.pipe(Effect.orElseSucceed(() => []));
+            modelAllowed = validateModelSelection(validationContext, entry.modelUpdate.next, {
+              projectId: ProjectId.make(row.project_id),
+              allowProjectEnabled: false,
+              workspaceRoot: workspaces[0]?.workspace_root ?? undefined,
+            }).ok;
+          }
+          if (modelAllowed) {
             const update = threadModelUpdate(
               threadId,
               entry.modelUpdate.previous,
               entry.modelUpdate.next,
+              {
+                roomId: RoomId.make(entry.roomId),
+                instanceId: RoomMemberInstanceId.make(entry.instanceId),
+              },
             );
             if (update !== null) updates.push(update);
+          } else {
+            yield* Effect.logWarning(
+              "BotService: skipped member thread model sync for project-disabled model",
+              { roomId: entry.roomId, threadId },
+            );
           }
         }
         if (live !== null && liveCeiling !== null) {
@@ -1196,8 +1214,8 @@ const makeBotService = Effect.gen(function* () {
     }
     const standalone = plan.standalone;
     if (standalone !== null) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM bot_threads
+      const rows = yield* sql<{ readonly thread_id: string; readonly project_id: string }>`
+        SELECT thread_id, project_id FROM bot_threads
         WHERE bot_id = ${plan.botId} AND status = 'active'
       `.pipe(Effect.orElseSucceed(() => []));
       const botRows = yield* sql<{
@@ -1227,12 +1245,33 @@ const makeBotService = Effect.gen(function* () {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
         if (standalone.modelUpdate !== undefined) {
-          const update = threadModelUpdate(
-            threadId,
-            standalone.modelUpdate.previous,
+          const workspaces = yield* sql<{ readonly workspace_root: string | null }>`
+            SELECT workspace_root FROM projection_projects
+            WHERE project_id = ${row.project_id} AND deleted_at IS NULL
+            LIMIT 1
+          `.pipe(Effect.orElseSucceed(() => []));
+          const modelAllowed = validateModelSelection(
+            validationContext,
             standalone.modelUpdate.next,
-          );
-          if (update !== null) updates.push(update);
+            {
+              projectId: ProjectId.make(row.project_id),
+              allowProjectEnabled: false,
+              workspaceRoot: workspaces[0]?.workspace_root ?? undefined,
+            },
+          ).ok;
+          if (modelAllowed) {
+            const update = threadModelUpdate(
+              threadId,
+              standalone.modelUpdate.previous,
+              standalone.modelUpdate.next,
+            );
+            if (update !== null) updates.push(update);
+          } else {
+            yield* Effect.logWarning(
+              "BotService: skipped standalone thread model sync for project-disabled model",
+              { threadId, projectId: row.project_id },
+            );
+          }
         }
         if (liveStandaloneCeiling !== null) {
           yield* syncThreadRuntimeMode(

@@ -150,10 +150,6 @@ export function MemberSessionView(props: {
     props.threadId != null && !isPendingRoomThreadId(props.threadId as RoomMember["threadId"])
       ? (props.threadId as RoomMember["threadId"])
       : null;
-  const routeThreadKnownInSnapshot =
-    routeThreadId !== null &&
-    (snapshot?.threads.some((thread) => thread.id === routeThreadId) === true ||
-      snapshot?.archivedThreads.some((thread) => thread.id === routeThreadId) === true);
   const requestedThreadId =
     routeThreadId !== null &&
     (memberThreadIdSet.has(routeThreadId) ||
@@ -164,8 +160,7 @@ export function MemberSessionView(props: {
           memberId: props.memberId,
         },
         routeThreadId,
-      ) ||
-      !routeThreadKnownInSnapshot)
+      ))
       ? routeThreadId
       : null;
   const threadOptions: Array<{

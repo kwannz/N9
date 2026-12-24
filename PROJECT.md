@@ -27,7 +27,7 @@ git merge --no-ff vX.Y.Z
 
 同步时需要重点复核的 fork 相交文件：
 
-- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F029 条目）
+- `apps/server/src/persistence/ForkMigrations.ts`（保留上游懒加载清单，并追加 fork 的 F001–F030 条目）
 - `apps/server/src/rooms/RoomService.ts`、`apps/server/src/rooms/RoomMemberService.ts`、`apps/server/src/rooms/round/`
 - `apps/server/src/bots/BotService.ts`、`apps/server/src/bots/BotTemplateService.ts`
 - `apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`
@@ -67,15 +67,15 @@ git merge --no-ff vX.Y.Z
 - 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无活跃 dispatch/成员运行，幂等 `commandId`；旧 pending/openAsks/openTells 与活跃 round 在绑定事务内原子清空/取消并按代际隔离，旧队列不会在恢复或重启后派发）绑定旧版房间。
 - 旧版房间历史保持可读，但新发言、直接成员线程 turn/run、成员增删改与升级、编排/项目访问变更、恢复、定时任务（目标创建/修改被拒或运行跳过）、心跳与状态帖等写路径被拒绝并给出绑定提示（仅 pins/notes 元数据保留可写）；access policy / RuntimePolicyV2 / round / dispatch / MCP 均对 legacy 拒绝或跳过；旧合成宿主消息仍显示为不可打开。Web 与 Mobile/Nitro 房间页均对 legacy 禁用成员移除、Resume、composer/编排编辑并显示绑定提示；定时任务房间选择器过滤 legacy 房间，zero-folder legacy 任务保存不再调用 `ensureScratchProject`。
 - 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；`ManagedProjectFolders.isScratchProject` 在探测或项目读取失败时 fail-closed，RoomService 对 scratch 检测缺失或失败拒绝创建/绑定；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access）。
-- 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不在成员活动线程集合中的外来 `thread` 路由参数，但接受刚唤醒返回的线程 ID（即使房间刷新尚未完成）。
+- 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不在成员活动线程集合中的外来 `thread` 路由参数，但接受唤醒刚返回并显式记录（短 TTL）的线程 ID（即使房间刷新尚未完成）。
 
 ### 2.5 Agent 模型适配（2026-12）
 
 - Bot 模板、Bot 实体与房间成员实例统一从 `ServerProvider[]`、`settings.providerInstances` 与 `providerModelPreferences` 派生模型选项，保留 `slug`、`aliases`、`options` 与 `capabilities`，过滤隐藏、legacy、非文本及纯图像模型（`hiddenModels` 对自定义模型豁免）；项目级启用的自定义实例在 `projectId=null` 的选择器中仍可见。
 - 模板/Bot/成员的创建、更新、克隆、summon 与成员添加等全部写入路径均由服务端统一校验并规范化 alias 为 advertised slug（兼容大小写与裸 `n9-harness/` 前缀），保留 options；旧模型未变更时，无关编辑不触发拒绝；校验上下文缺失时 fail-closed。
-- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型或推理等级变更时，仅对规范化后仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`，跳过已删除线程并记录读取/派发失败；忙碌线程的待同步选择会持久化，并在 run terminal / 下次投递前补偿派发，且绝不覆盖用户手选的不同模型。
+- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型或推理等级变更时，仅对规范化后仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`，跳过已删除线程并记录读取/派发失败；忙碌、停止、归档或 legacy 房间的待同步选择会持久化，并在 run terminal / 下次投递前 / resume / unarchive / bindProject 时补偿派发，且绝不覆盖用户手选的不同模型。
 - 成员添加（模板实例化与加入已有 Bot）和成员设置均可选择底层 Agent（provider instance + model）及推理等级（`ModelSelection.options` 中的 reasoning/effort 选项），支持跟随模板/Bot 当前有效默认（含 Bot 级 override 与 options）或显式覆盖；显式 Room 级 override 在后续 Bot 更新/升级中保留，Bot 改名不覆盖自定义成员显示名，并处理房间内重名冲突。
-- 新增 `rooms.wakeMember` RPC（`{ roomId, memberId, commandId? }`）及 `ROOM_ACTIONS`、WS 方法表、contracts RPC、client-runtime 命令与权限接线；仅允许 project-bound、未归档、未停止、非 group_engine 房间的 active bot 成员，复用已有活跃线程或按目录/只读规则与 room/host/org bounds 创建线程，再派发一次固定唤醒 turn（wake 标记不进入公共时间线、不计 handoff），`commandId` 先预留回执并支持跨房间/并发幂等重试。
+- 新增 `rooms.wakeMember` RPC（`{ roomId, memberId, commandId? }`）及 `ROOM_ACTIONS`、WS 方法表、contracts RPC、client-runtime 命令与权限接线；仅允许 project-bound、未归档、未停止、非 group_engine 房间的 active bot 成员，复用已有活跃线程或按目录/只读规则与 room/host/org bounds 创建线程，再派发一次固定唤醒 turn（wake 提示/marker 不进入公共时间线，助手回复仍可出现在公共时间线；不计 handoff），`commandId` 先预留回执并支持跨房间/并发幂等重试。
 - Web 成员会话页头部与左侧展开成员行提供 **Wake** 按钮，未开始/空闲/完成/失败可用，其余状态（工作、停滞、等待关注、排队、归档、legacy、group_engine、无权限）禁用并显示本地化原因；UI 每次唤醒生成并传递 `commandId`，失败重试复用同一 `commandId`。
 
 ## 4. Fork 迁移账本（F001–F030）
@@ -89,12 +89,13 @@ git merge --no-ff vX.Y.Z
 - F027：重建 `orchestration_v2_projection_threads_active_shell_idx`，在 `project_id` 后补入 `deleted_at`、`archived_at` 谓词列，使 `listOlderSettledThreads` 的旧线程分页与计数查询保持覆盖索引读取。
 - F028：新增 `rooms.project_binding`（`project`/`legacy`，默认 `legacy`）并回填单挂载、真实宿主线程、成员授权含该项目且无 active scratch/异项目线程的房间为 `project`；新增 `room_human_utterances.thread_id` 并回填旧宿主线程引用。
 - F029：对 `rooms.runtime_mode_ceiling = 'approval-required'` 且存在活跃 bot 成员 raw `runtimeModeLimit` 更高的房间，将房间上限提升到该最大 raw 值（上限 `full-access`），并把仍停留在旧有效权限（`approval-required`）的活跃成员线程提升到 `min(raw, 房间上限, host thread 当前模式, 组织 managedPolicy.limits.maxRuntimeMode)`；遵守 archived/legacy/只读挂载/read-only/scratch/host 守卫；同步投影与 v2 事件 payload；幂等可重跑。迁移入口支持显式 `managedMaxRuntimeMode` 输入，缺失时由启动对账器读取 `ServerSettings.managedPolicy` 兜底并记录。
+- F030：新增 `room_member_instances.display_name_source`（`bot`/`custom`，按 Bot 改名与自动后缀规则回填）、`room_member_pending_model_sync`（含 `room_id`/`instance_id` 作用域并从 `room_instance_threads` 回填）与 `room_delivered_entries`（投递幂等标记及成员索引）；Bot 成员既有 `overrides_json` 原样保留，无法区分来源的等值 override 保守视为 Room 覆盖，`baseline_json` 物化为 Bot 当前有效基线。
 - 归档/legacy 房间的 Bot 向下夹紧由 Orchestrator 策略安全放行（仅允许非提升的 `thread.runtime-mode-updated`），`rooms.unarchive` / `rooms.bindProject` 完成后补一次成员线程同步，避免陈旧高位模式残留。
 - 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
 
 ## 4. 关键代码位置
 
-- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F029`
+- `apps/server/src/persistence/ForkMigrations.ts` 与 `ForkMigrations/F001…F030`
 - `apps/server/src/rooms/`（含 `round/`）
 - `apps/server/src/bots/`（`BotService.ts`、`BotTemplateService.ts`）
 - `apps/server/src/contextHub/`、`apps/server/src/dispatch/`

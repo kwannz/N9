@@ -2,11 +2,18 @@ import * as NodeUtil from "node:util";
 
 import { ProviderDriverKind, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { dispatchThreadModelSelectionUpdates, threadModelUpdate } from "./modelPropagation.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import {
+  applyPendingThreadModelSelections,
+  dispatchThreadModelSelectionUpdates,
+  threadModelUpdate,
+} from "./modelPropagation.ts";
 
 const threadId = ThreadId.make("thread:propagation");
 const previous = { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" };
@@ -84,5 +91,43 @@ describe("modelPropagation", () => {
         true,
       );
     }),
+  );
+  it.effect("drops pending model sync rows whose thread projection is gone", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      let dispatchCalls = 0;
+      const threads = {
+        getThreadRecords: () =>
+          Effect.fail({
+            _tag: "OrchestratorProjectionError",
+            threadId,
+            message: `No orchestration projection exists for thread ${threadId}.`,
+            cause: {
+              _tag: "ProjectionStoreThreadNotFoundError",
+              threadId,
+              message: `No orchestration projection exists for thread ${threadId}.`,
+            },
+          } as never),
+        dispatch: () => {
+          dispatchCalls += 1;
+          return Effect.die("dispatch must not run for a gone thread");
+        },
+      } as unknown as ThreadManagementService.ThreadManagementService["Service"];
+      yield* sql`
+        INSERT INTO room_member_pending_model_sync (
+          thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+        ) VALUES (
+          ${String(threadId)}, NULL, NULL, ${JSON.stringify(previous)}, ${JSON.stringify(next)},
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* applyPendingThreadModelSelections({ threads });
+      const remaining = yield* sql`
+        SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = ${String(threadId)}
+      `;
+      expect(remaining).toEqual([]);
+      expect(dispatchCalls).toBe(0);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });
