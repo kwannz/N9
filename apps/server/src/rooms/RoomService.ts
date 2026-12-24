@@ -936,18 +936,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     }>`
         SELECT r.host_thread_id, pt.runtime_mode AS host_runtime_mode
         FROM rooms r
-        LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = r.host_thread_id
+        LEFT JOIN orchestration_v2_projection_threads pt
+          ON pt.thread_id = r.host_thread_id AND pt.deleted_at IS NULL
         WHERE r.room_id = ${roomId}
         LIMIT 1
       `.pipe(Effect.orElseSucceed(() => []));
     const row = rows[0];
-    if (row?.host_thread_id !== null && row?.host_thread_id !== undefined) {
-      const shell = yield* threadShell(ThreadId.make(row.host_thread_id));
-      if (shell !== null) return shell.runtimeMode;
-      const decodedShell = runtimeModeDecode(row.host_runtime_mode ?? "");
-      if (Option.isSome(decodedShell)) return decodedShell.value;
-    }
-    return Option.getOrUndefined(runtimeModeDecode(row?.host_runtime_mode ?? ""));
+    const hostShell = row?.host_thread_id
+      ? yield* threadShell(ThreadId.make(row.host_thread_id))
+      : null;
+    if (hostShell !== null && hostShell.deletedAt === null) return hostShell.runtimeMode;
+    return Option.getOrElse(runtimeModeDecode(row?.host_runtime_mode ?? ""), () => {
+      return "approval-required" as const;
+    });
   });
 
   const readRoomRuntimeBounds = Effect.fn("RoomService.readRoomRuntimeBounds")(function* (
@@ -1437,7 +1438,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   };
 
   const readRoomRow = (roomId: string) =>
-    sql<RoomRow>`SELECT * FROM rooms WHERE room_id = ${roomId}`.pipe(
+    sql<RoomRow>`
+      SELECT rooms.*, host_pt.runtime_mode AS host_runtime_mode
+      FROM rooms
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = rooms.host_thread_id AND host_pt.deleted_at IS NULL
+      WHERE rooms.room_id = ${roomId}
+      LIMIT 1
+    `.pipe(
       Effect.mapError(toRoomError("read a room")),
       Effect.map((rows) => rows[0]),
     );
@@ -1473,7 +1481,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
     const hostThreadRuntimeMode = Option.getOrElse(
       runtimeModeDecode(row.host_runtime_mode ?? ""),
-      () => runtimeModeCeiling,
+      () => "approval-required" as const,
     );
     const orchestration = Option.getOrElse(
       orchestrationDecode(parseJson(row.orchestration_json)),
@@ -1580,8 +1588,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       capabilitiesDecode(parseJson(row.capabilities_json)),
       () => [...DEFAULT_MEMBER_CAPABILITIES],
     );
-    const status: RoomMemberStatus =
-      row.status === "removed" ? "removed" : row.status === "paused" ? "paused" : "active";
+    const status: RoomMemberStatus = row.status === "removed" ? "removed" : "active";
     const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
     const baseline = baselineSpecJsonDecode(row.baseline_json);
     const baselineDefaultModel = Option.isSome(baseline) ? baseline.value.defaultModel : undefined;
@@ -1893,12 +1900,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       { concurrency: 8 },
     );
     const humanMember = humanMemberOfRoom(roomRow, room);
-    const hostRuntimeMode =
+    const hostShell =
       roomRow.host_thread_id !== null
-        ? ((yield* threadShell(ThreadId.make(roomRow.host_thread_id)))?.runtimeMode ??
-          room.runtimeModeCeiling ??
-          "approval-required")
-        : (room.runtimeModeCeiling ?? "approval-required");
+        ? yield* threadShell(ThreadId.make(roomRow.host_thread_id))
+        : null;
+    const hostRuntimeMode =
+      (hostShell !== null && hostShell.deletedAt === null ? hostShell.runtimeMode : undefined) ??
+      Option.getOrElse(runtimeModeDecode(roomRow.host_runtime_mode ?? ""), () => {
+        return "approval-required" as const;
+      });
 
     const members: Array<RoomMember> = [humanMember];
     const routeMembers: Array<RoomRouteMember> = [
@@ -2980,7 +2990,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const existingThreadId = ThreadId.make(existingScratch.thread_id);
         if (yield* isTombstonedThread(existingThreadId)) continue;
         const shell = yield* threadShell(existingThreadId);
-        if (shell === null || shell.deletedAt === null) {
+        if (shell !== null && shell.deletedAt === null) {
           return {
             kind: "thread",
             projectId: ProjectId.make(existingScratch.project_id),
@@ -3076,7 +3086,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         : undefined);
     if (knownThreadId !== undefined) {
       const shell = yield* threadShell(knownThreadId);
-      if (shell === null || shell.deletedAt === null) {
+      if (shell !== null && shell.deletedAt === null) {
         const boundedLimit =
           instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
         const currentRuntimeMode =
@@ -3115,10 +3125,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     }
     const hostShell = yield* threadShell(loaded.room.hostThreadId);
     const baseLimit = instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
-    let runtimeMode: RuntimeMode =
-      hostShell !== null && isRuntimeModeAbove(baseLimit, hostShell.runtimeMode)
-        ? hostShell.runtimeMode
-        : baseLimit;
+    let runtimeMode: RuntimeMode = baseLimit;
     if (effectiveFolderMode === "read-only") {
       runtimeMode = "approval-required";
     }
@@ -3129,7 +3136,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         projectId: folder,
         threadId,
         runtimeMode:
-          effectiveFolderMode === "read-only" ? "approval-required" : existing.runtimeMode,
+          effectiveFolderMode === "read-only"
+            ? "approval-required"
+            : minRuntimeMode(existing.runtimeMode, runtimeMode),
         bindingKind: "mounted",
         scratchDir: null,
         record: true,
@@ -4326,6 +4335,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             : loaded.room.handoffLimit;
         const previousCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         const nextCeiling = input.runtimeModeCeiling ?? previousCeiling;
+        const bounds = yield* readRoomRuntimeBounds(input.roomId);
+        const boundedNextCeiling = memberThreadRuntimeCeiling(
+          nextCeiling,
+          bounds.hostThreadRuntimeMode,
+          bounds.orgCeiling,
+        );
         const loweringCeiling =
           input.runtimeModeCeiling !== undefined &&
           isRuntimeModeAbove(previousCeiling, nextCeiling);
@@ -4405,7 +4420,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     if (
                       records === null ||
                       mode === undefined ||
-                      isRuntimeModeAbove(mode, nextCeiling)
+                      isRuntimeModeAbove(mode, boundedNextCeiling)
                     ) {
                       affectedThreadSet.add(row.thread_id);
                     }

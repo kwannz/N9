@@ -17,7 +17,7 @@ import { isNetworkPath } from "@n9tools/shared/path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
-import { minRuntimeMode } from "../memberUpgrade.ts";
+import { memberThreadRuntimeCeiling } from "../memberUpgrade.ts";
 
 export type ThreadAccessResolution =
   | { readonly kind: "unmanaged" }
@@ -605,9 +605,9 @@ export function evaluateRoomThreadAccessPolicy(input: {
       const isReadOnlyOrZeroFolder = access.isScratchZeroFolder || folderAccess !== "read-write";
       const maxRuntimeMode: RuntimeMode = isReadOnlyOrZeroFolder
         ? "approval-required"
-        : minRuntimeMode(
+        : memberThreadRuntimeCeiling(
             access.effectiveRuntimeModeCeiling,
-            access.hostThreadRuntimeMode,
+            access.hostThreadRuntimeMode ?? "approval-required",
             managedMaxRuntimeMode,
           );
       return {

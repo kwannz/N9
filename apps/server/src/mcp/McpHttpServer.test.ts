@@ -2372,6 +2372,7 @@ it.effect(
           roomId,
           instanceId,
           effectiveRuntimeModeCeiling: "approval-required",
+          hostThreadRuntimeMode: "approval-required",
           allowedFolders: new Map([[projectId, "read-write"]]),
           isScratchZeroFolder: false,
           boundProjectId: projectId,

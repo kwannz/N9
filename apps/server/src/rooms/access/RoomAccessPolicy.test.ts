@@ -159,4 +159,77 @@ describe("RoomAccessPolicy dispatch fallback", () => {
       assert.equal(projectAccess.kind, "active_room_member");
     }).pipe(Effect.provide(layer)),
   );
+  it.effect(
+    "caps dispatch threads by host mode and fails closed when the host projection is missing or deleted",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedDispatchRoom({});
+        const now = "2026-09-01T00:00:00.000Z";
+        yield* sql`
+        UPDATE rooms
+        SET runtime_mode_ceiling = 'full-access', host_thread_id = 'thread:host-r4'
+        WHERE room_id = ${ROOM}
+      `;
+        yield* sql`
+        INSERT INTO room_dispatch_bindings (
+          binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+          version, closed, state_json, created_at, updated_at
+        ) VALUES ('b1', ${ROOM}, 'owner', NULL, 1, 'run-1', 1, 1, 0, '{}', ${now}, ${now})
+      `;
+        yield* sql`
+        INSERT INTO room_dispatch_attempts (
+          dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+          lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+          placement_status, cleanup_state, created_at, updated_at
+        ) VALUES (
+          'att-host', 'b1', ${ROOM}, NULL, 'A', 1, 'running', 1,
+          NULL, 0, 1, 'null', 'proj-1', 'dispatch-thread:att-host', 'placed', 'none', ${now}, ${now}
+        )
+      `;
+        yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          'thread:host-r4', 'proj-1', 'host', 'claudeAgent', 'auto', 'default',
+          ${now}, ${now}, '{}'
+        )
+      `;
+
+        const hostAuto = yield* resolve("dispatch-thread:att-host");
+        assert.equal(hostAuto.kind, "active_room_member");
+        if (hostAuto.kind === "active_room_member") {
+          assert.equal(hostAuto.hostThreadRuntimeMode, "auto");
+          assert.equal(hostAuto.effectiveRuntimeModeCeiling, "auto");
+          assert.equal(
+            evaluateRoomThreadAccessPolicy({
+              access: hostAuto,
+              threadId: ThreadId.make("dispatch-thread:att-host"),
+              projectId: "proj-1" as never,
+              managedMaxRuntimeMode: undefined,
+              managedOrganization: undefined,
+            }).kind,
+            "allowed",
+          );
+        }
+
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${now} WHERE thread_id = 'thread:host-r4'`;
+        const hostDeleted = yield* resolve("dispatch-thread:att-host");
+        assert.equal(hostDeleted.kind, "active_room_member");
+        if (hostDeleted.kind === "active_room_member") {
+          assert.equal(hostDeleted.hostThreadRuntimeMode, "approval-required");
+          assert.equal(hostDeleted.effectiveRuntimeModeCeiling, "approval-required");
+        }
+
+        yield* sql`DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 'thread:host-r4'`;
+        const hostMissing = yield* resolve("dispatch-thread:att-host");
+        assert.equal(hostMissing.kind, "active_room_member");
+        if (hostMissing.kind === "active_room_member") {
+          assert.equal(hostMissing.hostThreadRuntimeMode, "approval-required");
+          assert.equal(hostMissing.effectiveRuntimeModeCeiling, "approval-required");
+        }
+      }).pipe(Effect.provide(layer)),
+  );
 });

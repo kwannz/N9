@@ -24,13 +24,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Duration from "effect/Duration";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { resolveThreadAccessOrUnmanaged } from "../rooms/access/ThreadAccessPolicyPort.ts";
-import { minRuntimeMode, resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
+import {
+  memberThreadRuntimeCeiling,
+  minRuntimeMode,
+  resolveEffectiveMemberConfig,
+} from "../rooms/memberUpgrade.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as Model from "./model.ts";
 import * as Store from "./DispatchStore.ts";
@@ -204,6 +209,7 @@ const make = Effect.gen(function* () {
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
   const git = yield* Effect.serviceOption(GitVcsDriver.GitVcsDriver);
   const setupTracker = yield* Effect.serviceOption(WorktreeSetupTracker.WorktreeSetupTracker);
   const cleanupLocks = new Map<string, Semaphore.Semaphore>();
@@ -854,7 +860,16 @@ const make = Effect.gen(function* () {
             : decodeRuntimeMode(roomRow.runtime_mode_ceiling),
           () => "approval-required" as const,
         );
-        let effectiveCeiling: RuntimeMode = roomCeiling;
+        const hostRuntimeMode = Option.getOrElse(
+          decodeRuntimeMode(roomRow?.host_runtime_mode ?? ""),
+          () => "approval-required" as const,
+        );
+        const boundedRoomCeiling = memberThreadRuntimeCeiling(
+          roomCeiling,
+          hostRuntimeMode,
+          serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+        );
+        let effectiveCeiling: RuntimeMode = boundedRoomCeiling;
         let memberDefaultModel: ModelSelection | undefined;
         const instanceId = row.instance_id ?? lease.route?.instanceId ?? null;
         if (instanceId !== null) {
@@ -876,7 +891,7 @@ const make = Effect.gen(function* () {
               const effective = resolveEffectiveMemberConfig(
                 baseline.value,
                 overrides,
-                roomCeiling,
+                boundedRoomCeiling,
               );
               effectiveCeiling = minRuntimeMode(
                 effectiveCeiling,

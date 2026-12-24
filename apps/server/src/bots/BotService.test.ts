@@ -77,6 +77,15 @@ const insertRoom = (
       INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
       VALUES (${roomId}, 'proj:test', 'read-write', '2026-01-01T00:00:00.000Z', 0)
     `;
+    yield* sql`
+      INSERT OR REPLACE INTO orchestration_v2_projection_threads (
+        thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+        created_at, updated_at, payload_json
+      ) VALUES (
+        ${hostThreadId}, 'proj:test', 'Host', 'n9', ${ceiling}, 'default',
+        '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '{}'
+      )
+    `;
   });
 
 const insertLegacyRoom = (sql: SqlClient.SqlClient, roomId: RoomId, ceiling: string) =>

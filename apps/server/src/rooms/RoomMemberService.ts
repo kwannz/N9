@@ -470,8 +470,7 @@ const decodeInstanceRow = Effect.fn("RoomMemberService.decodeInstanceRow")(funct
     decodeUnknownJson(row.capabilities_json).pipe(Option.flatMap(decodeCapabilities)),
     () => [...DEFAULT_MEMBER_CAPABILITIES],
   );
-  const status: RoomMemberStatus =
-    row.status === "removed" ? "removed" : row.status === "paused" ? "paused" : "active";
+  const status: RoomMemberStatus = row.status === "removed" ? "removed" : "active";
 
   return {
     roomId: RoomId.make(row.room_id),
@@ -787,7 +786,8 @@ const makeRoomMemberService = Effect.gen(function* () {
       SELECT r.host_thread_id, pt.runtime_mode AS host_runtime_mode,
              r.archived_at, r.project_binding
       FROM rooms r
-      LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = r.host_thread_id
+      LEFT JOIN orchestration_v2_projection_threads pt
+        ON pt.thread_id = r.host_thread_id AND pt.deleted_at IS NULL
       WHERE r.room_id = ${roomId}
       LIMIT 1
     `.pipe(Effect.orElseSucceed(() => []));
@@ -800,16 +800,27 @@ const makeRoomMemberService = Effect.gen(function* () {
           .getThreadRecords(ThreadId.make(row.host_thread_id), [])
           .pipe(Effect.option);
         if (Option.isSome(records)) {
-          const mode = (
-            records.value as { readonly thread?: { readonly runtimeMode?: RuntimeMode } }
-          ).thread?.runtimeMode;
-          if (mode !== undefined) hostThreadRuntimeMode = mode;
+          const thread = (
+            records.value as {
+              readonly thread?: {
+                readonly runtimeMode?: RuntimeMode;
+                readonly deletedAt?: unknown;
+              };
+            }
+          ).thread;
+          if (
+            (thread?.deletedAt === null || thread?.deletedAt === undefined) &&
+            thread?.runtimeMode !== undefined
+          ) {
+            hostThreadRuntimeMode = thread.runtimeMode;
+          }
         }
       }
     }
     if (hostThreadRuntimeMode === undefined) {
-      hostThreadRuntimeMode = Option.getOrUndefined(
+      hostThreadRuntimeMode = Option.getOrElse(
         decodeRuntimeMode(row?.host_runtime_mode ?? ""),
+        () => "approval-required" as const,
       );
     }
     return {

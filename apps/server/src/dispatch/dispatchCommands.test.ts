@@ -7,6 +7,7 @@ import {
   DispatchError,
   DispatchTaskId,
   RoomMemberInstanceId,
+  type ManagedPolicySummary,
   type OrchestrationV2ThreadProjection,
   type ProjectId,
   RoomId,
@@ -1433,6 +1434,124 @@ describe("legacy room dispatch guards", () => {
       ).pipe(Effect.flip);
       assert.strictEqual(refused.code, "invalid_request");
       assert.include(refused.message, "not bound to a project");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("R4 dispatch placement runtime bounds", () => {
+  const cases = [
+    {
+      name: "host ceiling for owner dispatch",
+      hostMode: "approval-required",
+      orgCeiling: "full-access",
+      instanceId: null,
+      expected: "approval-required",
+    },
+    {
+      name: "missing host projection",
+      hostMode: null,
+      orgCeiling: "full-access",
+      instanceId: null,
+      expected: "approval-required",
+    },
+    {
+      name: "organization ceiling for owner dispatch",
+      hostMode: "full-access",
+      orgCeiling: "auto-accept-edits",
+      instanceId: null,
+      expected: "auto-accept-edits",
+    },
+    {
+      name: "organization ceiling for member dispatch",
+      hostMode: "full-access",
+      orgCeiling: "auto-accept-edits",
+      instanceId: RoomMemberInstanceId.make("rmi:r4-full"),
+      expected: "auto-accept-edits",
+    },
+  ] as const;
+
+  it.effect.each(cases)("R4 clamps $name", (input) => {
+    const control = makeControl();
+    const managedPolicy: ManagedPolicySummary | undefined =
+      input.orgCeiling === "full-access"
+        ? undefined
+        : {
+            organization: "Acme",
+            lockedSettings: [],
+            limits: { maxRuntimeMode: input.orgCeiling },
+          };
+    const { layer } = makeDispatchTestLayer(
+      control,
+      managedPolicy === undefined ? {} : { managedPolicy },
+    );
+    return Effect.gen(function* () {
+      yield* seedDispatchRoom({});
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-09-01T00:00:00.000Z";
+      yield* sql`
+        UPDATE rooms
+        SET runtime_mode_ceiling = 'full-access', host_thread_id = 'thread:host-r4'
+        WHERE room_id = ${ROOM}
+      `;
+      if (input.hostMode !== null) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, payload_json
+          ) VALUES (
+            'thread:host-r4', 'proj-1', 'host', 'claudeAgent', ${input.hostMode}, 'default',
+            ${now}, ${now}, '{}'
+          )
+        `;
+      }
+      if (input.instanceId !== null) {
+        yield* sql`PRAGMA foreign_keys = OFF`;
+        yield* sql`
+          INSERT INTO room_member_instances (
+            instance_id, room_id, template_id, pinned_version, status, display_name,
+            baseline_json, overrides_json, folder_access_json, capabilities_json,
+            joined_at, created_at, updated_at
+          ) VALUES (
+            ${input.instanceId}, ${ROOM}, 'tpl:test', 1, 'active', 'Member',
+            '{"persona":"p","defaultModel":{"instanceId":"claudeAgent","model":"claude-sonnet-4-5"},"runtimeModeLimit":"full-access","allowMcp":true,"skills":[],"seedNotes":[]}',
+            '{}', '{"kind":"all_mounted"}', '[]', ${now}, ${now}, ${now}
+          )
+        `;
+      }
+      const service = yield* DispatchService.DispatchService;
+      const effects = yield* DispatchEffects.DispatchEffects;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* provideTestCaller(
+        service.bind({
+          commandId: CommandId.make(`cmd-r4-bind-${input.name}`),
+          roomId: ROOM,
+          bindingId: BINDING,
+          nodes: [node],
+          expectedVersion: 0,
+        }),
+      );
+      const launched = yield* provideTestCaller(
+        service.launch({
+          commandId: CommandId.make(`cmd-r4-launch-${input.name}`),
+          roomId: ROOM,
+          bindingId: BINDING,
+          task: TASK,
+          mode: "initial",
+          previous: null,
+          expectedVersion: 1,
+          projectId: PROJECT,
+          baseRef: "main",
+          runtimeMode: "full-access",
+          ...(input.instanceId === null ? {} : { instanceId: input.instanceId }),
+        } as never),
+      );
+      assert.isDefined(launched);
+      const claimed = yield* outbox.claimNext({ workerId: "w" });
+      assert.isTrue(Option.isSome(claimed));
+      if (Option.isNone(claimed) || claimed.value.request.type !== "dispatch.place") return;
+      yield* effects.place(claimed.value.request, { willRetry: true, effectId: claimed.value.id });
+      yield* outbox.succeed({ effectId: claimed.value.id, workerId: "w" });
+      assert.equal(control.launchCalls[0]?.runtimeMode, input.expected);
     }).pipe(Effect.provide(layer));
   });
 });

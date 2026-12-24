@@ -562,6 +562,7 @@ it.effect("room member gate rejects disallowed tools through the registered hand
       roomId,
       instanceId,
       effectiveRuntimeModeCeiling: "approval-required",
+      hostThreadRuntimeMode: "approval-required",
       allowedFolders: new Map(),
       isScratchZeroFolder: false,
       boundProjectId: projectId,

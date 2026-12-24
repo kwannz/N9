@@ -164,7 +164,6 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           a.phase,
           a.project_id,
           a.route_generation,
-          a.route_generation,
           r.runtime_mode_ceiling,
           r.archived_at,
           host_pt.runtime_mode AS host_runtime_mode,
@@ -289,8 +288,9 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       const dispatchOrchestration = Option.getOrUndefined(
         decodeUnknownJson(dispatchRow.orchestration_json).pipe(Option.flatMap(decodeOrchestration)),
       );
-      const dispatchHostRuntimeMode = Option.getOrUndefined(
+      const dispatchHostRuntimeMode = Option.getOrElse(
         decodeRuntimeMode(dispatchRow.host_runtime_mode ?? ""),
+        () => "approval-required" as const,
       );
       const dispatchBoundedCeiling = memberThreadRuntimeCeiling(
         dispatchCeiling,
@@ -331,9 +331,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         roomId: dispatchRoomId,
         instanceId: dispatchInstanceId,
         effectiveRuntimeModeCeiling: dispatchEffectiveCeiling,
-        ...(dispatchHostRuntimeMode === undefined
-          ? {}
-          : { hostThreadRuntimeMode: dispatchHostRuntimeMode }),
+        hostThreadRuntimeMode: dispatchHostRuntimeMode,
         allowedFolders: dispatchAllowed,
         isScratchZeroFolder: dispatchMounts.length === 0 || dispatchAllowed.size === 0,
         boundProjectId: ProjectId.make(dispatchRow.project_id ?? "dispatch"),
@@ -397,8 +395,9 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       decodeRuntimeMode(row.runtime_mode_ceiling),
       () => "approval-required" as const,
     );
-    const hostThreadRuntimeMode = Option.getOrUndefined(
+    const hostThreadRuntimeMode = Option.getOrElse(
       decodeRuntimeMode(row.host_runtime_mode ?? ""),
+      () => "approval-required" as const,
     );
     const boundedRoomCeiling = memberThreadRuntimeCeiling(roomCeiling, hostThreadRuntimeMode);
     const parsedBaseline = decodeUnknownJson(row.baseline_json).pipe(Option.flatMap(decodeSpec));
@@ -437,7 +436,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       roomId,
       instanceId,
       effectiveRuntimeModeCeiling,
-      ...(hostThreadRuntimeMode === undefined ? {} : { hostThreadRuntimeMode }),
+      hostThreadRuntimeMode,
       allowedFolders,
       isScratchZeroFolder,
       boundProjectId,
@@ -464,7 +463,16 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         AND rmi.status = 'active'
         AND rit.thread_id <> r.host_thread_id
         AND rit.thread_id NOT LIKE 'pending:%'
-      ORDER BY rit.thread_id ASC
+      UNION
+      SELECT a.thread_id
+      FROM rooms r
+      JOIN room_dispatch_attempts a ON a.room_id = r.room_id
+      WHERE r.host_thread_id = ${hostThreadId}
+        AND a.thread_id IS NOT NULL
+        AND a.live = 1
+        AND a.thread_id <> r.host_thread_id
+        AND a.thread_id NOT LIKE 'pending:%'
+      ORDER BY thread_id ASC
     `.pipe(Effect.orDie);
       return rows.map((row) => ThreadId.make(row.thread_id));
     },

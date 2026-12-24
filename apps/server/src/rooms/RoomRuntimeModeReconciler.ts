@@ -52,7 +52,19 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
       JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
       WHERE rit.binding_status = 'active'
         AND rmi.status <> 'removed'
-      ORDER BY rit.created_at ASC, rit.thread_id ASC
+      UNION
+      SELECT a.thread_id, COALESCE(
+          a.project_id,
+          (SELECT f.project_id FROM room_folders f
+           WHERE f.room_id = a.room_id
+           ORDER BY f.sort_order ASC, f.project_id ASC LIMIT 1)
+        ) AS project_id
+      FROM room_dispatch_attempts a
+      JOIN rooms r ON r.room_id = a.room_id
+      WHERE a.thread_id IS NOT NULL
+        AND a.live = 1
+        AND a.thread_id NOT LIKE 'pending:%'
+      ORDER BY thread_id ASC
     `.pipe(Effect.orDie);
 
     const clamped: Array<ThreadId> = [];
@@ -68,7 +80,7 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
       const evaluated = evaluateRoomThreadAccessPolicy({
         access,
         threadId,
-        projectId: ProjectId.make(row.project_id),
+        projectId: thread.projectId ?? ProjectId.make(row.project_id),
         managedMaxRuntimeMode: managedPolicy?.limits?.maxRuntimeMode,
         managedOrganization: managedPolicy?.organization,
       });

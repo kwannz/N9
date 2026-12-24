@@ -99,7 +99,7 @@ describe("roomInstance and roomRound contracts", () => {
   it("excludes seedNotes from ROOM_MEMBER_UPGRADE_FIELDS and validates instance, round, and stop contracts", () => {
     expect(ROOM_MEMBER_UPGRADE_FIELDS).not.toContain("seedNotes");
     expect(RoomMemberUpgradeField.literals).toEqual(ROOM_MEMBER_UPGRADE_FIELDS);
-    expect(RoomMemberStatus.literals).toEqual(["active", "paused", "removed"]);
+    expect(RoomMemberStatus.literals).toEqual(["active", "removed"]);
     expect(RoomInstanceThreadBindingKind.literals).toEqual(["mounted", "scratch"]);
     expect(RoomInstanceThreadBindingStatus.literals).toEqual(["active", "detached"]);
     expect(RoomMemberUpgradeResolutionChoice.literals).toEqual(["keep_local", "take_template"]);

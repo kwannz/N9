@@ -210,6 +210,7 @@ import {
   isRealPathWithinRoot,
   resolveThreadAccessOrUnmanaged,
   ThreadAccessPolicyPort,
+  type ThreadAccessPolicyPortShape,
   type ThreadAccessResolution,
   threadAccessTombstoneMessage,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
@@ -7137,6 +7138,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  const isTrustedRuntimeModeClampCommand = (commandId: CommandId): boolean => {
+    const raw = String(commandId);
+    return (
+      raw.startsWith("room-clamp:") ||
+      raw.startsWith("bot-clamp:") ||
+      raw.startsWith("host-mode-clamp:") ||
+      raw.startsWith("reconcile:room-mode:")
+    );
+  };
+
   const refuseAboveRuntimeModeCeiling = Effect.fn(
     "orchestrationV2.dispatch.refuseAboveRuntimeModeCeiling",
   )(function* (
@@ -7214,12 +7225,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           event.type === "thread.created",
       );
       const safeDownwardOnly =
+        command.type === "thread.runtime-mode.set" &&
+        isTrustedRuntimeModeClampCommand(command.commandId) &&
         existingThread !== null &&
-        threadEvents.length > 0 &&
+        threadEvents.some((event) => event.type === "thread.runtime-mode-updated") &&
         threadEvents.every(
           (event) =>
-            event.type === "thread.runtime-mode-updated" &&
-            !isRuntimeModeAbove(event.payload.runtimeMode, existingThread.runtimeMode),
+            event.type === "provider-session.detached" ||
+            (event.type === "thread.runtime-mode-updated" &&
+              !isRuntimeModeAbove(event.payload.runtimeMode, existingThread.runtimeMode)),
         );
       if (evaluated.kind === "denied" && blocksDenied && !safeDownwardOnly) {
         return yield* new OrchestratorDispatchError({
@@ -19737,6 +19751,99 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error> = () =>
     Effect.die("Orchestrator dispatch loop is not initialized.");
 
+  const pendingHostModeClamps = new Map<
+    ThreadId,
+    { readonly hostThreadId: ThreadId; readonly hostCommandId: CommandId }
+  >();
+
+  const roomMemberClampTarget = Effect.fn("OrchestrationV2.roomMemberClampTarget")(function* (
+    accessPort: ThreadAccessPolicyPortShape,
+    memberThreadId: ThreadId,
+  ) {
+    const thread = yield* findThread(memberThreadId).pipe(
+      Effect.catchCause(() => Effect.succeed(null)),
+    );
+    if (thread === null || thread.deletedAt !== null) return null;
+    const access = yield* accessPort
+      .resolveThreadAccess(memberThreadId)
+      .pipe(Effect.catchCause(() => Effect.succeed(null)));
+    if (access === null || access.kind !== "active_room_member") return null;
+    const evaluated = evaluateRoomThreadAccessPolicy({
+      access,
+      threadId: memberThreadId,
+      projectId: thread.projectId,
+      managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+      managedOrganization: runtimeModeCeiling?.organization,
+    });
+    if (evaluated.kind !== "allowed") return null;
+    if (!isRuntimeModeAbove(thread.runtimeMode, evaluated.maxRuntimeMode)) return null;
+    return { thread, targetMode: evaluated.maxRuntimeMode };
+  });
+
+  const applyHostModeClamp = Effect.fn("OrchestrationV2.applyHostModeClamp")(function* (input: {
+    readonly hostThreadId: ThreadId;
+    readonly hostCommandId: CommandId;
+    readonly memberThreadId: ThreadId;
+    readonly targetMode: RuntimeMode;
+    readonly stopOnBusy: boolean;
+  }) {
+    const commandId = CommandId.make(
+      `host-mode-clamp:${input.hostCommandId}:${input.memberThreadId}:${input.targetMode}`,
+    );
+    const outcome = yield* dispatchWithReceiptImpl({
+      type: "thread.runtime-mode.set",
+      commandId,
+      threadId: input.memberThreadId,
+      runtimeMode: input.targetMode,
+    }).pipe(
+      Effect.as({ _tag: "clamped" as const }),
+      Effect.catchTags({
+        OrchestratorRuntimeModeBusyError: () => Effect.succeed({ _tag: "busy" as const }),
+      }),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room member thread could not be clamped after host mode change", {
+          hostThreadId: input.hostThreadId,
+          memberThreadId: input.memberThreadId,
+          cause,
+        }).pipe(Effect.as({ _tag: "failed" as const })),
+      ),
+    );
+    if (outcome._tag === "busy" && input.stopOnBusy) {
+      pendingHostModeClamps.set(input.memberThreadId, {
+        hostThreadId: input.hostThreadId,
+        hostCommandId: input.hostCommandId,
+      });
+      const activeRuns = yield* projectionStore
+        .getThreadRecords(input.memberThreadId, ["runs"], {
+          runStatuses: ["starting", "running"],
+        })
+        .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+      const activeRun = activeRuns.runs.findLast(
+        (run) => run.status === "starting" || run.status === "running",
+      );
+      yield* dispatchWithReceiptImpl({
+        type: "thread.stop",
+        commandId: CommandId.make(
+          `host-mode-stop:${input.hostCommandId}:${input.memberThreadId}:${activeRun?.id ?? "unknown"}`,
+        ),
+        threadId: input.memberThreadId,
+        stopDelegatedTasks: true,
+        reason: "Host runtime mode lowered below this member thread.",
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Room host runtime mode sync could not stop a member thread", {
+            hostThreadId: input.hostThreadId,
+            memberThreadId: input.memberThreadId,
+            cause,
+          }).pipe(Effect.asVoid),
+        ),
+      );
+    } else if (outcome._tag === "clamped") {
+      pendingHostModeClamps.delete(input.memberThreadId);
+    }
+    return outcome;
+  });
+
   const syncMemberThreadsAfterHostModeChange = Effect.fn(
     "OrchestrationV2.syncMemberThreadsAfterHostModeChange",
   )(function* (command: Extract<DispatchCommand, { readonly type: "thread.runtime-mode.set" }>) {
@@ -19754,7 +19861,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const thread = yield* findThread(memberThreadId).pipe(
         Effect.catchCause(() => Effect.succeed(null)),
       );
-      if (thread === null || thread.deletedAt !== null) continue;
+      if (thread === null || thread.deletedAt !== null) {
+        pendingHostModeClamps.delete(memberThreadId);
+        continue;
+      }
       const access = yield* accessPort
         .resolveThreadAccess(memberThreadId)
         .pipe(Effect.catchCause(() => Effect.succeed(null)));
@@ -19768,24 +19878,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       if (evaluated.kind !== "allowed") continue;
       if (!isRuntimeModeAbove(thread.runtimeMode, evaluated.maxRuntimeMode)) continue;
-      yield* dispatchWithReceiptImpl({
-        type: "thread.runtime-mode.set",
-        commandId: CommandId.make(
-          `host-mode-clamp:${command.commandId}:${memberThreadId}:${evaluated.maxRuntimeMode}`,
-        ),
-        threadId: memberThreadId,
-        runtimeMode: evaluated.maxRuntimeMode,
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Room member thread could not be clamped after host mode change", {
-            hostThreadId: command.threadId,
-            memberThreadId,
-            cause,
-          }).pipe(Effect.asVoid),
-        ),
-      );
+      pendingHostModeClamps.set(memberThreadId, {
+        hostThreadId: command.threadId,
+        hostCommandId: command.commandId,
+      });
+      yield* applyHostModeClamp({
+        hostThreadId: command.threadId,
+        hostCommandId: command.commandId,
+        memberThreadId,
+        targetMode: evaluated.maxRuntimeMode,
+        stopOnBusy: true,
+      });
     }
   });
+
+  const retryPendingHostModeClamp = Effect.fn("OrchestrationV2.retryPendingHostModeClamp")(
+    function* (memberThreadId: ThreadId) {
+      const pending = pendingHostModeClamps.get(memberThreadId);
+      if (pending === undefined) return;
+      const accessPort = yield* ThreadAccessPolicyPort;
+      if (accessPort === undefined || accessPort.listRoomMemberThreadsForHost === undefined) {
+        pendingHostModeClamps.delete(memberThreadId);
+        return;
+      }
+      const target = yield* roomMemberClampTarget(accessPort, memberThreadId);
+      if (target === null) {
+        pendingHostModeClamps.delete(memberThreadId);
+        return;
+      }
+      yield* applyHostModeClamp({
+        hostThreadId: pending.hostThreadId,
+        hostCommandId: pending.hostCommandId,
+        memberThreadId,
+        targetMode: target.targetMode,
+        stopOnBusy: true,
+      });
+    },
+  );
 
   // An accepted Stop must invalidate waiting retries before releasing the thread lock.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
@@ -19831,10 +19960,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const dispatch = threadDispatch
       .withLock(commandThreadId(command), dispatchWithReceiptEffect(command))
       .pipe(
-        Effect.tap((result) =>
-          command.type !== "thread.runtime-mode.set" || result.replayed
-            ? Effect.void
-            : syncMemberThreadsAfterHostModeChange(command),
+        Effect.tap(() =>
+          command.type === "thread.runtime-mode.set"
+            ? syncMemberThreadsAfterHostModeChange(command)
+            : Effect.void,
         ),
       );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
@@ -20144,6 +20273,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Projections already contain historical terminals; replaying them delays startup queue promotion with database size.
   const terminalEventsAfterSequence = yield* eventSink.latestSequence().pipe(Effect.orDie);
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })
+    .pipe(
+      Stream.filter(
+        (stored) =>
+          stored.event.type === "run.updated" &&
+          (stored.event.payload.status === "completed" ||
+            stored.event.payload.status === "interrupted" ||
+            stored.event.payload.status === "failed" ||
+            stored.event.payload.status === "cancelled" ||
+            stored.event.payload.status === "rolled_back") &&
+          pendingHostModeClamps.has(stored.event.threadId),
+      ),
+      Stream.runForEach((stored) =>
+        retryPendingHostModeClamp(stored.event.threadId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Room host runtime mode retry failed", { cause }).pipe(Effect.asVoid),
+          ),
+        ),
+      ),
+      withoutParentSpan,
+      Effect.forkScoped,
+    );
   // Filter run updates before buffering so blocked queue promotion does not retain unrelated tool bodies.
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.updated" })

@@ -1796,6 +1796,7 @@ it.effect("thread.stop does not force-bypass the fence for an active allowMcp=fa
           roomId: RoomId.make("room:allow-mcp-false"),
           instanceId: RoomMemberInstanceId.make("rmi:allow-mcp-false"),
           effectiveRuntimeModeCeiling: "approval-required" as const,
+          hostThreadRuntimeMode: "approval-required" as const,
           allowedFolders: new Map([[ProjectId.make("project:scratch"), "read-only" as const]]),
           isScratchZeroFolder: false,
           boundProjectId: ProjectId.make("project:scratch"),

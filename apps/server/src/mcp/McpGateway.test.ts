@@ -776,6 +776,7 @@ it.live("refuses room members that are tombstoned or have MCP disabled with 403"
       roomId: RoomId.make("room:gateway-test"),
       instanceId: RoomMemberInstanceId.make("rmi:gateway-test"),
       effectiveRuntimeModeCeiling: "approval-required",
+      hostThreadRuntimeMode: "approval-required",
       allowedFolders: new Map<ProjectId, "read-write">([
         [ProjectId.make("project:gateway-test"), "read-write"],
       ]),

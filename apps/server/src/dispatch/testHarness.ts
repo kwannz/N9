@@ -8,6 +8,7 @@ import {
   RoomMemberInstanceId,
   RunId,
   ThreadId,
+  type ManagedPolicySummary,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -18,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -43,6 +45,7 @@ const defaultAccess = (
   roomId: RoomId.make("room-1"),
   instanceId: RoomMemberInstanceId.make("rmi:worker-1"),
   effectiveRuntimeModeCeiling: "full-access",
+  hostThreadRuntimeMode: "full-access",
   allowedFolders: new Map([[projectId, "read-write"]]),
   isScratchZeroFolder: false,
   boundProjectId: projectId,
@@ -192,7 +195,10 @@ export const makeControl = (): DispatchTestControl => ({
   access: defaultAccess(),
 });
 
-export const makeDispatchTestLayer = (control: DispatchTestControl) => {
+export const makeDispatchTestLayer = (
+  control: DispatchTestControl,
+  options?: { readonly managedPolicy?: ManagedPolicySummary },
+) => {
   const fakeThreads = {
     getThreadProjection: (threadId: ThreadId) => {
       const failure = control.threadProjectionFailure?.(threadId);
@@ -360,6 +366,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
       : fakeGitBase;
 
   const sqlite = SqlitePersistence.layerMemory;
+  const settingsLayer = ServerSettings.layerTest({}, options?.managedPolicy);
   const realOutboxLayer = EffectOutbox.layer.pipe(Layer.provide(sqlite));
   const stores = Layer.effect(
     EffectOutbox.EffectOutboxV2,
@@ -410,6 +417,7 @@ export const makeDispatchTestLayer = (control: DispatchTestControl) => {
     accessLayer,
     lockLayer,
     setupTrackerLayer,
+    settingsLayer,
   );
   const serviceLayer = DispatchService.layer.pipe(Layer.provideMerge(infra));
   const effectsLayer = DispatchEffects.layer.pipe(Layer.provideMerge(infra));

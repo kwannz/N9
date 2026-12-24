@@ -1283,6 +1283,7 @@ export interface RoomRow {
   readonly route_generation: number;
   readonly runtime_mode_ceiling: string;
   readonly host_thread_id: string | null;
+  readonly host_runtime_mode: string | null;
   readonly project_binding: string;
   readonly epoch: number;
 }
@@ -1292,9 +1293,14 @@ export const loadRoomRow = Effect.fn("DispatchStore.loadRoomRow")(function* (
   roomId: string,
 ) {
   const rows = yield* sql<RoomRow>`
-      SELECT room_id, archived_at, paused, route_generation, runtime_mode_ceiling, host_thread_id,
-        project_binding, epoch
-      FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      SELECT r.room_id, r.archived_at, r.paused, r.route_generation, r.runtime_mode_ceiling,
+        r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
+        r.project_binding, r.epoch
+      FROM rooms r
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
+      WHERE r.room_id = ${roomId}
+      LIMIT 1
     `;
   return rows[0];
 });

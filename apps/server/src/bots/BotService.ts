@@ -514,11 +514,22 @@ const hostRuntimeModeFor = Effect.fn("BotService.hostRuntimeModeFor")(function* 
       .getThreadShell(ThreadId.make(hostThreadId))
       .pipe(Effect.option);
     if (Option.isSome(maybeShell)) {
-      const shell = maybeShell.value as { readonly runtimeMode?: RuntimeMode } | null | undefined;
-      if (shell?.runtimeMode !== undefined) return shell.runtimeMode;
+      const shell = maybeShell.value as
+        | { readonly runtimeMode?: RuntimeMode; readonly deletedAt?: unknown }
+        | null
+        | undefined;
+      if (
+        (shell?.deletedAt === null || shell?.deletedAt === undefined) &&
+        shell?.runtimeMode !== undefined
+      ) {
+        return shell.runtimeMode;
+      }
     }
   }
-  return Option.getOrUndefined(decodeRuntimeMode(projectedMode ?? ""));
+  return Option.getOrElse(
+    decodeRuntimeMode(projectedMode ?? ""),
+    () => "approval-required" as const,
+  );
 });
 
 const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
@@ -565,7 +576,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     FROM room_member_instances rmi
     JOIN rooms r ON r.room_id = rmi.room_id
     LEFT JOIN orchestration_v2_projection_threads host_pt
-      ON host_pt.thread_id = r.host_thread_id
+      ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
     WHERE rmi.source_bot_id = ${params.botId} AND rmi.status <> 'removed'
   `.pipe(Effect.mapError(mapSqlError));
   const clamps: Array<MembershipClamp> = [];
@@ -1022,7 +1033,7 @@ const makeBotService = Effect.gen(function* () {
       FROM rooms r
       JOIN room_member_instances rmi ON rmi.room_id = r.room_id
       LEFT JOIN orchestration_v2_projection_threads host_pt
-        ON host_pt.thread_id = r.host_thread_id
+        ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
       WHERE r.room_id = ${roomId} AND rmi.instance_id = ${instanceId}
       LIMIT 1
     `.pipe(Effect.orElseSucceed(() => []));

@@ -27,7 +27,7 @@ export const RoomMemberInstanceId = TrimmedNonEmptyString.check(
 ).pipe(Schema.brand("RoomMemberInstanceId"));
 export type RoomMemberInstanceId = typeof RoomMemberInstanceId.Type;
 
-export const RoomMemberStatus = Schema.Literals(["active", "paused", "removed"]);
+export const RoomMemberStatus = Schema.Literals(["active", "removed"]);
 export type RoomMemberStatus = typeof RoomMemberStatus.Type;
 
 /** Tri-state override entry so overriding a field to `null` is unambiguous from inheriting the template default. */
