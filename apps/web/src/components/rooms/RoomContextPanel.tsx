@@ -78,6 +78,7 @@ export type RoomContextRoom = Pick<
       | "isZeroFolder"
       | "orchestration"
       | "runtimeModeCeiling"
+      | "hostThreadRuntimeMode"
       | "hasHostThread"
       | "projectBinding"
       | "paused"

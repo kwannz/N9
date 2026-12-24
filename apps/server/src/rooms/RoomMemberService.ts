@@ -1159,7 +1159,16 @@ const makeRoomMemberService = Effect.gen(function* () {
             threadId,
             runtimeMode: target,
           })
-          .pipe(Effect.ignore);
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Room member thread runtime mode clamp failed.", {
+                instanceId,
+                threadId,
+                runtimeMode: target,
+                cause,
+              }),
+            ),
+          );
       }
     },
   );

@@ -990,7 +990,15 @@ const makeBotService = Effect.gen(function* () {
         threadId,
         runtimeMode: target,
       })
-      .pipe(Effect.ignore);
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Bot member thread runtime mode clamp failed.", {
+            threadId,
+            runtimeMode: target,
+            cause,
+          }),
+        ),
+      );
   });
 
   const readRuntimeModeContext = Effect.fn("BotService.readRuntimeModeContext")(function* (

@@ -181,6 +181,14 @@ const payloadOf = (sql: SqlClient.SqlClient, threadId: string) =>
     (rows) => JSON.parse(rows[0]?.payload_json ?? "null") as Record<string, unknown>,
   );
 
+const eventPayloadOf = (sql: SqlClient.SqlClient, eventId: string) =>
+  Effect.map(
+    sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_events WHERE event_id = ${eventId} LIMIT 1
+    `,
+    (rows) => JSON.parse(rows[0]?.payload_json ?? "null") as Record<string, unknown>,
+  );
+
 const payloadModeOf = (sql: SqlClient.SqlClient, threadId: string) =>
   Effect.map(
     sql<{ readonly payload_json: string }>`
@@ -618,6 +626,70 @@ describe("F029 Room runtime mode ceiling backfill", () => {
       assert.strictEqual(ledger[0]?.migration_id, 29);
       assert.strictEqual(ledger[0]?.name, "F029_RoomRuntimeModeCeilingBackfill");
       assert.deepStrictEqual(yield* runForkMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("caps F029 upgrades by managed policy and updates every v2 thread event", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertTemplate(sql);
+      const roomId = "room:org-cap";
+      yield* insertRoom(sql, { roomId, ceiling: "approval-required" });
+      yield* insertMember(sql, {
+        roomId,
+        instanceId: "rmi:org-member",
+        baselineJson: JSON.stringify({ runtimeModeLimit: "full-access" }),
+      });
+      yield* insertMember(sql, {
+        roomId,
+        instanceId: "rmi:org-archived-member",
+        baselineJson: JSON.stringify({ runtimeModeLimit: "full-access" }),
+      });
+      yield* insertThread(sql, {
+        roomId,
+        instanceId: "rmi:org-member",
+        threadId: "thread:org-cap",
+      });
+      yield* insertThread(sql, {
+        roomId,
+        instanceId: "rmi:org-archived-member",
+        threadId: "thread:org-archived-cap",
+      });
+      yield* sql`
+        UPDATE orchestration_v2_projection_threads
+        SET archived_at = '2026-01-02T00:00:00.000Z'
+        WHERE thread_id = 'thread:org-archived-cap'
+      `;
+      yield* sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+          actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES
+          ('event:org-mode', 'thread', 'thread:org-cap', 1, 'thread.runtime-mode-updated', ${now},
+           'user', ${JSON.stringify({ id: "thread:org-cap", title: "Second", runtimeMode: "approval-required" })}, '{}', 2),
+          ('event:org-meta', 'thread', 'thread:org-cap', 2, 'thread.metadata-updated', ${now},
+           'user', ${JSON.stringify({ id: "thread:org-cap", title: "Meta", runtimeMode: "approval-required" })}, '{}', 2),
+          ('event:org-auto', 'thread', 'thread:org-cap', 3, 'thread.runtime-mode-updated', ${now},
+           'user', ${JSON.stringify({ id: "thread:org-cap", runtimeMode: "auto" })}, '{}', 2),
+          ('event:org-v1', 'thread', 'thread:org-cap', 4, 'thread.created', ${now},
+           'user', ${JSON.stringify({ id: "thread:org-cap", runtimeMode: "approval-required" })}, '{}', 1)
+      `;
+      yield* applyF029RoomRuntimeModeCeilingBackfill(sql, { managedMaxRuntimeMode: "auto" });
+      assert.strictEqual(yield* ceilingOf(sql, roomId), "auto");
+      assert.strictEqual(yield* threadModeOf(sql, "thread:org-cap"), "auto");
+      assert.strictEqual(yield* threadModeOf(sql, "thread:org-archived-cap"), "approval-required");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:thread:org-cap")).runtimeMode, "auto");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:thread:org-cap")).title, "Keep title");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:org-mode")).runtimeMode, "auto");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:org-mode")).title, "Second");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:org-meta")).runtimeMode, "auto");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:org-meta")).title, "Meta");
+      assert.strictEqual((yield* eventPayloadOf(sql, "event:org-auto")).runtimeMode, "auto");
+      assert.strictEqual(
+        (yield* eventPayloadOf(sql, "event:org-v1")).runtimeMode,
+        "approval-required",
+      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

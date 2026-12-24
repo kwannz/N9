@@ -133,6 +133,7 @@ export function MemberInstanceEditor(props: {
   readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
     readonly projectBinding?: Room["projectBinding"];
     readonly runtimeModeCeiling?: Room["runtimeModeCeiling"];
+    readonly hostThreadRuntimeMode?: Room["hostThreadRuntimeMode"];
   };
   readonly member: RoomInstanceMember;
   readonly template: BotTemplate | null;
@@ -204,6 +205,7 @@ export function MemberInstanceEditor(props: {
     draft.runtimeModeLimit === "inherit" ? baselineRuntimeModeLimit : draft.runtimeModeLimit;
   const roomRuntimeModeCeiling = props.room.runtimeModeCeiling ?? "approval-required";
   const managedRuntimeModeCeiling = managedPolicy?.limits?.maxRuntimeMode;
+  const hostThreadRuntimeMode = props.room.hostThreadRuntimeMode;
   const roomMounts = roomMountedFolders(props.room);
   const effectiveFolders =
     boundProjectId === null
@@ -218,29 +220,36 @@ export function MemberInstanceEditor(props: {
     (boundProjectId === null
       ? effectiveFolders.some((folder) => folder.access === "read-write")
       : boundFolderAccess === "read-write");
+  const runtimeModeCaps = [
+    { key: "room" as const, ceiling: roomRuntimeModeCeiling },
+    ...(managedRuntimeModeCeiling === undefined
+      ? []
+      : [{ key: "policy" as const, ceiling: managedRuntimeModeCeiling }]),
+    ...(hostThreadRuntimeMode === undefined
+      ? []
+      : [{ key: "host" as const, ceiling: hostThreadRuntimeMode }]),
+  ];
   let effectiveRuntimeModeLimit = rawRuntimeModeLimit;
-  if (isRuntimeModeAbove(effectiveRuntimeModeLimit, roomRuntimeModeCeiling)) {
-    effectiveRuntimeModeLimit = roomRuntimeModeCeiling;
+  for (const cap of runtimeModeCaps) {
+    if (isRuntimeModeAbove(effectiveRuntimeModeLimit, cap.ceiling)) {
+      effectiveRuntimeModeLimit = cap.ceiling;
+    }
   }
-  if (
-    managedRuntimeModeCeiling !== undefined &&
-    isRuntimeModeAbove(effectiveRuntimeModeLimit, managedRuntimeModeCeiling)
-  ) {
-    effectiveRuntimeModeLimit = managedRuntimeModeCeiling;
-  }
-  const limitedByRoomCeiling =
-    isRuntimeModeAbove(rawRuntimeModeLimit, roomRuntimeModeCeiling) &&
-    (managedRuntimeModeCeiling === undefined ||
-      !isRuntimeModeAbove(roomRuntimeModeCeiling, managedRuntimeModeCeiling));
-  const limitedByManagedPolicy =
-    managedRuntimeModeCeiling !== undefined &&
-    isRuntimeModeAbove(rawRuntimeModeLimit, managedRuntimeModeCeiling);
   const limitedByFolderOrScratch =
     !elevatedThreadAllowed && isRuntimeModeAbove(effectiveRuntimeModeLimit, "approval-required");
   if (limitedByFolderOrScratch) {
     effectiveRuntimeModeLimit = "approval-required";
   }
-  const managedPolicyLimitMessage = limitedByManagedPolicy
+  const limitingRuntimeModeCap =
+    runtimeModeCaps.find(
+      (cap) =>
+        isRuntimeModeAbove(rawRuntimeModeLimit, cap.ceiling) &&
+        cap.ceiling === effectiveRuntimeModeLimit,
+    ) ?? null;
+  const showRoomCeilingLimit = limitingRuntimeModeCap?.key === "room";
+  const showManagedPolicyLimit = limitingRuntimeModeCap?.key === "policy";
+  const showHostThreadLimit = limitingRuntimeModeCap?.key === "host";
+  const managedPolicyLimitMessage = showManagedPolicyLimit
     ? runtimeModeDenial(managedPolicy, rawRuntimeModeLimit, m)
     : undefined;
   const effectiveRuntimeModeLabel = m(runtimeModeConfig[effectiveRuntimeModeLimit].label);
@@ -445,7 +454,7 @@ export function MemberInstanceEditor(props: {
       <p className="text-muted-foreground text-xs" data-member-effective-runtime-mode>
         {m(msg`Effective permission: ${{ mode: effectiveRuntimeModeLabel }}`)}
       </p>
-      {limitedByRoomCeiling ? (
+      {showRoomCeilingLimit ? (
         <p role="status" className="text-xs text-info-foreground" data-member-runtime-mode-ceiling>
           {m(
             msg`Limited by the room permission ceiling to ${{ mode: effectiveRuntimeModeLabel }}.`,
@@ -457,6 +466,13 @@ export function MemberInstanceEditor(props: {
           {managedPolicyLimitMessage}
         </p>
       )}
+      {showHostThreadLimit ? (
+        <p role="status" className="text-xs text-info-foreground" data-member-runtime-mode-host>
+          {m(
+            msg`Limited by the host thread's runtime mode to ${{ mode: effectiveRuntimeModeLabel }}.`,
+          )}
+        </p>
+      ) : null}
       {limitedByFolderOrScratch ? (
         <p
           role="status"

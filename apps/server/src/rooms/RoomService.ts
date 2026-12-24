@@ -283,6 +283,7 @@ interface RoomRow {
   readonly room_id: string;
   readonly name: string;
   readonly host_thread_id: string | null;
+  readonly host_runtime_mode?: string | null;
   readonly human_name: string;
   readonly reply_policy: string;
   readonly handoff_limit: number;
@@ -1019,7 +1020,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           threadId,
           runtimeMode: target,
         })
-        .pipe(Effect.ignore);
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Room thread runtime mode clamp failed.", {
+              threadId,
+              target,
+              cause,
+            }),
+          ),
+        );
     }
   });
 
@@ -1161,7 +1170,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           threadId: plan.threadId,
           runtimeMode: target,
         })
-        .pipe(Effect.ignore);
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Room thread runtime mode clamp failed.", {
+              threadId: plan.threadId,
+              target,
+              cause,
+            }),
+          ),
+        );
     }
   });
 
@@ -1454,6 +1471,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       runtimeModeDecode(row.runtime_mode_ceiling),
       () => "approval-required" as const,
     );
+    const hostThreadRuntimeMode = Option.getOrElse(
+      runtimeModeDecode(row.host_runtime_mode ?? ""),
+      () => runtimeModeCeiling,
+    );
     const orchestration = Option.getOrElse(
       orchestrationDecode(parseJson(row.orchestration_json)),
       () =>
@@ -1476,6 +1497,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       archivedAt: row.archived_at ?? null,
       mountedFolders,
       runtimeModeCeiling,
+      hostThreadRuntimeMode,
       orchestration,
       routeGeneration: row.route_generation,
       metadataVersion: row.metadata_version,
@@ -1941,6 +1963,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const routeRow = yield* readRouteRow(roomId);
     const room = roomOfRow(roomRow, folderRows);
     const { members, routeMembers } = yield* loadMembers(roomRow, room);
+    const hostThreadRuntimeMode = routeMembers.find(
+      (member) => member.kind === "human",
+    )?.runtimeMode;
+    const roomWithHostMode =
+      hostThreadRuntimeMode === undefined ? room : { ...room, hostThreadRuntimeMode };
     const baseState =
       routeRow === undefined
         ? emptyRoomRouteState(roomId, room.handoffLimit)
@@ -1950,7 +1977,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       canonicalUtterances.length > baseState.humanUtterances.length
         ? { ...baseState, humanUtterances: canonicalUtterances }
         : baseState;
-    return { room, members, routeMembers, state } satisfies LoadedRoom;
+    return { room: roomWithHostMode, members, routeMembers, state } satisfies LoadedRoom;
   });
 
   const summaryOf = (loaded: LoadedRoom): RoomSummary => ({
@@ -3050,17 +3077,21 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (knownThreadId !== undefined) {
       const shell = yield* threadShell(knownThreadId);
       if (shell === null || shell.deletedAt === null) {
-        const runtimeMode =
+        const boundedLimit =
+          instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
+        const currentRuntimeMode =
           shell?.runtimeMode ??
           loaded.routeMembers.find((candidate) => candidate.threadId === knownThreadId)
             ?.runtimeMode ??
-          instanceConfig?.effective.effectiveRuntimeModeLimit ??
-          effectiveRoomCeiling;
+          boundedLimit;
         return {
           kind: "thread",
           projectId: folder,
           threadId: knownThreadId,
-          runtimeMode: effectiveFolderMode === "read-only" ? "approval-required" : runtimeMode,
+          runtimeMode:
+            effectiveFolderMode === "read-only"
+              ? "approval-required"
+              : minRuntimeMode(currentRuntimeMode, boundedLimit, bounds.hostThreadRuntimeMode),
           bindingKind: "mounted",
           scratchDir: null,
           record: row?.threadId !== knownThreadId,
@@ -5032,6 +5063,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 `commandId '${trimmedCommandId}' was already used for a different room action or payload.`,
               );
             }
+            const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+            yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
             return yield* getRoom(input.roomId);
           }
         }
@@ -5382,6 +5415,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             stopIsolatedSessions: shouldStopIsolated,
           });
         }
+        const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
         return yield* getRoom(input.roomId);
       }),
     );
@@ -5391,6 +5426,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const roomRows = yield* sql<RoomListRow>`
         SELECT
           rooms.*,
+          host_pt.runtime_mode AS host_runtime_mode,
           room_route_state.room_id AS route_room_id,
           room_route_state.epoch AS route_epoch,
           room_route_state.last_sequence AS route_last_sequence,
@@ -5408,6 +5444,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           room_route_state.command_receipts_json AS route_command_receipts_json,
           room_route_state.updated_at AS route_updated_at
         FROM rooms
+        LEFT JOIN orchestration_v2_projection_threads host_pt
+          ON host_pt.thread_id = rooms.host_thread_id AND host_pt.deleted_at IS NULL
         LEFT JOIN room_route_state ON room_route_state.room_id = rooms.room_id
         ORDER BY rooms.created_at DESC
       `.pipe(Effect.mapError(toRoomError("list rooms")));
@@ -6600,10 +6638,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         yield* authorizeAction("rooms.unarchive");
-        yield* loadRoom(roomId);
+        const loaded = yield* loadRoom(roomId);
         yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${roomId}`.pipe(
           Effect.mapError(toRoomError("restore a room")),
         );
+        const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        yield* syncRoomThreadRuntimeModes(roomId, ceiling, ceiling);
         return yield* getRoom(roomId);
       }),
     );

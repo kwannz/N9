@@ -24468,5 +24468,6 @@
   "3621f470460ec74d": "Room permission ceiling",
   "0c84d0ff6ee297e6": ["Effective permission: ", ["mode"]],
   "1c79f50078f981c3": ["Limited by the room permission ceiling to ", ["mode"], "."],
-  "55f0b215d0135b77": "Read-only folders and scratch threads stay at Supervised."
+  "55f0b215d0135b77": "Read-only folders and scratch threads stay at Supervised.",
+  "faf2f9cef6e8f491": ["Limited by the host thread's runtime mode to ", ["mode"], "."]
 }

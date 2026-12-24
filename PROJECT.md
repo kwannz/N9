@@ -41,7 +41,7 @@ git merge --no-ff vX.Y.Z
 
 - BotTemplate 是可复用、带版本号的模板；Room 添加成员时从模板实例化隔离的 `RoomMemberInstance`（独立身份、会话、记忆与生命周期），模板变更不会静默影响已运行的成员。
 - 一个 Room 只绑定一个项目（`rooms.project_binding = 'project'|'legacy'`，单个 `room_folders` 挂载与真实 `host_thread_id`），在项目工作区内运行；旧版 0/多文件夹/无宿主线程房间保留为只读历史，可通过 `rooms.bindProject` 绑定。
-- 成员实例支持本 Room 覆盖：显示名、`runtimeModeLimit`、`Allow MCP tools`、项目访问范围（不能排除房间绑定项目，也不能扩大房间权限）；有效权限取成员设置、房间上限、host thread 当前模式与组织 managed policy 上限中最严格者。房间权限上限在新建房间未显式指定时默认 **Full access**；成员/模板权限提升时向仍停留在旧有效权限的活跃成员线程派发 `thread.runtime-mode.set`，只读或 scratch 文件夹线程保持 **Supervised**，不覆盖用户手选的其他模式。Web 的房间创建与编排上限选择器会用 `runtimeModeDenial` 禁用管理策略不允许的选项，成员编辑器提示会同时说明房间上限、管理策略及只读/scratch 文件夹的最终生效权限。
+- 成员实例支持本 Room 覆盖：显示名、`runtimeModeLimit`、`Allow MCP tools`、项目访问范围（不能排除房间绑定项目，也不能扩大房间权限）；有效权限取成员设置、房间上限、host thread 当前模式与组织 managed policy 上限中最严格者，并在运行时策略求值点（`RoomAccessPolicy`、`ThreadAccessPolicyPort`、`RuntimePolicy`/Orchestrator ceiling refusal、启动对账器）统一执行，阻止成员通过 ChatView 或直接 `thread.runtime-mode.set` 超过 host thread 当前模式。房间权限上限在新建房间未显式指定时默认 **Full access**；成员/模板权限提升时向仍停留在旧有效权限的活跃成员线程派发 `thread.runtime-mode.set`，只读或 scratch 文件夹线程保持 **Supervised**，不覆盖用户手选的其他模式。Web 的房间创建与编排上限选择器会用 `runtimeModeDenial` 禁用管理策略不允许的选项，成员编辑器提示会计入房间上限、管理策略与 host thread 当前模式并对相同上限去重说明。启动对账器同样叠加组织 `managedPolicy.limits.maxRuntimeMode` 与 host thread 当前模式，无法取得组织上限时记录回退。
 - 模板默认软删、移出成员 tombstone；移除跨群全局 `bots.admin` 开关，改为 Room 级目录/能力授权；移出成员前中断在途 provider run。
 - 移除了仓库内 `n9-bots/` 个人样例目录，不再在运行期自动导入。
 
@@ -87,7 +87,8 @@ git merge --no-ff vX.Y.Z
 - F023–F025：RoomDispatch 台账、升级与 live 归一化。
 - F027：重建 `orchestration_v2_projection_threads_active_shell_idx`，在 `project_id` 后补入 `deleted_at`、`archived_at` 谓词列，使 `listOlderSettledThreads` 的旧线程分页与计数查询保持覆盖索引读取。
 - F028：新增 `rooms.project_binding`（`project`/`legacy`，默认 `legacy`）并回填单挂载、真实宿主线程、成员授权含该项目且无 active scratch/异项目线程的房间为 `project`；新增 `room_human_utterances.thread_id` 并回填旧宿主线程引用。
-- F029：对 `rooms.runtime_mode_ceiling = 'approval-required'` 且存在活跃 bot 成员 raw `runtimeModeLimit` 更高的房间，将房间上限提升到该最大 raw 值（上限 `full-access`），并把仍停留在旧有效权限（`approval-required`）的活跃成员线程提升到 `min(raw, 房间上限, host thread 当前模式)`；遵守 archived/legacy/只读挂载/read-only/scratch/host 守卫；同步投影与事件 payload；幂等可重跑。
+- F029：对 `rooms.runtime_mode_ceiling = 'approval-required'` 且存在活跃 bot 成员 raw `runtimeModeLimit` 更高的房间，将房间上限提升到该最大 raw 值（上限 `full-access`），并把仍停留在旧有效权限（`approval-required`）的活跃成员线程提升到 `min(raw, 房间上限, host thread 当前模式, 组织 managedPolicy.limits.maxRuntimeMode)`；遵守 archived/legacy/只读挂载/read-only/scratch/host 守卫；同步投影与 v2 事件 payload；幂等可重跑。迁移入口支持显式 `managedMaxRuntimeMode` 输入，缺失时由启动对账器读取 `ServerSettings.managedPolicy` 兜底并记录。
+- 归档/legacy 房间的 Bot 向下夹紧由 Orchestrator 策略安全放行（仅允许非提升的 `thread.runtime-mode-updated`），`rooms.unarchive` / `rooms.bindProject` 完成后补一次成员线程同步，避免陈旧高位模式残留。
 - 上游主账本保持不动；fork 迁移文件按需 import，启动时自动执行。
 
 ## 4. 关键代码位置

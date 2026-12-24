@@ -33,6 +33,7 @@ export type ThreadAccessResolution =
       readonly roomId: RoomId;
       readonly instanceId: RoomMemberInstanceId;
       readonly effectiveRuntimeModeCeiling: RuntimeMode;
+      readonly hostThreadRuntimeMode?: RuntimeMode;
       readonly allowedFolders: ReadonlyMap<ProjectId, RoomFolderAccessMode>;
       readonly isScratchZeroFolder: boolean;
       /** Exact projectId bound to this thread row (enforced for 0-folder scratch threads). */
@@ -47,6 +48,9 @@ export type ThreadAccessResolution =
 
 export interface ThreadAccessPolicyPortShape {
   readonly resolveThreadAccess: (threadId: ThreadId) => Effect.Effect<ThreadAccessResolution>;
+  readonly listRoomMemberThreadsForHost?: (
+    hostThreadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>>;
 }
 
 export const ThreadAccessPolicyPort = Context.Reference<ThreadAccessPolicyPortShape | undefined>(
@@ -601,7 +605,11 @@ export function evaluateRoomThreadAccessPolicy(input: {
       const isReadOnlyOrZeroFolder = access.isScratchZeroFolder || folderAccess !== "read-write";
       const maxRuntimeMode: RuntimeMode = isReadOnlyOrZeroFolder
         ? "approval-required"
-        : minRuntimeMode(access.effectiveRuntimeModeCeiling, managedMaxRuntimeMode);
+        : minRuntimeMode(
+            access.effectiveRuntimeModeCeiling,
+            access.hostThreadRuntimeMode,
+            managedMaxRuntimeMode,
+          );
       return {
         kind: "allowed",
         maxRuntimeMode,

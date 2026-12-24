@@ -380,4 +380,74 @@ describe("MemberInstanceEditor", () => {
       .element(document.querySelector("[data-member-runtime-mode-folder-limit]") as HTMLElement)
       .toHaveTextContent("Read-only folders and scratch threads stay at Supervised.");
   });
+
+  it("shows a host thread mode hint when the host thread caps the effective permission", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "full-access" as const,
+      overrides: {
+        runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{
+          ...room,
+          runtimeModeCeiling: "full-access",
+          hostThreadRuntimeMode: "approval-required",
+        }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-effective-runtime-mode]") as HTMLElement)
+      .toHaveTextContent("Effective permission: Supervised");
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-host]") as HTMLElement)
+      .toHaveTextContent("Limited by the host thread's runtime mode to Supervised.");
+    expect(document.querySelector("[data-member-runtime-mode-ceiling]")).toBeNull();
+    expect(document.querySelector("[data-member-runtime-mode-policy]")).toBeNull();
+  });
+
+  it("deduplicates tied room and managed policy ceiling hints", async () => {
+    setup();
+    state.managedPolicy = {
+      organization: "Acme",
+      lockedSettings: [],
+      limits: { maxRuntimeMode: "auto" },
+    };
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "full-access" as const,
+      overrides: {
+        runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{
+          ...room,
+          runtimeModeCeiling: "auto",
+          hostThreadRuntimeMode: "auto",
+        }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-ceiling]") as HTMLElement)
+      .toHaveTextContent("Limited by the room permission ceiling to Auto.");
+    expect(document.querySelector("[data-member-runtime-mode-policy]")).toBeNull();
+    expect(document.querySelector("[data-member-runtime-mode-host]")).toBeNull();
+  });
 });

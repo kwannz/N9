@@ -7213,7 +7213,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           event.type === "thread.runtime-mode-updated" ||
           event.type === "thread.created",
       );
-      if (evaluated.kind === "denied" && blocksDenied) {
+      const safeDownwardOnly =
+        existingThread !== null &&
+        threadEvents.length > 0 &&
+        threadEvents.every(
+          (event) =>
+            event.type === "thread.runtime-mode-updated" &&
+            !isRuntimeModeAbove(event.payload.runtimeMode, existingThread.runtimeMode),
+        );
+      if (evaluated.kind === "denied" && blocksDenied && !safeDownwardOnly) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -19724,6 +19732,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   }, withCommandMetrics);
 
+  let dispatchWithReceiptImpl: (
+    command: DispatchCommand,
+  ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error> = () =>
+    Effect.die("Orchestrator dispatch loop is not initialized.");
+
+  const syncMemberThreadsAfterHostModeChange = Effect.fn(
+    "OrchestrationV2.syncMemberThreadsAfterHostModeChange",
+  )(function* (command: Extract<DispatchCommand, { readonly type: "thread.runtime-mode.set" }>) {
+    const accessPort = yield* ThreadAccessPolicyPort;
+    if (accessPort === undefined || accessPort.listRoomMemberThreadsForHost === undefined) return;
+    const memberThreadIds = yield* accessPort.listRoomMemberThreadsForHost(command.threadId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room host runtime mode sync could not list member threads", {
+          hostThreadId: command.threadId,
+          cause,
+        }).pipe(Effect.as([] as ReadonlyArray<ThreadId>)),
+      ),
+    );
+    for (const memberThreadId of memberThreadIds) {
+      const thread = yield* findThread(memberThreadId).pipe(
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+      if (thread === null || thread.deletedAt !== null) continue;
+      const access = yield* accessPort
+        .resolveThreadAccess(memberThreadId)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
+      if (access === null || access.kind !== "active_room_member") continue;
+      const evaluated = evaluateRoomThreadAccessPolicy({
+        access,
+        threadId: memberThreadId,
+        projectId: thread.projectId,
+        managedMaxRuntimeMode: runtimeModeCeiling?.maxRuntimeMode,
+        managedOrganization: runtimeModeCeiling?.organization,
+      });
+      if (evaluated.kind !== "allowed") continue;
+      if (!isRuntimeModeAbove(thread.runtimeMode, evaluated.maxRuntimeMode)) continue;
+      yield* dispatchWithReceiptImpl({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make(
+          `host-mode-clamp:${command.commandId}:${memberThreadId}:${evaluated.maxRuntimeMode}`,
+        ),
+        threadId: memberThreadId,
+        runtimeMode: evaluated.maxRuntimeMode,
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Room member thread could not be clamped after host mode change", {
+            hostThreadId: command.threadId,
+            memberThreadId,
+            cause,
+          }).pipe(Effect.asVoid),
+        ),
+      );
+    }
+  });
+
   // An accepted Stop must invalidate waiting retries before releasing the thread lock.
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
@@ -19765,10 +19828,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* ensureLaunchWorktree(command);
     }
-    const dispatch = threadDispatch.withLock(
-      commandThreadId(command),
-      dispatchWithReceiptEffect(command),
-    );
+    const dispatch = threadDispatch
+      .withLock(commandThreadId(command), dispatchWithReceiptEffect(command))
+      .pipe(
+        Effect.tap((result) =>
+          command.type !== "thread.runtime-mode.set" || result.replayed
+            ? Effect.void
+            : syncMemberThreadsAfterHostModeChange(command),
+        ),
+      );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -20494,6 +20562,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Stream.map((stored) => stored.event),
       Stream.mapError((cause) => new OrchestratorDomainEventStreamError({ cause })),
     );
+
+  dispatchWithReceiptImpl = dispatchWithReceipt;
 
   return OrchestratorV2.of({
     resumeQueuedRuns,

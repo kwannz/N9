@@ -118,6 +118,8 @@ export const Room = Schema.Struct({
   mountedFolders: Schema.optional(Schema.Array(RoomFolderMount)),
   /** Mandatory room-wide runtime mode ceiling; new rooms default to `full-access`, while older rows fall back to `approval-required`. */
   runtimeModeCeiling: Schema.optional(RuntimeMode),
+  /** Current runtime mode of the room's host thread when the server can resolve it. */
+  hostThreadRuntimeMode: Schema.optional(RuntimeMode),
   /** Room orchestration mode (router or group_engine). */
   orchestration: Schema.optional(RoomOrchestrationPolicy),
   /** Bumped on structural membership/folder/epoch/orchestration changes, never on rename. */

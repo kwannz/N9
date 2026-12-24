@@ -763,6 +763,44 @@ describe("ThreadAccessPolicyPort Orchestrator enforcement", () => {
           maxRuntimeMode: "approval-required",
           isReadOnlyOrZeroFolder: true,
         });
+        expect(
+          evaluateRoomThreadAccessPolicy({
+            access: {
+              kind: "active_room_member",
+              roomId: RoomId.make("room-1"),
+              instanceId: RoomMemberInstanceId.make("rmi:host-cap"),
+              effectiveRuntimeModeCeiling: "full-access",
+              hostThreadRuntimeMode: "approval-required",
+              allowedFolders: new Map([[projectAllowed, "read-write"]]),
+              boundProjectId: projectAllowed,
+              isScratchZeroFolder: false,
+              allowMcp: true,
+            },
+            threadId: ThreadId.make("thread:host-cap"),
+            projectId: projectAllowed,
+            managedMaxRuntimeMode: "full-access",
+            managedOrganization: undefined,
+          }),
+        ).toMatchObject({ kind: "allowed", maxRuntimeMode: "approval-required" });
+        expect(
+          evaluateRoomThreadAccessPolicy({
+            access: {
+              kind: "active_room_member",
+              roomId: RoomId.make("room-1"),
+              instanceId: RoomMemberInstanceId.make("rmi:managed-cap"),
+              effectiveRuntimeModeCeiling: "full-access",
+              hostThreadRuntimeMode: "full-access",
+              allowedFolders: new Map([[projectAllowed, "read-write"]]),
+              boundProjectId: projectAllowed,
+              isScratchZeroFolder: false,
+              allowMcp: true,
+            },
+            threadId: ThreadId.make("thread:managed-cap"),
+            projectId: projectAllowed,
+            managedMaxRuntimeMode: "auto",
+            managedOrganization: "Acme",
+          }),
+        ).toMatchObject({ kind: "allowed", maxRuntimeMode: "auto" });
 
         yield* projects.apply({
           sequence: 1,

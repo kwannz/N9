@@ -5,9 +5,11 @@
 import * as NodeCrypto from "node:crypto";
 import { CommandId, ProjectId, ThreadId, isRuntimeModeAbove } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import {
   ThreadAccessPolicyPort,
   evaluateRoomThreadAccessPolicy,
@@ -30,6 +32,15 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
     const policyPort = yield* ThreadAccessPolicyPort;
     if (policyPort === undefined) {
       return { scanned: 0, clamped: [] };
+    }
+    const maybeSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const managedPolicy = Option.isSome(maybeSettings)
+      ? maybeSettings.value.managedPolicy
+      : undefined;
+    if (Option.isNone(maybeSettings)) {
+      yield* Effect.logWarning(
+        "Room runtime mode reconciler could not read managed policy; organization ceiling is not applied.",
+      );
     }
 
     const activeThreads = yield* sql<{
@@ -58,8 +69,8 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
         access,
         threadId,
         projectId: ProjectId.make(row.project_id),
-        managedMaxRuntimeMode: undefined,
-        managedOrganization: undefined,
+        managedMaxRuntimeMode: managedPolicy?.limits?.maxRuntimeMode,
+        managedOrganization: managedPolicy?.organization,
       });
       const targetMode =
         evaluated.kind === "allowed" ? evaluated.maxRuntimeMode : "approval-required";
@@ -77,6 +88,18 @@ export const reconcileRoomRuntimeModes = Effect.fn("RoomRuntimeModeReconciler.re
         .pipe(Effect.option);
       if (result._tag === "Some") {
         clamped.push(threadId);
+        yield* Effect.logInfo("Room runtime mode reconciler clamped a member thread.", {
+          threadId,
+          from: thread.runtimeMode,
+          to: targetMode,
+          organization: managedPolicy?.organization,
+        });
+      } else {
+        yield* Effect.logWarning("Room runtime mode reconciler could not clamp a member thread.", {
+          threadId,
+          targetMode,
+          organization: managedPolicy?.organization,
+        });
       }
     }
 

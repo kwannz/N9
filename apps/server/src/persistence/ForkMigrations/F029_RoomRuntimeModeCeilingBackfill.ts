@@ -1,6 +1,6 @@
 // 职责：将旧默认 approval-required 房间的 ceiling 回填为活跃读写成员的最大 raw runtimeModeLimit，并同步升级仍停留在旧 effective 的既有成员线程。
 // 边界：只读取 rooms/room_folders/room_member_instances/room_instance_threads 与线程投影/事件；不触碰模板、成员行或归档/legacy 房间。
-// 不变量：只升不降；忽略 removed/损坏 JSON/只读挂载/scratch/read-only 线程；只升级 runtimeMode 仍等于旧 effective 的线程；重复执行安全。
+// 不变量：只升不降；目标叠加 host thread 当前模式与组织 managedPolicy.limits.maxRuntimeMode；忽略 removed/损坏 JSON/只读挂载/scratch/read-only/归档线程；只升级 runtimeMode 仍等于旧 effective 的线程；重复执行安全；迁移阶段拿不到组织上限时由 options 显式传入并记录，启动对账器兜底。
 import {
   MemberFolderAccess,
   ProjectId,
@@ -59,11 +59,16 @@ const minRuntimeMode = (first: RuntimeMode, ...rest: ReadonlyArray<RuntimeMode |
 
 export const applyF029RoomRuntimeModeCeilingBackfill = Effect.fn(
   "F029.applyRoomRuntimeModeCeilingBackfill",
-)(function* (sql: SqlClient.SqlClient) {
+)(function* (
+  sql: SqlClient.SqlClient,
+  options: { readonly managedMaxRuntimeMode?: RuntimeMode | undefined } = {},
+) {
+  const orgCeiling = options.managedMaxRuntimeMode;
   const rooms = yield* sql<{ readonly room_id: string; readonly host_runtime_mode: string | null }>`
       SELECT r.room_id, host_pt.runtime_mode AS host_runtime_mode
       FROM rooms r
-      LEFT JOIN orchestration_v2_projection_threads host_pt ON host_pt.thread_id = r.host_thread_id
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
       WHERE r.runtime_mode_ceiling = 'approval-required'
         AND r.archived_at IS NULL
         AND r.project_binding = 'project'
@@ -120,8 +125,10 @@ export const applyF029RoomRuntimeModeCeilingBackfill = Effect.fn(
       if (isRuntimeModeAbove(raw, resolved)) resolved = raw;
     }
     if (!isRuntimeModeAbove(resolved, "approval-required")) continue;
+    const nextRoomCeiling = minRuntimeMode(resolved, orgCeiling);
+    if (!isRuntimeModeAbove(nextRoomCeiling, "approval-required")) continue;
     yield* sql`
-        UPDATE rooms SET runtime_mode_ceiling = ${resolved}
+        UPDATE rooms SET runtime_mode_ceiling = ${nextRoomCeiling}
         WHERE room_id = ${room.room_id} AND runtime_mode_ceiling = 'approval-required'
       `;
     const threads = yield* sql<{
@@ -143,6 +150,7 @@ export const applyF029RoomRuntimeModeCeilingBackfill = Effect.fn(
           AND rit.thread_id NOT LIKE 'pending:%'
           AND pt.runtime_mode = 'approval-required'
           AND pt.deleted_at IS NULL
+          AND pt.archived_at IS NULL
       `;
     for (const thread of threads) {
       if (thread.binding_kind === "scratch") continue;
@@ -160,7 +168,7 @@ export const applyF029RoomRuntimeModeCeilingBackfill = Effect.fn(
       )?.access;
       if (threadFolderAccess !== "read-write") continue;
       const raw = rawLimitByMember.get(thread.instance_id) ?? "approval-required";
-      const nextMode = minRuntimeMode(raw, resolved, hostRuntimeMode);
+      const nextMode = minRuntimeMode(raw, nextRoomCeiling, hostRuntimeMode, orgCeiling);
       if (!isRuntimeModeAbove(nextMode, "approval-required")) continue;
       yield* sql`
           UPDATE orchestration_v2_projection_threads
@@ -189,5 +197,8 @@ export const applyF029RoomRuntimeModeCeilingBackfill = Effect.fn(
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  yield* Effect.logInfo(
+    "F029: organization runtime ceiling is unavailable during migration; startup reconciliation will enforce managed policy.",
+  );
   yield* applyF029RoomRuntimeModeCeilingBackfill(sql);
 });

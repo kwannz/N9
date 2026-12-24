@@ -14,7 +14,7 @@ import {
   RuntimeMode,
   effectiveInstanceFolders,
   effectiveInstanceFoldersForBoundProject,
-  type ThreadId,
+  ThreadId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +22,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { resolveEffectiveMemberConfig } from "../memberUpgrade.ts";
+import { memberThreadRuntimeCeiling, resolveEffectiveMemberConfig } from "../memberUpgrade.ts";
 import {
   ThreadAccessPolicyPort,
   type ThreadAccessPolicyPortShape,
@@ -51,6 +51,7 @@ interface ThreadBindingRow {
   readonly folder_access_json: string;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
+  readonly host_runtime_mode: string | null;
   readonly capabilities_json: string;
   readonly orchestration_json: string;
   readonly project_binding: string;
@@ -71,6 +72,7 @@ interface DispatchThreadRow {
   readonly route_generation: number;
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
+  readonly host_runtime_mode: string | null;
   readonly orchestration_json: string;
   readonly paused: number;
   readonly room_route_generation: number;
@@ -125,11 +127,14 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         rmi.capabilities_json,
         r.runtime_mode_ceiling,
         r.archived_at,
+        host_pt.runtime_mode AS host_runtime_mode,
         r.orchestration_json,
         r.project_binding
       FROM room_instance_threads rit
       JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
       JOIN rooms r ON r.room_id = rit.room_id
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
       WHERE rit.thread_id = ${threadId}
       LIMIT 1
     `;
@@ -159,8 +164,10 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           a.phase,
           a.project_id,
           a.route_generation,
+          a.route_generation,
           r.runtime_mode_ceiling,
           r.archived_at,
+          host_pt.runtime_mode AS host_runtime_mode,
           r.orchestration_json,
           r.project_binding,
           r.paused,
@@ -173,6 +180,8 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         FROM room_dispatch_attempts a
         JOIN rooms r ON r.room_id = a.room_id
         LEFT JOIN room_member_instances rmi ON rmi.instance_id = a.instance_id
+        LEFT JOIN orchestration_v2_projection_threads host_pt
+          ON host_pt.thread_id = r.host_thread_id AND host_pt.deleted_at IS NULL
         WHERE a.thread_id = ${threadId}
         ORDER BY a.live DESC, a.updated_at DESC, a.dispatch_id ASC
         LIMIT 1
@@ -190,6 +199,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
                 route_generation: 0,
                 runtime_mode_ceiling: "approval-required",
                 archived_at: "unknown",
+                host_runtime_mode: null,
                 orchestration_json: "{}",
                 project_binding: "legacy",
                 paused: 1,
@@ -279,7 +289,14 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       const dispatchOrchestration = Option.getOrUndefined(
         decodeUnknownJson(dispatchRow.orchestration_json).pipe(Option.flatMap(decodeOrchestration)),
       );
-      let dispatchEffectiveCeiling: RuntimeMode = dispatchCeiling;
+      const dispatchHostRuntimeMode = Option.getOrUndefined(
+        decodeRuntimeMode(dispatchRow.host_runtime_mode ?? ""),
+      );
+      const dispatchBoundedCeiling = memberThreadRuntimeCeiling(
+        dispatchCeiling,
+        dispatchHostRuntimeMode,
+      );
+      let dispatchEffectiveCeiling: RuntimeMode = dispatchBoundedCeiling;
       let dispatchAllowMcp = true;
       let dispatchAllowedTools: ReadonlyArray<string> | null = null;
       let dispatchCapabilities: ReadonlyArray<RoomMemberCapability> = [];
@@ -297,7 +314,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
           const effective = resolveEffectiveMemberConfig(
             parsedBaseline.value,
             overrides,
-            dispatchCeiling,
+            dispatchBoundedCeiling,
           );
           dispatchEffectiveCeiling = effective.effectiveRuntimeModeLimit;
           dispatchAllowMcp = effective.allowMcp;
@@ -314,6 +331,9 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
         roomId: dispatchRoomId,
         instanceId: dispatchInstanceId,
         effectiveRuntimeModeCeiling: dispatchEffectiveCeiling,
+        ...(dispatchHostRuntimeMode === undefined
+          ? {}
+          : { hostThreadRuntimeMode: dispatchHostRuntimeMode }),
         allowedFolders: dispatchAllowed,
         isScratchZeroFolder: dispatchMounts.length === 0 || dispatchAllowed.size === 0,
         boundProjectId: ProjectId.make(dispatchRow.project_id ?? "dispatch"),
@@ -377,6 +397,10 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       decodeRuntimeMode(row.runtime_mode_ceiling),
       () => "approval-required" as const,
     );
+    const hostThreadRuntimeMode = Option.getOrUndefined(
+      decodeRuntimeMode(row.host_runtime_mode ?? ""),
+    );
+    const boundedRoomCeiling = memberThreadRuntimeCeiling(roomCeiling, hostThreadRuntimeMode);
     const parsedBaseline = decodeUnknownJson(row.baseline_json).pipe(Option.flatMap(decodeSpec));
     const overrides = parseJsonOrDefault<RoomMemberOverrides>(
       row.overrides_json,
@@ -388,7 +412,11 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
     let allowMcp = false;
     let allowedTools: ReadonlyArray<string> | null = null;
     if (Option.isSome(parsedBaseline)) {
-      const effective = resolveEffectiveMemberConfig(parsedBaseline.value, overrides, roomCeiling);
+      const effective = resolveEffectiveMemberConfig(
+        parsedBaseline.value,
+        overrides,
+        boundedRoomCeiling,
+      );
       effectiveRuntimeModeCeiling = effective.effectiveRuntimeModeLimit;
       allowMcp = effective.allowMcp;
       allowedTools = effective.allowedTools;
@@ -409,6 +437,7 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
       roomId,
       instanceId,
       effectiveRuntimeModeCeiling,
+      ...(hostThreadRuntimeMode === undefined ? {} : { hostThreadRuntimeMode }),
       allowedFolders,
       isScratchZeroFolder,
       boundProjectId,
@@ -422,8 +451,28 @@ const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
     } as const;
   }, Effect.orDie);
 
+  const listRoomMemberThreadsForHost = Effect.fn("RoomAccessPolicy.listRoomMemberThreadsForHost")(
+    function* (hostThreadId: ThreadId) {
+      const rows = yield* sql<{ readonly thread_id: string }>`
+      SELECT rit.thread_id
+      FROM rooms r
+      JOIN room_instance_threads rit ON rit.room_id = r.room_id
+      JOIN room_member_instances rmi
+        ON rmi.room_id = rit.room_id AND rmi.instance_id = rit.instance_id
+      WHERE r.host_thread_id = ${hostThreadId}
+        AND rit.binding_status = 'active'
+        AND rmi.status = 'active'
+        AND rit.thread_id <> r.host_thread_id
+        AND rit.thread_id NOT LIKE 'pending:%'
+      ORDER BY rit.thread_id ASC
+    `.pipe(Effect.orDie);
+      return rows.map((row) => ThreadId.make(row.thread_id));
+    },
+  );
+
   return {
     resolveThreadAccess,
+    listRoomMemberThreadsForHost,
   } satisfies ThreadAccessPolicyPortShape;
 });
 
