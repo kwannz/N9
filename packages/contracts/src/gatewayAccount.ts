@@ -4,7 +4,7 @@
 // 老客户端照常解码；Berserk 的余额只显示一个两位小数数字，HTTP 402 指向它的 `/purchase`；NOEXP 保留币种、花费与低余额提醒。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BERSERK_GATEWAY_ORIGIN, withCurrentBerserkOrigin } from "./berserkOrigin.ts";
+import { BERSERK_GATEWAY_ORIGIN, berserkSiteOrigin } from "./berserkOrigin.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
@@ -80,7 +80,7 @@ export const GatewayOrigin = Schema.String.check(Schema.isPattern(GATEWAY_ORIGIN
 const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): string => {
   const candidate = origin?.trim().replace(/\/+$/u, "");
   return candidate && GATEWAY_ORIGIN_PATTERN.test(candidate)
-    ? withCurrentBerserkOrigin(candidate)
+    ? berserkSiteOrigin(candidate)
     : GATEWAY_ACCOUNTS[gateway].origin;
 };
 
@@ -90,6 +90,13 @@ const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): str
  */
 export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): string =>
   `${gatewayBase(gateway, origin)}${GATEWAY_ACCOUNTS[gateway].topUpPath}`;
+
+/** A page of the gateway's own site (`/register`, `/forgot-password`) on the address the user actually uses. */
+export const gatewaySiteUrl = (
+  gateway: GatewayAccountId,
+  path: `/${string}`,
+  origin?: string,
+): string => `${gatewayBase(gateway, origin)}${path}`;
 
 /** The gateway's API key page on the address the user actually uses; null when it has none. */
 export const gatewayKeysUrl = (gateway: GatewayAccountId, origin?: string): string | null => {

@@ -898,6 +898,37 @@ describe("GatewayAccount", () => {
     },
   );
 
+  it.effect("signs in on Berserk's site when the address is its API-only host", () =>
+    Effect.gen(function* () {
+      const gateway = fakeBerserk({ device: "approve" });
+      const address = { origin: "https://api.berserkapi.com" } as const;
+      const { result, settings } = yield* run(gateway, (account) =>
+        Effect.gen(function* () {
+          const options = yield* account.registerOptions({ ...BERSERK, ...address });
+          const started = yield* account.deviceStart({ ...BERSERK, ...address });
+          return { options, started, login: yield* account.login(input(address)) };
+        }),
+      );
+      assert.equal(result.login._tag, "done");
+      assert.equal(result.options.registerUrl, "https://platform.berserkapi.com/register");
+      assert.equal(
+        new URL(result.started.verificationUrl).origin,
+        "https://platform.berserkapi.com",
+      );
+      const signIn = gateway.recorded.filter((request) => request.path.startsWith("/api/v1/"));
+      const models = gateway.recorded.filter((request) => request.path.startsWith("/v1/"));
+      assert.isAbove(signIn.length, 0);
+      assert.isAbove(models.length, 0);
+      assert.deepEqual(
+        [...new Set(signIn.map((request) => request.origin))],
+        ["https://platform.berserkapi.com"],
+      );
+      assert.deepEqual([...new Set(models.map((request) => request.origin))], [address.origin]);
+      const harness = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")];
+      assert.deepInclude(harness?.config, { baseUrl: `${address.origin}/v1` });
+    }),
+  );
+
   it.effect("rejects a wrong password without writing anything", () =>
     Effect.gen(function* () {
       const gateway = fakeBerserk();
@@ -1017,6 +1048,19 @@ describe("GatewayAccount", () => {
         Effect.flip(account.deviceStart(BERSERK)),
       );
       assert.equal(without.result.reason, "unsupported");
+      // A gateway that has the route but refuses the request still has browser sign-in.
+      const working = fakeBerserk({ device: "approve" });
+      const refused = yield* run(
+        {
+          fetch: async (input, init) =>
+            new URL(typeof input === "string" ? input : input.toString()).pathname ===
+            "/api/v1/auth/device/code"
+              ? new Response(JSON.stringify({ code: 403, message: "forbidden" }), { status: 403 })
+              : working.fetch(input, init),
+        },
+        (account) => Effect.flip(account.deviceStart(BERSERK)),
+      );
+      assert.equal(refused.result.reason, "gateway_error");
       const foreign = yield* run(fakeBerserk({ device: "foreign-page" }), (account) =>
         Effect.flip(account.deviceStart(BERSERK)),
       );

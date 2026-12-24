@@ -7,8 +7,10 @@ import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 
 import {
+  BERSERK_API_ORIGIN,
   BERSERK_GATEWAY_ORIGIN,
   BERSERK_RETIRED_ORIGINS,
+  berserkSiteOrigin,
   withCurrentBerserkOrigin,
 } from "./berserkOrigin.ts";
 import {
@@ -20,6 +22,7 @@ import {
   gatewayOfInstanceId,
   gatewayQuotaFraction,
   gatewayKeysUrl,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayLoginInput,
   isGatewayKeyQuotaExceeded,
@@ -134,6 +137,40 @@ describe("withCurrentBerserkOrigin", () => {
           }),
         );
         expect(withCurrentBerserkOrigin(url)).toBe(url);
+      }),
+    );
+  });
+});
+
+describe("berserkSiteOrigin", () => {
+  it("witness: the API-only host has its pages on the gateway origin; model requests keep it", () => {
+    expect(berserkSiteOrigin(BERSERK_API_ORIGIN)).toBe(BERSERK_GATEWAY_ORIGIN);
+    expect(berserkSiteOrigin("https://API.berserkapi.com")).toBe(BERSERK_GATEWAY_ORIGIN);
+    expect(withCurrentBerserkOrigin(`${BERSERK_API_ORIGIN}/v1`)).toBe(`${BERSERK_API_ORIGIN}/v1`);
+    expect(gatewayTopUpUrl("berserk", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/purchase`,
+    );
+    expect(gatewayKeysUrl("berserk", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/console/keys`,
+    );
+    expect(gatewaySiteUrl("berserk", "/forgot-password", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/forgot-password`,
+    );
+    expect(gatewaySiteUrl("berserk", "/register", "https://custom-berserk.test")).toBe(
+      "https://custom-berserk.test/register",
+    );
+    expect(gatewaySiteUrl("noexp", "/register")).toBe("https://ai.noexp.net/register");
+  });
+
+  it("∀ origin: only the API-only host and retired addresses move, and the result is stable", () => {
+    const knownArb = fc.constantFrom(BERSERK_API_ORIGIN, ...BERSERK_RETIRED_ORIGINS);
+    fc.assert(
+      fc.property(fc.oneof(knownArb, validOriginArb), (origin) => {
+        const site = berserkSiteOrigin(origin);
+        const moves =
+          origin === BERSERK_API_ORIGIN || BERSERK_RETIRED_ORIGINS.includes(origin.toLowerCase());
+        expect(site).toBe(moves ? BERSERK_GATEWAY_ORIGIN : origin);
+        expect(berserkSiteOrigin(site)).toBe(site);
       }),
     );
   });
