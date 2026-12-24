@@ -505,6 +505,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("moves instances saved on a retired Berserk address to the current one on load", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const harness = ProviderInstanceId.make("berserk-n9-1");
+      const codex = ProviderInstanceId.make("berserk-codex-1");
+      const elsewhere = ProviderInstanceId.make("router");
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          providerInstances: {
+            [harness]: {
+              driver: "n9",
+              config: {
+                baseUrl: "https://test-platform.berserkapi.com/v1",
+                apiKey: "sk-bsk-saved",
+              },
+            },
+            [codex]: {
+              driver: "codex",
+              environment: [
+                { name: "OPENAI_BASE_URL", value: "https://35-220-233-163.sslip.io/v1" },
+                { name: "OPENAI_API_KEY", value: "sk-bsk-saved", sensitive: true },
+                { name: "NOTE", value: "https://test-platform.berserkapi.com/v1" },
+              ],
+            },
+            [elsewhere]: {
+              driver: "n9",
+              config: { baseUrl: "https://test-platform.berserkapi.com.router.test/v1" },
+            },
+          },
+        }),
+      );
+
+      const { providerInstances } = yield* serverSettings.getSettings;
+      const variable = (name: string) =>
+        providerInstances[codex]?.environment?.find((entry) => entry.name === name)?.value;
+
+      assert.deepInclude(providerInstances[harness]?.config, {
+        baseUrl: "https://platform.berserkapi.com/v1",
+      });
+      assert.property(providerInstances[harness]?.config, "apiKey");
+      assert.equal(variable("OPENAI_BASE_URL"), "https://platform.berserkapi.com/v1");
+      assert.isDefined(variable("OPENAI_API_KEY"));
+      assert.equal(variable("NOTE"), "https://test-platform.berserkapi.com/v1");
+      assert.deepInclude(providerInstances[elsewhere]?.config, {
+        baseUrl: "https://test-platform.berserkapi.com.router.test/v1",
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("reads settings secrets once per settings change", () => {
     let reads = 0;
     const layerSecret = Layer.effect(

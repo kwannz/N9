@@ -4,7 +4,7 @@
 // 老客户端照常解码；Berserk 的余额只显示一个两位小数数字，HTTP 402 指向它的 `/purchase`；NOEXP 保留币种、花费与低余额提醒。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BERSERK_GATEWAY_ORIGIN } from "./berserkOrigin.ts";
+import { BERSERK_GATEWAY_ORIGIN, withCurrentBerserkOrigin } from "./berserkOrigin.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
@@ -80,7 +80,7 @@ export const GatewayOrigin = Schema.String.check(Schema.isPattern(GATEWAY_ORIGIN
 const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): string => {
   const candidate = origin?.trim().replace(/\/+$/u, "");
   return candidate && GATEWAY_ORIGIN_PATTERN.test(candidate)
-    ? candidate
+    ? withCurrentBerserkOrigin(candidate)
     : GATEWAY_ACCOUNTS[gateway].origin;
 };
 
@@ -105,7 +105,8 @@ export interface GatewayInstanceAddress {
     | undefined;
 }
 
-const GATEWAY_BASE_URL_VARIABLES: ReadonlySet<string> = new Set([
+/** Environment variables that carry the address a CLI instance sends its requests to. */
+export const GATEWAY_BASE_URL_VARIABLES: ReadonlySet<string> = new Set([
   "ANTHROPIC_BASE_URL",
   "OPENAI_BASE_URL",
 ]);

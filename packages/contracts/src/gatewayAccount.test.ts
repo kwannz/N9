@@ -6,7 +6,11 @@ import * as fc from "fast-check";
 
 import * as Schema from "effect/Schema";
 
-import { BERSERK_GATEWAY_ORIGIN } from "./berserkOrigin.ts";
+import {
+  BERSERK_GATEWAY_ORIGIN,
+  BERSERK_RETIRED_ORIGINS,
+  withCurrentBerserkOrigin,
+} from "./berserkOrigin.ts";
 import {
   formatGatewayBalance,
   GATEWAY_SECOND_FACTOR_PATTERN,
@@ -38,7 +42,7 @@ const defaultUrl = (gateway: (typeof GATEWAY_ACCOUNT_IDS)[number]) =>
 
 describe("gatewayTopUpUrl", () => {
   it("witness: follows the origin the user signed in with", () => {
-    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://test-platform.berserkapi.com");
+    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://platform.berserkapi.com");
     expect(gatewayTopUpUrl("berserk", "https://custom-berserk.test")).toBe(
       "https://custom-berserk.test/purchase",
     );
@@ -82,6 +86,54 @@ describe("gatewayTopUpUrl", () => {
         const url = gatewayTopUpUrl(gateway, origin);
         expect(url).toBe(defaultUrl(gateway));
         expect(/^https?:\/\//u.test(url)).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("withCurrentBerserkOrigin", () => {
+  const retiredArb = fc.constantFrom(...BERSERK_RETIRED_ORIGINS);
+  const pathArb = fc.constantFrom("", "/", "/v1", "/v1/chat/completions", "/purchase?from=n9");
+
+  it("witness: a saved retired address moves to the current one and keeps its path", () => {
+    expect(BERSERK_RETIRED_ORIGINS).not.toContain(BERSERK_GATEWAY_ORIGIN);
+    expect(withCurrentBerserkOrigin("https://test-platform.berserkapi.com/v1")).toBe(
+      "https://platform.berserkapi.com/v1",
+    );
+    expect(withCurrentBerserkOrigin(" HTTPS://35-220-233-163.SSLIP.IO ")).toBe(
+      "https://platform.berserkapi.com",
+    );
+    expect(gatewayTopUpUrl("berserk", "https://test-platform.berserkapi.com")).toBe(
+      "https://platform.berserkapi.com/purchase",
+    );
+    expect(gatewayKeysUrl("berserk", "https://35-220-233-163.sslip.io/")).toBe(
+      "https://platform.berserkapi.com/console/keys",
+    );
+  });
+
+  it("∀ retired address and path: lands on the current origin, and a second pass changes nothing", () => {
+    fc.assert(
+      fc.property(retiredArb, pathArb, (retired, path) => {
+        const moved = withCurrentBerserkOrigin(`${retired}${path}`);
+        expect(moved).toBe(`${BERSERK_GATEWAY_ORIGIN}${path}`);
+        expect(withCurrentBerserkOrigin(moved)).toBe(moved);
+      }),
+    );
+  });
+
+  it("∀ other address, look-alike hosts included: returned untouched", () => {
+    const lookAlikeArb = fc
+      .tuple(retiredArb, fc.constantFrom(".evil.test", ":8443", "x", "-old.example", "@evil.test"))
+      .map(([retired, suffix]) => `${retired}${suffix}/v1`);
+    fc.assert(
+      fc.property(fc.oneof(lookAlikeArb, validOriginArb, fc.string()), (url) => {
+        fc.pre(
+          !BERSERK_RETIRED_ORIGINS.some((retired) => {
+            const lower = url.trim().toLowerCase();
+            return lower === retired || lower.startsWith(`${retired}/`);
+          }),
+        );
+        expect(withCurrentBerserkOrigin(url)).toBe(url);
       }),
     );
   });

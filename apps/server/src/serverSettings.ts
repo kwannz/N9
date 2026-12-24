@@ -11,6 +11,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
+  GATEWAY_BASE_URL_VARIABLES,
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -23,6 +24,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
+  withCurrentBerserkOrigin,
   withIdleCompaction,
 } from "@n9tools/contracts";
 import * as Cache from "effect/Cache";
@@ -125,6 +127,55 @@ const normalizeProviderInstances = (settings: ServerSettings): ServerSettings =>
       ...instance,
       enabled: resolved,
       config: restConfig,
+    } satisfies ProviderInstanceConfig;
+  }
+  if (!changed) {
+    return settings;
+  }
+  return {
+    ...settings,
+    providerInstances: providerInstances as ServerSettings["providerInstances"],
+  };
+};
+
+const onRetiredGatewayAddress = (value: unknown): value is string =>
+  typeof value === "string" && withCurrentBerserkOrigin(value) !== value;
+
+// Berserk's earlier default addresses stopped answering, which strands every instance saved with
+// one. The key moves with the address: both name the same gateway, so it reaches no new party.
+// Applied on every load and saved with the next write.
+const moveRetiredGatewayAddresses = (settings: ServerSettings): ServerSettings => {
+  let changed = false;
+  const providerInstances: Record<string, ProviderInstanceConfig> = {};
+  for (const [instanceId, instance] of Object.entries(settings.providerInstances)) {
+    const config =
+      typeof instance.config === "object" && instance.config !== null ? instance.config : {};
+    const baseUrl = "baseUrl" in config ? config.baseUrl : undefined;
+    const inEnvironment =
+      instance.environment?.some(
+        (variable) =>
+          GATEWAY_BASE_URL_VARIABLES.has(variable.name) && onRetiredGatewayAddress(variable.value),
+      ) === true;
+    if (!onRetiredGatewayAddress(baseUrl) && !inEnvironment) {
+      providerInstances[instanceId] = instance;
+      continue;
+    }
+    changed = true;
+    providerInstances[instanceId] = {
+      ...instance,
+      ...(onRetiredGatewayAddress(baseUrl)
+        ? { config: { ...config, baseUrl: withCurrentBerserkOrigin(baseUrl) } }
+        : {}),
+      ...(instance.environment === undefined
+        ? {}
+        : {
+            environment: instance.environment.map((variable) =>
+              GATEWAY_BASE_URL_VARIABLES.has(variable.name) &&
+              onRetiredGatewayAddress(variable.value)
+                ? { ...variable, value: withCurrentBerserkOrigin(variable.value) }
+                : variable,
+            ),
+          }),
     } satisfies ProviderInstanceConfig;
   }
   if (!changed) {
@@ -1156,11 +1207,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
-      normalizeProviderInstances(
-        legacyProviders === undefined
-          ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+    const loaded = moveRetiredGatewayAddresses(
+      migrateProviderDisplayNames(
+        normalizeProviderInstances(
+          legacyProviders === undefined
+            ? settings
+            : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+        ),
       ),
     );
     const folded = settingsFileTrusted
