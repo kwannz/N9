@@ -419,6 +419,7 @@ esac
         "cut",
         "tr",
         "tar",
+        "gzip",
         "mktemp",
         "printf",
         "shasum",
