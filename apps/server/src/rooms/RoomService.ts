@@ -3073,6 +3073,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         threadId,
         `${member.name}-${loaded.room.name}`,
       );
+      yield* threadModeRaise.retry(threads, threadId);
       const existing = yield* threadShell(threadId);
       if (existing !== null && existing.deletedAt === null) {
         return {
@@ -3132,6 +3133,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? member.threadId
         : undefined);
     if (knownThreadId !== undefined) {
+      yield* threadModeRaise.retry(threads, knownThreadId);
       const shell = yield* threadShell(knownThreadId);
       if (shell !== null && shell.deletedAt === null) {
         const boundedLimit =
@@ -3176,6 +3178,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (effectiveFolderMode === "read-only") {
       runtimeMode = "approval-required";
     }
+    yield* threadModeRaise.retry(threads, threadId);
     const existing = yield* threadShell(threadId);
     if (existing !== null && existing.deletedAt === null) {
       return {
@@ -3507,6 +3510,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const forcedRotation =
       persistedForced || (yield* Effect.sync(() => pendingSessionRotations.has(rotationKey)));
     const shouldRotate = decision.rotate || forcedRotation;
+    yield* threadModeRaise.retry(threads, targetThreadId);
     yield* applyPendingThreadModelSelections({
       threads,
       threadId: targetThreadId,
@@ -3676,6 +3680,24 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           if (!(yield* memberReady(publicMember))) {
             skipped.add(routeMember.memberId);
             break;
+          }
+          if (placement.create === null) {
+            yield* threadModeRaise.retry(threads, placement.threadId);
+            const refreshedShell = yield* threadShell(placement.threadId);
+            if (
+              refreshedShell !== null &&
+              isRuntimeModeAbove(refreshedShell.runtimeMode, placement.runtimeMode) &&
+              requiresProposal(
+                pendingEntry,
+                refreshedShell.runtimeMode,
+                sender?.runtimeMode ?? null,
+              )
+            ) {
+              state = demoteToProposal(state, pendingEntry.deliveryId);
+              progressed = true;
+              entry = nextPendingForMember(state, routeMember.memberId);
+              continue;
+            }
           }
           const delivered = yield* dispatchEntry(loaded, publicMember, entry, placement).pipe(
             Effect.option,
@@ -4440,14 +4462,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
         if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (input.orchestration === undefined && input.runtimeModeCeiling === undefined) {
+          return yield* fail("invalid_request", "Provide orchestration or runtimeModeCeiling.");
+        }
         const now = yield* nowIso;
+        const nextOrchestration = input.orchestration;
         const nextReplyPolicy =
-          input.orchestration.mode === "router"
-            ? input.orchestration.replyPolicy
+          nextOrchestration?.mode === "router"
+            ? nextOrchestration.replyPolicy
             : loaded.room.replyPolicy;
         const nextHandoffLimit =
-          input.orchestration.mode === "router"
-            ? input.orchestration.handoffLimit
+          nextOrchestration?.mode === "router"
+            ? nextOrchestration.handoffLimit
             : loaded.room.handoffLimit;
         const previousCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         const nextCeiling = input.runtimeModeCeiling ?? previousCeiling;
@@ -4460,7 +4486,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const loweringCeiling =
           input.runtimeModeCeiling !== undefined &&
           isRuntimeModeAbove(previousCeiling, nextCeiling);
-        const orchestrationChanged = json(loaded.room.orchestration) !== json(input.orchestration);
+        const orchestrationChanged =
+          nextOrchestration !== undefined &&
+          json(loaded.room.orchestration) !== json(nextOrchestration);
         let fences: ReadonlyArray<ThreadStopFence> = [];
         let cancelledRoundIds: ReadonlyArray<string> = [];
         let committedRouteGeneration: number | null = null;
@@ -4473,7 +4501,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               action: "rooms.updateOrchestration",
               requestPayload: {
                 roomId: input.roomId,
-                orchestration: input.orchestration,
+                ...(nextOrchestration === undefined ? {} : { orchestration: nextOrchestration }),
                 runtimeModeCeiling: nextCeiling,
               },
               postCommit: () => ({
@@ -4483,17 +4511,28 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 routeGeneration: committedRouteGeneration,
               }),
               run: Effect.gen(function* () {
-                yield* sql`
-                  UPDATE rooms
-                  SET
-                    reply_policy = ${nextReplyPolicy},
-                    handoff_limit = ${nextHandoffLimit},
-                    runtime_mode_ceiling = ${nextCeiling},
-                    orchestration_json = ${json(input.orchestration)},
-                    route_generation = route_generation + 1,
-                    updated_at = ${now}
-                  WHERE room_id = ${input.roomId}
-                `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                if (nextOrchestration === undefined) {
+                  yield* sql`
+                    UPDATE rooms
+                    SET
+                      runtime_mode_ceiling = ${nextCeiling},
+                      route_generation = route_generation + 1,
+                      updated_at = ${now}
+                    WHERE room_id = ${input.roomId}
+                  `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                } else {
+                  yield* sql`
+                    UPDATE rooms
+                    SET
+                      reply_policy = ${nextReplyPolicy},
+                      handoff_limit = ${nextHandoffLimit},
+                      runtime_mode_ceiling = ${nextCeiling},
+                      orchestration_json = ${json(nextOrchestration)},
+                      route_generation = route_generation + 1,
+                      updated_at = ${now}
+                    WHERE room_id = ${input.roomId}
+                  `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                }
                 const affectedThreadSet = new Set<string>();
                 if (orchestrationChanged) {
                   const cancelled = yield* cancelRoomRoundsInTransaction(sql, {
@@ -8331,8 +8370,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         deferredActions: [],
       })),
     );
+    // Capture the stream cursor before startup retries so runs finishing mid-startup still emit terminal events.
+    const afterSequence = yield* currentEventSequence;
     // Before any room drains, so a member's first turn after a restart has the raised mode.
-    yield* threadModeRaise.retryAll(threads, lockRoom);
+    yield* threadModeRaise.retryAll(threads, lockRoom).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply waiting permission raises during startup", {
+          cause: String(cause),
+        }),
+      ),
+    );
     yield* applyPendingThreadModelSelections({
       threads,
       validation: { settings: serverSettings, providerRegistry },
@@ -8361,7 +8408,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       yield* ensureSummaryBeforeDelivery(recovered.value).pipe(Effect.ignore);
       yield* drainRoom(recovered.value, now).pipe(Effect.ignore);
     }
-    const afterSequence = yield* currentEventSequence;
     yield* threads.streamDomainEventsFrom(afterSequence).pipe(
       Stream.runForEach((event) =>
         Effect.suspend(() => {

@@ -180,7 +180,7 @@ export type RoomSetFolderAccessInput = typeof RoomSetFolderAccessInput.Type;
 
 export const RoomUpdateOrchestrationInput = Schema.Struct({
   roomId: RoomId,
-  orchestration: RoomOrchestrationPolicy,
+  orchestration: Schema.optional(RoomOrchestrationPolicy),
   runtimeModeCeiling: Schema.optional(RuntimeMode),
   commandId: Schema.optional(TrimmedNonEmptyString),
 });

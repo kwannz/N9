@@ -27,9 +27,8 @@ import { roomCommandFailure } from "./roomCommandResult";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useManagedPolicy } from "../../state/managedPolicy";
 
-interface OrchestrationDraft {
+interface OrchestrationPolicyDraft {
   readonly mode: "router" | "group_engine";
-  readonly runtimeModeCeiling: RuntimeMode;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly engineMode: "free_form" | "moderated" | "round_robin";
@@ -37,15 +36,13 @@ interface OrchestrationDraft {
   readonly maxTurnsPerRound: string;
 }
 
-function draftFromRoom(
-  room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration" | "runtimeModeCeiling">,
-): OrchestrationDraft {
+function policyDraftFromRoom(
+  room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration">,
+): OrchestrationPolicyDraft {
   const policy = roomOrchestration(room);
-  const runtimeModeCeiling = room.runtimeModeCeiling ?? "approval-required";
   return policy.mode === "router"
     ? {
         mode: "router",
-        runtimeModeCeiling,
         replyPolicy: policy.replyPolicy,
         handoffLimit: String(policy.handoffLimit),
         engineMode: "free_form",
@@ -54,7 +51,6 @@ function draftFromRoom(
       }
     : {
         mode: "group_engine",
-        runtimeModeCeiling,
         replyPolicy: room.replyPolicy,
         handoffLimit: String(room.handoffLimit),
         engineMode: policy.engineMode,
@@ -63,10 +59,9 @@ function draftFromRoom(
       };
 }
 
-function sameDraft(left: OrchestrationDraft, right: OrchestrationDraft): boolean {
+function samePolicyDraft(left: OrchestrationPolicyDraft, right: OrchestrationPolicyDraft): boolean {
   return (
     left.mode === right.mode &&
-    left.runtimeModeCeiling === right.runtimeModeCeiling &&
     left.replyPolicy === right.replyPolicy &&
     left.handoffLimit === right.handoffLimit &&
     left.engineMode === right.engineMode &&
@@ -82,7 +77,7 @@ function parseInteger(value: string, min: number): number | null {
 }
 
 function engineModeLabel(
-  mode: OrchestrationDraft["engineMode"],
+  mode: OrchestrationPolicyDraft["engineMode"],
   resolve: ReturnType<typeof useMessages>,
 ): string {
   if (mode === "moderated") return resolve(msg("Moderated"));
@@ -122,16 +117,24 @@ export function RoomOrchestrationSection(props: {
   );
   const legacy = roomProjectBinding(props.room) !== "project";
   const canEdit = props.canEdit && canUpdateOrchestration && !legacy;
-  const saved = draftFromRoom(props.room);
-  const key = JSON.stringify(saved);
-  const [draftState, setDraftState] = useState<{
+  const savedPolicy = policyDraftFromRoom(props.room);
+  const savedCeiling = props.room.runtimeModeCeiling ?? "approval-required";
+  const policyKey = `${props.room.id}:${JSON.stringify(savedPolicy)}`;
+  const [policyDraftState, setPolicyDraftState] = useState<{
     readonly key: string;
-    readonly draft: OrchestrationDraft;
+    readonly draft: OrchestrationPolicyDraft;
+  } | null>(null);
+  const [ceilingDraftState, setCeilingDraftState] = useState<{
+    readonly roomId: Room["id"];
+    readonly value: RuntimeMode;
   } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const draft = draftState?.key === key ? draftState.draft : saved;
-  const dirty = !sameDraft(draft, saved);
+  const policyDraft = policyDraftState?.key === policyKey ? policyDraftState.draft : savedPolicy;
+  const runtimeModeCeiling =
+    ceilingDraftState?.roomId === props.room.id ? ceilingDraftState.value : savedCeiling;
+  const draft = { ...policyDraft, runtimeModeCeiling };
+  const dirty = !samePolicyDraft(policyDraft, savedPolicy) || runtimeModeCeiling !== savedCeiling;
   const handoffLimit = parseInteger(draft.handoffLimit, 0);
   const maxTurnsPerRound = parseInteger(draft.maxTurnsPerRound, 1);
   const moderatorActive =
@@ -144,8 +147,17 @@ export function RoomOrchestrationSection(props: {
       ? handoffLimit !== null
       : maxTurnsPerRound !== null && (!moderated || moderatorActive);
 
-  const updateDraft = (patch: Partial<OrchestrationDraft>) => {
-    setDraftState({ key, draft: { ...draft, ...patch } });
+  const updatePolicyDraft = (patch: Partial<OrchestrationPolicyDraft>) => {
+    setPolicyDraftState({ key: policyKey, draft: { ...policyDraft, ...patch } });
+  };
+
+  const updateCeilingDraft = (value: RuntimeMode) => {
+    setCeilingDraftState(value === savedCeiling ? null : { roomId: props.room.id, value });
+  };
+
+  const resetDraft = () => {
+    setPolicyDraftState(null);
+    setCeilingDraftState(null);
   };
 
   const save = async () => {
@@ -167,15 +179,13 @@ export function RoomOrchestrationSection(props: {
       input: {
         roomId: props.room.id,
         orchestration,
-        ...(draft.runtimeModeCeiling === saved.runtimeModeCeiling
-          ? {}
-          : { runtimeModeCeiling: draft.runtimeModeCeiling }),
+        ...(runtimeModeCeiling === savedCeiling ? {} : { runtimeModeCeiling }),
       },
     });
     setBusy(false);
     const failure = roomCommandFailure(result);
     setError(failure);
-    if (failure === null) setDraftState(null);
+    if (failure === null) resetDraft();
   };
 
   return (
@@ -195,7 +205,7 @@ export function RoomOrchestrationSection(props: {
         value={draft.mode}
         disabled={!canEdit || busy}
         onValueChange={(value) => {
-          if (value === "router" || value === "group_engine") updateDraft({ mode: value });
+          if (value === "router" || value === "group_engine") updatePolicyDraft({ mode: value });
         }}
       >
         <SelectTrigger aria-label={m(msg("Orchestration mode"))}>
@@ -226,7 +236,7 @@ export function RoomOrchestrationSection(props: {
               value === "auto" ||
               value === "full-access"
             ) {
-              updateDraft({ runtimeModeCeiling: value });
+              updateCeilingDraft(value);
             }
           }}
         >
@@ -257,7 +267,8 @@ export function RoomOrchestrationSection(props: {
             value={draft.replyPolicy}
             disabled={!canEdit || busy}
             onValueChange={(value) => {
-              if (value === "mentions" || value === "all") updateDraft({ replyPolicy: value });
+              if (value === "mentions" || value === "all")
+                updatePolicyDraft({ replyPolicy: value });
             }}
           >
             <SelectTrigger aria-label={m(msg("Who replies"))}>
@@ -285,7 +296,7 @@ export function RoomOrchestrationSection(props: {
               min={0}
               disabled={!canEdit || busy}
               value={draft.handoffLimit}
-              onChange={(event) => updateDraft({ handoffLimit: event.currentTarget.value })}
+              onChange={(event) => updatePolicyDraft({ handoffLimit: event.currentTarget.value })}
             />
           </label>
         </>
@@ -296,7 +307,7 @@ export function RoomOrchestrationSection(props: {
             disabled={!canEdit || busy}
             onValueChange={(value) => {
               if (value === "free_form" || value === "moderated" || value === "round_robin") {
-                updateDraft({
+                updatePolicyDraft({
                   engineMode: value,
                   ...(value === "moderated" ? {} : { moderatorInstanceId: null }),
                 });
@@ -322,7 +333,7 @@ export function RoomOrchestrationSection(props: {
             value={moderatorActive ? (draft.moderatorInstanceId ?? "") : ""}
             disabled={!canEdit || busy}
             onValueChange={(value) => {
-              updateDraft({
+              updatePolicyDraft({
                 moderatorInstanceId:
                   typeof value === "string" && value.length > 0
                     ? (value as RoomInstanceMember["instanceId"])
@@ -369,7 +380,9 @@ export function RoomOrchestrationSection(props: {
               min={1}
               disabled={!canEdit || busy}
               value={draft.maxTurnsPerRound}
-              onChange={(event) => updateDraft({ maxTurnsPerRound: event.currentTarget.value })}
+              onChange={(event) =>
+                updatePolicyDraft({ maxTurnsPerRound: event.currentTarget.value })
+              }
             />
           </label>
         </>
@@ -380,7 +393,7 @@ export function RoomOrchestrationSection(props: {
           size="compact"
           variant="ghost"
           disabled={!dirty || busy}
-          onClick={() => setDraftState(null)}
+          onClick={resetDraft}
         >
           <T>Cancel</T>
         </Button>

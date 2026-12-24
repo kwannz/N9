@@ -10,6 +10,7 @@ import {
   isRuntimeModeAbove,
   type RuntimeMode,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -23,6 +24,22 @@ type Threads = Pick<
   ThreadManagementService.ThreadManagementService["Service"],
   "getThreadRecords" | "dispatch"
 >;
+
+const causeHasTag = (cause: Cause.Cause<unknown>, tag: string): boolean => {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isNone(failure)) return false;
+  const stack: Array<unknown> = [failure.value];
+  const seen = new Set<unknown>();
+  while (stack.length > 0) {
+    const value = stack.pop();
+    if (typeof value !== "object" || value === null || seen.has(value)) continue;
+    seen.add(value);
+    if ((value as { readonly _tag?: unknown })._tag === tag) return true;
+    const nested = (value as { readonly cause?: unknown }).cause;
+    if (nested !== undefined && nested !== value) stack.push(nested);
+  }
+  return false;
+};
 
 export const makeRoomThreadModeRaise = Effect.fn("RoomThreadModeRaise.make")(function* (
   serverSettings: ServerSettings.ServerSettingsService["Service"],
@@ -81,11 +98,31 @@ export const makeRoomThreadModeRaise = Effect.fn("RoomThreadModeRaise.make")(fun
     waiting: { readonly runtime_mode: string; readonly event_sequence: number },
   ) {
     if (yield* modeChangedSince(threadId, waiting.event_sequence)) return true;
-    const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
-    if (Option.isNone(records)) return true;
-    const { thread } = records.value;
+    const threadRead = yield* threads.getThreadRecords(threadId, []).pipe(
+      Effect.map((records) => ({ kind: "ok" as const, records })),
+      Effect.catchCause(
+        (cause): Effect.Effect<{ readonly kind: "gone" } | { readonly kind: "error" }, never> =>
+          causeHasTag(cause, "ProjectionStoreThreadNotFoundError")
+            ? Effect.succeed({ kind: "gone" as const })
+            : Effect.logWarning("Could not read thread for a waiting permission raise.", {
+                threadId,
+                cause: String(cause),
+              }).pipe(Effect.as({ kind: "error" as const })),
+      ),
+    );
+    if (threadRead.kind === "gone") return true;
+    if (threadRead.kind === "error") return false;
+    const { thread } = threadRead.records;
     if (thread.deletedAt !== null || thread.runtimeMode !== waiting.runtime_mode) return true;
-    const access = yield* policy.resolveThreadAccess(threadId);
+    const access = yield* policy.resolveThreadAccess(threadId).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not resolve room thread access for a waiting permission raise.", {
+          threadId,
+          cause: String(cause),
+        }).pipe(Effect.as(null)),
+      ),
+    );
+    if (access === null) return false;
     if (access.kind !== "active_room_member") return !(yield* stillMember(threadId));
     const evaluated = evaluateRoomThreadAccessPolicy({
       access,
@@ -129,8 +166,18 @@ export const makeRoomThreadModeRaise = Effect.fn("RoomThreadModeRaise.make")(fun
       readonly target: RuntimeMode;
     }) {
       if (!isRuntimeModeAbove(input.target, input.mode)) return;
-      const access = yield* policy.resolveThreadAccess(input.threadId);
-      if (access.kind !== "active_room_member") return;
+      const access = yield* policy.resolveThreadAccess(input.threadId).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "Could not resolve room thread access to save a waiting permission raise.",
+            {
+              threadId: input.threadId,
+              cause: String(cause),
+            },
+          ).pipe(Effect.as(null)),
+        ),
+      );
+      if (access === null || access.kind !== "active_room_member") return;
       yield* sql`
         INSERT INTO room_member_pending_mode_raise (
           thread_id, room_id, instance_id, runtime_mode, event_sequence
@@ -174,7 +221,18 @@ export const makeRoomThreadModeRaise = Effect.fn("RoomThreadModeRaise.make")(fun
         SELECT thread_id, room_id FROM room_member_pending_mode_raise ORDER BY thread_id
       `.pipe(Effect.orElseSucceed(() => []));
       for (const row of rows) {
-        yield* lockRoom(RoomId.make(row.room_id), retry(threads, ThreadId.make(row.thread_id)));
+        yield* lockRoom(
+          RoomId.make(row.room_id),
+          retry(threads, ThreadId.make(row.thread_id)),
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not retry a waiting permission raise during startup.", {
+              roomId: row.room_id,
+              threadId: row.thread_id,
+              cause: String(cause),
+            }),
+          ),
+        );
       }
     }),
   };

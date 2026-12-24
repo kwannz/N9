@@ -16,6 +16,7 @@ import {
   type BotTemplate,
   type BotTemplateSpec,
   type ManagedPolicySummary,
+  type RuntimeMode,
   type ServerProvider,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -30,13 +31,18 @@ const state = vi.hoisted(() => ({
     readonly title: string;
     readonly workspaceRoot?: string;
   }>,
+  threads: [] as ReadonlyArray<{ readonly id: ThreadId; readonly runtimeMode: RuntimeMode }>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   managedPolicy: undefined as ManagedPolicySummary | undefined,
 }));
 
 vi.mock(
   import("../../state/shell"),
-  () => ({ environmentSnapshotAtom: () => Atom.make({ projects: state.projects }) }) as never,
+  () =>
+    ({
+      environmentSnapshotAtom: () =>
+        Atom.make({ projects: state.projects, threads: state.threads }),
+    }) as never,
 );
 vi.mock(
   import("../../hooks/useSettings"),
@@ -218,6 +224,7 @@ const setup = () => {
     } as unknown as ServerProvider,
   ];
   state.calls = [];
+  state.threads = [];
   state.managedPolicy = undefined;
 };
 
@@ -615,10 +622,143 @@ describe("MemberInstanceEditor", () => {
         environmentId,
         input: {
           roomId,
-          orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 4 },
           runtimeModeCeiling: "full-access",
         },
       },
     });
+  });
+
+  it("hides the room ceiling lift button for read-only folders, zero-folder scratch, and host-capped rooms", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      overrides: { runtimeModeLimit: { mode: "override" as const, value: "full-access" as const } },
+    };
+    {
+      await using screen = await render(
+        <MemberInstanceEditor
+          environmentId={environmentId}
+          roomId={roomId}
+          room={{
+            ...room,
+            runtimeModeCeiling: "approval-required",
+            mountedFolders: [
+              {
+                projectId,
+                access: "read-only" as const,
+                mountedAt: "2026-01-01T00:00:00.000Z",
+                sortOrder: 0,
+              },
+            ],
+          }}
+          member={member as never}
+          template={template}
+          canEdit
+        />,
+      );
+      expect(screen).toBeDefined();
+      expect(page.getByRole("button", { name: /Allow .* in this room/ }).elements()).toHaveLength(
+        0,
+      );
+    }
+    {
+      await using screen = await render(
+        <MemberInstanceEditor
+          environmentId={environmentId}
+          roomId={roomId}
+          room={{
+            ...room,
+            runtimeModeCeiling: "approval-required",
+            isZeroFolder: true,
+            folders: [],
+            mountedFolders: [],
+          }}
+          member={member as never}
+          template={template}
+          canEdit
+        />,
+      );
+      expect(screen).toBeDefined();
+      expect(page.getByRole("button", { name: /Allow .* in this room/ }).elements()).toHaveLength(
+        0,
+      );
+    }
+    {
+      await using screen = await render(
+        <MemberInstanceEditor
+          environmentId={environmentId}
+          roomId={roomId}
+          room={{
+            ...room,
+            runtimeModeCeiling: "approval-required",
+            hostThreadRuntimeMode: "approval-required",
+          }}
+          member={member as never}
+          template={template}
+          canEdit
+        />,
+      );
+      expect(screen).toBeDefined();
+      expect(page.getByRole("button", { name: /Allow .* in this room/ }).elements()).toHaveLength(
+        0,
+      );
+    }
+    {
+      await using screen = await render(
+        <MemberInstanceEditor
+          environmentId={environmentId}
+          roomId={roomId}
+          room={{
+            ...room,
+            runtimeModeCeiling: "approval-required",
+            hostThreadRuntimeMode: "auto",
+          }}
+          member={member as never}
+          template={template}
+          canEdit
+        />,
+      );
+      expect(screen).toBeDefined();
+      await userEvent.click(page.getByRole("button", { name: "Allow Auto in this room" }));
+      expect(state.calls).toContainEqual({
+        command: "updateOrchestration",
+        value: {
+          environmentId,
+          input: {
+            roomId,
+            runtimeModeCeiling: "auto",
+          },
+        },
+      });
+    }
+  });
+
+  it("shows sessionBehind when the thread lags effective permission and hides it on unsaved folderAccess edits", async () => {
+    setup();
+    state.threads = [{ id: baseMember.threadId, runtimeMode: "approval-required" }];
+    const member = {
+      ...baseMember,
+      overrides: { runtimeModeLimit: { mode: "override" as const, value: "full-access" as const } },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{ ...room, runtimeModeCeiling: "full-access" }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-session-behind]") as HTMLElement)
+      .toHaveTextContent(
+        "This member's session still uses Supervised. It changes when its current work ends. If it was lowered by hand, raise it in the member session.",
+      );
+
+    await userEvent.click(page.getByRole("combobox", { name: "Folder access" }));
+    await userEvent.click(page.getByRole("option", { name: "Selected folders" }));
+    expect(document.querySelector("[data-member-session-behind]")).toBeNull();
   });
 });

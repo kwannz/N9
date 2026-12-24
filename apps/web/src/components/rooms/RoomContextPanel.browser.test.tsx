@@ -419,3 +419,96 @@ it("disables legacy room summary rebuild, member rotation and heartbeat writes",
   await expect.element(page.getByText(/not bound to a project yet/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
 });
+
+it("keeps unsaved orchestration edits when lifting the room ceiling from a member editor", async () => {
+  state.overview = overview();
+  state.calls = [];
+  const memberWithOverride: RoomMember = {
+    ...bot,
+    overrides: {
+      runtimeModeLimit: { mode: "override", value: "full-access" },
+    },
+  };
+  const initialRoom = {
+    ...boundRoom(),
+    runtimeModeCeiling: "approval-required" as const,
+  };
+  await using screen = await render(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={initialRoom}
+      members={[host, memberWithOverride]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+
+  await userEvent.click(page.getByRole("combobox", { name: "Orchestration mode" }));
+  await userEvent.click(page.getByRole("option", { name: "Group engine" }));
+  await userEvent.click(page.getByRole("combobox", { name: "Engine mode" }));
+  await userEvent.click(page.getByRole("option", { name: "Moderated" }));
+  await userEvent.click(page.getByRole("combobox", { name: "Moderator" }));
+  await userEvent.click(page.getByRole("option", { name: "red", exact: true }));
+  const maxTurns = page.getByRole("spinbutton", { name: "Max turns per round" });
+  await userEvent.clear(maxTurns);
+  await userEvent.type(maxTurns, "6");
+
+  await userEvent.click(page.getByRole("button", { name: "Allow Full access in this room" }));
+  await expect
+    .poll(() => state.calls.find((call) => call.command === "updateOrchestration")?.value)
+    .toEqual({
+      environmentId,
+      input: {
+        roomId,
+        runtimeModeCeiling: "full-access",
+      },
+    });
+
+  await screen.rerender(
+    <RoomContextPanel
+      environmentId={environmentId}
+      roomId={roomId}
+      room={{ ...initialRoom, runtimeModeCeiling: "full-access" }}
+      members={[host, memberWithOverride]}
+      items={[message]}
+      canEdit
+      onClose={() => {}}
+      onJumpToTimeline={() => {}}
+      onOpenThread={() => {}}
+    />,
+  );
+
+  await expect
+    .element(page.getByRole("combobox", { name: "Orchestration mode" }))
+    .toHaveTextContent("Group engine");
+  await expect
+    .element(page.getByRole("combobox", { name: "Engine mode" }))
+    .toHaveTextContent("Moderated");
+  await expect.element(page.getByRole("combobox", { name: "Moderator" })).toHaveTextContent("red");
+  await expect
+    .element(page.getByRole("spinbutton", { name: "Max turns per round" }))
+    .toHaveValue(6);
+  await expect
+    .element(page.getByRole("combobox", { name: "Room permission ceiling" }))
+    .toHaveTextContent("Full access");
+
+  await userEvent.click(page.getByRole("button", { name: "Save orchestration" }));
+  await expect
+    .poll(() => state.calls.filter((call) => call.command === "updateOrchestration")[1]?.value)
+    .toEqual({
+      environmentId,
+      input: {
+        roomId,
+        orchestration: {
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: bot.instanceId,
+          maxTurnsPerRound: 6,
+        },
+      },
+    });
+});

@@ -243,18 +243,29 @@ export function MemberInstanceEditor(props: {
     : undefined;
   const effectiveRuntimeModeLabel = m(runtimeModeConfig[effectiveRuntimeModeLimit].label);
   const roomCeiling = useRoomCeilingUpdate(props.environmentId, props.room);
-  // The room can go as high as the member asks, unless the organization stops it earlier.
-  const liftedCeiling =
+  // The room can go as high as the member asks, capped by organization policy and host thread mode.
+  let liftedCeiling = rawRuntimeModeLimit;
+  if (
     managedRuntimeModeCeiling !== undefined &&
-    isRuntimeModeAbove(rawRuntimeModeLimit, managedRuntimeModeCeiling)
-      ? managedRuntimeModeCeiling
-      : rawRuntimeModeLimit;
+    isRuntimeModeAbove(liftedCeiling, managedRuntimeModeCeiling)
+  ) {
+    liftedCeiling = managedRuntimeModeCeiling;
+  }
+  if (
+    hostThreadRuntimeMode !== undefined &&
+    isRuntimeModeAbove(liftedCeiling, hostThreadRuntimeMode)
+  ) {
+    liftedCeiling = hostThreadRuntimeMode;
+  }
+  const folderAccessUnchanged =
+    JSON.stringify(draft.folderAccess) === JSON.stringify(saved.folderAccess);
   // The session changes after its current work ends, and never when a person lowered it by hand.
   const sessionMode = snapshot?.threads?.find(
     (thread) => thread.id === props.member.threadId,
   )?.runtimeMode;
   const sessionBehind =
     draft.runtimeModeLimit === saved.runtimeModeLimit &&
+    folderAccessUnchanged &&
     sessionMode !== undefined &&
     isRuntimeModeAbove(effectiveRuntimeModeLimit, sessionMode)
       ? sessionMode
@@ -284,7 +295,7 @@ export function MemberInstanceEditor(props: {
     draft.allowMcp !== saved.allowMcp ||
     draft.defaultModelKey !== saved.defaultModelKey ||
     draft.reasoningValue !== saved.reasoningValue ||
-    JSON.stringify(draft.folderAccess) !== JSON.stringify(saved.folderAccess);
+    !folderAccessUnchanged;
   const projectTitles = new Map(
     (snapshot?.projects ?? []).map((project) => [project.id, project.title]),
   );
@@ -455,7 +466,8 @@ export function MemberInstanceEditor(props: {
           )}
         </p>
       ) : null}
-      {showRoomCeilingLimit &&
+      {elevatedThreadAllowed &&
+      showRoomCeilingLimit &&
       roomCeiling.allowed &&
       isRuntimeModeAbove(liftedCeiling, roomRuntimeModeCeiling) ? (
         <div className="flex flex-col items-start gap-1">
