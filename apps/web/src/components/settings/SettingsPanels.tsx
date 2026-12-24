@@ -853,6 +853,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
       ? [gt`Provider update checks`]
       : []),
+    ...(settings.automaticProviderUpdates !== DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates
+      ? [gt`Update providers automatically`]
+      : []),
     ...(settings.installAgentsOnFirstRun !== DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun
       ? [gt`Install agents on first run`]
       : []),
@@ -998,6 +1001,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
+      automaticProviderUpdates: DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates,
       installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
       backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
@@ -2822,6 +2826,35 @@ export function MaintenanceSettingsPanel() {
                 updateSettings({ enableProviderUpdateChecks: Boolean(checked) })
               }
               aria-label={gt`Check provider versions`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          settingKeys={["automaticProviderUpdates"]}
+          {...setting("automatic-provider-updates")}
+          description={gt`Install new provider versions when no thread is running or waiting for you. Needs provider update checks.`}
+          resetAction={
+            settings.automaticProviderUpdates !==
+            DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset automatic provider updates to default`}
+                onClick={() =>
+                  updateSettings({
+                    automaticProviderUpdates: DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["automaticProviderUpdates"]}
+              checked={settings.automaticProviderUpdates}
+              onCheckedChange={(checked) =>
+                updateSettings({ automaticProviderUpdates: Boolean(checked) })
+              }
+              aria-label={gt`Update providers automatically`}
             />
           }
         />

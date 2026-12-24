@@ -160,6 +160,7 @@ import * as ProviderInstallation from "./provider/providerInstallation.ts";
 import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+import * as AutomaticProviderUpdates from "./provider/AutomaticProviderUpdates.ts";
 import * as FirstRunAgents from "./provider/FirstRunAgents.ts";
 import * as ManagedCliDirectory from "./provider/ManagedCliDirectory.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -835,6 +836,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   FirstRunAgents.layer.pipe(Layer.provide(ProviderInstallation.layer)),
+  AutomaticProviderUpdates.layer.pipe(Layer.provide(ProviderMaintenanceRunner.layer)),
   ReplayMarkers.layer,
   GatewayAccount.layerModelRefresh,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),

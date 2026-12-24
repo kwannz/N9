@@ -49,6 +49,12 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
+To skip the clicking, turn on **Settings → Maintenance → Update providers automatically** for an environment. It is off by default.
+
+- N9 installs an update only while no thread on that machine is queued, running, or waiting for you. A thread you start during an install may wait for it to finish.
+- Versions marked incompatible, and providers without one-click updates, are left alone.
+- A failed update shows on the provider and is tried again after a day. **Update now** works at any time.
+
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
