@@ -1,4 +1,4 @@
-// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
+// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证，验证码被拒可重输；Berserk 另有忘记密码入口）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
 // 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
@@ -13,7 +13,9 @@ import {
 import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
+  GATEWAY_SECOND_FACTOR_PATTERN,
   gatewayKeysUrl,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -72,6 +74,8 @@ export function GatewayAccountSection(props: {
   const accountOnly = props.accountOnly === true;
   const info = GATEWAY_ACCOUNTS[gateway];
   const label = info.label;
+  // The controlplane (Berserk) also takes a one-time recovery code and has a password reset page.
+  const controlplane = info.protocol === "controlplane";
   const { environmentId } = props.target;
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -155,18 +159,34 @@ export function GatewayAccountSection(props: {
     let result = await login(credentials);
     if (result._tag === "Success" && result.value._tag === "needs_2fa") {
       const { tempToken, emailMasked } = result.value;
-      const code = await promptSecrets({
-        title: m(msg("Two-factor code")),
-        message: emailMasked,
-        fields: [{ label: m(msg("Two-factor code")), placeholder: "000000", secure: false }],
-        confirmText: m(msg("Sign in")),
-      });
-      const totpCode = code?.[0]?.trim();
-      if (!totpCode) {
-        setPending(false);
-        return;
+      let message = emailMasked;
+      // A malformed or rejected code asks again with the same password step. Every round waits on
+      // the prompt, so cancelling it is the way out.
+      for (;;) {
+        const code = await promptSecrets({
+          title: m(msg("Two-factor code")),
+          message,
+          fields: [{ label: m(msg("Two-factor code")), placeholder: "000000", secure: false }],
+          confirmText: m(msg("Sign in")),
+        });
+        const entered = code?.[0];
+        if (entered === undefined) {
+          setPending(false);
+          return;
+        }
+        const totpCode = entered.replace(controlplane ? /[^A-Za-z0-9-]/gu : /\D/gu, "");
+        if (!GATEWAY_SECOND_FACTOR_PATTERN.test(totpCode)) {
+          message = controlplane
+            ? m(msg("Enter a 6-digit code or a recovery code."))
+            : m(msg("Enter a 6-digit code."));
+          continue;
+        }
+        result = await login({ ...credentials, tempToken, totpCode });
+        if (result._tag === "Success") break;
+        const failure = squashAtomCommandFailure(result);
+        if (!(isNoexpLoginError(failure) && failure.reason === "invalid_totp")) break;
+        message = failureText(failure, false);
       }
-      result = await login({ ...credentials, tempToken, totpCode });
     }
     setPending(false);
     if (result._tag !== "Success" && !isAtomCommandInterrupted(result))
@@ -348,6 +368,16 @@ export function GatewayAccountSection(props: {
         busy={pending}
         onPress={() => void signIn()}
       />
+      {controlplane ? (
+        <GroupedRow
+          icon="questionmark.bubble"
+          title={m(msg("Forgot password?"))}
+          chevron
+          onPress={() =>
+            openUrl(gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? origin))
+          }
+        />
+      ) : null}
       {accountOnly ? null : (
         <ActionRow
           icon="key"

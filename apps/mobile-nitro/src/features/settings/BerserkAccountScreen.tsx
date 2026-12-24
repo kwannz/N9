@@ -1,4 +1,4 @@
-// 职责：Nitro 设置里的 Berserk 账号行与账号页：余额数字、充值、用量、刷新与退出。
+// 职责：Nitro 设置里的 Berserk 账号行与账号页：余额数字、充值、用量、刷新与退出，退出后提示 N9 创建的 API 密钥仍然有效。
 // 边界：只读 gatewayStatus、调用 gatewayLogout；网关调用全在服务端。
 // 不变量：余额只显示一个数字（formatGatewayBalance），不显示币种、花费或配额条。
 import { useAtomValue } from "@effect/atom-react";
@@ -11,8 +11,10 @@ import {
 import { relativeTime } from "@n9tools/client-runtime/state/thread-list";
 import {
   AuthProvidersManageScope,
+  type EnvironmentId,
   formatGatewayBalance,
   GATEWAY_ACCOUNTS,
+  gatewayKeysUrl,
   gatewaySiteUrl,
   gatewayTopUpUrl,
   type GatewayAccountStatus,
@@ -143,13 +145,41 @@ export function BerserkAccountScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const target = useGatewayTarget();
+  const label = GATEWAY_ACCOUNTS[GATEWAY].label;
+  const [signedOut, setSignedOut] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly keysUrl: string;
+  } | null>(null);
+  // Signing out unmounts the panel, so the notice lives here. It goes once that environment is
+  // signed in again; until then the page may be showing another environment's account.
+  const keyLeftBehind =
+    signedOut === null || signedOut.environmentId === target?.environmentId
+      ? null
+      : signedOut.keysUrl;
+  const keyNotice =
+    keyLeftBehind === null ? null : (
+      <GroupedSection>
+        <TextBlock
+          lines={[
+            m(
+              msg`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`,
+            ),
+          ]}
+        />
+        <GroupedRow
+          icon="key"
+          title={m(msg("Open API keys"))}
+          chevron
+          onPress={() => openUrl(keyLeftBehind)}
+        />
+      </GroupedSection>
+    );
   return (
     <SettingsPage>
       {target === null ? (
         <>
-          <Note>
-            {m(msg`You're not signed in to ${{ label: GATEWAY_ACCOUNTS[GATEWAY].label }}.`)}
-          </Note>
+          <Note>{m(msg`You're not signed in to ${{ label }}.`)}</Note>
+          {keyNotice}
           <GroupedSection>
             <GroupedRow
               icon="gearshape"
@@ -167,13 +197,28 @@ export function BerserkAccountScreen() {
           </GroupedSection>
         </>
       ) : (
-        <GatewayAccountPanel key={target.environmentId} target={target} />
+        <>
+          {keyNotice}
+          <GatewayAccountPanel
+            key={target.environmentId}
+            target={target}
+            onSignedOut={(keysUrl) =>
+              setSignedOut(
+                keysUrl === null ? null : { environmentId: target.environmentId, keysUrl },
+              )
+            }
+          />
+        </>
       )}
     </SettingsPage>
   );
 }
 
-function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
+function GatewayAccountPanel(props: {
+  readonly target: SettingsTarget;
+  /** The key page to clean up on, or null when the sign-in was a pasted key and N9 created none. */
+  readonly onSignedOut: (keysUrl: string | null) => void;
+}) {
   const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -188,6 +233,8 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
   const signOut = async () => {
     setPending(true);
     setError(null);
+    // Read before signing out: the account's address goes with it.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(GATEWAY, account.origin);
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.gatewayLogout,
@@ -195,7 +242,11 @@ function GatewayAccountPanel(props: { readonly target: SettingsTarget }) {
       { reportFailure: false, reportDefect: false },
     );
     setPending(false);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") {
+      props.onSignedOut(keysUrl);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(
       failure instanceof Error
