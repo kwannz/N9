@@ -16361,10 +16361,17 @@
   "b32adef0c806d647": ["Update available (v", ["version"], ")"],
   "0c84d0ff6ee297e6": ["Effective permission: ", ["mode"]],
   "1c79f50078f981c3": ["Limited by the room permission ceiling to ", ["mode"], "."],
+  "8db8b8416a3d3803": ["Allow ", ["mode"], " in this room"],
+  "165a93df91425417": [
+    "This member's session still uses ",
+    ["mode"],
+    ". It changes when its current work ends. If it was lowered by hand, raise it in the member session."
+  ],
   "faf2f9cef6e8f491": ["Limited by the host thread's runtime mode to ", ["mode"], "."],
   "55f0b215d0135b77": "Read-only folders and scratch threads stay at Supervised.",
   "3befbe3dae383b10": "Upgrade",
   "251d41c9220410de": "Open member session",
+  "e407875fdc91559d": "Applies to the whole room and stops its running worker tasks.",
   "6dec0d241255b3db": "Rotating…",
   "a7fb2da6ddae4530": "Rotate session",
   "6301b695c9c21505": "Remove member",

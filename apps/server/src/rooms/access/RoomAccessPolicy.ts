@@ -106,7 +106,7 @@ const parseCapabilities = (raw: string): ReadonlyArray<RoomMemberCapability> => 
   return Option.getOrElse(decodeCapabilities(parsed.value), () => []);
 };
 
-const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
+export const makeRoomAccessPolicy = Effect.fn("RoomAccessPolicy.make")(function* () {
   const sql = yield* SqlClient.SqlClient;
 
   const resolveThreadAccess = Effect.fn("RoomAccessPolicy.resolveThreadAccess")(function* (

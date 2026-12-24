@@ -71,6 +71,7 @@ import {
   withStopReceipt,
 } from "./RoomStop.ts";
 import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
+import { makeRoomThreadModeRaise } from "./RoomThreadModeRaise.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import { IsolatedTurnSessionPort } from "./round/IsolatedTurnSessionPort.ts";
 import { cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
@@ -579,6 +580,7 @@ const makeRoomMemberService = Effect.gen(function* () {
   const writeLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
     makeRoomWriteLock(),
   );
+  const threadModeRaise = yield* makeRoomThreadModeRaise(serverSettings);
 
   const requireActiveRoom = Effect.fn("RoomMemberService.requireActiveRoom")(function* (
     roomId: RoomId,
@@ -1179,7 +1181,15 @@ const makeRoomMemberService = Effect.gen(function* () {
                 threadId,
                 runtimeMode: target,
                 cause,
-              }),
+              }).pipe(
+                Effect.andThen(
+                  threadModeRaise.refused({
+                    threadId,
+                    mode: records.value.thread.runtimeMode,
+                    target,
+                  }),
+                ),
+              ),
             ),
           );
       }
@@ -1863,6 +1873,10 @@ const makeRoomMemberService = Effect.gen(function* () {
                       `.pipe(Effect.mapError(mapSqlError));
                       yield* sql`
                         DELETE FROM room_member_pending_model_sync
+                        WHERE thread_id IN ${sql.in(detachedIds)}
+                      `.pipe(Effect.mapError(mapSqlError));
+                      yield* sql`
+                        DELETE FROM room_member_pending_mode_raise
                         WHERE thread_id IN ${sql.in(detachedIds)}
                       `.pipe(Effect.mapError(mapSqlError));
                       if (
@@ -2643,6 +2657,10 @@ const makeRoomMemberService = Effect.gen(function* () {
                 }
                 yield* sql`
                   DELETE FROM room_member_pending_model_sync
+                  WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
+                `.pipe(Effect.mapError(mapSqlError));
+                yield* sql`
+                  DELETE FROM room_member_pending_mode_raise
                   WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
                 `.pipe(Effect.mapError(mapSqlError));
                 yield* sql`

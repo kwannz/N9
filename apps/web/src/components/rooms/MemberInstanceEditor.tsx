@@ -50,6 +50,7 @@ import {
   modelSelectionForDraft,
   modelSelectionLabelWithReasoning,
 } from "./memberModelDraft";
+import { useRoomCeilingUpdate, type RoomCeilingTarget } from "./useRoomCeilingUpdate";
 
 interface MemberDraft {
   readonly runtimeModeLimit: RuntimeMode | "inherit";
@@ -117,11 +118,12 @@ function isRuntimeMode(value: unknown): value is RuntimeMode {
 export function MemberInstanceEditor(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
-  readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
-    readonly projectBinding?: Room["projectBinding"];
-    readonly runtimeModeCeiling?: Room["runtimeModeCeiling"];
-    readonly hostThreadRuntimeMode?: Room["hostThreadRuntimeMode"];
-  };
+  readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> &
+    RoomCeilingTarget & {
+      readonly projectBinding?: Room["projectBinding"];
+      readonly runtimeModeCeiling?: Room["runtimeModeCeiling"];
+      readonly hostThreadRuntimeMode?: Room["hostThreadRuntimeMode"];
+    };
   readonly member: RoomInstanceMember;
   readonly template: BotTemplate | null;
   readonly canEdit: boolean;
@@ -240,6 +242,23 @@ export function MemberInstanceEditor(props: {
     ? runtimeModeDenial(managedPolicy, rawRuntimeModeLimit, m)
     : undefined;
   const effectiveRuntimeModeLabel = m(runtimeModeConfig[effectiveRuntimeModeLimit].label);
+  const roomCeiling = useRoomCeilingUpdate(props.environmentId, props.room);
+  // The room can go as high as the member asks, unless the organization stops it earlier.
+  const liftedCeiling =
+    managedRuntimeModeCeiling !== undefined &&
+    isRuntimeModeAbove(rawRuntimeModeLimit, managedRuntimeModeCeiling)
+      ? managedRuntimeModeCeiling
+      : rawRuntimeModeLimit;
+  // The session changes after its current work ends, and never when a person lowered it by hand.
+  const sessionMode = snapshot?.threads?.find(
+    (thread) => thread.id === props.member.threadId,
+  )?.runtimeMode;
+  const sessionBehind =
+    draft.runtimeModeLimit === saved.runtimeModeLimit &&
+    sessionMode !== undefined &&
+    isRuntimeModeAbove(effectiveRuntimeModeLimit, sessionMode)
+      ? sessionMode
+      : null;
   const effectiveSelection =
     modelSelectionForDraft({
       modelKey: draft.defaultModelKey,
@@ -436,6 +455,36 @@ export function MemberInstanceEditor(props: {
           )}
         </p>
       ) : null}
+      {showRoomCeilingLimit &&
+      roomCeiling.allowed &&
+      isRuntimeModeAbove(liftedCeiling, roomRuntimeModeCeiling) ? (
+        <div className="flex flex-col items-start gap-1">
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            disabled={!props.canEdit || roomCeiling.busy}
+            onClick={() => void roomCeiling.save(liftedCeiling)}
+          >
+            {m(msg`Allow ${{ mode: m(runtimeModeConfig[liftedCeiling].label) }} in this room`)}
+          </Button>
+          <p className="text-muted-foreground text-xs">
+            <T>Applies to the whole room and stops its running worker tasks.</T>
+          </p>
+        </div>
+      ) : null}
+      {roomCeiling.error === null ? null : (
+        <p role="alert" className="text-destructive text-xs">
+          {roomCeiling.error}
+        </p>
+      )}
+      {sessionBehind === null ? null : (
+        <p role="status" data-member-session-behind className="text-muted-foreground text-xs">
+          {m(
+            msg`This member's session still uses ${{ mode: m(runtimeModeConfig[sessionBehind].label) }}. It changes when its current work ends. If it was lowered by hand, raise it in the member session.`,
+          )}
+        </p>
+      )}
       {managedPolicyLimitMessage === undefined ? null : (
         <p role="status" className="text-xs text-info-foreground" data-member-runtime-mode-policy>
           {managedPolicyLimitMessage}

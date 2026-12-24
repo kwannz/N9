@@ -67,6 +67,7 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { makeRoomThreadModeRaise } from "../rooms/RoomThreadModeRaise.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import {
@@ -801,6 +802,7 @@ const makeBotService = Effect.gen(function* () {
   const writeLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock), () =>
     RoomWriteLock.makeRoomWriteLock(),
   );
+  const threadModeRaise = yield* makeRoomThreadModeRaise(serverSettings);
   const authorize = (action: RoomActionName) =>
     authorizeRoomAction(action).pipe(
       Effect.mapError((error) => new RoomError({ code: "forbidden", message: error.message })),
@@ -1017,7 +1019,7 @@ const makeBotService = Effect.gen(function* () {
             threadId,
             runtimeMode: target,
             cause,
-          }),
+          }).pipe(Effect.andThen(threadModeRaise.refused({ threadId, mode: current, target }))),
         ),
       );
   });

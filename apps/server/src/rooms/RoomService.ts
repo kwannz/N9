@@ -188,6 +188,7 @@ import {
   threadRuntimeModeTransition,
 } from "./memberUpgrade.ts";
 import { applyPendingThreadModelSelections } from "./modelPropagation.ts";
+import { makeRoomThreadModeRaise } from "./RoomThreadModeRaise.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
   collectAndTombstoneRoomDispatchThreads,
@@ -825,6 +826,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const roomWriteLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
     makeRoomWriteLock(),
   );
+  const threadModeRaise = yield* makeRoomThreadModeRaise(serverSettings);
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<string>();
   const serviceScope = yield* Effect.scope;
@@ -1205,7 +1207,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               threadId: plan.threadId,
               target,
               cause,
-            }),
+            }).pipe(
+              Effect.andThen(
+                threadModeRaise.refused({
+                  threadId: plan.threadId,
+                  mode: records.value.thread.runtimeMode,
+                  target,
+                }),
+              ),
+            ),
           ),
         );
     }
@@ -1914,10 +1924,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const effectiveThreadId = row.current_thread_id;
         if (effectiveThreadId === null) {
           const spec = templateSpecDecode(parseJson(row.baseline_json));
+          const overrides = Option.getOrElse(
+            overridesDecode(parseJson(row.overrides_json)),
+            (): RoomMemberOverrides => ({}),
+          );
+          // Close to the mode its first thread gets, so routing does not treat it as broader.
           return Effect.succeed({
             row,
             runtimeMode: Option.isSome(spec)
-              ? spec.value.runtimeModeLimit
+              ? resolveEffectiveMemberConfig(
+                  spec.value,
+                  overrides,
+                  memberThreadRuntimeCeiling(room.runtimeModeCeiling, room.hostThreadRuntimeMode),
+                ).effectiveRuntimeModeLimit
               : ("approval-required" as const),
           });
         }
@@ -5129,10 +5148,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return yield* getRoom(createdRoomId);
   });
 
-  const applyRoomPendingModelSyncs = Effect.fn("RoomService.applyRoomPendingModelSyncs")(function* (
+  const applyRoomPendingSyncs = Effect.fn("RoomService.applyRoomPendingSyncs")(function* (
     roomId: RoomId,
     options: { readonly allowStopped?: boolean } = {},
   ) {
+    yield* threadModeRaise.retryRoom(threads, roomId);
     yield* applyPendingThreadModelSelections({
       threads,
       roomId,
@@ -5189,7 +5209,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             }
             const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
             yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
-            yield* applyRoomPendingModelSyncs(input.roomId);
+            yield* applyRoomPendingSyncs(input.roomId);
             return yield* getRoom(input.roomId);
           }
         }
@@ -5449,6 +5469,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                     DELETE FROM room_member_pending_model_sync
                     WHERE thread_id IN ${sql.in([...detachedThreadIds])}
                   `.pipe(Effect.mapError(toRoomError("clear detached thread model syncs")));
+                  yield* sql`
+                    DELETE FROM room_member_pending_mode_raise
+                    WHERE thread_id IN ${sql.in([...detachedThreadIds])}
+                  `.pipe(Effect.mapError(toRoomError("clear detached thread mode raises")));
                 }
 
                 yield* sql`
@@ -5548,7 +5572,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
-        yield* applyRoomPendingModelSyncs(input.roomId, { allowStopped: true });
+        yield* applyRoomPendingSyncs(input.roomId, { allowStopped: true });
         return yield* getRoom(input.roomId);
       }),
     );
@@ -6103,6 +6127,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               `;
               yield* sql`
                 DELETE FROM room_member_pending_model_sync
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_member_pending_mode_raise
                 WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
               `;
               yield* sql`
@@ -6785,7 +6813,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         );
         const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
         yield* syncRoomThreadRuntimeModes(roomId, ceiling, ceiling);
-        yield* applyRoomPendingModelSyncs(roomId, { allowStopped: true });
+        yield* applyRoomPendingSyncs(roomId, { allowStopped: true });
         return yield* getRoom(roomId);
       }),
     );
@@ -6870,6 +6898,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 "room_instance_threads",
                 "room_member_instances",
                 "room_member_pending_model_sync",
+                "room_member_pending_mode_raise",
                 "room_delivered_entries",
                 "room_human_utterances",
                 "room_folders",
@@ -6913,7 +6942,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         yield* saveRouteState(next, now);
         // Resume changes the stored summary's status line even when no new message arrived.
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: next }, { force: true });
-        yield* applyRoomPendingModelSyncs(roomId);
+        yield* applyRoomPendingSyncs(roomId);
         if (loaded.room.orchestration?.mode !== "group_engine") {
           yield* drainRoom({ ...loaded, state: next }, now);
         }
@@ -8030,6 +8059,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     questions.includes(ask.askId) ||
     questions.includes(roomDeliveryId(roomId, `nudge:${ask.askId}`, ask.targetMemberId));
 
+  const applyPendingModelAfterRun = (threadId: ThreadId) =>
+    applyPendingThreadModelSelections({
+      threads,
+      threadId,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply a pending model after run terminal", {
+          threadId,
+          cause: String(cause),
+        }),
+      ),
+    );
+
   const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
@@ -8169,10 +8212,24 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         }),
       );
+    // A Bot's own session belongs to no room, so there is no room lock to take.
+    if (
+      input.type === "run_terminal" &&
+      !observedMembership.some((row) => row.project_binding === "project")
+    ) {
+      yield* applyPendingModelAfterRun(input.threadId);
+    }
     for (const row of observedMembership) {
       if (row.project_binding !== "project") continue;
       const targetRoomId = RoomId.make(row.room_id);
       if (input.type === "run_terminal") {
+        // Before the round engine or the drain starts the member's next turn. Both take this lock.
+        yield* lockRoom(
+          targetRoomId,
+          threadModeRaise
+            .retry(threads, input.threadId)
+            .pipe(Effect.andThen(applyPendingModelAfterRun(input.threadId))),
+        );
         const roundResult = yield* roundEngine
           .onRunTerminal({
             roomId: targetRoomId,
@@ -8274,6 +8331,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         deferredActions: [],
       })),
     );
+    // Before any room drains, so a member's first turn after a restart has the raised mode.
+    yield* threadModeRaise.retryAll(threads, lockRoom);
     yield* applyPendingThreadModelSelections({
       threads,
       validation: { settings: serverSettings, providerRegistry },
@@ -8318,26 +8377,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             });
           }
           if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
-            return applyPendingThreadModelSelections({
-              threads,
+            return observeMemberMessage({
+              type: "run_terminal",
               threadId,
-              validation: { settings: serverSettings, providerRegistry },
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("Room could not apply a pending model after run terminal", {
-                  threadId,
-                  cause: String(cause),
-                }),
-              ),
-              Effect.andThen(
-                observeMemberMessage({
-                  type: "run_terminal",
-                  threadId,
-                  runId: event.payload.id,
-                  status: event.payload.status,
-                }),
-              ),
-            );
+              runId: event.payload.id,
+              status: event.payload.status,
+            });
           }
           return Effect.void;
         }).pipe(

@@ -85,6 +85,10 @@ vi.mock(
           __key: "upgradeMemberInstance",
           permissionAtom: () => Atom.make(true),
         },
+        updateOrchestration: {
+          __key: "updateOrchestration",
+          permissionAtom: () => Atom.make(true),
+        },
       },
       botTemplateEnvironment: {
         getVersion: () => ({ __key: "version" }),
@@ -147,6 +151,8 @@ const room = {
   ],
   isZeroFolder: false,
   projectBinding: "project" as const,
+  replyPolicy: "mentions" as const,
+  handoffLimit: 4,
 };
 const baseMember = {
   roomId,
@@ -583,5 +589,36 @@ describe("MemberInstanceEditor", () => {
           },
         },
       });
+  });
+
+  it("lifts the room's ceiling from the settings of the member it holds back", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      overrides: { runtimeModeLimit: { mode: "override" as const, value: "full-access" as const } },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{ ...room, runtimeModeCeiling: "approval-required" }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("button", { name: "Allow Full access in this room" }));
+    expect(state.calls).toContainEqual({
+      command: "updateOrchestration",
+      value: {
+        environmentId,
+        input: {
+          roomId,
+          orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 4 },
+          runtimeModeCeiling: "full-access",
+        },
+      },
+    });
   });
 });
