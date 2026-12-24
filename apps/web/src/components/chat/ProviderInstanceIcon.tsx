@@ -89,10 +89,7 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
 }
 
 /** 判断 claudeAgent 实例是否应显示 N9 标志以区分内置/网关引擎与原生 Claude Code。 */
-export function isN9BrandedClaudeInstance(
-  driverKind: ProviderDriverKind,
-  displayName: string,
-): boolean {
+function isN9BrandedClaudeInstance(driverKind: ProviderDriverKind, displayName: string): boolean {
   if (driverKind !== "claudeAgent") return false;
   const normalized = displayName.trim().toLowerCase();
   return (

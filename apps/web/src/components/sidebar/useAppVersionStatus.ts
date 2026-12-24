@@ -58,7 +58,7 @@ function getSafeLocalStorage(): Storage | null {
   }
 }
 
-export const autoCheckUpdatesAtom = Atom.make<boolean>((get) => {
+const autoCheckUpdatesAtom = Atom.make<boolean>((get) => {
   const refresh = () => {
     get.refreshSelf();
   };
@@ -80,7 +80,7 @@ export const autoCheckUpdatesAtom = Atom.make<boolean>((get) => {
   return readAutoUpdateCheckPreference(getSafeLocalStorage());
 }).pipe(Atom.withLabel("app-version:auto-check-updates"));
 
-export function setAutoCheckUpdatesEnabled(enabled: boolean): void {
+function setAutoCheckUpdatesEnabled(enabled: boolean): void {
   const storage = getSafeLocalStorage();
   if (storage !== null) {
     try {
@@ -94,7 +94,7 @@ export function setAutoCheckUpdatesEnabled(enabled: boolean): void {
   }
 }
 
-export function useAutoCheckUpdatesPreference(): boolean {
+function useAutoCheckUpdatesPreference(): boolean {
   return useAtomValue(autoCheckUpdatesAtom);
 }
 
