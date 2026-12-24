@@ -56,19 +56,52 @@ export function threadAllowsElevatedRuntimeMode(
 }
 
 /**
+ * The room-wide bound for member threads: room ceiling, host thread mode, and organization ceiling
+ * all cap member threads; read-only folders and scratch threads are clamped separately.
+ */
+export function memberThreadRuntimeCeiling(
+  roomCeiling: RuntimeMode | undefined,
+  hostThreadRuntimeMode?: RuntimeMode,
+  orgCeiling?: RuntimeMode,
+): RuntimeMode {
+  return minRuntimeMode(
+    roomCeiling ?? ROOM_DEFAULT_RUNTIME_MODE_CEILING,
+    hostThreadRuntimeMode,
+    orgCeiling,
+  );
+}
+
+export function effectiveMemberThreadRuntimeLimit(input: {
+  readonly baseline: BotTemplateSpec;
+  readonly overrides: RoomMemberOverrides;
+  readonly roomCeiling?: RuntimeMode | undefined;
+  readonly hostThreadRuntimeMode?: RuntimeMode | undefined;
+  readonly orgCeiling?: RuntimeMode | undefined;
+}): RuntimeMode {
+  return resolveEffectiveMemberConfig(
+    input.baseline,
+    input.overrides,
+    memberThreadRuntimeCeiling(input.roomCeiling, input.hostThreadRuntimeMode, input.orgCeiling),
+  ).effectiveRuntimeModeLimit;
+}
+
+/**
  * Returns the runtime mode a member thread should move to when its effective ceiling changes, or
  * null when its current mode should stay. Downward changes clamp every mode above the new ceiling;
  * upward changes raise only threads still at the old effective ceiling, never a hand-picked mode.
+ * `allowRaise: false` keeps the downward clamp while disabling the upward branch.
  */
 export function threadRuntimeModeTransition(input: {
   readonly currentRuntimeMode: RuntimeMode;
   readonly previousCeiling: RuntimeMode;
   readonly nextCeiling: RuntimeMode;
   readonly elevated: boolean;
+  readonly allowRaise?: boolean;
 }): RuntimeMode | null {
   const previousTarget = input.elevated ? input.previousCeiling : "approval-required";
   const nextTarget = input.elevated ? input.nextCeiling : "approval-required";
   if (isRuntimeModeAbove(input.currentRuntimeMode, nextTarget)) return nextTarget;
+  if (input.allowRaise === false) return null;
   if (
     input.currentRuntimeMode === previousTarget &&
     isRuntimeModeAbove(nextTarget, previousTarget)
@@ -97,7 +130,7 @@ const resolveField = <T>(baseValue: T, entry: OverrideEntry<T> | undefined): T =
 /**
  * Computes effective member configuration by layering tri-state overrides over the pinned baseline
  * and clamping `runtimeModeLimit` against the room ceiling (defaulting to `approval-required`) and
- * optional organization ceiling.
+ * optional host/organization ceilings.
  */
 export function resolveEffectiveMemberConfig(
   baseline: BotTemplateSpec,

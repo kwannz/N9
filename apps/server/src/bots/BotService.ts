@@ -70,6 +70,7 @@ import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import {
   applyUpgradeResolutions,
+  memberThreadRuntimeCeiling,
   resolveEffectiveMemberConfig,
   threadAllowsElevatedRuntimeMode,
   threadRuntimeModeTransition,
@@ -149,6 +150,8 @@ interface MembershipSyncRow {
   readonly runtime_mode_ceiling: string;
   readonly archived_at: string | null;
   readonly project_binding: string;
+  readonly host_thread_id: string | null;
+  readonly host_runtime_mode: string | null;
   readonly baseline_json: string;
   readonly overrides_json: string;
 }
@@ -501,6 +504,23 @@ const deleteSnapshotTemplateIfUnreferenced = Effect.fn(
   );
 });
 
+const hostRuntimeModeFor = Effect.fn("BotService.hostRuntimeModeFor")(function* (
+  threads: ThreadManagementService.ThreadManagementService["Service"] | undefined,
+  hostThreadId: string | null,
+  projectedMode: string | null,
+) {
+  if (hostThreadId !== null && threads !== undefined) {
+    const maybeShell = yield* threads
+      .getThreadShell(ThreadId.make(hostThreadId))
+      .pipe(Effect.option);
+    if (Option.isSome(maybeShell)) {
+      const shell = maybeShell.value as { readonly runtimeMode?: RuntimeMode } | null | undefined;
+      if (shell?.runtimeMode !== undefined) return shell.runtimeMode;
+    }
+  }
+  return Option.getOrUndefined(decodeRuntimeMode(projectedMode ?? ""));
+});
+
 const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
   sql: SqlClient.SqlClient,
   params: {
@@ -518,6 +538,7 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     readonly nextBaselineJson: string;
     readonly nextOverridesJson: string;
     readonly now: string;
+    readonly orgCeiling: RuntimeMode | undefined;
     readonly threads: ThreadManagementService.ThreadManagementService["Service"] | undefined;
   },
 ) {
@@ -539,9 +560,12 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
   const rows = yield* sql<MembershipSyncRow>`
     SELECT rmi.instance_id, rmi.room_id, rmi.display_name, rmi.status,
            r.runtime_mode_ceiling, r.archived_at, r.project_binding,
+           r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
            rmi.baseline_json, rmi.overrides_json
     FROM room_member_instances rmi
     JOIN rooms r ON r.room_id = rmi.room_id
+    LEFT JOIN orchestration_v2_projection_threads host_pt
+      ON host_pt.thread_id = r.host_thread_id
     WHERE rmi.source_bot_id = ${params.botId} AND rmi.status <> 'removed'
   `.pipe(Effect.mapError(mapSqlError));
   const clamps: Array<MembershipClamp> = [];
@@ -581,14 +605,29 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
       decodeRuntimeMode(row.runtime_mode_ceiling),
       () => "approval-required" as const,
     );
-    const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, ceiling);
-    const after = resolveEffectiveMemberConfig(params.nextBaseline, mergedOverrides, ceiling);
+    const hostRuntimeMode = yield* hostRuntimeModeFor(
+      params.threads,
+      row.host_thread_id,
+      row.host_runtime_mode,
+    );
+    const boundedCeiling = memberThreadRuntimeCeiling(ceiling, hostRuntimeMode, params.orgCeiling);
+    const before = resolveEffectiveMemberConfig(currentBaseline, currentOverrides, boundedCeiling);
+    const after = resolveEffectiveMemberConfig(
+      params.nextBaseline,
+      mergedOverrides,
+      boundedCeiling,
+    );
     const revokeMcp = before.allowMcp && !after.allowMcp;
     const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
     const modeChanged = before.effectiveRuntimeModeLimit !== after.effectiveRuntimeModeLimit;
     const propagationAllowed =
       row.status === "active" && row.archived_at === null && row.project_binding === "project";
-    if (propagationAllowed && (modeChanged || revokeMcp || modelChanged)) {
+    const raising = isRuntimeModeAbove(
+      after.effectiveRuntimeModeLimit,
+      before.effectiveRuntimeModeLimit,
+    );
+    const needsSync = modeChanged || revokeMcp || modelChanged;
+    if (needsSync && (propagationAllowed || !raising || revokeMcp || modelChanged)) {
       clamps.push({
         roomId: row.room_id,
         instanceId: row.instance_id,
@@ -924,6 +963,7 @@ const makeBotService = Effect.gen(function* () {
     previousCeiling: RuntimeMode,
     nextCeiling: RuntimeMode,
     elevated: boolean,
+    options: { readonly allowRaise?: boolean } = {},
   ) {
     const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
     if (Option.isNone(records)) return;
@@ -940,6 +980,7 @@ const makeBotService = Effect.gen(function* () {
       previousCeiling,
       nextCeiling,
       elevated,
+      ...(options.allowRaise === false ? { allowRaise: false } : {}),
     });
     if (target === null) return;
     yield* threads
@@ -961,14 +1002,19 @@ const makeBotService = Effect.gen(function* () {
       readonly archived_at: string | null;
       readonly project_binding: string;
       readonly status: string;
+      readonly host_thread_id: string | null;
+      readonly host_runtime_mode: string | null;
       readonly baseline_json: string;
       readonly overrides_json: string;
       readonly folder_access_json: string;
     }>`
       SELECT r.runtime_mode_ceiling, r.archived_at, r.project_binding, rmi.status,
+             r.host_thread_id, host_pt.runtime_mode AS host_runtime_mode,
              rmi.baseline_json, rmi.overrides_json, rmi.folder_access_json
       FROM rooms r
       JOIN room_member_instances rmi ON rmi.room_id = r.room_id
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = r.host_thread_id
       WHERE r.room_id = ${roomId} AND rmi.instance_id = ${instanceId}
       LIMIT 1
     `.pipe(Effect.orElseSucceed(() => []));
@@ -999,13 +1045,22 @@ const makeBotService = Effect.gen(function* () {
     const allowedByProject = new Map(
       effectiveFolders.map((entry) => [String(entry.projectId), entry.access] as const),
     );
+    const hostRuntimeMode = yield* hostRuntimeModeFor(
+      resolveThreads(),
+      row.host_thread_id,
+      row.host_runtime_mode,
+    );
     return {
       status: row.status,
       archived: row.archived_at !== null,
       projectBinding: row.project_binding,
-      ceiling: Option.getOrElse(
-        decodeRuntimeMode(row.runtime_mode_ceiling),
-        () => "approval-required" as const,
+      ceiling: memberThreadRuntimeCeiling(
+        Option.getOrElse(
+          decodeRuntimeMode(row.runtime_mode_ceiling),
+          () => "approval-required" as const,
+        ),
+        hostRuntimeMode,
+        serverSettings.managedPolicy?.limits?.maxRuntimeMode,
       ),
       baseline: baseline.value,
       overrides: overrides.value,
@@ -1076,11 +1131,11 @@ const makeBotService = Effect.gen(function* () {
           );
           if (update !== null) updates.push(update);
         }
-        if (modeSyncAllowed && live !== null && liveCeiling !== null) {
-          const previousCeiling =
-            !replayed && liveCeiling === entry.targetCeiling
-              ? (entry.previousCeiling ?? entry.targetCeiling)
-              : liveCeiling;
+        if (live !== null && liveCeiling !== null) {
+          const upwardAllowed = modeSyncAllowed && !replayed && liveCeiling === entry.targetCeiling;
+          const previousCeiling = upwardAllowed
+            ? (entry.previousCeiling ?? entry.targetCeiling)
+            : liveCeiling;
           yield* syncThreadRuntimeMode(
             threads,
             threadId,
@@ -1090,6 +1145,7 @@ const makeBotService = Effect.gen(function* () {
               row.binding_kind,
               live.allowedByProject.get(row.project_id),
             ),
+            { allowRaise: upwardAllowed },
           );
         }
       }
@@ -1105,6 +1161,26 @@ const makeBotService = Effect.gen(function* () {
         SELECT thread_id FROM bot_threads
         WHERE bot_id = ${plan.botId} AND status = 'active'
       `.pipe(Effect.orElseSucceed(() => []));
+      const botRows = yield* sql<{
+        readonly baseline_json: string;
+        readonly overrides_json: string;
+      }>`
+        SELECT baseline_json, overrides_json FROM bots WHERE bot_id = ${plan.botId} LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+      const botRow = botRows[0];
+      const liveBaseline =
+        botRow === undefined ? Option.none() : decodeBaselineOption(botRow.baseline_json);
+      const liveOverrides =
+        botRow === undefined ? Option.none() : decodeOverridesOption(botRow.overrides_json);
+      const liveStandaloneCeiling =
+        Option.isSome(liveBaseline) && Option.isSome(liveOverrides)
+          ? resolveEffectiveMemberConfig(
+              liveBaseline.value,
+              liveOverrides.value,
+              rawRuntimeLimit(liveBaseline.value, liveOverrides.value),
+              serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+            ).effectiveRuntimeModeLimit
+          : null;
       const updates: Array<ThreadModelUpdate> = [];
       for (const row of rows) {
         const threadId = ThreadId.make(row.thread_id);
@@ -1119,13 +1195,16 @@ const makeBotService = Effect.gen(function* () {
           );
           if (update !== null) updates.push(update);
         }
-        yield* syncThreadRuntimeMode(
-          threads,
-          threadId,
-          standalone.targetCeiling,
-          standalone.targetCeiling,
-          true,
-        );
+        if (liveStandaloneCeiling !== null) {
+          yield* syncThreadRuntimeMode(
+            threads,
+            threadId,
+            liveStandaloneCeiling,
+            liveStandaloneCeiling,
+            true,
+            { allowRaise: false },
+          );
+        }
       }
       yield* dispatchThreadModelSelectionUpdates({
         threads,
@@ -1214,6 +1293,11 @@ const makeBotService = Effect.gen(function* () {
     target: StandaloneTarget,
   ) => {
     const effective = effectiveConfig(bot.baseline, bot.overrides);
+    const runtimeMode = memberThreadRuntimeCeiling(
+      effective.rawRuntimeModeLimit,
+      undefined,
+      serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+    );
     return threads
       .dispatch({
         type: "thread.create",
@@ -1227,7 +1311,7 @@ const makeBotService = Effect.gen(function* () {
         title: bot.name,
         titleRenamed: true,
         modelSelection: effective.defaultModel,
-        runtimeMode: effective.effectiveRuntimeModeLimit,
+        runtimeMode,
         interactionMode: "default",
         branch: null,
         worktreePath: target.scratchDir,
@@ -1500,6 +1584,7 @@ const makeBotService = Effect.gen(function* () {
               nextBaselineJson,
               nextOverridesJson,
               now,
+              orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
               threads: resolveThreads(),
             });
             const bot = yield* botFromRow({
@@ -1644,6 +1729,7 @@ const makeBotService = Effect.gen(function* () {
                 nextBaselineJson: row.baseline_json,
                 nextOverridesJson: row.overrides_json,
                 now,
+                orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
                 threads: resolveThreads(),
               });
               return {
@@ -1741,6 +1827,7 @@ const makeBotService = Effect.gen(function* () {
               nextBaselineJson,
               nextOverridesJson,
               now,
+              orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
               threads: resolveThreads(),
             });
             const bot = yield* botFromRow({

@@ -116,7 +116,7 @@ export const Room = Schema.Struct({
   archivedAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   /** Phase 2 mounted folders with explicit read-only / read-write access. */
   mountedFolders: Schema.optional(Schema.Array(RoomFolderMount)),
-  /** Mandatory room-wide runtime mode ceiling (defaults to approval-required). */
+  /** Mandatory room-wide runtime mode ceiling; new rooms default to `full-access`, while older rows fall back to `approval-required`. */
   runtimeModeCeiling: Schema.optional(RuntimeMode),
   /** Room orchestration mode (router or group_engine). */
   orchestration: Schema.optional(RoomOrchestrationPolicy),

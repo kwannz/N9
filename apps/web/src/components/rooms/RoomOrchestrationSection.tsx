@@ -17,10 +17,15 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import {
+  runtimeModeConfig,
+  runtimeModeDenial,
+  runtimeModeOptions,
+} from "../chat/runtimeModeConfig";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useManagedPolicy } from "../../state/managedPolicy";
 
 interface OrchestrationDraft {
   readonly mode: "router" | "group_engine";
@@ -103,6 +108,12 @@ export function RoomOrchestrationSection(props: {
   readonly canEdit: boolean;
 }) {
   const m = useMessages();
+  const managedPolicy = useManagedPolicy(props.environmentId);
+  const runtimeModeChoices = runtimeModeOptions.map((mode) => ({
+    mode,
+    label: m(runtimeModeConfig[mode].label),
+    disabledReason: runtimeModeDenial(managedPolicy, mode, m),
+  }));
   const updateOrchestration = useAtomCommand(roomEnvironment.updateOrchestration, {
     reportFailure: false,
   });
@@ -223,9 +234,18 @@ export function RoomOrchestrationSection(props: {
             <SelectValue>{m(runtimeModeConfig[draft.runtimeModeCeiling].label)}</SelectValue>
           </SelectTrigger>
           <SelectPopup>
-            {runtimeModeOptions.map((mode) => (
-              <SelectItem key={mode} value={mode}>
-                {m(runtimeModeConfig[mode].label)}
+            {runtimeModeChoices.map((choice) => (
+              <SelectItem
+                key={choice.mode}
+                value={choice.mode}
+                disabled={choice.disabledReason !== undefined}
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span>{choice.label}</span>
+                  {choice.disabledReason === undefined ? null : (
+                    <span className="text-muted-foreground text-xs">{choice.disabledReason}</span>
+                  )}
+                </span>
               </SelectItem>
             ))}
           </SelectPopup>

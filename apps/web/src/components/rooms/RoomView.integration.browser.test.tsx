@@ -187,6 +187,10 @@ vi.mock(import("./roomDismissedProposals"), () => ({
   }),
 }));
 
+vi.mock(
+  import("../../state/managedPolicy"),
+  () => ({ useManagedPolicy: () => undefined }) as never,
+);
 import "~/index.css";
 import { render } from "../../../test/render";
 import { RoomView } from "./RoomView";

@@ -158,6 +158,10 @@ vi.mock(
 );
 
 vi.mock(
+  import("../../state/managedPolicy"),
+  () => ({ useManagedPolicy: () => undefined }) as never,
+);
+vi.mock(
   import("./roomAtoms"),
   () =>
     ({

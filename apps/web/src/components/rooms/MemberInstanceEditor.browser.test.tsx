@@ -15,6 +15,7 @@ import {
   ThreadId,
   type BotTemplate,
   type BotTemplateSpec,
+  type ManagedPolicySummary,
   type ServerProvider,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -30,6 +31,7 @@ const state = vi.hoisted(() => ({
     readonly workspaceRoot?: string;
   }>,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
 }));
 
 vi.mock(
@@ -41,6 +43,13 @@ vi.mock(
   () =>
     ({
       useEnvironmentSettings: () => state.settings,
+    }) as never,
+);
+vi.mock(
+  import("../../state/managedPolicy"),
+  () =>
+    ({
+      useManagedPolicy: () => state.managedPolicy,
     }) as never,
 );
 vi.mock(import("../../state/server"), async () => {
@@ -184,6 +193,7 @@ const setup = () => {
     } as unknown as ServerProvider,
   ];
   state.calls = [];
+  state.managedPolicy = undefined;
 };
 
 describe("MemberInstanceEditor", () => {
@@ -264,5 +274,110 @@ describe("MemberInstanceEditor", () => {
     await expect
       .element(document.querySelector("[data-member-runtime-mode-ceiling]") as HTMLElement)
       .toHaveTextContent("Limited by the room permission ceiling to Supervised.");
+  });
+
+  it("includes managed policy in the effective runtime mode hint", async () => {
+    setup();
+    state.managedPolicy = {
+      organization: "Acme",
+      lockedSettings: [],
+      limits: { maxRuntimeMode: "auto" },
+    };
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "full-access" as const,
+      overrides: {
+        runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{ ...room, runtimeModeCeiling: "full-access" }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-effective-runtime-mode]") as HTMLElement)
+      .toHaveTextContent("Effective permission: Auto");
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-policy]") as HTMLElement)
+      .toHaveTextContent("Acme limits threads to Auto.");
+  });
+
+  it("keeps effective permission supervised for read-only and zero-folder scratch members", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "full-access" as const,
+      folderAccess: {
+        kind: "subset" as const,
+        folders: [{ projectId, access: "read-only" as const }],
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{
+          ...room,
+          runtimeModeCeiling: "full-access",
+          mountedFolders: [
+            {
+              projectId,
+              access: "read-only" as const,
+              mountedAt: "2026-01-01T00:00:00.000Z",
+              sortOrder: 0,
+            },
+          ],
+        }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-effective-runtime-mode]") as HTMLElement)
+      .toHaveTextContent("Effective permission: Supervised");
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-folder-limit]") as HTMLElement)
+      .toHaveTextContent("Read-only folders and scratch threads stay at Supervised.");
+  });
+
+  it("keeps effective permission supervised for zero-folder scratch members", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "full-access" as const,
+      folderAccess: { kind: "none" as const },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{
+          ...room,
+          runtimeModeCeiling: "full-access",
+          isZeroFolder: true,
+          folders: [],
+          mountedFolders: [],
+        }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-effective-runtime-mode]") as HTMLElement)
+      .toHaveTextContent("Effective permission: Supervised");
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-folder-limit]") as HTMLElement)
+      .toHaveTextContent("Read-only folders and scratch threads stay at Supervised.");
   });
 });

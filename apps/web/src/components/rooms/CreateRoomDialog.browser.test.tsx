@@ -7,6 +7,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProjectId,
+  type ManagedPolicySummary,
   type ServerProvider,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -60,6 +61,7 @@ const state = vi.hoisted(() => ({
   projectFailure: "project failed",
   createdProjectId: null as ProjectId | null,
   createdWorkspaceRoot: "/workspace/new",
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
 }));
 
 vi.mock(
@@ -134,6 +136,14 @@ vi.mock(
     }) as never,
 );
 
+vi.mock(
+  import("../../state/managedPolicy"),
+  () =>
+    ({
+      useManagedPolicy: () => state.managedPolicy,
+    }) as never,
+);
+
 vi.mock(import("../../state/server"), async () => {
   const { Atom: AtomModule } = await import("effect/reactivity");
   return {
@@ -178,6 +188,7 @@ function setup() {
   state.projectFailure = "project failed";
   state.createdProjectId = null;
   state.createdWorkspaceRoot = "/workspace/new";
+  state.managedPolicy = undefined;
 }
 
 async function selectProject(name: string) {
@@ -923,6 +934,43 @@ describe("CreateRoomDialog folders", () => {
         name: "ops room",
         projectId: home,
         runtimeModeCeiling: "approval-required",
+      },
+    });
+  });
+
+  it("disables ceiling options denied by managed policy and clamps the default", async () => {
+    setup();
+    state.managedPolicy = {
+      organization: "Acme",
+      lockedSettings: [],
+      limits: { maxRuntimeMode: "auto" },
+    };
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+        defaultProjectId={home}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Room permission ceiling" }))
+      .toHaveTextContent("Auto");
+    await userEvent.click(page.getByRole("combobox", { name: "Room permission ceiling" }));
+    const fullAccess = page.getByRole("option", { name: /Full access/ });
+    await expect.element(fullAccess).toBeVisible();
+    await expect.element(fullAccess).toBeDisabled();
+    await expect.element(page.getByText("Acme limits threads to Auto.")).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Auto" }));
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "managed room");
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toMatchObject({
+      environmentId,
+      input: {
+        name: "managed room",
+        runtimeModeCeiling: "auto",
       },
     });
   });

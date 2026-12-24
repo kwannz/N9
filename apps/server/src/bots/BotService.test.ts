@@ -12,6 +12,7 @@ import {
   ThreadId,
   type AuthEnvironmentScope,
   type BotTemplateSpec,
+  type ManagedPolicySummary,
   type ServerProvider,
 } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
@@ -20,6 +21,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
@@ -233,26 +237,60 @@ const testProvider = {
   ],
 } as unknown as ServerProvider;
 
-const makeHarness = () => {
+const makeHarness = (options?: {
+  readonly managedPolicy?: ManagedPolicySummary;
+  readonly mcpTracker?: {
+    readonly revoked: Array<string>;
+    readonly cleared: Array<string>;
+    readonly forgotten: Array<string>;
+  };
+}) => {
   const fakeThreads = makeFakeThreads();
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const threadsLayer = Layer.succeed(
     ThreadManagementService.ThreadManagementService,
     fakeThreads.service as unknown as ThreadManagementService.ThreadManagementService["Service"],
   );
+  const mcpLayers =
+    options?.mcpTracker === undefined
+      ? []
+      : [
+          Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+            revokeThread: (threadId: string) =>
+              Effect.sync(() => {
+                options.mcpTracker!.revoked.push(threadId);
+              }),
+          } as never),
+          Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, {
+            clearMcpSession: (threadId: string) =>
+              Effect.sync(() => {
+                options.mcpTracker!.cleared.push(threadId);
+              }),
+          } as never),
+          Layer.succeed(McpGateway.McpGateway, {
+            forgetThread: (threadId: string) =>
+              Effect.sync(() => {
+                options.mcpTracker!.forgotten.push(threadId);
+              }),
+          } as never),
+        ];
   const shared = Layer.mergeAll(
     sqlite,
     RoomWriteLock.layer,
     threadsLayer,
-    ServerSettings.layerTest({
-      providerInstances: {
-        [ProviderInstanceId.make("n9")]: {
-          driver: ProviderDriverKind.make("n9"),
-          enabled: true,
-          config: {},
+    ...mcpLayers,
+    ServerSettings.layerTest(
+      {
+        providerInstances: {
+          [ProviderInstanceId.make("n9")]: {
+            driver: ProviderDriverKind.make("n9"),
+            enabled: true,
+            config: {},
+          },
         },
       },
-    }),
+      options?.managedPolicy,
+    ),
     ProviderRegistryMock.layer([testProvider]),
   );
   const layer = Layer.mergeAll(
@@ -1269,6 +1307,233 @@ describe("BotService", () => {
             command["threadId"] === "thread:upgrade-scratch",
         ),
       ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("does not raise member threads above the room host thread runtime mode", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+          scratch_dir, created_at
+        ) VALUES (
+          ${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active',
+          'thread:host-guarded', NULL, '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      harness.shells.set("thread:room-host", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        projectId: "proj:test",
+      });
+      harness.shells.set("thread:host-guarded", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      expect(harness.shells.get("thread:host-guarded")?.runtimeMode).toBe("approval-required");
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.runtime-mode.set" &&
+            command["threadId"] === "thread:host-guarded",
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("caps propagated member thread runtime modes by managed policy", () => {
+    const harness = makeHarness({
+      managedPolicy: {
+        organization: "Acme",
+        lockedSettings: [],
+        limits: { maxRuntimeMode: "auto" },
+      },
+    });
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+          scratch_dir, created_at
+        ) VALUES (
+          ${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active',
+          'thread:managed-cap', NULL, '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      harness.shells.set("thread:managed-cap", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      expect(harness.shells.get("thread:managed-cap")?.runtimeMode).toBe("auto");
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.runtime-mode.set" &&
+            command["threadId"] === "thread:managed-cap" &&
+            command["runtimeMode"] === "full-access",
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("still revokes MCP, updates models, and clamps down for archived rooms", () => {
+    const tracker = {
+      revoked: [] as Array<string>,
+      cleared: [] as Array<string>,
+      forgotten: [] as Array<string>,
+    };
+    const harness = makeHarness({ mcpTracker: tracker });
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+          scratch_dir, created_at
+        ) VALUES (
+          ${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active',
+          'thread:archived-clamp', NULL, '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      harness.shells.set("thread:archived-clamp", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("n9"),
+          model: "deepseek-chat",
+        },
+        projectId: "proj:test",
+      });
+      yield* sql`UPDATE rooms SET archived_at = '2026-01-02T00:00:00.000Z' WHERE room_id = ${roomId}`;
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: {
+          runtimeModeLimit: { mode: "override", value: "auto" },
+          allowMcp: { mode: "override", value: false },
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      expect(harness.shells.get("thread:archived-clamp")?.runtimeMode).toBe("auto");
+      expect(harness.shells.get("thread:archived-clamp")?.modelSelection).toEqual({
+        instanceId: ProviderInstanceId.make("n9"),
+        model: "deepseek-reasoner",
+      });
+      expect(tracker.revoked).toContain("thread:archived-clamp");
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.model-selection.set" &&
+            command["threadId"] === "thread:archived-clamp",
+        ),
+      ).toBe(true);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("replaying a stale standalone downgrade does not lower a newer live ceiling", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      yield* sql`UPDATE bots SET standalone_thread_id = 'thread:standalone' WHERE bot_id = ${bot.botId}`;
+      yield* sql`
+        INSERT INTO bot_threads (
+          bot_id, thread_id, project_id, binding_kind, status, created_at, rotated_at
+        ) VALUES (
+          ${bot.botId}, 'thread:standalone', 'proj:test', 'mounted', 'active',
+          '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+      harness.shells.set("thread:standalone", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        commandId: CommandId.make("cmd-standalone-lower"),
+        overrides: { runtimeModeLimit: { mode: "override", value: "auto" } },
+      });
+      expect(harness.shells.get("thread:standalone")?.runtimeMode).toBe("auto");
+      yield* bots.update({
+        botId: bot.botId,
+        commandId: CommandId.make("cmd-standalone-raise"),
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+      });
+      harness.shells.set("thread:standalone", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        commandId: CommandId.make("cmd-standalone-lower"),
+        overrides: { runtimeModeLimit: { mode: "override", value: "auto" } },
+      });
+      expect(harness.shells.get("thread:standalone")?.runtimeMode).toBe("full-access");
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 });

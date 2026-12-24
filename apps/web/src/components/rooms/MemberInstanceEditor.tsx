@@ -1,6 +1,8 @@
 // 职责：房间成员的实例级配置编辑器：展示 pinnedVersion 与模板新版本，编辑运行模式上限、MCP 开关与目录授权子集。
 // 边界：只调用 rooms.updateMemberInstance / rooms.rotateMemberSession；不修改模板本身。
 import {
+  effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
   isRuntimeModeAbove,
   memberFolderAccessIncludesProject,
   roomProjectBinding,
@@ -23,6 +25,7 @@ import { useState } from "react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { formatModelSelectionLabel } from "../../providerInstances";
 import { environmentSnapshotAtom } from "../../state/shell";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -32,7 +35,11 @@ import {
 } from "../chat/threadN9BotsPanel.logic";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import {
+  runtimeModeConfig,
+  runtimeModeDenial,
+  runtimeModeOptions,
+} from "../chat/runtimeModeConfig";
 import { MemberFolderAccessFields, type MemberFolderMountOption } from "./MemberFolderAccessFields";
 import { MemberUpgradeDialog } from "./MemberUpgradeDialog";
 import { roomEnvironment } from "./roomAtoms";
@@ -136,6 +143,7 @@ export function MemberInstanceEditor(props: {
   const m = useMessages();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
+  const managedPolicy = useManagedPolicy(props.environmentId);
   const boundProjectId = roomProjectBinding(props.room) === "project" ? props.room.projectId : null;
   const boundProjectWorkspaceRoot =
     boundProjectId === null
@@ -195,10 +203,46 @@ export function MemberInstanceEditor(props: {
   const rawRuntimeModeLimit =
     draft.runtimeModeLimit === "inherit" ? baselineRuntimeModeLimit : draft.runtimeModeLimit;
   const roomRuntimeModeCeiling = props.room.runtimeModeCeiling ?? "approval-required";
-  const effectiveRuntimeModeLimit = isRuntimeModeAbove(rawRuntimeModeLimit, roomRuntimeModeCeiling)
-    ? roomRuntimeModeCeiling
-    : rawRuntimeModeLimit;
-  const limitedByRoomCeiling = effectiveRuntimeModeLimit !== rawRuntimeModeLimit;
+  const managedRuntimeModeCeiling = managedPolicy?.limits?.maxRuntimeMode;
+  const roomMounts = roomMountedFolders(props.room);
+  const effectiveFolders =
+    boundProjectId === null
+      ? effectiveInstanceFolders(roomMounts, draft.folderAccess)
+      : effectiveInstanceFoldersForBoundProject(roomMounts, draft.folderAccess, boundProjectId);
+  const boundFolderAccess =
+    boundProjectId === null
+      ? undefined
+      : effectiveFolders.find((folder) => folder.projectId === boundProjectId)?.access;
+  const elevatedThreadAllowed =
+    props.room.isZeroFolder !== true &&
+    (boundProjectId === null
+      ? effectiveFolders.some((folder) => folder.access === "read-write")
+      : boundFolderAccess === "read-write");
+  let effectiveRuntimeModeLimit = rawRuntimeModeLimit;
+  if (isRuntimeModeAbove(effectiveRuntimeModeLimit, roomRuntimeModeCeiling)) {
+    effectiveRuntimeModeLimit = roomRuntimeModeCeiling;
+  }
+  if (
+    managedRuntimeModeCeiling !== undefined &&
+    isRuntimeModeAbove(effectiveRuntimeModeLimit, managedRuntimeModeCeiling)
+  ) {
+    effectiveRuntimeModeLimit = managedRuntimeModeCeiling;
+  }
+  const limitedByRoomCeiling =
+    isRuntimeModeAbove(rawRuntimeModeLimit, roomRuntimeModeCeiling) &&
+    (managedRuntimeModeCeiling === undefined ||
+      !isRuntimeModeAbove(roomRuntimeModeCeiling, managedRuntimeModeCeiling));
+  const limitedByManagedPolicy =
+    managedRuntimeModeCeiling !== undefined &&
+    isRuntimeModeAbove(rawRuntimeModeLimit, managedRuntimeModeCeiling);
+  const limitedByFolderOrScratch =
+    !elevatedThreadAllowed && isRuntimeModeAbove(effectiveRuntimeModeLimit, "approval-required");
+  if (limitedByFolderOrScratch) {
+    effectiveRuntimeModeLimit = "approval-required";
+  }
+  const managedPolicyLimitMessage = limitedByManagedPolicy
+    ? runtimeModeDenial(managedPolicy, rawRuntimeModeLimit, m)
+    : undefined;
   const effectiveRuntimeModeLabel = m(runtimeModeConfig[effectiveRuntimeModeLimit].label);
   const effectiveSelection =
     modelSelectionForDraft(draft.defaultModelKey, modelChoices, savedModelOverride) ??
@@ -406,6 +450,20 @@ export function MemberInstanceEditor(props: {
           {m(
             msg`Limited by the room permission ceiling to ${{ mode: effectiveRuntimeModeLabel }}.`,
           )}
+        </p>
+      ) : null}
+      {managedPolicyLimitMessage === undefined ? null : (
+        <p role="status" className="text-xs text-info-foreground" data-member-runtime-mode-policy>
+          {managedPolicyLimitMessage}
+        </p>
+      )}
+      {limitedByFolderOrScratch ? (
+        <p
+          role="status"
+          className="text-xs text-info-foreground"
+          data-member-runtime-mode-folder-limit
+        >
+          {m(msg("Read-only folders and scratch threads stay at Supervised."))}
         </p>
       ) : null}
       <Select

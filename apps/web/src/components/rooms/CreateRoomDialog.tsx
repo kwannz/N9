@@ -16,6 +16,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
 import { environmentSnapshotAtom } from "../../state/shell";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { projectEnvironment } from "../../state/projects";
@@ -46,7 +47,11 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
-import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import {
+  runtimeModeConfig,
+  runtimeModeDenial,
+  runtimeModeOptions,
+} from "../chat/runtimeModeConfig";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
@@ -107,6 +112,7 @@ export function CreateRoomDialog(props: {
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
+  const managedPolicy = useManagedPolicy(props.environmentId);
   const providersValue = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId));
   const providers = providersValue ?? [];
   const providersLoaded = providersValue !== null;
@@ -297,6 +303,17 @@ export function CreateRoomDialog(props: {
         ? null
         : { instanceId: chosenModel.instanceId, model: chosenModel.model };
   const limit = Number.parseInt(handoffLimit, 10);
+  const runtimeModeChoices = runtimeModeOptions.map((mode) => ({
+    mode,
+    label: messages(runtimeModeConfig[mode].label),
+    disabledReason: runtimeModeDenial(managedPolicy, mode, messages),
+  }));
+  const managedCeiling = managedPolicy?.limits?.maxRuntimeMode;
+  const selectedRuntimeModeCeiling =
+    managedCeiling !== undefined &&
+    runtimeModeDenial(managedPolicy, runtimeModeCeiling, messages) !== undefined
+      ? managedCeiling
+      : runtimeModeCeiling;
   const valid =
     name.trim().length > 0 &&
     Number.isFinite(limit) &&
@@ -362,7 +379,7 @@ export function CreateRoomDialog(props: {
         mountedFolders: [{ projectId: effectiveProjectId, access: projectAccess }],
         replyPolicy,
         handoffLimit: limit,
-        runtimeModeCeiling,
+        runtimeModeCeiling: selectedRuntimeModeCeiling,
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
     });
@@ -590,7 +607,7 @@ export function CreateRoomDialog(props: {
                 <T>Room permission ceiling</T>
               </span>
               <Select
-                value={runtimeModeCeiling}
+                value={selectedRuntimeModeCeiling}
                 disabled={submitting}
                 onValueChange={(value) => {
                   if (
@@ -604,12 +621,25 @@ export function CreateRoomDialog(props: {
                 }}
               >
                 <SelectTrigger aria-label={gt`Room permission ceiling`}>
-                  <SelectValue>{messages(runtimeModeConfig[runtimeModeCeiling].label)}</SelectValue>
+                  <SelectValue>
+                    {messages(runtimeModeConfig[selectedRuntimeModeCeiling].label)}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  {runtimeModeOptions.map((mode) => (
-                    <SelectItem key={mode} value={mode}>
-                      {messages(runtimeModeConfig[mode].label)}
+                  {runtimeModeChoices.map((choice) => (
+                    <SelectItem
+                      key={choice.mode}
+                      value={choice.mode}
+                      disabled={choice.disabledReason !== undefined}
+                    >
+                      <span className="flex min-w-0 flex-col">
+                        <span>{choice.label}</span>
+                        {choice.disabledReason === undefined ? null : (
+                          <span className="text-muted-foreground text-xs">
+                            {choice.disabledReason}
+                          </span>
+                        )}
+                      </span>
                     </SelectItem>
                   ))}
                 </SelectPopup>

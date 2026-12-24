@@ -10,6 +10,8 @@ import {
   ROOM_DEFAULT_RUNTIME_MODE_CEILING,
   applyUpgradeResolutions,
   diffTemplateUpgrade,
+  effectiveMemberThreadRuntimeLimit,
+  memberThreadRuntimeCeiling,
   minRuntimeMode,
   resolveEffectiveMemberConfig,
   runtimeModeRank,
@@ -209,5 +211,36 @@ describe("memberUpgrade", () => {
         elevated: true,
       }),
     ).toBeNull();
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "approval-required",
+        previousCeiling: "approval-required",
+        nextCeiling: "full-access",
+        elevated: true,
+        allowRaise: false,
+      }),
+    ).toBeNull();
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "full-access",
+        previousCeiling: "approval-required",
+        nextCeiling: "auto",
+        elevated: true,
+        allowRaise: false,
+      }),
+    ).toBe("auto");
+    expect(memberThreadRuntimeCeiling("full-access", "approval-required", "auto")).toBe(
+      "approval-required",
+    );
+    expect(memberThreadRuntimeCeiling(undefined, undefined, "auto")).toBe("approval-required");
+    expect(
+      effectiveMemberThreadRuntimeLimit({
+        baseline: baseSpec,
+        overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+        roomCeiling: "full-access",
+        hostThreadRuntimeMode: "auto",
+        orgCeiling: "auto-accept-edits",
+      }),
+    ).toBe("auto-accept-edits");
   });
 });

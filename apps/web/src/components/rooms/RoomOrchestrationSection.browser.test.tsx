@@ -1,6 +1,7 @@
 // 职责：验证 group_engine 编排配置的读取与保存载荷。
 // 边界：以最小 command 替身隔离 WebSocket 运行时。
 // oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求验证编排配置组件的保存载荷，隔离 WebSocket 运行时。
+import { type ManagedPolicySummary } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -8,6 +9,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   canUpdate: true,
+  managedPolicy: undefined as ManagedPolicySummary | undefined,
 }));
 
 vi.mock(
@@ -31,6 +33,14 @@ vi.mock(
         state.calls.push(value as { readonly environmentId: string; readonly input: unknown });
         return Promise.resolve(AsyncResult.success(undefined));
       },
+    }) as never,
+);
+
+vi.mock(
+  import("../../state/managedPolicy"),
+  () =>
+    ({
+      useManagedPolicy: () => state.managedPolicy,
     }) as never,
 );
 
@@ -383,5 +393,36 @@ describe("RoomOrchestrationSection", () => {
           runtimeModeCeiling: "approval-required",
         },
       });
+  });
+
+  it("disables ceiling options denied by managed policy", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    state.managedPolicy = {
+      organization: "Acme",
+      lockedSettings: [],
+      limits: { maxRuntimeMode: "auto" },
+    };
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+          runtimeModeCeiling: "auto",
+        }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Room permission ceiling" }));
+    const fullAccess = page.getByRole("option", { name: /Full access/ });
+    await expect.element(fullAccess).toBeVisible();
+    await expect.element(fullAccess).toBeDisabled();
+    await expect.element(page.getByText("Acme limits threads to Auto.")).toBeVisible();
+    state.managedPolicy = undefined;
   });
 });

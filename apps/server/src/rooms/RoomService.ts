@@ -177,6 +177,7 @@ import {
   readInstanceNotePartitions,
 } from "./botNotes.ts";
 import {
+  memberThreadRuntimeCeiling,
   minRuntimeMode,
   resolveEffectiveMemberConfig,
   threadAllowsElevatedRuntimeMode,
@@ -919,6 +920,44 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies RoomStopReceipt;
   });
 
+  const threadShell = (threadId: ThreadId) =>
+    threads.getThreadShell(threadId).pipe(
+      Effect.mapError(toRoomError("read a member thread")),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const readHostThreadRuntimeMode = Effect.fn("RoomService.readHostThreadRuntimeMode")(function* (
+    roomId: RoomId,
+  ) {
+    const rows = yield* sql<{
+      readonly host_thread_id: string | null;
+      readonly host_runtime_mode: string | null;
+    }>`
+        SELECT r.host_thread_id, pt.runtime_mode AS host_runtime_mode
+        FROM rooms r
+        LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = r.host_thread_id
+        WHERE r.room_id = ${roomId}
+        LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    const row = rows[0];
+    if (row?.host_thread_id !== null && row?.host_thread_id !== undefined) {
+      const shell = yield* threadShell(ThreadId.make(row.host_thread_id));
+      if (shell !== null) return shell.runtimeMode;
+      const decodedShell = runtimeModeDecode(row.host_runtime_mode ?? "");
+      if (Option.isSome(decodedShell)) return decodedShell.value;
+    }
+    return Option.getOrUndefined(runtimeModeDecode(row?.host_runtime_mode ?? ""));
+  });
+
+  const readRoomRuntimeBounds = Effect.fn("RoomService.readRoomRuntimeBounds")(function* (
+    roomId: RoomId,
+  ) {
+    return {
+      hostThreadRuntimeMode: yield* readHostThreadRuntimeMode(roomId),
+      orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+    };
+  });
+
   const clampRoomThreadsToCeiling = Effect.fn("RoomService.clampRoomThreadsToCeiling")(function* (
     roomId: RoomId,
     ceiling: RuntimeMode,
@@ -1003,6 +1042,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     ) {
       return;
     }
+    const bounds = yield* readRoomRuntimeBounds(roomId);
+    const boundedPreviousRoomCeiling = memberThreadRuntimeCeiling(
+      previousRoomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
+    const boundedNextRoomCeiling = memberThreadRuntimeCeiling(
+      nextRoomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
     const folderRows = yield* sql<{
       readonly project_id: string;
       readonly access: string;
@@ -1065,12 +1115,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const previousCeiling = resolveEffectiveMemberConfig(
         baseline.value,
         overrides.value,
-        previousRoomCeiling,
+        boundedPreviousRoomCeiling,
       ).effectiveRuntimeModeLimit;
       const nextCeiling = resolveEffectiveMemberConfig(
         baseline.value,
         overrides.value,
-        nextRoomCeiling,
+        boundedNextRoomCeiling,
       ).effectiveRuntimeModeLimit;
       planned.set(row.thread_id, {
         threadId: ThreadId.make(row.thread_id),
@@ -1087,8 +1137,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (planned.has(row.thread_id) || row.thread_id.startsWith("pending:")) continue;
       planned.set(row.thread_id, {
         threadId: ThreadId.make(row.thread_id),
-        previousCeiling: nextRoomCeiling,
-        nextCeiling: nextRoomCeiling,
+        previousCeiling: boundedNextRoomCeiling,
+        nextCeiling: boundedNextRoomCeiling,
         elevated: true,
       });
     }
@@ -1117,7 +1167,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   /** Resolves pinned effective config from room_member_instances.(baseline_json, overrides_json) + room ceiling; never reads active template head. */
   const loadInstanceEffectiveConfig = Effect.fn("RoomService.loadInstanceEffectiveConfig")(
-    function* (roomId: RoomId, instanceId: string, roomCeiling: RuntimeMode) {
+    function* (
+      roomId: RoomId,
+      instanceId: string,
+      roomCeiling: RuntimeMode,
+      bounds?: {
+        readonly hostThreadRuntimeMode?: RuntimeMode | undefined;
+        readonly orgCeiling?: RuntimeMode | undefined;
+      },
+    ) {
       const rows = yield* sql<{
         readonly baseline_json: string;
         readonly overrides_json: string;
@@ -1140,8 +1198,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         memberFolderAccessJsonDecode(row.folder_access_json),
         (): MemberFolderAccess => ({ kind: "none" }),
       );
+      const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+        roomCeiling,
+        bounds?.hostThreadRuntimeMode,
+        bounds?.orgCeiling,
+      );
       return {
-        effective: resolveEffectiveMemberConfig(parsedSpec.value, overrides, roomCeiling),
+        effective: resolveEffectiveMemberConfig(parsedSpec.value, overrides, effectiveRoomCeiling),
         folderAccess,
       };
     },
@@ -1697,12 +1760,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ),
       );
   });
-
-  const threadShell = (threadId: ThreadId) =>
-    threads.getThreadShell(threadId).pipe(
-      Effect.mapError(toRoomError("read a member thread")),
-      Effect.orElseSucceed(() => null),
-    );
 
   /** Live (not deleted) projects; every id when `ids` is omitted. */
   const readProjects = (ids?: ReadonlyArray<string>) =>
@@ -2648,9 +2705,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
     const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+    const bounds = yield* readRoomRuntimeBounds(loaded.room.id);
+    const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+      roomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
     const instanceConfig =
       member.kind === "bot"
-        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling)
+        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling, bounds)
         : null;
     const notePartitions =
       member.kind !== "bot"
@@ -2703,7 +2766,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         botId: member.botId ?? member.memberId,
         botName: member.name,
         persona: instanceConfig?.effective.persona ?? "",
-        runtimeModeLimit: instanceConfig?.effective.effectiveRuntimeModeLimit ?? roomCeiling,
+        runtimeModeLimit:
+          instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling,
         memberId: member.memberId,
         members: loaded.members.map((candidate) => ({
           memberId: candidate.memberId,
@@ -2840,9 +2904,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       return { kind: "drop" } satisfies DeliveryPlacement;
     }
     const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+    const bounds = yield* readRoomRuntimeBounds(loaded.room.id);
+    const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+      roomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
     const instanceConfig =
       member.kind === "bot"
-        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling)
+        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling, bounds)
         : null;
     const mountedFolders = loaded.room.mountedFolders ?? [];
     const memberFolderAccess: MemberFolderAccess = instanceConfig?.folderAccess ??
@@ -2985,7 +3055,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           loaded.routeMembers.find((candidate) => candidate.threadId === knownThreadId)
             ?.runtimeMode ??
           instanceConfig?.effective.effectiveRuntimeModeLimit ??
-          roomCeiling;
+          effectiveRoomCeiling;
         return {
           kind: "thread",
           projectId: folder,
@@ -3013,7 +3083,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }
     }
     const hostShell = yield* threadShell(loaded.room.hostThreadId);
-    const baseLimit = instanceConfig?.effective.effectiveRuntimeModeLimit ?? roomCeiling;
+    const baseLimit = instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
     let runtimeMode: RuntimeMode =
       hostShell !== null && isRuntimeModeAbove(baseLimit, hostShell.runtimeMode)
         ? hostShell.runtimeMode
@@ -5445,7 +5515,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const isZeroFolder = loaded.room.isZeroFolder === true;
         const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
-        const memberEffectiveRuntimeModeLimit = minRuntimeMode(bot.runtimeModeLimit, roomCeiling);
+        const bounds = yield* readRoomRuntimeBounds(input.roomId);
+        const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+          roomCeiling,
+          bounds.hostThreadRuntimeMode,
+          bounds.orgCeiling,
+        );
+        const memberEffectiveRuntimeModeLimit = minRuntimeMode(
+          bot.runtimeModeLimit,
+          effectiveRoomCeiling,
+        );
         const requestedThreadId = input.threadId;
         if (requestedThreadId !== undefined) {
           if (
@@ -5516,7 +5595,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const runtimeMode = isZeroFolder
             ? ("approval-required" as const)
             : minRuntimeMode(
-                roomCeiling,
+                effectiveRoomCeiling,
                 memberEffectiveRuntimeModeLimit,
                 primaryFolder?.access === "read-only" ? "approval-required" : undefined,
                 hostShell?.runtimeMode,
@@ -5687,7 +5766,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             (folder) => folder.projectId === shell.projectId,
           );
           const allowedCeiling = minRuntimeMode(
-            roomCeiling,
+            effectiveRoomCeiling,
             memberEffectiveRuntimeModeLimit,
             mountedFolder?.access === "read-only" ? "approval-required" : undefined,
             hostShell?.runtimeMode,
@@ -5963,6 +6042,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (Option.isNone(loadedOpt)) return null;
         const loaded = loadedOpt.value;
         const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const bounds = yield* readRoomRuntimeBounds(roomId);
         const mountedFolders = loaded.room.mountedFolders ?? [];
         const projectRows = yield* readProjects(mountedFolders.map((f) => f.projectId)).pipe(
           Effect.orElseSucceed(() => []),
@@ -5982,6 +6062,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             roomId,
             member.memberId,
             roomCeiling,
+            bounds,
           ).pipe(Effect.orElseSucceed(() => null));
           const modelSelection = effectiveCfg?.effective.defaultModel;
           if (modelSelection === undefined) continue;

@@ -77,6 +77,7 @@ import { cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import {
   applyUpgradeResolutions,
   diffTemplateUpgrade,
+  memberThreadRuntimeCeiling,
   resolveEffectiveMemberConfig,
   threadAllowsElevatedRuntimeMode,
   threadRuntimeModeTransition,
@@ -774,6 +775,51 @@ const makeRoomMemberService = Effect.gen(function* () {
     return undefined;
   });
 
+  const readRoomRuntimeBounds = Effect.fn("RoomMemberService.readRoomRuntimeBounds")(function* (
+    roomId: RoomId,
+  ) {
+    const rows = yield* sql<{
+      readonly host_thread_id: string | null;
+      readonly host_runtime_mode: string | null;
+      readonly archived_at: string | null;
+      readonly project_binding: string;
+    }>`
+      SELECT r.host_thread_id, pt.runtime_mode AS host_runtime_mode,
+             r.archived_at, r.project_binding
+      FROM rooms r
+      LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = r.host_thread_id
+      WHERE r.room_id = ${roomId}
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const row = rows[0];
+    let hostThreadRuntimeMode: RuntimeMode | undefined;
+    if (row?.host_thread_id !== null && row?.host_thread_id !== undefined) {
+      const stopThreads = yield* resolveStopThreads;
+      if (stopThreads !== undefined) {
+        const records = yield* stopThreads
+          .getThreadRecords(ThreadId.make(row.host_thread_id), [])
+          .pipe(Effect.option);
+        if (Option.isSome(records)) {
+          const mode = (
+            records.value as { readonly thread?: { readonly runtimeMode?: RuntimeMode } }
+          ).thread?.runtimeMode;
+          if (mode !== undefined) hostThreadRuntimeMode = mode;
+        }
+      }
+    }
+    if (hostThreadRuntimeMode === undefined) {
+      hostThreadRuntimeMode = Option.getOrUndefined(
+        decodeRuntimeMode(row?.host_runtime_mode ?? ""),
+      );
+    }
+    return {
+      hostThreadRuntimeMode,
+      orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+      upwardAllowed:
+        row !== undefined && row.archived_at === null && row.project_binding === "project",
+    };
+  });
+
   const captureMemberThreadFences = Effect.fn("RoomMemberService.captureMemberThreadFences")(
     function* (
       roomId: RoomId,
@@ -967,9 +1013,14 @@ const makeRoomMemberService = Effect.gen(function* () {
       () => "approval-required" as const,
     );
     const archivedAt = roomCeilingRows[0]?.archived_at ?? null;
+    const bounds = yield* readRoomRuntimeBounds(roomId);
     return {
       instance,
-      effective: resolveEffectiveMemberConfig(instance.baseline, instance.overrides, roomCeiling),
+      effective: resolveEffectiveMemberConfig(
+        instance.baseline,
+        instance.overrides,
+        memberThreadRuntimeCeiling(roomCeiling, bounds.hostThreadRuntimeMode, bounds.orgCeiling),
+      ),
       allowedByProject: yield* readEffectiveAllowedFolders(roomId, instance.folderAccess),
       terminated: instance.status === "removed" || archivedAt !== null,
     };
@@ -1057,6 +1108,17 @@ const makeRoomMemberService = Effect.gen(function* () {
     ) {
       if (Option.isNone(maybeOrchestrator)) return;
       const orchestrator = maybeOrchestrator.value;
+      const bounds = yield* readRoomRuntimeBounds(roomId);
+      const boundedCeiling = memberThreadRuntimeCeiling(
+        ceiling,
+        bounds.hostThreadRuntimeMode,
+        bounds.orgCeiling,
+      );
+      const boundedPreviousCeiling = memberThreadRuntimeCeiling(
+        previousCeiling,
+        bounds.hostThreadRuntimeMode,
+        bounds.orgCeiling,
+      );
       const activeThreads = yield* sql<{
         readonly thread_id: string;
         readonly project_id: string;
@@ -1082,9 +1144,10 @@ const makeRoomMemberService = Effect.gen(function* () {
         );
         const target = threadRuntimeModeTransition({
           currentRuntimeMode: records.value.thread.runtimeMode,
-          previousCeiling,
-          nextCeiling: ceiling,
+          previousCeiling: boundedPreviousCeiling,
+          nextCeiling: boundedCeiling,
           elevated,
+          allowRaise: bounds.upwardAllowed,
         });
         if (target === null) continue;
         yield* orchestrator
@@ -1589,17 +1652,17 @@ const makeRoomMemberService = Effect.gen(function* () {
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
                 yield* requireProjectBoundRoom(input.roomId);
+                const bounds = yield* readRoomRuntimeBounds(input.roomId);
+                const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+                  roomCeiling,
+                  bounds.hostThreadRuntimeMode,
+                  bounds.orgCeiling,
+                );
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
                   return yield* new RoomError({
                     code: "conflict",
                     message: `Member instance '${input.instanceId}' has been removed.`,
-                  });
-                }
-                if (current.status === "paused") {
-                  return yield* new RoomError({
-                    code: "conflict",
-                    message: `Member instance '${input.instanceId}' is paused.`,
                   });
                 }
 
@@ -1631,7 +1694,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 const previousEffective = resolveEffectiveMemberConfig(
                   current.baseline,
                   current.overrides,
-                  roomCeiling,
+                  effectiveRoomCeiling,
                 ).defaultModel;
                 const normalized = yield* normalizeMemberModel(
                   input.roomId,
@@ -1842,12 +1905,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                   const effective = resolveEffectiveMemberConfig(
                     current.baseline,
                     nextOverrides,
-                    roomCeiling,
+                    effectiveRoomCeiling,
                   );
                   const previousEffective = resolveEffectiveMemberConfig(
                     current.baseline,
                     current.overrides,
-                    roomCeiling,
+                    effectiveRoomCeiling,
                   );
                   if (
                     isRuntimeModeAbove(
@@ -1997,12 +2060,17 @@ const makeRoomMemberService = Effect.gen(function* () {
           const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
             SELECT runtime_mode_ceiling FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
           `.pipe(Effect.orElseSucceed(() => []));
+          const bounds = yield* readRoomRuntimeBounds(input.roomId);
           effectiveNow = resolveEffectiveMemberConfig(
             instance.baseline,
             instance.overrides,
-            Option.getOrElse(
-              decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
-              () => "approval-required" as const,
+            memberThreadRuntimeCeiling(
+              Option.getOrElse(
+                decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+                () => "approval-required" as const,
+              ),
+              bounds.hostThreadRuntimeMode,
+              bounds.orgCeiling,
             ),
           );
         }
@@ -2043,6 +2111,12 @@ const makeRoomMemberService = Effect.gen(function* () {
     const roomCeiling = Option.getOrElse(
       decodeRuntimeMode(roomRows[0]?.runtime_mode_ceiling ?? ""),
       () => "approval-required" as const,
+    );
+    const bounds = yield* readRoomRuntimeBounds(input.roomId);
+    const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+      roomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
     );
     const templateRows = yield* sql<{
       readonly status: string;
@@ -2085,7 +2159,7 @@ const makeRoomMemberService = Effect.gen(function* () {
     }
 
     return diffTemplateUpgrade(current.baseline, targetSpec.value, current.overrides, {
-      roomCeiling,
+      roomCeiling: effectiveRoomCeiling,
     });
   });
 
@@ -2131,17 +2205,17 @@ const makeRoomMemberService = Effect.gen(function* () {
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
                 yield* requireProjectBoundRoom(input.roomId);
+                const bounds = yield* readRoomRuntimeBounds(input.roomId);
+                const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+                  roomCeiling,
+                  bounds.hostThreadRuntimeMode,
+                  bounds.orgCeiling,
+                );
                 const current = yield* loadInstance(input.roomId, input.instanceId);
                 if (current.status === "removed") {
                   return yield* new RoomError({
                     code: "conflict",
                     message: `Member instance '${input.instanceId}' has been removed.`,
-                  });
-                }
-                if (current.status === "paused") {
-                  return yield* new RoomError({
-                    code: "conflict",
-                    message: `Member instance '${input.instanceId}' is paused.`,
                   });
                 }
                 if (current.sourceBotId != null) {
@@ -2203,7 +2277,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   targetSpec.value,
                   current.overrides,
                   input.resolutions ?? [],
-                  { roomCeiling },
+                  { roomCeiling: effectiveRoomCeiling },
                 ).pipe(
                   Effect.mapError(
                     (err) =>
@@ -2217,7 +2291,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 const previousEffectiveConfig = resolveEffectiveMemberConfig(
                   current.baseline,
                   current.overrides,
-                  roomCeiling,
+                  effectiveRoomCeiling,
                 );
                 const previousEffective = previousEffectiveConfig.defaultModel;
                 const normalized = yield* normalizeMemberModel(
@@ -2258,7 +2332,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 const effective = resolveEffectiveMemberConfig(
                   nextBaseline,
                   nextOverrides,
-                  roomCeiling,
+                  effectiveRoomCeiling,
                 );
                 const modeBefore = previousEffectiveConfig.effectiveRuntimeModeLimit;
                 const modeAfter = effective.effectiveRuntimeModeLimit;
@@ -2400,12 +2474,17 @@ const makeRoomMemberService = Effect.gen(function* () {
           const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
             SELECT runtime_mode_ceiling FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
           `.pipe(Effect.orElseSucceed(() => []));
+          const bounds = yield* readRoomRuntimeBounds(input.roomId);
           effectiveNow = resolveEffectiveMemberConfig(
             instance.baseline,
             instance.overrides,
-            Option.getOrElse(
-              decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
-              () => "approval-required" as const,
+            memberThreadRuntimeCeiling(
+              Option.getOrElse(
+                decodeRuntimeMode(roomCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+                () => "approval-required" as const,
+              ),
+              bounds.hostThreadRuntimeMode,
+              bounds.orgCeiling,
             ),
           );
         }
