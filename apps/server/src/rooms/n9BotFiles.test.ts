@@ -4,8 +4,10 @@ import {
   AuthProvidersManageScope,
   AuthSessionId,
   BotTemplateSpec,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ModelSelection,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import * as Schema from "effect/Schema";
 import { importBotBundleDirectory } from "../bots/botBundleAdapter.ts";
@@ -23,7 +25,7 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CurrentCaller } from "./access/RoomManagementGuard.ts";
 import * as RoomService from "./RoomService.ts";
@@ -45,6 +47,21 @@ const model = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-5",
 } as const satisfies ModelSelection;
+
+const providerSnapshot = {
+  instanceId: model.instanceId,
+  driver: ProviderDriverKind.make("claudeAgent"),
+  displayName: "Claude",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [{ slug: model.model, name: "Claude Sonnet 4.5", isCustom: false, capabilities: null }],
+  slashCommands: [],
+  skills: [],
+} as unknown as ServerProvider;
 
 const tempDir = (prefix: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), prefix));
 
@@ -339,7 +356,7 @@ describe("Phase 2.3 disconnected runtime disk sync", () => {
                 Layer.succeed(ThreadManagementService.ThreadManagementService, {
                   streamDomainEventsFrom: () => Stream.empty,
                 } as never),
-                ProviderRegistry.layerEmpty,
+                ProviderRegistryMock.layer([providerSnapshot]),
                 ServerSettings.layerTest({ defaultModelSelection: model }),
               ),
             ),
