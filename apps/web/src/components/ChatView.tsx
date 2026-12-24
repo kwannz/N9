@@ -251,6 +251,7 @@ import {
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
 import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
+import { BranchToolbarBranchSelector } from "./BranchToolbarBranchSelector";
 import { ComposerContextPermissions } from "./ComposerContextPermissions";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -4517,6 +4518,38 @@ export default function ChatView(props: ChatViewProps) {
                                 onComposerOverlayHeightChange={publishComposerOverlayHeightStable}
                                 permissionsShownInStrip={
                                   showComposerContextStrip && !isServerThread
+                                }
+                                branchControl={
+                                  isGitRepo && !showComposerContextStrip ? (
+                                    <BranchToolbarBranchSelector
+                                      displayMode="composer"
+                                      className="min-w-7"
+                                      forceNewWorktree={multipleModelSelections !== null}
+                                      environmentId={activeThread.environmentId}
+                                      threadId={activeThread.id}
+                                      {...(routeKind === "draft" && draftId ? { draftId } : {})}
+                                      envLocked={envLocked}
+                                      effectiveEnvModeOverride={
+                                        multipleModelSelections !== null ? "worktree" : envMode
+                                      }
+                                      {...(canOverrideServerThreadEnvMode
+                                        ? {
+                                            activeThreadBranchOverride: activeThreadBranch,
+                                            onActiveThreadBranchOverrideChange:
+                                              setPendingServerThreadBranch,
+                                          }
+                                        : {})}
+                                      startFromOrigin={startFromOrigin}
+                                      onStartFromOriginChange={onStartFromOriginChange}
+                                      {...(canCheckoutPullRequestIntoThread
+                                        ? {
+                                            onCheckoutPullRequestRequest:
+                                              openPullRequestDialogStable,
+                                          }
+                                        : {})}
+                                      onComposerFocusRequest={scheduleComposerFocusStable}
+                                    />
+                                  ) : null
                                 }
                                 promptRef={promptRef}
                                 composerImagesRef={composerImagesRef}

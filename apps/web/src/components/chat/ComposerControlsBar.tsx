@@ -3,6 +3,7 @@ import type { PromptUltrathink } from "./TraitsPicker";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { type AppModelOption } from "../../modelSelection";
 import { msg, useGT, useMessages } from "gt-react";
+import type { ReactNode } from "react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerControl } from "./ComposerControl";
@@ -45,7 +46,6 @@ import {
   composerGitScent,
   isHighPrivilegeMode,
 } from "./ComposerControlsBar.logic";
-import { runtimeModeConfig } from "./runtimeModeConfig";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
 import { ComposerSubagentModelPicker } from "./ComposerSubagentModelPicker";
@@ -76,6 +76,8 @@ export function ComposerControlsBar(props: {
   effortDisplay: EffortDisplay;
   /** The strip under a new thread names the permissions, so the row does not repeat them. */
   permissionsShownInStrip: boolean;
+  /** Null while the strip under the composer holds the branch picker, or without a repository. */
+  branchControl: ReactNode;
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
@@ -156,6 +158,7 @@ export function ComposerControlsBar(props: {
     modelPickerIconClassName,
     getModelDisabledReason,
   } = props;
+  const highPrivilege = isHighPrivilegeMode(compatibleRuntimeMode);
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
@@ -165,7 +168,9 @@ export function ComposerControlsBar(props: {
     overflowShowsPermissions,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
-    matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
+    matchesDefault: accessMatchesDefault,
+    fullAccess: highPrivilege,
+    shownInStrip: props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
@@ -209,14 +214,12 @@ export function ComposerControlsBar(props: {
     },
   );
   const contextScent = composerContextScent(contextWindow?.usedPercentage ?? null);
-  const highPrivilege = isHighPrivilegeMode(compatibleRuntimeMode);
-  const scentBranch = gitScent.branch;
+  const branchControl = gitScent.branch === null ? null : props.branchControl;
   const scentChangedFiles = gitScent.changedFiles;
   const showScent =
-    scentBranch !== null ||
+    branchControl !== null ||
     (scentChangedFiles !== null && scentChangedFiles > 0) ||
-    contextScent !== "normal" ||
-    highPrivilege;
+    contextScent !== "normal";
   const applyThreadModelPick = useApplyThreadModelPick();
   const applyRouteThreadModelPick = useStableCallback(() => applyThreadModelPick(routeThreadRef));
   const traitsInput = resolveComposerTraitsInput({
@@ -246,6 +249,7 @@ export function ComposerControlsBar(props: {
               hidden={composerControlsHidden || restingHiddenBlockCount > 0}
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
+              warning={highPrivilege}
               onRuntimeModeChange={handleRuntimeModeChange}
             />
           ),
@@ -361,15 +365,14 @@ export function ComposerControlsBar(props: {
       {showScent ? (
         <div
           data-composer-scent
-          className="flex min-w-0 max-w-44 shrink items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground"
+          className="flex min-w-7 max-w-44 shrink items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground"
         >
-          {scentBranch === null ? null : (
-            <span data-composer-git-branch className="min-w-0 truncate">
-              {scentBranch}
-            </span>
-          )}
+          {branchControl}
           {scentChangedFiles === null || scentChangedFiles === 0 ? null : (
-            <span data-composer-git-changes className="shrink-0 whitespace-nowrap tabular-nums">
+            <span
+              data-composer-git-changes
+              className="hidden shrink-0 whitespace-nowrap tabular-nums @xl/composer-surface:inline"
+            >
               {m(msg`${{ count: scentChangedFiles }} changed`)}
             </span>
           )}
@@ -384,14 +387,6 @@ export function ComposerControlsBar(props: {
               {m(msg`Context ${{ percent: Math.round(contextWindow?.usedPercentage ?? 0) }}%`)}
             </span>
           )}
-          {highPrivilege ? (
-            <span
-              data-composer-high-privilege
-              className="shrink-0 whitespace-nowrap font-medium text-warning-foreground"
-            >
-              {m(runtimeModeConfig["full-access"].label)}
-            </span>
-          ) : null}
         </div>
       ) : null}
 
