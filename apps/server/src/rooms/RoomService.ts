@@ -705,6 +705,14 @@ const fail = (code: RoomErrorCode, message: string) =>
   Effect.fail(new RoomError({ code, message }));
 
 const isRoomError = Schema.is(RoomError);
+const DELIVERY_MARKER_READ_FAILURE_MESSAGE =
+  "The room store could not read a room delivery marker.";
+const isDeliveryMarkerReadFailure = (cause: Cause.Cause<unknown>): boolean => {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isNone(failure)) return false;
+  const value = failure.value;
+  return isRoomError(value) && value.message === DELIVERY_MARKER_READ_FAILURE_MESSAGE;
+};
 
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
@@ -3206,15 +3214,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
       WHERE room_id = ${loaded.room.id} AND delivery_id = ${entry.deliveryId}
       LIMIT 1
-    `.pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Room could not read delivered entry marker", {
-          roomId: loaded.room.id,
-          deliveryId: entry.deliveryId,
-          cause: String(cause),
-        }).pipe(Effect.as([] as ReadonlyArray<never>)),
-      ),
-    );
+    `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
     const deliveredRow = deliveredRows[0];
     const storedThreadId =
       deliveredRow === undefined ? null : ThreadId.make(deliveredRow.thread_id);
@@ -5189,7 +5189,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             }
             const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
             yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
-            yield* applyRoomPendingModelSyncs(input.roomId, { allowStopped: true });
+            yield* applyRoomPendingModelSyncs(input.roomId);
             return yield* getRoom(input.roomId);
           }
         }
@@ -5443,6 +5443,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                       WHERE room_id = ${input.roomId} AND thread_id = ${row.thread_id}
                     `.pipe(Effect.orElseSucceed(() => undefined));
                   }
+                }
+                if (detachedThreadIds.size > 0) {
+                  yield* sql`
+                    DELETE FROM room_member_pending_model_sync
+                    WHERE thread_id IN ${sql.in([...detachedThreadIds])}
+                  `.pipe(Effect.mapError(toRoomError("clear detached thread model syncs")));
                 }
 
                 yield* sql`
@@ -6773,6 +6779,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         yield* authorizeAction("rooms.unarchive");
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt === null) return yield* getRoom(roomId);
         yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${roomId}`.pipe(
           Effect.mapError(toRoomError("restore a room")),
         );
@@ -7239,33 +7246,49 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
                 WHERE room_id = ${loaded.room.id} AND delivery_id = ${deliveryId}
                 LIMIT 1
-              `.pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Room could not read delivered entry marker", {
-                    roomId: loaded.room.id,
-                    deliveryId,
-                    cause: String(cause),
-                  }).pipe(Effect.as(null)),
-                ),
-              );
-              const deliveredRow = deliveredRows?.[0];
+              `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
+              const deliveredRow = deliveredRows[0];
               if (
                 deliveredRow !== undefined &&
-                deliveredRow !== null &&
                 deliveredRow.member_id === String(input.memberId) &&
                 deliveredRow.thread_id.length > 0
               ) {
-                const result: RoomWakeMemberResult = {
-                  roomId: loaded.room.id,
-                  memberId: input.memberId,
-                  threadId: ThreadId.make(deliveredRow.thread_id),
-                };
-                yield* sql`
-                  UPDATE room_command_receipts
-                  SET result_json = ${json(result)}
-                  WHERE command_id = ${commandId}
-                `.pipe(Effect.mapError(toRoomError("finalize a wake receipt")));
-                return result;
+                const storedThreadId = ThreadId.make(deliveredRow.thread_id);
+                const storedShell = yield* threadShell(storedThreadId);
+                const deliveredMember = loaded.members.find(
+                  (candidate) => candidate.memberId === input.memberId,
+                );
+                if (
+                  storedShell !== null &&
+                  storedShell.deletedAt === null &&
+                  deliveredMember !== undefined
+                ) {
+                  if (deliveredMember.threadId !== storedThreadId) {
+                    yield* sql`
+                      UPDATE room_member_instances SET current_thread_id = ${storedThreadId}
+                      WHERE room_id = ${loaded.room.id} AND instance_id = ${input.memberId}
+                    `.pipe(Effect.mapError(toRoomError("sync a member's current thread")));
+                  }
+                  const result: RoomWakeMemberResult = {
+                    roomId: loaded.room.id,
+                    memberId: input.memberId,
+                    threadId: storedThreadId,
+                  };
+                  yield* sql`
+                    UPDATE room_command_receipts
+                    SET result_json = ${json(result)}
+                    WHERE command_id = ${commandId}
+                  `.pipe(Effect.mapError(toRoomError("finalize a wake receipt")));
+                  return result;
+                }
+                yield* Effect.logWarning(
+                  "Room wake delivery marker points to an unavailable thread; retrying delivery",
+                  {
+                    roomId: loaded.room.id,
+                    deliveryId,
+                    threadId: storedThreadId,
+                  },
+                );
               }
               yield* deletePendingWakeReceipt(commandId);
             } else {
@@ -7386,7 +7409,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const delivered = yield* dispatchEntry(loaded, member, entry, placement).pipe(
           Effect.catchCause((cause) =>
-            (hasCommandId && commandId !== undefined
+            (hasCommandId && commandId !== undefined && !isDeliveryMarkerReadFailure(cause)
               ? deletePendingWakeReceipt(commandId)
               : Effect.void
             ).pipe(Effect.andThen(Effect.failCause(cause))),

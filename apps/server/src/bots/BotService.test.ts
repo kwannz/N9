@@ -2661,4 +2661,166 @@ describe("BotService", () => {
       });
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
+  it.effect("skips standalone model sync when project_id is null", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql);
+      const bot = yield* bots.create({
+        templateId: (yield* templates.create({ name: "Builder", spec: baseSpec })).templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* sql`
+        INSERT INTO bot_threads (
+          bot_id, thread_id, project_id, binding_kind, status, created_at, rotated_at
+        ) VALUES (
+          ${bot.botId}, 'thread:standalone-null', NULL, 'mounted', 'active',
+          '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+      yield* sql`UPDATE bots SET standalone_thread_id = 'thread:standalone-null' WHERE bot_id = ${bot.botId}`;
+      harness.shells.set("thread:standalone-null", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      expect(harness.shells.get("thread:standalone-null")?.modelSelection).toEqual({
+        instanceId: "n9",
+        model: "deepseek-chat",
+      });
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.model-selection.set" &&
+            command["threadId"] === "thread:standalone-null",
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("skips standalone model sync when project lookup errors", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql);
+      const bot = yield* bots.create({
+        templateId: (yield* templates.create({ name: "Builder", spec: baseSpec })).templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* sql`
+        INSERT INTO bot_threads (
+          bot_id, thread_id, project_id, binding_kind, status, created_at, rotated_at
+        ) VALUES (
+          ${bot.botId}, 'thread:standalone-lookup-error', 'proj:test', 'mounted', 'active',
+          '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+      yield* sql`UPDATE bots SET standalone_thread_id = 'thread:standalone-lookup-error' WHERE bot_id = ${bot.botId}`;
+      yield* sql`DROP TABLE projection_projects`;
+      harness.shells.set("thread:standalone-lookup-error", {
+        deletedAt: null,
+        runtimeMode: "full-access",
+        modelSelection: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" },
+        projectId: "proj:test",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-reasoner" },
+          },
+        },
+      });
+      expect(harness.shells.get("thread:standalone-lookup-error")?.modelSelection).toEqual({
+        instanceId: "n9",
+        model: "deepseek-chat",
+      });
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.model-selection.set" &&
+            command["threadId"] === "thread:standalone-lookup-error",
+        ),
+      ).toBe(false);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+  it.effect("clears standalone pending model syncs when rotating or removing a Bot", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertProject(sql);
+      const bot = yield* bots.create({
+        templateId: (yield* templates.create({ name: "Builder", spec: baseSpec })).templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      yield* sql`
+        INSERT INTO bot_threads (
+          bot_id, thread_id, project_id, binding_kind, status, created_at, rotated_at
+        ) VALUES (
+          ${bot.botId}, 'thread:standalone-old', 'proj:test', 'mounted', 'active',
+          '2026-01-01T00:00:00.000Z', NULL
+        )
+      `;
+      yield* sql`
+        INSERT INTO room_member_pending_model_sync (
+          thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+        ) VALUES (
+          'thread:standalone-old', NULL, NULL,
+          ${JSON.stringify({ instanceId: "n9", model: "deepseek-chat" })},
+          ${JSON.stringify({ instanceId: "n9", model: "deepseek-reasoner" })},
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* bots.rotateSession({ botId: bot.botId });
+      const afterRotate = yield* sql`
+        SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = 'thread:standalone-old'
+      `;
+      expect(afterRotate).toEqual([]);
+      const [active] = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM bot_threads WHERE bot_id = ${bot.botId} AND status = 'active'
+      `;
+      expect(active).toBeDefined();
+      const activeThreadId = active!.thread_id;
+      yield* sql`
+        INSERT INTO room_member_pending_model_sync (
+          thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+        ) VALUES (
+          ${activeThreadId}, ${bot.botId}, NULL, ${JSON.stringify({ instanceId: "n9", model: "deepseek-chat" })},
+          ${JSON.stringify({ instanceId: "n9", model: "deepseek-reasoner" })},
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        )
+      `;
+      yield* bots.remove({ botId: bot.botId });
+      const afterRemove = yield* sql`
+        SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = ${activeThreadId}
+      `;
+      expect(afterRemove).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
 });

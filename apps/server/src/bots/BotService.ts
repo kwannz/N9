@@ -1214,10 +1214,24 @@ const makeBotService = Effect.gen(function* () {
     }
     const standalone = plan.standalone;
     if (standalone !== null) {
-      const rows = yield* sql<{ readonly thread_id: string; readonly project_id: string }>`
+      const rows = yield* sql<{ readonly thread_id: string; readonly project_id: string | null }>`
         SELECT thread_id, project_id FROM bot_threads
         WHERE bot_id = ${plan.botId} AND status = 'active'
-      `.pipe(Effect.orElseSucceed(() => []));
+      `.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("BotService: failed to read standalone bot threads", {
+            botId: plan.botId,
+            cause: String(cause),
+          }).pipe(
+            Effect.as(
+              [] as ReadonlyArray<{
+                readonly thread_id: string;
+                readonly project_id: string | null;
+              }>,
+            ),
+          ),
+        ),
+      );
       const botRows = yield* sql<{
         readonly baseline_json: string;
         readonly overrides_json: string;
@@ -1245,20 +1259,67 @@ const makeBotService = Effect.gen(function* () {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
         if (standalone.modelUpdate !== undefined) {
-          const workspaces = yield* sql<{ readonly workspace_root: string | null }>`
-            SELECT workspace_root FROM projection_projects
-            WHERE project_id = ${row.project_id} AND deleted_at IS NULL
-            LIMIT 1
-          `.pipe(Effect.orElseSucceed(() => []));
-          const modelAllowed = validateModelSelection(
-            validationContext,
-            standalone.modelUpdate.next,
-            {
-              projectId: ProjectId.make(row.project_id),
-              allowProjectEnabled: false,
-              workspaceRoot: workspaces[0]?.workspace_root ?? undefined,
-            },
-          ).ok;
+          let modelAllowed = false;
+          if (row.project_id === null) {
+            yield* Effect.logWarning(
+              "BotService: skipped standalone thread model sync for missing project",
+              { threadId },
+            );
+          } else {
+            const workspaces:
+              | {
+                  readonly kind: "ok";
+                  readonly rows: ReadonlyArray<{ readonly workspace_root: string | null }>;
+                }
+              | { readonly kind: "error" } = yield* sql<{ readonly workspace_root: string | null }>`
+                SELECT workspace_root FROM projection_projects
+                WHERE project_id = ${row.project_id} AND deleted_at IS NULL
+                LIMIT 1
+              `.pipe(
+              Effect.map(
+                (
+                  workspaceRows,
+                ): {
+                  readonly kind: "ok";
+                  readonly rows: ReadonlyArray<{ readonly workspace_root: string | null }>;
+                } => ({
+                  kind: "ok",
+                  rows: workspaceRows,
+                }),
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("BotService: failed to read standalone thread project", {
+                  threadId,
+                  projectId: row.project_id,
+                  cause: String(cause),
+                }).pipe(Effect.as({ kind: "error" as const })),
+              ),
+            );
+            if (workspaces.kind === "error") {
+              modelAllowed = false;
+            } else if (workspaces.rows.length === 0) {
+              yield* Effect.logWarning(
+                "BotService: skipped standalone thread model sync for missing project",
+                { threadId, projectId: row.project_id },
+              );
+            } else {
+              modelAllowed = validateModelSelection(
+                validationContext,
+                standalone.modelUpdate.next,
+                {
+                  projectId: ProjectId.make(row.project_id),
+                  allowProjectEnabled: false,
+                  workspaceRoot: workspaces.rows[0]?.workspace_root ?? undefined,
+                },
+              ).ok;
+              if (!modelAllowed) {
+                yield* Effect.logWarning(
+                  "BotService: skipped standalone thread model sync for project-disabled model",
+                  { threadId, projectId: row.project_id },
+                );
+              }
+            }
+          }
           if (modelAllowed) {
             const update = threadModelUpdate(
               threadId,
@@ -1266,11 +1327,6 @@ const makeBotService = Effect.gen(function* () {
               standalone.modelUpdate.next,
             );
             if (update !== null) updates.push(update);
-          } else {
-            yield* Effect.logWarning(
-              "BotService: skipped standalone thread model sync for project-disabled model",
-              { threadId, projectId: row.project_id },
-            );
           }
         }
         if (liveStandaloneCeiling !== null) {
@@ -1347,6 +1403,17 @@ const makeBotService = Effect.gen(function* () {
     yield* sql
       .withTransaction(
         Effect.gen(function* () {
+          yield* sql`
+            DELETE FROM room_member_pending_model_sync
+            WHERE thread_id IN (
+              SELECT thread_id FROM bot_threads
+              WHERE bot_id = ${bot.botId} AND status = 'active'
+            )
+               OR thread_id = (
+                 SELECT standalone_thread_id FROM bots
+                 WHERE bot_id = ${bot.botId} AND standalone_thread_id IS NOT NULL
+               )
+          `;
           yield* sql`
             UPDATE bot_threads SET status = 'rotated', rotated_at = ${now}
             WHERE bot_id = ${bot.botId} AND status = 'active'
@@ -1714,6 +1781,16 @@ const makeBotService = Effect.gen(function* () {
             const row = yield* loadRow(sql, input.botId);
             if (row === undefined)
               return yield* fail("not_found", `Bot '${input.botId}' was not found.`);
+            yield* sql`
+              DELETE FROM room_member_pending_model_sync
+              WHERE thread_id IN (
+                SELECT thread_id FROM bot_threads WHERE bot_id = ${input.botId}
+              )
+                 OR thread_id = (
+                   SELECT standalone_thread_id FROM bots
+                   WHERE bot_id = ${input.botId} AND standalone_thread_id IS NOT NULL
+                 )
+            `.pipe(Effect.mapError(mapSqlError));
             if (mode === "hard") {
               const bound = yield* sql<{ readonly instance_id: string }>`
                   SELECT instance_id FROM room_member_instances

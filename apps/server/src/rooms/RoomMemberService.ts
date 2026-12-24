@@ -1861,6 +1861,10 @@ const makeRoomMemberService = Effect.gen(function* () {
                         WHERE room_id = ${input.roomId}
                           AND thread_id IN ${sql.in(detachedIds)}
                       `.pipe(Effect.mapError(mapSqlError));
+                      yield* sql`
+                        DELETE FROM room_member_pending_model_sync
+                        WHERE thread_id IN ${sql.in(detachedIds)}
+                      `.pipe(Effect.mapError(mapSqlError));
                       if (
                         current.currentThreadId !== null &&
                         detachedIds.includes(current.currentThreadId)

@@ -64,7 +64,7 @@ function scopeKey(key: {
   readonly roomId: string;
   readonly memberId: string;
 }): string {
-  return `${key.environmentId}:${key.roomId}:${key.memberId}`;
+  return `${key.environmentId}\u0000${key.roomId}\u0000${key.memberId}`;
 }
 
 function pruneExpiredWokenThreads(now: number): void {

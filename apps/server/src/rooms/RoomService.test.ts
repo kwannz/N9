@@ -9267,6 +9267,10 @@ describe("RoomService wakeMember", () => {
               assert.lengthOf(yield* readPending(), 1);
               assert.strictEqual((yield* readPending())[0]?.room_id, room.room.id);
 
+              yield* harness.rooms.unarchive(room.room.id);
+              assert.lengthOf(yield* readPending(), 1);
+              assert.deepStrictEqual(yield* threadModel(blueThread), opus);
+
               yield* harness.rooms.resume(room.room.id);
               assert.deepStrictEqual(yield* threadModel(blueThread), sonnet);
               assert.lengthOf(yield* readPending(), 0);
@@ -9317,8 +9321,36 @@ describe("RoomService wakeMember", () => {
               const bound = yield* harness.rooms.bindProject({
                 roomId: legacyRoomId,
                 projectId: ProjectId.make(projectId),
+                commandId: "bind-lifecycle",
               });
               assert.strictEqual(bound.room.projectBinding, "project");
+              assert.deepStrictEqual(yield* threadModel(redThread), sonnet);
+              assert.lengthOf(
+                yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
+                0,
+              );
+              yield* sql`
+                INSERT INTO room_member_pending_model_sync (
+                  thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+                ) VALUES (
+                  ${String(redThread)}, ${legacyRoomId}, 'rmi:legacy-model',
+                  ${JSON.stringify(sonnet)}, ${JSON.stringify(opus)},
+                  '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+                )
+              `;
+              const replayed = yield* harness.rooms.bindProject({
+                roomId: legacyRoomId,
+                projectId: ProjectId.make(projectId),
+                commandId: "bind-lifecycle",
+              });
+              assert.strictEqual(replayed.room.projectBinding, "project");
+              assert.deepStrictEqual(yield* threadModel(redThread), sonnet);
+              assert.lengthOf(
+                yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
+                1,
+              );
+              yield* harness.rooms.resume(legacyRoomId);
+              assert.deepStrictEqual(yield* threadModel(redThread), opus);
               assert.lengthOf(
                 yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
                 0,
@@ -9445,6 +9477,281 @@ describe("RoomService wakeMember", () => {
     }),
   );
 
+  it.effect("clears pending model syncs for threads detached by bindProject", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const modelProviders = [
+        providerFixture({
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          models: ["claude-opus-5-5", "claude-sonnet-5-6"],
+        }),
+      ];
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const legacyRoomId = RoomId.make("room:legacy-detach");
+            yield* insertLegacyRoom(sql, {
+              roomId: legacyRoomId,
+              name: "Legacy Detach",
+              hostThreadId: null,
+              paused: true,
+              folders: [{ projectId }],
+            });
+            yield* insertLegacyMember(sql, {
+              roomId: legacyRoomId,
+              instanceId: "rmi:legacy-detach",
+              templateId: String(bot.templateId),
+              displayName: "Scout",
+              folderAccess: { kind: "all_mounted" },
+              currentThreadId: redThread,
+              threads: [
+                { projectId, threadId: redThread },
+                { projectId: docsProject, threadId: blueThread, bindingKind: "scratch" },
+              ],
+            });
+            yield* sql`
+              UPDATE room_member_instances SET source_bot_id = ${bot.botId}
+              WHERE room_id = ${legacyRoomId} AND instance_id = 'rmi:legacy-detach'
+            `;
+            const sonnet = selection("claudeAgent", "claude-sonnet-5-6");
+            yield* sql`
+              INSERT INTO room_member_pending_model_sync (
+                thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+              ) VALUES
+                (${String(redThread)}, ${legacyRoomId}, 'rmi:legacy-detach', ${JSON.stringify(model)}, ${JSON.stringify(sonnet)}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                (${String(blueThread)}, ${legacyRoomId}, 'rmi:legacy-detach', ${JSON.stringify(model)}, ${JSON.stringify(sonnet)}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+            `;
+            const bound = yield* harness.rooms.bindProject({
+              roomId: legacyRoomId,
+              projectId: ProjectId.make(projectId),
+            });
+            assert.strictEqual(bound.room.projectBinding, "project");
+            const models = yield* Ref.get(harness.threadModelSelections);
+            assert.deepStrictEqual(models[String(redThread)], sonnet);
+            assert.isUndefined(models[String(blueThread)]);
+            const pending = yield* sql`
+              SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}
+            `;
+            assert.lengthOf(pending, 0);
+            yield* sql`
+              INSERT INTO room_member_pending_model_sync (
+                thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+              ) VALUES (
+                ${String(blueThread)}, ${legacyRoomId}, 'rmi:legacy-detach',
+                ${JSON.stringify(model)}, ${JSON.stringify(sonnet)},
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* harness.rooms.resume(legacyRoomId);
+            assert.lengthOf(
+              yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = ${String(blueThread)}`,
+              0,
+            );
+            assert.isUndefined((yield* Ref.get(harness.threadModelSelections))[String(blueThread)]);
+          }),
+        { providers: modelProviders },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilds a wake whose delivered marker points at a ghost thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const first = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-ghost",
+            });
+            yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-ghost'
+            `;
+            yield* sql`
+              UPDATE room_delivered_entries SET thread_id = 'thread:ghost'
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            yield* Ref.update(
+              harness.busy,
+              (current) => new Set([...current, String(first.threadId)]),
+            );
+            const guarded = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-ghost" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(guarded), "conflict");
+            assert.include(guarded.message, "already running");
+            yield* Ref.update(harness.busy, (current) => {
+              const next = new Set(current);
+              next.delete(String(first.threadId));
+              return next;
+            });
+            const rebuilt = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-ghost",
+            });
+            assert.strictEqual(rebuilt.threadId, first.threadId);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+            const [marker] = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_delivered_entries
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            assert.strictEqual(marker?.thread_id, String(rebuilt.threadId));
+            const [receipt] = yield* sql<{ readonly result_json: string }>`
+              SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-ghost'
+            `;
+            assert.notInclude(receipt?.result_json ?? "", "__n9WakeReceiptPending");
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("syncs current_thread_id when finalizing a surviving wake marker", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const result = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-sync",
+            });
+            yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-sync'
+            `;
+            yield* sql`
+              UPDATE room_member_instances SET current_thread_id = 'thread:stale'
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            const resumed = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-sync",
+            });
+            assert.strictEqual(resumed.threadId, result.threadId);
+            const [memberRow] = yield* sql<{ readonly current_thread_id: string | null }>`
+              SELECT current_thread_id FROM room_member_instances
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            assert.strictEqual(memberRow?.current_thread_id, String(result.threadId));
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("fails closed when pending wake delivered marker read fails", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const receiptHash = canonicalJsonDigest({ roomId: room.room.id, memberId });
+            yield* sql`
+              INSERT INTO room_command_receipts (
+                command_id, domain, scope_id, action, request_hash, result_json, created_at
+              ) VALUES (
+                'wake-marker-read', 'room', ${room.room.id}, 'rooms.wakeMember', ${receiptHash},
+                '{"__n9WakeReceiptPending":1}', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`DROP TABLE room_delivered_entries`;
+            const attempt = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-marker-read" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(attempt), "internal");
+            assert.include(attempt.message, "read a room delivery marker");
+            assert.lengthOf(
+              yield* sql`SELECT command_id FROM room_command_receipts WHERE command_id = 'wake-marker-read'`,
+              1,
+            );
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("keeps a pending wake receipt when dispatch marker read fails", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            yield* sql`DROP TABLE room_delivered_entries`;
+            const attempt = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-dispatch-read" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(attempt), "internal");
+            assert.include(attempt.message, "read a room delivery marker");
+            const [receipt] = yield* sql<{ readonly result_json: string }>`
+              SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-dispatch-read'
+            `;
+            assert.include(receipt?.result_json ?? "", "__n9WakeReceiptPending");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
   it.effect("hides wake prompts from the real timeline projection and keeps handoff zero", () =>
     Effect.gen(function* () {
       const db = tempDatabase();

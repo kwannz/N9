@@ -354,32 +354,113 @@ const readScopeByIds = Effect.fn("modelPropagation.readScopeByIds")(function* (
   };
 });
 
+type StandaloneProjectResult =
+  | {
+      readonly kind: "found";
+      readonly projectId: string | null;
+      readonly workspaceRoot: string | null;
+    }
+  | { readonly kind: "missing" }
+  | { readonly kind: "error" };
+
 const readStandaloneProject = Effect.fn("modelPropagation.readStandaloneProject")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
-) {
+): Effect.fn.Return<StandaloneProjectResult, never, never> {
   const rows = yield* sql<{
     readonly project_id: string | null;
     readonly workspace_root: string | null;
   }>`
     SELECT bt.project_id, p.workspace_root
     FROM bot_threads bt
+    JOIN bots b ON b.bot_id = bt.bot_id AND b.status = 'active'
     LEFT JOIN projection_projects p
       ON p.project_id = bt.project_id AND p.deleted_at IS NULL
     WHERE bt.thread_id = ${threadId} AND bt.status = 'active'
     LIMIT 1
   `.pipe(
+    Effect.map((records) => ({ kind: "found" as const, records })),
     Effect.catchCause((cause) =>
       Effect.logWarning("modelPropagation: failed to read standalone thread project", {
         threadId,
         cause: String(cause),
-      }).pipe(Effect.as(null)),
+      }).pipe(Effect.as({ kind: "error" as const })),
     ),
   );
-  const row = rows?.[0];
-  if (row === undefined || row === null) return null;
-  return { projectId: row.project_id, workspaceRoot: row.workspace_root };
+  if (rows.kind === "error") return rows;
+  const row = rows.records[0];
+  if (row === undefined) return { kind: "missing" as const };
+  return {
+    kind: "found" as const,
+    projectId: row.project_id,
+    workspaceRoot: row.workspace_root,
+  };
 });
+
+type RoomThreadBindingState = "active" | "stale" | "error";
+
+interface RoomThreadBindingRow {
+  readonly binding_status: string;
+  readonly tombstoned: number;
+}
+
+const readRoomThreadBindingState = Effect.fn("modelPropagation.readRoomThreadBindingState")(
+  function* (
+    sql: SqlClient.SqlClient,
+    threadId: ThreadId,
+    roomId: string,
+    instanceId: string,
+  ): Effect.fn.Return<RoomThreadBindingState, never, never> {
+    const query:
+      | { readonly kind: "ok"; readonly rows: ReadonlyArray<RoomThreadBindingRow> }
+      | { readonly kind: "error" } = yield* sql<RoomThreadBindingRow>`
+        SELECT rit.binding_status,
+               EXISTS (
+                 SELECT 1 FROM room_deleted_tombstoned_threads t
+                 WHERE t.thread_id = rit.thread_id
+               ) AS tombstoned
+        FROM room_instance_threads rit
+        WHERE rit.thread_id = ${String(threadId)}
+          AND rit.room_id = ${roomId}
+          AND rit.instance_id = ${instanceId}
+        LIMIT 1
+      `.pipe(
+      Effect.map(
+        (rows): { readonly kind: "ok"; readonly rows: ReadonlyArray<RoomThreadBindingRow> } => ({
+          kind: "ok",
+          rows,
+        }),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("modelPropagation: failed to read room thread binding", {
+          threadId,
+          cause: String(cause),
+        }).pipe(Effect.as({ kind: "error" as const })),
+      ),
+    );
+    if (query.kind === "error") return "error";
+    const row = query.rows[0];
+    if (row === undefined || row.binding_status !== "active" || row.tombstoned !== 0) {
+      return "stale";
+    }
+    return "active";
+  },
+);
+
+const readPreviousPendingSelection = Effect.fn("modelPropagation.readPreviousPendingSelection")(
+  function* (
+    sql: SqlClient.SqlClient,
+    threadId: ThreadId,
+    fallback: ModelSelection,
+    providers?: ReadonlyArray<ServerProvider>,
+  ) {
+    const rows = yield* readPendingRows(sql, { threadId: String(threadId) });
+    const existing = rows[0] === undefined ? null : decodePending(rows[0]);
+    return existing !== null && modelSelectionsEquivalent(existing.next, fallback, providers)
+      ? existing.previous
+      : fallback;
+  },
+);
 
 const resolveThreadScope = Effect.fn("modelPropagation.resolveThreadScope")(function* (
   sql: SqlClient.SqlClient,
@@ -476,9 +557,7 @@ export const dispatchThreadModelSelectionUpdates = Effect.fn(
 }) {
   if (input.threads === undefined || input.updates.length === 0) return;
   const context =
-    input.providers === undefined && input.validation !== undefined
-      ? yield* loadModelValidationContext(input.validation)
-      : null;
+    input.validation === undefined ? null : yield* loadModelValidationContext(input.validation);
   const providers = input.providers ?? context?.providers;
   const maybeSql = yield* Effect.serviceOption(SqlClient.SqlClient);
   const sql = Option.isSome(maybeSql) ? maybeSql.value : null;
@@ -501,13 +580,41 @@ export const dispatchThreadModelSelectionUpdates = Effect.fn(
           threadId: update.threadId,
           roomId: update.roomId ?? null,
           instanceId: update.instanceId ?? null,
-          previous: canonicalSelection(update.previous, providers),
+          previous: canonicalSelection(
+            yield* readPreviousPendingSelection(sql, update.threadId, update.previous, providers),
+            providers,
+          ),
           next: nextSelection,
         });
       }
       continue;
     }
     const scopeState = scope.kind === "found" ? scope.state : null;
+    if (sql !== null && scopeState !== null) {
+      const bindingState = yield* readRoomThreadBindingState(
+        sql,
+        update.threadId,
+        scopeState.roomId,
+        scopeState.instanceId,
+      );
+      if (bindingState === "stale") {
+        yield* deletePending(sql, update.threadId);
+        continue;
+      }
+      if (bindingState === "error") {
+        yield* savePending(sql, {
+          threadId: update.threadId,
+          roomId: scopeState.roomId,
+          instanceId: scopeState.instanceId,
+          previous: canonicalSelection(
+            yield* readPreviousPendingSelection(sql, update.threadId, update.previous, providers),
+            providers,
+          ),
+          next: nextSelection,
+        });
+        continue;
+      }
+    }
     const deferForRoom =
       scopeState !== null && (scopeState.archived || scopeState.paused || !scopeState.projectBound);
     if (
@@ -541,7 +648,10 @@ export const dispatchThreadModelSelectionUpdates = Effect.fn(
           threadId: update.threadId,
           roomId: scopeState?.roomId ?? update.roomId ?? null,
           instanceId: scopeState?.instanceId ?? update.instanceId ?? null,
-          previous: canonicalSelection(update.previous, providers),
+          previous: canonicalSelection(
+            yield* readPreviousPendingSelection(sql, update.threadId, update.previous, providers),
+            providers,
+          ),
           next: nextSelection,
         });
       }
@@ -566,7 +676,7 @@ export const dispatchThreadModelSelectionUpdates = Effect.fn(
       if (
         sql !== null &&
         pending !== null &&
-        modelSelectionsEquivalent(current, pending.next, providers)
+        !modelSelectionsEquivalent(current, pending.previous, providers)
       ) {
         yield* deletePending(sql, update.threadId);
       }
@@ -657,9 +767,7 @@ export const applyPendingThreadModelSelections = Effect.fn(
   });
   if (rows.length === 0) return;
   const context =
-    input.providers === undefined && input.validation !== undefined
-      ? yield* loadModelValidationContext(input.validation)
-      : null;
+    input.validation === undefined ? null : yield* loadModelValidationContext(input.validation);
   const providers = input.providers ?? context?.providers;
   for (const row of rows) {
     const threadId = ThreadId.make(row.thread_id);
@@ -684,6 +792,17 @@ export const applyPendingThreadModelSelections = Effect.fn(
         yield* deletePending(sql, row.thread_id);
         continue;
       }
+      const bindingState = yield* readRoomThreadBindingState(
+        sql,
+        threadId,
+        row.room_id,
+        row.instance_id,
+      );
+      if (bindingState === "stale") {
+        yield* deletePending(sql, row.thread_id);
+        continue;
+      }
+      if (bindingState === "error") continue;
       if (state.archived || !state.projectBound) continue;
       if (state.paused && input.allowStopped !== true) continue;
       if (
@@ -703,9 +822,19 @@ export const applyPendingThreadModelSelections = Effect.fn(
       }
     } else {
       const standalone = yield* readStandaloneProject(sql, row.thread_id);
-      if (
-        standalone !== null &&
-        standalone.projectId !== null &&
+      if (standalone.kind === "error") continue;
+      if (standalone.kind === "missing") {
+        yield* deletePending(sql, row.thread_id);
+        continue;
+      }
+      if (standalone.projectId === null) {
+        if (input.validation !== undefined) {
+          yield* Effect.logWarning("modelPropagation: standalone pending model has no project", {
+            threadId,
+          });
+          continue;
+        }
+      } else if (
         !selectionAllowedForProject(
           context,
           input.validation !== undefined,
