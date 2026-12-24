@@ -47,7 +47,7 @@ function CardAction(props: {
     return (
       <Button
         type="button"
-        size="xs"
+        size="compact"
         variant="outline"
         disabled={props.disabled}
         data-testid={props.testId}
@@ -132,7 +132,7 @@ export function SidebarFunctionCardView(props: {
       aria-label={gt`Quick actions`}
       data-testid="sidebar-function-card"
       className={cn(
-        "relative z-10 mx-2 flex flex-col gap-1.5 rounded-lg p-2 ring-1 ring-inset group-data-[collapsible=icon]:hidden",
+        "relative z-10 mx-2 flex shrink-0 flex-col gap-1.5 rounded-lg p-2 ring-1 ring-inset group-data-[collapsible=icon]:hidden",
         onBackdrop ? "bg-black/65 ring-white/20 backdrop-blur-xs" : "ring-sidebar-border",
       )}
     >
@@ -187,18 +187,28 @@ function ConnectedSidebarFunctionCard(props: {
   const botsQuery = useEnvironmentQuery(
     labsEnabled ? botEnvironment.list({ environmentId, input: {} }) : null,
   );
+  const listQuery = useEnvironmentQuery(
+    labsEnabled ? roomEnvironment.list({ environmentId, input: {} }) : null,
+  );
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
   useEffect(() => installRecentRuntimeErrorCapture(), []);
   const report = {
     source: "sidebar-bot-card" as const,
-    error: botsQuery.error,
+    error: botsQuery.error ?? listQuery.error,
     serverVersion: props.serverVersion,
     serverPlatform: props.serverPlatform,
   };
   return (
     <SidebarFunctionCardView
       onBackdrop={props.onBackdrop}
-      onAddBot={labsEnabled && canCreateBot ? () => openBotCreateDialog(environmentId) : null}
+      onAddBot={
+        labsEnabled && canCreateBot
+          ? () => {
+              if (isMobile) setOpenMobile(false);
+              openBotCreateDialog(environmentId);
+            }
+          : null
+      }
       onNewRoom={
         labsEnabled && canCreateRoom
           ? () => {

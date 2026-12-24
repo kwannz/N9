@@ -9,6 +9,7 @@ import {
   liveThreadSignature,
   parseLiveThreadSignature,
   rowsWithActive,
+  safeDecodeURIComponent,
   sidebarBotCards,
 } from "./sidebarBotCards.logic";
 
@@ -179,5 +180,15 @@ describe("rowsWithActive", () => {
     const rows = ["a", "b", "c", "d"];
     expect(rowsWithActive(rows, 3, (row) => row === "d")).toEqual(["a", "b", "d"]);
     expect(rowsWithActive(rows, 3, (row) => row === "b")).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("safeDecodeURIComponent", () => {
+  it("decodes valid URI segments and falls back to the raw input on malformed escapes", () => {
+    expect(safeDecodeURIComponent("bot%3A1")).toBe("bot:1");
+    expect(safeDecodeURIComponent("%E5%AE%A1%E6%9F%A5%E5%91%98")).toBe("审查员");
+    expect(safeDecodeURIComponent("%ZZ")).toBe("%ZZ");
+    expect(safeDecodeURIComponent("%E0%A4%A")).toBe("%E0%A4%A");
+    expect(safeDecodeURIComponent("room%")).toBe("room%");
   });
 });

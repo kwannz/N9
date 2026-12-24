@@ -852,7 +852,13 @@ describe("room timeline increment merge", () => {
 });
 
 describe("bot summons and multi-folder members", () => {
-  const bots = [{ name: "Red" }, { name: "Red-Team" }, { name: "审查员" }];
+  const bots = [
+    { name: "Red" },
+    { name: "Red-Team" },
+    { name: "审查员" },
+    { name: "src" },
+    { name: "scope" },
+  ];
 
   it("summons only when the message opens with a known bot's name", () => {
     expect(leadingBotSummon("@red fix the build", bots)?.name).toBe("Red");
@@ -860,10 +866,17 @@ describe("bot summons and multi-folder members", () => {
     expect(leadingBotSummon("@审查员", bots)?.name).toBe("审查员");
     expect(leadingBotSummon("@red, fix the build", bots)?.name).toBe("Red");
     expect(leadingBotSummon("@审查员，看一下", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@审查员，check PR 123", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@审查员：PR #42", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@Red,fix", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@Red:look", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@red.", bots)?.name).toBe("Red");
     expect(leadingBotSummon("@red.ts explain", bots)).toBeNull();
     expect(leadingBotSummon("@redder hi", bots)).toBeNull();
     expect(leadingBotSummon("ask @red later", bots)).toBeNull();
+    expect(leadingBotSummon("user@red.com", bots)).toBeNull();
     expect(leadingBotSummon("@src/index.ts explain", bots)).toBeNull();
+    expect(leadingBotSummon("@scope/pkg explain", bots)).toBeNull();
   });
 
   it("knows a bot's own thread in any of its folders, where summoning is refused", () => {

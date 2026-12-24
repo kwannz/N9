@@ -228,3 +228,12 @@ export function rowsWithActive<Row>(
   const active = rows.slice(limit).find(isActive);
   return active === undefined ? shown : [...shown.slice(0, limit - 1), active];
 }
+
+/** Decodes a URL path segment without throwing when a deep link carries malformed percent escapes. */
+export function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}

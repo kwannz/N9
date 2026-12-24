@@ -19,26 +19,29 @@ import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-vi.mock(
-  import("../../hooks/useCoyoteUndo"),
-  () =>
-    ({
-      COYOTE_UNDO_GRACE_MS: 4_000,
-      useCoyoteUndo: (onCommit: (action: unknown) => void) => ({
-        state: { status: "idle" as const, action: null },
+vi.mock(import("../../hooks/useCoyoteUndo"), async (original) => {
+  const actual = await original<typeof import("../../hooks/useCoyoteUndo")>();
+  return {
+    ...actual,
+    useCoyoteUndo: (onCommit: (action: unknown) => void, graceMs?: number) => {
+      if (state.useRealCoyote) return actual.useCoyoteUndo(onCommit, graceMs);
+      return {
+        state: { status: "idle" as const, action: null, remainingMs: 0 },
         arm: (action: unknown) => {
           state.armed.push(action);
           onCommit(action);
         },
         undo: () => null,
         restore: () => {},
-      }),
-    }) as never,
-);
+      };
+    },
+  } as never;
+});
 
 const state = vi.hoisted(() => ({
   canOperate: false,
   canManage: false,
+  useRealCoyote: false,
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   armed: [] as Array<unknown>,
   room: null as unknown,
@@ -893,5 +896,41 @@ describe("RoomView permissions", () => {
     await expect.element(panel).toBeVisible();
     expect(panel).toHaveAttribute("data-compact", "false");
     expect(panel.element().parentElement?.className).not.toContain("absolute");
+  });
+
+  it("commits Stop when a member is removed within the 4s grace window", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.useRealCoyote = true;
+    state.calls = [];
+    state.armed = [];
+    configure(makeSummary(), [makeMember("thread:red")]);
+    try {
+      await using _screen = await render(
+        <RoomView
+          environmentId={environmentId}
+          roomId={roomId}
+          onAddMember={() => {}}
+          onDeleted={() => {}}
+          compact
+        />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Stop" }));
+      await expect
+        .element(page.getByText("Stopping the room. Undo keeps it running."))
+        .toBeVisible();
+      expect(state.calls.filter((call) => call.command === "stop")).toHaveLength(0);
+
+      await userEvent.click(page.getByRole("button", { name: "Remove member" }));
+      await expect.poll(() => state.calls.filter((call) => call.command === "stop").length).toBe(1);
+      expect(state.calls.filter((call) => call.command === "removeMemberInstance")).toHaveLength(0);
+      await expect.element(page.getByText("red will leave the room.")).toBeVisible();
+
+      await userEvent.click(page.getByRole("button", { name: "Undo" }));
+      expect(state.calls.filter((call) => call.command === "removeMemberInstance")).toHaveLength(0);
+      await expect.element(page.getByRole("button", { name: "Remove member" })).toBeVisible();
+    } finally {
+      state.useRealCoyote = false;
+    }
   });
 });

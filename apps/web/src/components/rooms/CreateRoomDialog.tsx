@@ -146,7 +146,7 @@ export function CreateRoomDialog(props: {
   };
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
-  const inFlightRef = useRef(false);
+  const inFlightScopeRef = useRef<string | null>(null);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
   useEffect(() => {
     activeScopeRef.current = scopeKey;
@@ -369,10 +369,10 @@ export function CreateRoomDialog(props: {
   };
 
   const submit = async () => {
-    // A second submit in the same tick still sees the old `submitting` state.
-    if (!valid || effectiveProjectId === null || inFlightRef.current) return;
-    inFlightRef.current = true;
     const submitScope = scopeKey;
+    // A second submit in the same tick still sees the old `submitting` state.
+    if (!valid || effectiveProjectId === null || inFlightScopeRef.current === submitScope) return;
+    inFlightScopeRef.current = submitScope;
     updateForm({ submitting: true, error: null, errorKind: null });
     const result = await create({
       environmentId: props.environmentId,
@@ -385,8 +385,11 @@ export function CreateRoomDialog(props: {
         runtimeModeCeiling: selectedRuntimeModeCeiling,
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
+    }).finally(() => {
+      if (inFlightScopeRef.current === submitScope) {
+        inFlightScopeRef.current = null;
+      }
     });
-    inFlightRef.current = false;
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailureInfo(result);
     if (failure !== null) {

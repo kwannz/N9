@@ -585,11 +585,17 @@ export function partitionArchivedRooms<
   return { active, archived };
 }
 
-/** `@leo, look` names leo, while `@leo.ts` and `@src/index.ts` are file names. */
+/**
+ * Non-path trailing punctuation (e.g. `,`, `，`, `:`, `：`) ends a mention outright;
+ * `.` checks the following character like server `isValidMentionTail` so `@leo.ts` stays a filename.
+ */
 function endsRoomMention(rest: string): boolean {
+  const first = rest[0];
+  if (first === undefined || !ROOM_MENTION_TRAILING.test(first)) return false;
+  if (first !== ".") return true;
   let cursor = 0;
   while (cursor < rest.length && ROOM_MENTION_TRAILING.test(rest[cursor]!)) cursor += 1;
-  return cursor > 0 && (cursor === rest.length || !/[A-Za-z0-9_/\\-]/u.test(rest[cursor]!));
+  return cursor === rest.length || !/[A-Za-z0-9_/\\+-]/u.test(rest[cursor]!);
 }
 
 /**

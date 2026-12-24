@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   search: {} as Record<string, string | undefined>,
   params: {} as Record<string, string | undefined>,
   links: [] as Array<unknown>,
+  connectedIds: ["env:one", "env:two"] as ReadonlyArray<string>,
   canCreateBot: true,
   canCreateTemplate: true,
   labsEnabled: true,
@@ -69,7 +70,7 @@ vi.mock(
   import("../../state/environments"),
   () =>
     ({
-      useConnectedEnvironmentIds: () => ["env:one", "env:two"],
+      useConnectedEnvironmentIds: () => state.connectedIds,
       useEnvironments: () => ({
         environments: [
           { environmentId: "env:one", label: "One" },
@@ -198,6 +199,7 @@ describe("BotsPage navigation", () => {
 
   it("renders the selected Bot conversation route", async () => {
     state.labsEnabled = true;
+    state.connectedIds = ["env:one", "env:two"];
     state.search = { env: "env:two" };
     state.params = { botId: "bot:scout" };
     state.links = [];
@@ -212,6 +214,41 @@ describe("BotsPage navigation", () => {
     };
     await using _screen = await render(<BotContentPage />);
     await expect.element(page.getByTestId("bot-conversation")).toHaveTextContent("bot:scout");
+  });
+
+  it("shows the disconnected notice and preserves search.env on narrow detail routes", async () => {
+    state.labsEnabled = true;
+    state.connectedIds = [];
+    state.search = { env: "env:offline" };
+    state.params = { botId: "bot:scout" };
+    state.links = [];
+    state.navigations = [];
+    state.canCreateBot = false;
+    state.canCreateTemplate = false;
+    state.botsQuery = {
+      data: null,
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    const container = document.createElement("div");
+    container.style.width = "480px";
+    container.style.height = "700px";
+    try {
+      await using _screen = await render(<BotContentPage />, { container });
+      await expect
+        .element(page.getByText("This environment is not connected.", { exact: true }).last())
+        .toBeVisible();
+      await expect
+        .element(page.getByText("Connect an environment in Settings to start using N9 Bots."))
+        .toBeVisible();
+      await userEvent.click(page.getByRole("link", { name: "All bots" }));
+      expect(state.navigations).toEqual([
+        { to: "/bots", params: undefined, search: { env: "env:offline" } },
+      ]);
+    } finally {
+      state.connectedIds = ["env:one", "env:two"];
+    }
   });
 });
 

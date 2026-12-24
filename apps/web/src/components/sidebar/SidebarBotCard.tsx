@@ -25,6 +25,7 @@ import {
   liveThreadSignature,
   parseLiveThreadSignature,
   rowsWithActive,
+  safeDecodeURIComponent,
   sidebarBotCards,
   sidebarRoomRows,
   type SidebarBotCardModel,
@@ -269,7 +270,7 @@ function ConnectedSidebarBotCard({ environmentId }: { readonly environmentId: En
       roomsFailed={listQuery.error !== null}
       expanded={expanded}
       onToggle={() => setExpanded(!expanded)}
-      activeId={activeId === null ? null : decodeURIComponent(activeId)}
+      activeId={activeId === null ? null : safeDecodeURIComponent(activeId)}
       onOpen={(card) => {
         leave();
         void navigate({ to: "/bots/$botId", params: { botId: card.botId }, search });

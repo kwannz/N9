@@ -373,12 +373,9 @@ export function RoomView(props: {
     else void removeMemberNow(target.roomId, target.instanceId);
   };
   const coyote = useCoyoteUndo<RoomCoyoteAction>(commitAction);
-  /** Only one action can wait for undo, so a second one sends the first instead of dropping it. */
+  /** Only one action can wait for undo, so a second one flushes the first atomically. */
   const armAction = (action: RoomCoyoteAction) => {
-    if (coyote.state.status === "armed" && coyote.state.action !== null) {
-      commitAction(coyote.state.action);
-    }
-    coyote.arm(action);
+    coyote.arm(action, { flushPrevious: true });
   };
   const discardPendingPinRemoval = useRef<((roomId: RoomId) => (() => void) | null) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;

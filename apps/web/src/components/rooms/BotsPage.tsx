@@ -106,7 +106,7 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
               size="icon-sm"
               variant="ghost"
               aria-label={gt`All bots`}
-              render={<Link to="/bots" search={{ env: environmentId ?? undefined }} />}
+              render={<Link to="/bots" search={{ env: environmentId ?? search.env }} />}
             >
               <ArrowLeftIcon />
             </Button>
@@ -244,7 +244,7 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
             <div
               className={cn(
                 "min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center",
-                compact ? "hidden" : "flex",
+                compact && routeBotId === undefined ? "hidden" : "flex",
               )}
             >
               {environmentId === null ? (
