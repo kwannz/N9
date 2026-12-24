@@ -40,8 +40,11 @@ import type { Step, Steps } from "./Step.ts";
 import * as StubAdapter from "./StubAdapter.ts";
 import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
 
-/** Real time a step may take before the story fails with a report instead of hanging. */
-const STEP_TIMEOUT = "5 seconds";
+/**
+ * Real time a step may take before the story fails with a report instead of hanging. CI runners can
+ * stall for over 10 seconds; the 60 second test limit must stay above this to keep the report.
+ */
+const STEP_TIMEOUT = "30 seconds";
 /**
  * Provider events reach the server through untracked stream fibers, so idle is only trusted
  * after this many scheduler turns pass with no new work.
