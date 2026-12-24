@@ -38,7 +38,7 @@ const defaultUrl = (gateway: (typeof GATEWAY_ACCOUNT_IDS)[number]) =>
 
 describe("gatewayTopUpUrl", () => {
   it("witness: follows the origin the user signed in with", () => {
-    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://35-220-233-163.sslip.io");
+    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://test-platform.berserkapi.com");
     expect(gatewayTopUpUrl("berserk", "https://custom-berserk.test")).toBe(
       "https://custom-berserk.test/purchase",
     );
