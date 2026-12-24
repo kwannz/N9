@@ -39,6 +39,7 @@ export interface CustomModelDraft {
   /** Raw text from the editor; empty means the provider's own window. */
   readonly contextWindow: string;
   readonly descriptors: ReadonlyArray<EditorDescriptor>;
+  readonly supportsTextGeneration?: boolean | undefined;
 }
 
 /**
@@ -295,6 +296,9 @@ export function draftFromDefinition(entry: CustomModelWithWindow): CustomModelDr
     name: entry.name === entry.slug ? "" : entry.name,
     contextWindow: entry.contextWindow === undefined ? "" : String(entry.contextWindow),
     descriptors: (entry.capabilities?.optionDescriptors ?? []).map(descriptorToEditor),
+    ...(entry.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: entry.supportsTextGeneration }),
   };
 }
 
@@ -376,6 +380,9 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelWithWin
     slug: draft.slug,
     name: name || draft.slug,
     ...(contextWindow === null ? {} : { contextWindow }),
+    ...(draft.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: draft.supportsTextGeneration }),
     capabilities:
       descriptors.length > 0 ? createModelCapabilities({ optionDescriptors: descriptors }) : null,
   };

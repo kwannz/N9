@@ -4,26 +4,46 @@
 //         活动计数非负且 total 等于 activeBots + openHandoffs + pendingProposals，只有当前 epoch 的 proposal 计入待批。
 import {
   ProviderInstanceId,
+  type ModelCapabilities,
   type ModelSelection,
   type OrchestrationV2ShellSnapshot,
+  type ProjectId,
   type ProviderDriverKind,
+  type ProviderOptionDescriptor,
   type Room,
   type RoomMember,
   type RoomPendingDelivery,
   type RoomSummary,
   type ScopedThreadRef,
+  type ServerProvider,
   type ThreadId,
 } from "@n9tools/contracts";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
 import { roomMemberThreadIds, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
+import { providerModelMatchesModelName } from "@n9tools/shared/model";
+import {
+  providerModelChoices as buildProviderModelChoices,
+  providerModelChoicesFromEntries,
+  type ProviderModelChoice,
+  type ProviderModelChoiceOptions,
+  type ProviderModelChoiceSettings,
+  type ProviderModelPreferences,
+} from "@n9tools/shared/modelOptions";
 
 export interface BotModelChoice {
   readonly key: string;
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
+  readonly displayName?: string | undefined;
   readonly model: string;
-  readonly aliases?: ReadonlyArray<string> | undefined;
   readonly label: string;
+  readonly slug?: string | undefined;
+  readonly name?: string | undefined;
+  readonly aliases?: ReadonlyArray<string> | undefined;
+  readonly capabilities?: ModelCapabilities | null | undefined;
+  readonly options?: ReadonlyArray<ProviderOptionDescriptor> | undefined;
+  readonly isCustom?: boolean | undefined;
+  readonly isDefault?: boolean | undefined;
   readonly enabled: boolean;
   readonly isAvailable: boolean;
 }
@@ -32,6 +52,10 @@ export interface BotModelProviderModel {
   readonly slug: string;
   readonly name: string;
   readonly aliases?: ReadonlyArray<string> | undefined;
+  readonly capabilities?: ModelCapabilities | null | undefined;
+  readonly isCustom?: boolean | undefined;
+  readonly isDefault?: boolean | undefined;
+  readonly isLegacy?: boolean | undefined;
   readonly supportsTextGeneration?: boolean | undefined;
 }
 
@@ -44,32 +68,79 @@ export interface BotModelProviderEntry {
   readonly models: ReadonlyArray<BotModelProviderModel>;
 }
 
+export interface BotModelChoicesPreferencesOptions {
+  readonly projectId?: ProjectId | null | undefined;
+  readonly includeProjectEnabledInstances?: boolean | undefined;
+  readonly includeHidden?: boolean | undefined;
+  readonly preferences?: Readonly<Record<string, ProviderModelPreferences | undefined>> | undefined;
+}
+
+function looksLikeProviderSnapshots(
+  input: ReadonlyArray<unknown>,
+): input is ReadonlyArray<ServerProvider> {
+  return (
+    input.length > 0 && input[0] !== null && typeof input[0] === "object" && "driver" in input[0]
+  );
+}
+
+function looksLikeChoiceSettings(value: unknown): value is ProviderModelChoiceSettings {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    ("providerModelPreferences" in value || "providerInstances" in value)
+  );
+}
+
+function resolvePreferencesById(
+  value: unknown,
+): Readonly<Record<string, ProviderModelPreferences | undefined>> | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  if ("preferences" in value) {
+    return (
+      value as {
+        readonly preferences?: Readonly<Record<string, ProviderModelPreferences | undefined>>;
+      }
+    ).preferences;
+  }
+  if (looksLikeChoiceSettings(value)) {
+    return (value.providerModelPreferences ?? undefined) as
+      | Readonly<Record<string, ProviderModelPreferences | undefined>>
+      | undefined;
+  }
+  return value as Readonly<Record<string, ProviderModelPreferences | undefined>>;
+}
+
+function toBotModelChoice(choice: ProviderModelChoice): BotModelChoice {
+  return choice;
+}
+
+export function botModelChoices(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ProviderModelChoiceSettings,
+  options?: ProviderModelChoiceOptions,
+): ReadonlyArray<BotModelChoice>;
 export function botModelChoices(
   entries: ReadonlyArray<BotModelProviderEntry>,
+  options?: BotModelChoicesPreferencesOptions,
+): ReadonlyArray<BotModelChoice>;
+export function botModelChoices(
+  first: ReadonlyArray<ServerProvider> | ReadonlyArray<BotModelProviderEntry>,
+  second?: ProviderModelChoiceSettings | BotModelChoicesPreferencesOptions,
+  third?: ProviderModelChoiceOptions,
 ): ReadonlyArray<BotModelChoice> {
-  const choices: BotModelChoice[] = [];
-  for (const entry of entries) {
-    if (!entry.enabled || !entry.isAvailable) continue;
-    for (const model of entry.models) {
-      if (model.supportsTextGeneration === false) continue;
-      const slug = model.slug.trim();
-      if (slug.length === 0) continue;
-      const aliases = model.aliases
-        ?.map((alias) => alias.trim())
-        .filter((alias) => alias.length > 0);
-      choices.push({
-        key: `${entry.instanceId}:${slug}`,
-        instanceId: entry.instanceId,
-        driverKind: entry.driverKind,
-        model: slug,
-        ...(aliases && aliases.length > 0 ? { aliases } : {}),
-        label: `${entry.displayName} · ${model.name}`,
-        enabled: entry.enabled,
-        isAvailable: entry.isAvailable,
-      });
-    }
+  if (looksLikeProviderSnapshots(first)) {
+    return buildProviderModelChoices({
+      providers: first,
+      settings: looksLikeChoiceSettings(second) ? second : undefined,
+      options: third,
+    }).map((choice) => toBotModelChoice(choice));
   }
-  return choices;
+  const preferencesById = resolvePreferencesById(second);
+  return providerModelChoicesFromEntries(
+    first as ReadonlyArray<BotModelProviderEntry>,
+    preferencesById,
+    third,
+  ).map((choice) => toBotModelChoice(choice));
 }
 
 export interface BotModelHint {
@@ -89,54 +160,34 @@ function choiceMatchesAgentHint(choice: BotModelChoice, hint: string): boolean {
   return aliases.includes(choice.driverKind) || aliases.includes(choice.instanceId);
 }
 
-const N9_HARNESS_MODEL_PREFIX = "n9-harness/";
-
-function expandModelNames(model: string, aliases: ReadonlyArray<string> = []): ReadonlySet<string> {
-  const names = new Set<string>();
-  const add = (raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) return;
-    names.add(trimmed);
-    const prefixed = trimmed.startsWith(N9_HARNESS_MODEL_PREFIX);
-    const bare = prefixed ? trimmed.slice(N9_HARNESS_MODEL_PREFIX.length) : trimmed;
-    if (bare.length === 0) return;
-    if (prefixed) names.add(bare);
-    else names.add(`${N9_HARNESS_MODEL_PREFIX}${bare}`);
-  };
-  add(model);
-  for (const alias of aliases) add(alias);
-  return names;
-}
-
-function choiceMatchesModel(choice: BotModelChoice, model: string): boolean {
+export function botModelChoiceMatchesModel(choice: BotModelChoice, model: string): boolean {
   const target = model.trim();
   if (target.length === 0) return false;
   if (choice.model === target) return true;
-  const choiceNames = expandModelNames(choice.model, choice.aliases);
-  for (const variant of expandModelNames(target)) {
-    if (choiceNames.has(variant)) return true;
-  }
-  return false;
+  return providerModelMatchesModelName({ slug: choice.model, aliases: choice.aliases }, target);
 }
 
-function findChoiceForSelection(
+export function findBotModelChoiceForSelection(
   choices: ReadonlyArray<BotModelChoice>,
   selection: ModelSelection | null | undefined,
+  options: { readonly requireInstance?: boolean | undefined } = {},
 ): BotModelChoice | null {
   if (selection === null || selection === undefined) return null;
   const exact = choices.find(
     (choice) =>
-      choice.instanceId === selection.instanceId && choiceMatchesModel(choice, selection.model),
+      choice.instanceId === selection.instanceId &&
+      botModelChoiceMatchesModel(choice, selection.model),
   );
   if (exact !== undefined) return exact;
-  return choices.find((choice) => choiceMatchesModel(choice, selection.model)) ?? null;
+  if (options.requireInstance === true) return null;
+  return choices.find((choice) => botModelChoiceMatchesModel(choice, selection.model)) ?? null;
 }
 
 function pickModelFromGroup(
   group: ReadonlyArray<BotModelChoice>,
   defaultModel: ModelSelection | undefined,
 ): BotModelChoice {
-  return findChoiceForSelection(group, defaultModel) ?? group[0]!;
+  return findBotModelChoiceForSelection(group, defaultModel) ?? group[0]!;
 }
 
 /**
@@ -158,13 +209,13 @@ export function selectPreferredBotModel(
     const matching = usable.filter((choice) => choiceMatchesAgentHint(choice, hint));
     if (matching.length > 0) return pickModelFromGroup(matching, defaultModel);
   }
-  const defaultChoice = findChoiceForSelection(usable, defaultModel);
+  const defaultChoice = findBotModelChoiceForSelection(usable, defaultModel);
   if (defaultChoice !== null) return defaultChoice;
   if (fallbackSelection !== null && fallbackSelection !== undefined) {
     const exact = usable.find(
       (choice) =>
         choice.instanceId === fallbackSelection.instanceId &&
-        choiceMatchesModel(choice, fallbackSelection.model),
+        botModelChoiceMatchesModel(choice, fallbackSelection.model),
     );
     if (exact !== undefined) return exact;
     const sameInstance = usable.find(

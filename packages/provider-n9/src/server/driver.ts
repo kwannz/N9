@@ -38,7 +38,7 @@ import {
 } from "@n9tools/provider-core/server/snapshotProbe";
 import type { ProviderTextGeneration } from "@n9tools/provider-core/server/textGeneration";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { readCustomModelEntries } from "@n9tools/shared/model";
+import { isImageOnlyModelSlug, readCustomModelEntries } from "@n9tools/shared/model";
 import type { PiAdapterV2DriverEnv } from "@n9tools/provider-pi/server/adapter";
 import { mergePiCapabilities } from "@n9tools/provider-pi/server/capabilities";
 import { PiSettings } from "@n9tools/provider-pi/settings";
@@ -107,6 +107,11 @@ export function n9HarnessSnapshotModels(
     aliases: [entry.slug],
     isCustom: true,
     ...(index === 0 ? { isDefault: true } : {}),
+    ...(entry.supportsTextGeneration === false || isImageOnlyModelSlug(entry.slug)
+      ? { supportsTextGeneration: false }
+      : entry.supportsTextGeneration === undefined
+        ? {}
+        : { supportsTextGeneration: entry.supportsTextGeneration }),
     capabilities: n9HarnessModelCapabilities(entry.capabilities, {
       ultracode: admittedModels.has(entry.slug),
     }),

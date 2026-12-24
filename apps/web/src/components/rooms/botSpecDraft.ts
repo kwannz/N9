@@ -10,12 +10,17 @@ import type {
   ServerProvider,
   ServerSettings,
 } from "@n9tools/contracts";
+import { createModelSelection } from "@n9tools/shared/model";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
-import type { BotModelChoice } from "../chat/threadN9BotsPanel.logic";
+import {
+  botModelChoiceMatchesModel,
+  findBotModelChoiceForSelection,
+  type BotModelChoice,
+} from "../chat/threadN9BotsPanel.logic";
 import { resolveRuntimeModeOptions, runtimeModeOptions } from "../chat/runtimeModeConfig";
 
 export interface BotSpecHiddenFields {
@@ -94,8 +99,10 @@ export function defaultBotModelKey(
   const resolvedDefault = resolveProjectDefaultProviderModelSelection(providers, settings, null);
   for (const candidate of [projectDefault, resolvedDefault]) {
     if (candidate === null || candidate === undefined) continue;
-    const key = modelKeyOf(candidate);
-    if (choices.some((choice) => choice.key === key)) return key;
+    const choice = findBotModelChoiceForSelection(choices, candidate, {
+      requireInstance: true,
+    });
+    if (choice !== null) return choice.key;
   }
   return choices[0]!.key;
 }
@@ -111,13 +118,23 @@ export function resolveBotSpecModel(
   const initialModel = options.initialModel ?? null;
   const defaultKey = options.defaultModelKey ?? choices[0]?.key ?? "";
   const initialKey = initialModel === null ? null : modelKeyOf(initialModel);
+  const initialChoice =
+    initialModel === null
+      ? null
+      : findBotModelChoiceForSelection(choices, initialModel, { requireInstance: true });
   let key = draft.modelKey;
   if (key === "") key = initialKey ?? defaultKey;
-  const choice = choices.find((candidate) => candidate.key === key);
-  if (choice !== undefined) {
+  const choice = findChoiceByKey(choices, key);
+  if (choice !== null) {
     return {
-      key,
-      selection: { instanceId: choice.instanceId, model: choice.model },
+      key: choice.key,
+      selection: createModelSelection(
+        choice.instanceId,
+        choice.model,
+        initialChoice !== null && initialChoice.key === choice.key
+          ? initialModel?.options
+          : undefined,
+      ),
     };
   }
   if (initialModel !== null && key === initialKey) {
@@ -129,6 +146,21 @@ export function resolveBotSpecModel(
     selection:
       fallback === undefined ? null : { instanceId: fallback.instanceId, model: fallback.model },
   };
+}
+
+function findChoiceByKey(
+  choices: ReadonlyArray<BotModelChoice>,
+  key: string,
+): BotModelChoice | null {
+  const direct = choices.find((candidate) => candidate.key === key);
+  if (direct !== undefined) return direct;
+  for (const choice of choices) {
+    const prefix = `${choice.instanceId}:`;
+    if (key.startsWith(prefix) && botModelChoiceMatchesModel(choice, key.slice(prefix.length))) {
+      return choice;
+    }
+  }
+  return null;
 }
 
 export function buildBotSpec(draft: BotSpecDraft, model: ModelSelection): BotTemplateSpec {

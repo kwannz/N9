@@ -54,6 +54,7 @@ import {
   ModelSelection,
   ProjectId,
   ProviderDriverKind,
+  ProviderInstanceId,
   ROOM_DEFAULT_HANDOFF_LIMIT,
   RoomMemberThread,
   RuntimeMode,
@@ -524,13 +525,6 @@ const isoAfter = (iso: string, ms: number): string =>
 
 /** Heartbeat slots follow the server's own wall clock. */
 const serverLocal = (now: DateTime.DateTime) => DateTime.setZone(now, DateTime.zoneMakeLocal());
-
-function decodeModelSelection(raw: string): ModelSelection {
-  const parsed = parseJson(raw);
-  const decoded = parsed === undefined ? Option.none() : modelSelectionDecode(parsed);
-  if (Option.isNone(decoded)) throw new Error("Stored bot model selection is unreadable.");
-  return decoded.value;
-}
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -1150,9 +1144,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       id: BotId.make(row.template_id),
       name: row.name,
       persona: parsedSpec?.persona ?? "",
-      defaultModel:
-        parsedSpec?.defaultModel ??
-        decodeModelSelection('{"instanceId":"n9","model":"deepseek-chat"}'),
+      defaultModel: parsedSpec?.defaultModel ?? {
+        instanceId: ProviderInstanceId.make("unconfigured"),
+        model: "unavailable",
+      },
       runtimeModeLimit: parsedSpec?.runtimeModeLimit ?? "approval-required",
       admin: false,
       createdAt: row.created_at,
@@ -1303,6 +1298,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const status: RoomMemberStatus =
       row.status === "removed" ? "removed" : row.status === "paused" ? "paused" : "active";
     const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
+    const baseline = baselineSpecJsonDecode(row.baseline_json);
+    const defaultModel =
+      overrides.defaultModel?.mode === "override"
+        ? overrides.defaultModel.value
+        : Option.isSome(baseline)
+          ? baseline.value.defaultModel
+          : undefined;
     return {
       roomId: RoomId.make(row.room_id),
       memberId: RoomMemberId.make(row.instance_id),
@@ -1320,6 +1322,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       folderAccess,
       capabilities: [...capabilities],
       overrides,
+      ...(defaultModel === undefined ? {} : { defaultModel }),
       origin: sourceBotId === null ? "template_member" : "bot_member",
       sourceBotId,
     };
@@ -2824,10 +2827,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         create: null,
       } satisfies DeliveryPlacement;
     }
-    const currentShell = isPendingSyntheticThreadId(member.threadId)
-      ? null
-      : yield* threadShell(member.threadId);
-    const modelSelection = currentShell?.modelSelection ?? instanceConfig?.effective.defaultModel;
+    const modelSelection = instanceConfig?.effective.defaultModel;
     if (modelSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
     const projectTitle = (yield* readProjects([folder]))[0]?.title ?? folder;
     const home = folder === loaded.room.projectId;
@@ -5253,7 +5253,21 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 primaryFolder?.access === "read-only" ? "approval-required" : undefined,
                 hostShell?.runtimeMode,
               );
-          const modelSelection = input.modelSelection ?? bot.defaultModel;
+          const defaults = yield* newThreadDefaults(loaded.room.projectId);
+          const modelCheck = validateRoomModelSelection({
+            selection: input.modelSelection ?? bot.defaultModel,
+            settings: defaults.settings,
+            providers: defaults.providers,
+            projectId: loaded.room.projectId,
+          });
+          if (!modelCheck.ok || modelCheck.normalizedSelection === null) {
+            const issue = modelCheck.issue ?? {
+              code: "default_model_missing",
+              message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+            };
+            return yield* fail(issue.code, issue.message);
+          }
+          const modelSelection = modelCheck.normalizedSelection;
           const newThreadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
           if (isZeroFolder) {
             const allocated = yield* allocateZeroFolderScratch(

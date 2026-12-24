@@ -13,6 +13,8 @@ import {
   botSpecDraftFromTemplate,
   buildBotSpec,
   defaultBotModelKey,
+  emptyBotSpecDraft,
+  resolveBotSpecModel,
 } from "./botSpecDraft";
 
 const n9 = ProviderInstanceId.make("n9");
@@ -72,6 +74,29 @@ describe("botSpecDraft", () => {
     expect(byMode.get("approval-required")?.disabledReason).toBeUndefined();
     expect(byMode.get("auto-accept-edits")?.disabledReason).toBeDefined();
     expect(byMode.get("full-access")?.disabledReason).toBeDefined();
+  });
+
+  it("preserves options when resolving a saved model through an n9-harness alias", () => {
+    const choices: ReadonlyArray<BotModelChoice> = [
+      {
+        ...choice(ProviderInstanceId.make("n9-harness"), "n9", "n9-harness/deepseek-flash"),
+        aliases: ["deepseek-flash"],
+      },
+    ];
+    const options = [{ id: "effort", value: "high" }];
+    const resolved = resolveBotSpecModel(emptyBotSpecDraft(), choices, {
+      initialModel: {
+        instanceId: ProviderInstanceId.make("n9-harness"),
+        model: "deepseek-flash",
+        options,
+      },
+    });
+    expect(resolved.key).toBe("n9-harness:n9-harness/deepseek-flash");
+    expect(resolved.selection).toEqual({
+      instanceId: ProviderInstanceId.make("n9-harness"),
+      model: "n9-harness/deepseek-flash",
+      options,
+    });
   });
 
   it("preserves hidden fields when building a spec from an existing template draft", () => {

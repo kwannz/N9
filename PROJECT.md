@@ -69,6 +69,14 @@ git merge --no-ff vX.Y.Z
 - 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；`ManagedProjectFolders.isScratchProject` 在探测或项目读取失败时 fail-closed，RoomService 对 scratch 检测缺失或失败拒绝创建/绑定；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access）。
 - 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不属于成员活动线程集合的 `thread` 路由参数。
 
+### 2.5 Agent 模型适配（2026-12）
+
+- Bot 模板、Bot 实体与房间成员实例统一从 `ServerProvider[]`、`settings.providerInstances` 与 `providerModelPreferences` 派生模型选项，保留 `slug`、`aliases`、`options` 与 `capabilities`，过滤隐藏、legacy、非文本及纯图像模型；项目级启用的自定义实例在 `projectId=null` 的选择器中仍可见。
+- 模板/Bot/成员保存默认模型时由服务端校验并规范化 alias 为 advertised slug（兼容裸 `n9-harness/` 前缀），保留 options；旧模型未变更时，无关编辑不触发拒绝。
+- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型变更时，仅对当前模型仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`。
+- Worker dispatch 缺失 explicit/lease 模型时读取成员 effective defaultModel，再回落项目默认；无可用模型时 fail-closed 报错，不再使用 `n9/deepseek-chat` 硬编码。
+- 模板/Bot/成员摘要与选择器显示 `实例名 · 模型名 (instanceId)`；模板导入若省略 `defaultModel`，由服务端解析环境默认模型。
+
 ## 3. Fork 迁移账本（F001–F028）
 
 - 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。

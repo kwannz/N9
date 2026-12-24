@@ -571,6 +571,17 @@ const firstCount = (
   keys: ReadonlyArray<string>,
 ): number | undefined => firstDefined(keys.map((key) => readCount(record[key])));
 
+const firstBoolean = (
+  record: Readonly<Record<string, unknown>>,
+  keys: ReadonlyArray<string>,
+): boolean | undefined => {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "boolean") return value;
+  }
+  return undefined;
+};
+
 /** 兼容 `{data}` 与 `{models}`，按输入顺序去重；没有列表时返回 undefined。 */
 export function parseDiscoveredRelayModels(
   body: unknown,
@@ -599,12 +610,17 @@ export function parseDiscoveredRelayModels(
         ? undefined
         : firstCount(entry, ["max_context_window"]));
     const maxTokens = firstCount(entry, ["max_tokens", "max_output_tokens", "maxTokens"]);
+    const supportsTextGeneration = firstBoolean(entry, [
+      "supportsTextGeneration",
+      "supports_text_generation",
+    ]);
     models.push({
       id,
       ...(label === undefined || label === id ? {} : { label }),
       ...(ownedBy === undefined ? {} : { ownedBy }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(maxTokens === undefined ? {} : { maxTokens }),
+      ...(supportsTextGeneration === undefined ? {} : { supportsTextGeneration }),
     });
   }
   return models;

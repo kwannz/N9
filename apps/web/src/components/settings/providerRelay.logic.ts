@@ -11,6 +11,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type ProviderRelayDiscoveryProtocol,
 } from "@n9tools/contracts";
+import { isImageOnlyModelSlug } from "@n9tools/shared/model";
 
 export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
 
@@ -690,6 +691,7 @@ export interface RelayCustomModelMetadata {
   readonly name?: string | null | undefined;
   readonly capabilities?: ModelCapabilities | null | undefined;
   readonly contextWindow?: number | null | undefined;
+  readonly supportsTextGeneration?: boolean | null | undefined;
 }
 
 export interface MergeRelayCustomModelsInput {
@@ -719,6 +721,7 @@ interface StoredRelayModelDetails {
   readonly name?: string;
   readonly capabilities?: ModelCapabilities;
   readonly contextWindow?: number;
+  readonly supportsTextGeneration?: boolean;
 }
 
 const readStoredRelayModels = (
@@ -745,10 +748,13 @@ const readStoredRelayModels = (
         ? model.capabilities
         : undefined;
     const contextWindow = positiveContextWindow(model.contextWindow);
+    const supportsTextGeneration =
+      typeof model.supportsTextGeneration === "boolean" ? model.supportsTextGeneration : undefined;
     bySlug.set(slug, {
       ...(name === undefined ? {} : { name }),
       ...(capabilities === undefined ? {} : { capabilities }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(supportsTextGeneration === undefined ? {} : { supportsTextGeneration }),
     });
   }
   return bySlug;
@@ -770,7 +776,19 @@ export function mergeRelayCustomModels({
     const capabilities = existing?.capabilities;
     const contextWindow =
       positiveContextWindow(discovered?.contextWindow) ?? existing?.contextWindow;
-    if (name === undefined && capabilities === undefined && contextWindow === undefined) {
+    const supportsTextGeneration =
+      existing?.supportsTextGeneration ??
+      (typeof discovered?.supportsTextGeneration === "boolean"
+        ? discovered.supportsTextGeneration
+        : isImageOnlyModelSlug(slug)
+          ? false
+          : undefined);
+    if (
+      name === undefined &&
+      capabilities === undefined &&
+      contextWindow === undefined &&
+      supportsTextGeneration === undefined
+    ) {
       return slug;
     }
     return {
@@ -778,6 +796,7 @@ export function mergeRelayCustomModels({
       ...(name === undefined ? {} : { name }),
       ...(capabilities === undefined ? {} : { capabilities }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(supportsTextGeneration === undefined ? {} : { supportsTextGeneration }),
     };
   });
 }

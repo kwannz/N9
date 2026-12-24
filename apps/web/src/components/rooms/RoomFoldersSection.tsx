@@ -24,11 +24,10 @@ import {
 } from "@n9tools/shared/roomModelDefaults";
 import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { providerInstanceEntriesFor } from "../../providerInstances";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
+import { botModelChoiceMatchesModel, botModelChoices } from "../chat/threadN9BotsPanel.logic";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -373,17 +372,16 @@ function BindProjectDialog(props: {
     projectId: selectedProject?.id ?? null,
     project: selectedProject,
   });
-  const modelChoices = botModelChoices(
-    providerInstanceEntriesFor(scopedProviders, settings, selectedProject?.id ?? null),
-  ).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
+  const modelChoices = botModelChoices(scopedProviders, settings, {
+    projectId: selectedProject?.id ?? null,
+    includeProjectEnabledInstances: true,
+  }).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
   const matchesSelection = (
     choice: (typeof modelChoices)[number],
     selection: ModelSelection,
   ): boolean =>
     choice.instanceId === selection.instanceId &&
-    (choice.model === selection.model ||
-      choice.aliases?.some((alias) => alias.toLowerCase() === selection.model.toLowerCase()) ===
-        true);
+    botModelChoiceMatchesModel(choice, selection.model);
   const projectDefaultChoice =
     projectDefaultSelection === null
       ? null

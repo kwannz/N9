@@ -44,6 +44,13 @@ import type * as SqlError from "effect/sql/SqlError";
 
 import { authorizeBotTemplateAction } from "../rooms/access/RoomManagementGuard.ts";
 import { exportBotBundleDirectory, importBotBundleDirectory } from "./botBundleAdapter.ts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
+import {
+  loadModelValidationContext,
+  resolveEnvironmentDefaultModel,
+  validateModelSelection,
+} from "../rooms/modelValidation.ts";
+import type { ModelSelection } from "@n9tools/contracts";
 
 interface TemplateJoinedRow {
   readonly template_id: string;
@@ -197,6 +204,31 @@ const makeBotTemplateService = Effect.gen(function* () {
   const ioLock = yield* Semaphore.make(1);
 
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
+
+  const normalizeTemplateModel = Effect.fn("BotTemplateService.normalizeTemplateModel")(function* (
+    spec: BotTemplateSpec,
+    previousDefaultModel?: ModelSelection | undefined,
+  ) {
+    if (
+      previousDefaultModel !== undefined &&
+      modelSelectionsEqual(previousDefaultModel, spec.defaultModel)
+    ) {
+      return spec;
+    }
+    const context = yield* loadModelValidationContext;
+    if (context === null) return spec;
+    const check = validateModelSelection(context, spec.defaultModel, {
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    if (check === null || !check.ok || check.normalizedSelection === null) {
+      return yield* new BotTemplateError({
+        code: "invalid_request",
+        message: check?.issue?.message ?? "Invalid model selection.",
+      });
+    }
+    return { ...spec, defaultModel: check.normalizedSelection };
+  });
 
   const loadTemplateRow = (
     templateId: string,
@@ -492,7 +524,8 @@ const makeBotTemplateService = Effect.gen(function* () {
         execute: Effect.fnUntraced(function* (now) {
           yield* assertActiveNameAvailable(trimmedName);
           const templateId = BotTemplateId.make(`tpl:${NodeCrypto.randomUUID()}`);
-          const contentHash = botTemplateSpecContentHash(input.spec);
+          const spec = yield* normalizeTemplateModel(input.spec);
+          const contentHash = botTemplateSpecContentHash(spec);
           const source: BotTemplateSource = { kind: "manual" };
 
           yield* sql`
@@ -532,7 +565,7 @@ const makeBotTemplateService = Effect.gen(function* () {
             VALUES (
               ${templateId},
               1,
-              ${encodeSpecJson(input.spec)},
+              ${encodeSpecJson(spec)},
               ${contentHash},
               ${input.changeNote ?? null},
               ${now}
@@ -544,7 +577,7 @@ const makeBotTemplateService = Effect.gen(function* () {
             name: trimmedName,
             status: "active",
             headVersion: 1,
-            spec: input.spec,
+            spec,
             contentHash,
             source,
             createdAt: now,
@@ -598,8 +631,9 @@ const makeBotTemplateService = Effect.gen(function* () {
             yield* assertActiveNameAvailable(nextName, input.templateId);
           }
 
-          const nextSpec =
-            input.spec ?? (yield* decodeSpecFromRow(input.templateId, current.spec_json));
+          const currentSpec = yield* decodeSpecFromRow(input.templateId, current.spec_json);
+          const rawNextSpec = input.spec ?? currentSpec;
+          const nextSpec = yield* normalizeTemplateModel(rawNextSpec, currentSpec.defaultModel);
           const source = yield* decodeSourceFromRow(input.templateId, current.source_json);
           const nextVersion = Number(current.head_version) + 1;
           const nextContentHash = botTemplateSpecContentHash(nextSpec);
@@ -940,7 +974,26 @@ const makeBotTemplateService = Effect.gen(function* () {
 
         const imported = yield* importBotBundleDirectory(input.directoryPath, trimmedOverrideName);
         const importedName = imported.name.trim();
-        const contentHash = botTemplateSpecContentHash(imported.spec);
+        let importedSpec: BotTemplateSpec;
+        if (imported.defaultModelProvided && imported.spec.defaultModel !== undefined) {
+          importedSpec = yield* normalizeTemplateModel({
+            ...imported.spec,
+            defaultModel: imported.spec.defaultModel,
+          } as BotTemplateSpec);
+        } else {
+          const resolved = resolveEnvironmentDefaultModel(yield* loadModelValidationContext, {
+            projectId: null,
+            allowProjectEnabled: true,
+          });
+          if (resolved.selection === null) {
+            return yield* new BotTemplateError({
+              code: "invalid_request",
+              message: `Unable to resolve a default model for imported Bot template '${importedName}': ${resolved.issue ?? "No available text model is configured."}`,
+            });
+          }
+          importedSpec = { ...imported.spec, defaultModel: resolved.selection } as BotTemplateSpec;
+        }
+        const contentHash = botTemplateSpecContentHash(importedSpec);
 
         return yield* withIdempotentTransaction<BotTemplateImportDirectoryResult>({
           commandId: input.commandId,
@@ -992,7 +1045,7 @@ const makeBotTemplateService = Effect.gen(function* () {
               VALUES (
                 ${templateId},
                 1,
-                ${encodeSpecJson(imported.spec)},
+                ${encodeSpecJson(importedSpec)},
                 ${contentHash},
                 ${`Imported from ${imported.canonicalRoot}`},
                 ${now}
@@ -1004,7 +1057,7 @@ const makeBotTemplateService = Effect.gen(function* () {
               name: importedName,
               status: "active",
               headVersion: 1,
-              spec: imported.spec,
+              spec: importedSpec,
               contentHash,
               source,
               createdAt: now,

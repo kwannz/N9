@@ -6,11 +6,13 @@ import {
   AuthSessionId,
   BotId,
   CommandId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RoomId,
   ThreadId,
   type AuthEnvironmentScope,
   type BotTemplateSpec,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
@@ -21,6 +23,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "./BotService.ts";
 import * as BotTemplateService from "./BotTemplateService.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
@@ -96,7 +100,15 @@ const insertProject = (sql: SqlClient.SqlClient) =>
 
 const makeFakeThreads = () => {
   const commands: Array<Record<string, unknown>> = [];
-  const shells = new Map<string, { deletedAt: null; runtimeMode: string; projectId: string }>();
+  const shells = new Map<
+    string,
+    {
+      deletedAt: null;
+      modelSelection?: Record<string, unknown>;
+      runtimeMode: string;
+      projectId: string;
+    }
+  >();
   const service = {
     dispatch: (command: Record<string, unknown>) =>
       Effect.sync(() => {
@@ -104,13 +116,18 @@ const makeFakeThreads = () => {
         if (command["type"] === "thread.create") {
           shells.set(String(command["threadId"]), {
             deletedAt: null,
+            ...(command["modelSelection"] === undefined
+              ? {}
+              : { modelSelection: command["modelSelection"] as Record<string, unknown> }),
             runtimeMode: String(command["runtimeMode"]),
             projectId: String(command["projectId"]),
           });
         }
-        if (command["type"] === "thread.runtime-mode.set") {
+        if (command["type"] === "thread.model-selection.set") {
           const shell = shells.get(String(command["threadId"]));
-          if (shell !== undefined) shell.runtimeMode = String(command["runtimeMode"]);
+          if (shell !== undefined) {
+            shell.modelSelection = command["modelSelection"] as Record<string, unknown>;
+          }
         }
         return { sequence: commands.length, storedEvents: [] };
       }),
@@ -154,6 +171,34 @@ const insertRoomDispatch = (
     `;
   });
 
+const testProvider = {
+  instanceId: ProviderInstanceId.make("n9"),
+  driver: ProviderDriverKind.make("n9"),
+  displayName: "N9 Harness",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [
+    {
+      slug: "deepseek-chat",
+      name: "DeepSeek Chat",
+      aliases: ["deepseek-flash"],
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+    {
+      slug: "deepseek-reasoner",
+      name: "DeepSeek Reasoner",
+      aliases: ["r1"],
+      isCustom: true,
+      capabilities: null,
+    },
+  ],
+} as unknown as ServerProvider;
+
 const makeHarness = () => {
   const fakeThreads = makeFakeThreads();
   const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
@@ -161,10 +206,24 @@ const makeHarness = () => {
     ThreadManagementService.ThreadManagementService,
     fakeThreads.service as unknown as ThreadManagementService.ThreadManagementService["Service"],
   );
-  const shared = Layer.mergeAll(sqlite, RoomWriteLock.layer, threadsLayer);
+  const shared = Layer.mergeAll(
+    sqlite,
+    RoomWriteLock.layer,
+    threadsLayer,
+    ServerSettings.layerTest({
+      providerInstances: {
+        [ProviderInstanceId.make("n9")]: {
+          driver: ProviderDriverKind.make("n9"),
+          enabled: true,
+          config: {},
+        },
+      },
+    }),
+    ProviderRegistryMock.layer([testProvider]),
+  );
   const layer = Layer.mergeAll(
     shared,
-    BotTemplateService.layer.pipe(Layer.provide(sqlite)),
+    BotTemplateService.layer.pipe(Layer.provide(shared)),
     BotService.layer.pipe(Layer.provide(shared)),
     RoomMemberService.layer.pipe(Layer.provide(shared)),
   );
@@ -412,6 +471,71 @@ describe("BotService", () => {
       expect(record!.payload!.text).toContain("Disciplined engineer");
       expect(record!.payload!.text).toContain("remember across rooms");
       expect(record!.payload!.text).toContain("seed one");
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect("syncs only threads still following the old effective default model", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+
+      yield* insertRoom(sql, roomId, "approval-required");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({
+        roomId,
+        botId: bot.botId as import("@n9tools/contracts").BotId,
+      });
+      yield* sql`
+        INSERT INTO room_instance_threads (room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at)
+        VALUES (${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active', 'thread:follow', NULL, '2026-01-01T00:00:00.000Z')
+      `;
+      yield* sql`
+        INSERT INTO room_instance_threads (room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at)
+        VALUES (${roomId}, ${member.instanceId}, 'proj:other', 'mounted', 'active', 'thread:user', NULL, '2026-01-01T00:00:00.000Z')
+      `;
+      harness.shells.set("thread:follow", {
+        deletedAt: null,
+        modelSelection: { instanceId: "n9", model: "deepseek-chat" },
+        runtimeMode: "approval-required",
+        projectId: "proj:test",
+      });
+      harness.shells.set("thread:user", {
+        deletedAt: null,
+        modelSelection: { instanceId: "n9", model: "deepseek-flash" },
+        runtimeMode: "approval-required",
+        projectId: "proj:other",
+      });
+      yield* bots.update({
+        botId: bot.botId,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: {
+              instanceId: ProviderInstanceId.make("n9"),
+              model: "deepseek-reasoner",
+            },
+          },
+        },
+      });
+      const sets = harness.commands.filter(
+        (command) => command["type"] === "thread.model-selection.set",
+      );
+      expect(sets).toHaveLength(1);
+      expect(sets[0]?.["threadId"]).toBe("thread:follow");
+      expect(sets[0]?.["modelSelection"]).toEqual({
+        instanceId: "n9",
+        model: "deepseek-reasoner",
+      });
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 

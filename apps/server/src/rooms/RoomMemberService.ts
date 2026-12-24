@@ -10,6 +10,7 @@ import {
   BotTemplateVersionNumber,
   CommandId,
   MemberFolderAccess,
+  ModelSelection,
   ProjectId,
   RoomError,
   RoomId,
@@ -77,6 +78,18 @@ import {
   resolveEffectiveMemberConfig,
 } from "./memberUpgrade.ts";
 import { collectAndTombstoneRoomDispatchThreads } from "./roomDispatchThreads.ts";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
+import { loadModelValidationContext, validateModelSelection } from "./modelValidation.ts";
+import {
+  dispatchThreadModelSelectionUpdates,
+  threadModelUpdate,
+  type ThreadModelUpdate,
+} from "./modelPropagation.ts";
+
+interface ModelUpdatePlan {
+  readonly previous: ModelSelection;
+  readonly next: ModelSelection;
+}
 
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -85,7 +98,19 @@ const decodeOverrides = Schema.decodeUnknownOption(RoomMemberOverrides);
 const decodeFolderAccess = Schema.decodeUnknownOption(MemberFolderAccess);
 const decodeCapabilities = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
+const decodeModelUpdate = Schema.decodeUnknownOption(
+  Schema.Struct({
+    previous: ModelSelection,
+    next: ModelSelection,
+  }),
+);
 const isRoomError = Schema.is(RoomError);
+
+const decodePersistedModelUpdate = (raw: unknown): ModelUpdatePlan | null => {
+  if (typeof raw !== "object" || raw === null) return null;
+  const decoded = decodeModelUpdate((raw as { readonly modelUpdate?: unknown }).modelUpdate);
+  return Option.isSome(decoded) ? decoded.value : null;
+};
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
 export const DEFAULT_MEMBER_CAPABILITIES: ReadonlyArray<RoomMemberCapability> = [
@@ -604,6 +629,79 @@ const makeRoomMemberService = Effect.gen(function* () {
       `;
     return folderRows[0] === undefined ? null : ProjectId.make(folderRows[0].project_id);
   }, Effect.mapError(mapSqlError));
+
+  const normalizeMemberModel = Effect.fn("RoomMemberService.normalizeMemberModel")(function* (
+    roomId: RoomId,
+    baseline: BotTemplateSpec,
+    overrides: RoomMemberOverrides,
+    previousEffective?: ModelSelection | undefined,
+  ) {
+    const effective =
+      overrides.defaultModel?.mode === "override"
+        ? overrides.defaultModel.value
+        : baseline.defaultModel;
+    if (previousEffective !== undefined && modelSelectionsEqual(previousEffective, effective)) {
+      return { baseline, overrides, effective };
+    }
+    const context = yield* loadModelValidationContext;
+    if (context === null) return { baseline, overrides, effective };
+    const projectId = yield* boundProjectIdOfRoom(roomId).pipe(Effect.orElseSucceed(() => null));
+    const check = validateModelSelection(context, effective, {
+      projectId,
+      allowProjectEnabled: projectId === null,
+    });
+    if (check === null || !check.ok || check.normalizedSelection === null) {
+      return yield* new RoomError({
+        code: check?.issue?.code ?? "invalid_request",
+        message: check?.issue?.message ?? "Invalid model selection.",
+      });
+    }
+    const normalized = check.normalizedSelection;
+    if (overrides.defaultModel?.mode === "override") {
+      return {
+        baseline,
+        overrides: {
+          ...overrides,
+          defaultModel: { mode: "override" as const, value: normalized },
+        },
+        effective: normalized,
+      };
+    }
+    return {
+      baseline: { ...baseline, defaultModel: normalized },
+      overrides,
+      effective: normalized,
+    };
+  });
+
+  const syncMemberModelThreads = Effect.fn("RoomMemberService.syncMemberModelThreads")(function* (
+    roomId: RoomId,
+    instanceId: RoomMemberInstanceId,
+    modelUpdate: ModelUpdatePlan | null,
+  ) {
+    if (modelUpdate === null || modelSelectionsEqual(modelUpdate.previous, modelUpdate.next)) {
+      return;
+    }
+    const threads = yield* resolveStopThreads;
+    if (threads === undefined) return;
+    const rows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_instance_threads
+        WHERE room_id = ${roomId}
+          AND instance_id = ${instanceId}
+          AND binding_status = 'active'
+      `.pipe(Effect.orElseSucceed(() => []));
+    const updates: Array<ThreadModelUpdate> = [];
+    for (const row of rows) {
+      if (row.thread_id.startsWith("pending:")) continue;
+      const pendingUpdate = threadModelUpdate(
+        ThreadId.make(row.thread_id),
+        modelUpdate.previous,
+        modelUpdate.next,
+      );
+      if (pendingUpdate !== null) updates.push(pendingUpdate);
+    }
+    yield* dispatchThreadModelSelectionUpdates({ threads, updates });
+  });
 
   const assertMemberFolderAccessForRoom = Effect.fn(
     "RoomMemberService.assertMemberFolderAccessForRoom",
@@ -1124,7 +1222,16 @@ const makeRoomMemberService = Effect.gen(function* () {
                 };
                 yield* assertMemberFolderAccessForRoom(input.roomId, folderAccess);
                 const capabilities = input.capabilities ?? DEFAULT_MEMBER_CAPABILITIES;
-                const overrides: RoomMemberOverrides = input.overrides ?? {};
+                const normalized = yield* normalizeMemberModel(
+                  input.roomId,
+                  parsedSpec.value,
+                  input.overrides ?? {},
+                );
+                const overrides = normalized.overrides;
+                const baselineJson =
+                  normalized.baseline === parsedSpec.value
+                    ? versionRow.spec_json
+                    : encodeUnknownJson(normalized.baseline);
 
                 yield* sql`
                 INSERT INTO room_member_instances (
@@ -1135,7 +1242,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 )
                 VALUES (
                   ${instanceId}, ${input.roomId}, NULL, ${input.templateId}, ${targetVersion}, 'active',
-                  ${resolvedDisplayName}, ${versionRow.spec_json}, ${encodeUnknownJson(overrides)},
+                  ${resolvedDisplayName}, ${baselineJson}, ${encodeUnknownJson(overrides)},
                   ${encodeUnknownJson(folderAccess)}, ${encodeUnknownJson(capabilities)},
                   NULL, NULL, ${now}, NULL, NULL, ${now}, ${now}
                 )
@@ -1292,6 +1399,32 @@ const makeRoomMemberService = Effect.gen(function* () {
                   while (taken.has(`${baseDisplayName} ${suffix}`.toLowerCase())) suffix += 1;
                   displayName = `${baseDisplayName} ${suffix}`;
                 }
+                const baselineSpec = decodeUnknownJson(bot.baseline_json).pipe(
+                  Option.flatMap(decodeSpec),
+                );
+                if (Option.isNone(baselineSpec)) {
+                  return yield* new RoomError({
+                    code: "internal",
+                    message: `Bot '${input.botId}' baseline_json is invalid.`,
+                  });
+                }
+                const parsedOverrides = Option.getOrElse(
+                  decodeUnknownJson(bot.overrides_json).pipe(Option.flatMap(decodeOverrides)),
+                  () => ({}) as RoomMemberOverrides,
+                );
+                const normalized = yield* normalizeMemberModel(
+                  input.roomId,
+                  baselineSpec.value,
+                  parsedOverrides,
+                );
+                const baselineJson =
+                  normalized.baseline === baselineSpec.value
+                    ? bot.baseline_json
+                    : encodeUnknownJson(normalized.baseline);
+                const overridesJson =
+                  normalized.overrides === parsedOverrides
+                    ? bot.overrides_json
+                    : encodeUnknownJson(normalized.overrides);
                 const now = yield* nowIso;
                 const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
                 const folderAccess = input.folderAccess ?? { kind: "all_mounted" };
@@ -1305,7 +1438,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   created_at, updated_at, source_bot_id
                 ) VALUES (
                   ${instanceId}, ${input.roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)},
-                  'active', ${displayName}, ${bot.baseline_json}, ${bot.overrides_json},
+                  'active', ${displayName}, ${baselineJson}, ${overridesJson},
                   ${encodeUnknownJson(folderAccess)}, ${encodeUnknownJson(capabilities)}, NULL, NULL,
                   ${now}, NULL, NULL, ${now}, ${now}, ${input.botId}
                 )
@@ -1368,12 +1501,14 @@ const makeRoomMemberService = Effect.gen(function* () {
           stopIsolatedSessions: boolean;
           cancelledRoundIds: Array<string>;
           routeGeneration: number | null;
+          modelUpdate: ModelUpdatePlan | null;
         } = {
           clampSpec: null,
           stopFences: [],
           stopIsolatedSessions: false,
           cancelledRoundIds: [],
           routeGeneration: null,
+          modelUpdate: null,
         };
         const {
           value: instance,
@@ -1400,6 +1535,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                 stopIsolatedSessions: postCommit.stopIsolatedSessions,
                 cancelledRoundIds: postCommit.cancelledRoundIds,
                 routeGeneration: postCommit.routeGeneration,
+                modelUpdate: postCommit.modelUpdate,
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
@@ -1437,13 +1573,31 @@ const makeRoomMemberService = Effect.gen(function* () {
                   }
                 }
 
-                const nextOverrides = input.overrides ?? current.overrides;
+                const previousEffective = resolveEffectiveMemberConfig(
+                  current.baseline,
+                  current.overrides,
+                  roomCeiling,
+                ).defaultModel;
+                const normalized = yield* normalizeMemberModel(
+                  input.roomId,
+                  current.baseline,
+                  input.overrides ?? current.overrides,
+                  previousEffective,
+                );
+                const nextBaseline = normalized.baseline;
+                const nextOverrides = normalized.overrides;
                 const nextFolderAccess = input.folderAccess ?? current.folderAccess;
                 if (input.folderAccess !== undefined) {
                   yield* assertMemberFolderAccessForRoom(input.roomId, input.folderAccess);
                 }
                 const nextCapabilities = input.capabilities ?? current.capabilities;
                 const now = yield* nowIso;
+                postCommit.modelUpdate = modelSelectionsEqual(
+                  previousEffective,
+                  normalized.effective,
+                )
+                  ? null
+                  : { previous: previousEffective, next: normalized.effective };
 
                 const structuralChanged =
                   input.overrides !== undefined ||
@@ -1456,6 +1610,9 @@ const makeRoomMemberService = Effect.gen(function* () {
                   UPDATE room_member_instances
                   SET
                     display_name = ${nextDisplayName},
+                    baseline_json = COALESCE(${
+                      nextBaseline === current.baseline ? null : encodeUnknownJson(nextBaseline)
+                    }, baseline_json),
                     overrides_json = ${encodeUnknownJson(nextOverrides)},
                     folder_access_json = ${encodeUnknownJson(nextFolderAccess)},
                     capabilities_json = ${encodeUnknownJson(nextCapabilities)},
@@ -1795,6 +1952,12 @@ const makeRoomMemberService = Effect.gen(function* () {
         if (!effectiveNow.allowMcp) {
           yield* revokeInstanceMcp(input.roomId, input.instanceId);
         }
+        const modelUpdate = replayed
+          ? decodePersistedModelUpdate(persistedPostCommit)
+          : postCommit.modelUpdate;
+        if (modelUpdate !== null) {
+          yield* syncMemberModelThreads(input.roomId, input.instanceId, modelUpdate);
+        }
         return currentInstance;
       }),
     );
@@ -1882,7 +2045,8 @@ const makeRoomMemberService = Effect.gen(function* () {
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
           } | null;
           stopFences: Array<ThreadStopFence>;
-        } = { clampSpec: null, stopFences: [] };
+          modelUpdate: ModelUpdatePlan | null;
+        } = { clampSpec: null, stopFences: [], modelUpdate: null };
         const {
           value: instance,
           replayed,
@@ -1904,6 +2068,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               postCommit: () => ({
                 stopFences: postCommit.stopFences,
                 clampSpec: encodePersistedClampSpec(postCommit.clampSpec),
+                modelUpdate: postCommit.modelUpdate,
               }),
               run: Effect.gen(function* () {
                 const { roomCeiling } = yield* requireActiveRoom(input.roomId);
@@ -1985,13 +2150,36 @@ const makeRoomMemberService = Effect.gen(function* () {
                   ),
                 );
 
+                const previousEffective = resolveEffectiveMemberConfig(
+                  current.baseline,
+                  current.overrides,
+                  roomCeiling,
+                ).defaultModel;
+                const normalized = yield* normalizeMemberModel(
+                  input.roomId,
+                  applied.nextBaseline,
+                  applied.nextOverrides,
+                  previousEffective,
+                );
+                const nextBaseline = normalized.baseline;
+                const nextOverrides = normalized.overrides;
+                const nextBaselineJson =
+                  nextBaseline === applied.nextBaseline
+                    ? versionRow.spec_json
+                    : encodeUnknownJson(nextBaseline);
+                postCommit.modelUpdate = modelSelectionsEqual(
+                  previousEffective,
+                  normalized.effective,
+                )
+                  ? null
+                  : { previous: previousEffective, next: normalized.effective };
                 const now = yield* nowIso;
                 yield* sql`
                   UPDATE room_member_instances
                   SET
                     pinned_version = ${targetVersion},
-                    baseline_json = ${versionRow.spec_json},
-                    overrides_json = ${encodeUnknownJson(applied.nextOverrides)},
+                    baseline_json = ${nextBaselineJson},
+                    overrides_json = ${encodeUnknownJson(nextOverrides)},
                     updated_at = ${now}
                   WHERE room_id = ${input.roomId} AND instance_id = ${input.instanceId}
                 `.pipe(Effect.mapError(mapSqlError));
@@ -2003,8 +2191,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                 `.pipe(Effect.mapError(mapSqlError));
 
                 const effective = resolveEffectiveMemberConfig(
-                  applied.nextBaseline,
-                  applied.nextOverrides,
+                  nextBaseline,
+                  nextOverrides,
                   roomCeiling,
                 );
                 const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
@@ -2147,6 +2335,12 @@ const makeRoomMemberService = Effect.gen(function* () {
         }
         if (!effectiveNow.allowMcp) {
           yield* revokeInstanceMcp(input.roomId, input.instanceId);
+        }
+        const modelUpdate = replayed
+          ? decodePersistedModelUpdate(persistedPostCommit)
+          : postCommit.modelUpdate;
+        if (modelUpdate !== null) {
+          yield* syncMemberModelThreads(input.roomId, input.instanceId, modelUpdate);
         }
         return currentInstance;
       }),

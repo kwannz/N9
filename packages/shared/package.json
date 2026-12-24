@@ -249,6 +249,10 @@
       "types": "./src/roomModelDefaults.ts",
       "import": "./src/roomModelDefaults.ts"
     },
+    "./modelOptions": {
+      "types": "./src/modelOptions.ts",
+      "import": "./src/modelOptions.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

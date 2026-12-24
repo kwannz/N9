@@ -29,6 +29,7 @@ import {
   type BotListNotesInput,
   type BotListNotesResult,
   type BotListResult,
+  type ModelSelection,
   type BotRemoveInput,
   type BotRemoveNoteInput,
   type BotRemoveResult,
@@ -47,6 +48,7 @@ import {
 } from "@n9tools/contracts";
 
 import * as Context from "effect/Context";
+import { modelSelectionsEqual } from "@n9tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -62,6 +64,12 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import { applyUpgradeResolutions, resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
+import { loadModelValidationContext, validateModelSelection } from "../rooms/modelValidation.ts";
+import {
+  dispatchThreadModelSelectionUpdates,
+  threadModelUpdate,
+  type ThreadModelUpdate,
+} from "../rooms/modelPropagation.ts";
 import { authorizeRoomAction } from "../rooms/access/RoomManagementGuard.ts";
 import { revokeThreadMcpAccess } from "../rooms/RoomStop.ts";
 import { readBotMemoryNotes } from "../rooms/botNotes.ts";
@@ -123,19 +131,65 @@ interface MembershipSyncRow {
   readonly runtime_mode_ceiling: string;
 }
 
+interface ModelUpdatePlan {
+  readonly previous: ModelSelection;
+  readonly next: ModelSelection;
+}
+
 interface MembershipClamp {
   readonly roomId: string;
   readonly instanceId: string;
   readonly targetCeiling: RuntimeMode;
   readonly revokeMcp: boolean;
+  readonly modelUpdate?: ModelUpdatePlan | undefined;
 }
 
 interface ClampPlan {
   readonly botId: string;
   readonly memberships: ReadonlyArray<MembershipClamp>;
-  readonly standalone: { readonly targetCeiling: RuntimeMode; readonly revokeMcp: boolean } | null;
+  readonly standalone: {
+    readonly targetCeiling: RuntimeMode;
+    readonly revokeMcp: boolean;
+    readonly modelUpdate?: ModelUpdatePlan | undefined;
+  } | null;
   readonly stopFences?: ReadonlyArray<ThreadStopFence>;
 }
+
+const normalizeBotModel = Effect.fn("BotService.normalizeBotModel")(function* (
+  baseline: BotTemplateSpec,
+  overrides: RoomMemberOverrides,
+  previousEffective?: ModelSelection | undefined,
+) {
+  const effective = resolveEffectiveMemberConfig(
+    baseline,
+    overrides,
+    rawRuntimeLimit(baseline, overrides),
+  ).defaultModel;
+  if (previousEffective !== undefined && modelSelectionsEqual(previousEffective, effective)) {
+    return { baseline, overrides, effective };
+  }
+  const context = yield* loadModelValidationContext;
+  if (context === null) return { baseline, overrides, effective };
+  const check = validateModelSelection(context, effective, {
+    projectId: null,
+    allowProjectEnabled: true,
+  });
+  if (check === null || !check.ok || check.normalizedSelection === null) {
+    return yield* fail(
+      check?.issue?.code ?? "invalid_request",
+      check?.issue?.message ?? "Invalid model selection.",
+    );
+  }
+  const normalized = check.normalizedSelection;
+  if (overrides.defaultModel?.mode === "override") {
+    return {
+      baseline,
+      overrides: { ...overrides, defaultModel: { mode: "override" as const, value: normalized } },
+      effective: normalized,
+    };
+  }
+  return { baseline: { ...baseline, defaultModel: normalized }, overrides, effective: normalized };
+});
 
 interface ReceiptOutcome<A> {
   readonly value: A;
@@ -473,15 +527,20 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     );
     const after = resolveEffectiveMemberConfig(params.nextBaseline, params.nextOverrides, ceiling);
     const revokeMcp = before.allowMcp && !after.allowMcp;
+    const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
     if (
       isRuntimeModeAbove(before.effectiveRuntimeModeLimit, after.effectiveRuntimeModeLimit) ||
-      revokeMcp
+      revokeMcp ||
+      modelChanged
     ) {
       clamps.push({
         roomId: row.room_id,
         instanceId: row.instance_id,
         targetCeiling: after.effectiveRuntimeModeLimit,
         revokeMcp,
+        ...(modelChanged
+          ? { modelUpdate: { previous: before.defaultModel, next: after.defaultModel } }
+          : {}),
       });
     }
     yield* sql`
@@ -587,13 +646,21 @@ const standaloneClampPlan = (
     rawRuntimeLimit(nextBaseline, nextOverrides),
   );
   const revokeMcp = before.allowMcp && !after.allowMcp;
+  const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
   if (
     !isRuntimeModeAbove(before.effectiveRuntimeModeLimit, after.effectiveRuntimeModeLimit) &&
-    !revokeMcp
+    !revokeMcp &&
+    !modelChanged
   ) {
     return null;
   }
-  return { targetCeiling: after.effectiveRuntimeModeLimit, revokeMcp };
+  return {
+    targetCeiling: after.effectiveRuntimeModeLimit,
+    revokeMcp,
+    ...(modelChanged
+      ? { modelUpdate: { previous: before.defaultModel, next: after.defaultModel } }
+      : {}),
+  };
 };
 
 const makeBotService = Effect.gen(function* () {
@@ -842,27 +909,48 @@ const makeBotService = Effect.gen(function* () {
         WHERE room_id = ${entry.roomId} AND instance_id = ${entry.instanceId}
           AND binding_status = 'active'
       `.pipe(Effect.orElseSucceed(() => []));
+      const updates: Array<ThreadModelUpdate> = [];
       for (const row of rows) {
         if (row.thread_id.startsWith("pending:")) continue;
         const threadId = ThreadId.make(row.thread_id);
         if (entry.revokeMcp) {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
+        if (entry.modelUpdate !== undefined) {
+          const update = threadModelUpdate(
+            threadId,
+            entry.modelUpdate.previous,
+            entry.modelUpdate.next,
+          );
+          if (update !== null) updates.push(update);
+        }
         yield* clampThreadToCeiling(threads, threadId, entry.targetCeiling);
       }
+      yield* dispatchThreadModelSelectionUpdates({ threads, updates });
     }
-    if (plan.standalone !== null) {
+    const standalone = plan.standalone;
+    if (standalone !== null) {
       const rows = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM bot_threads
         WHERE bot_id = ${plan.botId} AND status = 'active'
       `.pipe(Effect.orElseSucceed(() => []));
+      const updates: Array<ThreadModelUpdate> = [];
       for (const row of rows) {
         const threadId = ThreadId.make(row.thread_id);
-        if (plan.standalone.revokeMcp) {
+        if (standalone.revokeMcp) {
           yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
         }
-        yield* clampThreadToCeiling(threads, threadId, plan.standalone.targetCeiling);
+        if (standalone.modelUpdate !== undefined) {
+          const update = threadModelUpdate(
+            threadId,
+            standalone.modelUpdate.previous,
+            standalone.modelUpdate.next,
+          );
+          if (update !== null) updates.push(update);
+        }
+        yield* clampThreadToCeiling(threads, threadId, standalone.targetCeiling);
       }
+      yield* dispatchThreadModelSelectionUpdates({ threads, updates });
     }
   });
 
@@ -1075,16 +1163,28 @@ const makeBotService = Effect.gen(function* () {
         let template: LoadedTemplate;
         let templateId: string;
         let overrides: RoomMemberOverrides = {};
+        let baselineSpec: BotTemplateSpec;
         let baselineJson: string;
         if (input.templateId !== undefined) {
           templateId = input.templateId;
-          overrides = input.overrides ?? {};
           template = yield* loadTemplate(sql, input.templateId, input.pinnedVersion);
-          baselineJson = template.specJson;
+          baselineSpec = template.spec;
+          overrides = input.overrides ?? {};
+          const normalized = yield* normalizeBotModel(baselineSpec, overrides);
+          baselineSpec = normalized.baseline;
+          overrides = normalized.overrides;
+          baselineJson =
+            normalized.effective === template.spec.defaultModel
+              ? template.specJson
+              : json(baselineSpec);
+          template = { ...template, spec: baselineSpec, specJson: baselineJson };
         } else {
           templateId = `tpl:${NodeCrypto.randomUUID()}`;
-          const specJson = json(input.spec);
-          const contentHash = canonicalJsonDigest(input.spec);
+          const normalized = yield* normalizeBotModel(input.spec, {});
+          baselineSpec = normalized.baseline;
+          overrides = normalized.overrides;
+          const specJson = json(baselineSpec);
+          const contentHash = canonicalJsonDigest(baselineSpec);
           yield* insertBotTemplate(sql, {
             templateId,
             name: `bot:${NodeCrypto.randomUUID()}`,
@@ -1115,7 +1215,7 @@ const makeBotService = Effect.gen(function* () {
               now,
             });
           }
-          template = { version: 1, specJson, spec: input.spec };
+          template = { version: 1, specJson, spec: baselineSpec };
           baselineJson = specJson;
         }
         const botId = `bot:${NodeCrypto.randomUUID()}`;
@@ -1182,11 +1282,24 @@ const makeBotService = Effect.gen(function* () {
               if (conflict.length > 0)
                 return yield* fail("conflict", `A Bot named ${nextName} already exists.`);
             }
-            const nextOverrides = input.overrides ?? previous.overrides;
+            const previousEffective = effectiveConfig(
+              previous.baseline,
+              previous.overrides,
+            ).defaultModel;
+            const normalized = yield* normalizeBotModel(
+              previous.baseline,
+              input.overrides ?? previous.overrides,
+              previousEffective,
+            );
+            const nextBaseline = normalized.baseline;
+            const nextOverrides = normalized.overrides;
+            const nextBaselineJson =
+              nextBaseline === previous.baseline ? row.baseline_json : json(nextBaseline);
             const nextOverridesJson = json(nextOverrides);
             yield* sql`
                 UPDATE bots
                 SET name = ${nextName}, name_key = ${nextName.toLowerCase()},
+                    baseline_json = ${nextBaselineJson},
                     overrides_json = ${nextOverridesJson}, updated_at = ${now}
                 WHERE bot_id = ${input.botId}
               `.pipe(Effect.mapError(mapSqlError));
@@ -1197,12 +1310,12 @@ const makeBotService = Effect.gen(function* () {
               previousPinnedVersion: Number(row.pinned_version),
               previousTemplateId: row.template_id,
               previousName: previous.name,
-              nextBaseline: previous.baseline,
+              nextBaseline,
               nextOverrides,
               nextPinnedVersion: Number(row.pinned_version),
               nextTemplateId: row.template_id,
               nextName,
-              nextBaselineJson: row.baseline_json,
+              nextBaselineJson,
               nextOverridesJson,
               now,
               threads: resolveThreads(),
@@ -1211,6 +1324,7 @@ const makeBotService = Effect.gen(function* () {
               ...row,
               name: nextName,
               name_key: nextName.toLowerCase(),
+              baseline_json: nextBaselineJson,
               overrides_json: nextOverridesJson,
               updated_at: now,
             });
@@ -1218,7 +1332,7 @@ const makeBotService = Effect.gen(function* () {
               row.standalone_thread_id,
               previous.baseline,
               previous.overrides,
-              previous.baseline,
+              nextBaseline,
               nextOverrides,
             );
             return {
@@ -1405,10 +1519,23 @@ const makeBotService = Effect.gen(function* () {
                 (error) => new RoomError({ code: "conflict", message: error.message }),
               ),
             );
-            const nextOverridesJson = json(applied.nextOverrides);
+            const previousEffective = effectiveConfig(
+              previous.baseline,
+              previous.overrides,
+            ).defaultModel;
+            const normalized = yield* normalizeBotModel(
+              template.spec,
+              applied.nextOverrides,
+              previousEffective,
+            );
+            const nextBaseline = normalized.baseline;
+            const nextOverrides = normalized.overrides;
+            const nextBaselineJson =
+              nextBaseline === template.spec ? template.specJson : json(nextBaseline);
+            const nextOverridesJson = json(nextOverrides);
             yield* sql`
                 UPDATE bots
-                SET pinned_version = ${template.version}, baseline_json = ${template.specJson},
+                SET pinned_version = ${template.version}, baseline_json = ${nextBaselineJson},
                     overrides_json = ${nextOverridesJson}, updated_at = ${now}
                 WHERE bot_id = ${input.botId}
               `.pipe(Effect.mapError(mapSqlError));
@@ -1419,12 +1546,12 @@ const makeBotService = Effect.gen(function* () {
               previousPinnedVersion: Number(row.pinned_version),
               previousTemplateId: row.template_id,
               previousName: previous.name,
-              nextBaseline: template.spec,
-              nextOverrides: applied.nextOverrides,
+              nextBaseline,
+              nextOverrides,
               nextPinnedVersion: template.version,
               nextTemplateId: row.template_id,
               nextName: previous.name,
-              nextBaselineJson: template.specJson,
+              nextBaselineJson,
               nextOverridesJson,
               now,
               threads: resolveThreads(),
@@ -1432,7 +1559,7 @@ const makeBotService = Effect.gen(function* () {
             const bot = yield* botFromRow({
               ...row,
               pinned_version: template.version,
-              baseline_json: template.specJson,
+              baseline_json: nextBaselineJson,
               overrides_json: nextOverridesJson,
               updated_at: now,
             });
@@ -1440,8 +1567,8 @@ const makeBotService = Effect.gen(function* () {
               row.standalone_thread_id,
               previous.baseline,
               previous.overrides,
-              template.spec,
-              applied.nextOverrides,
+              nextBaseline,
+              nextOverrides,
             );
             return {
               value: bot,

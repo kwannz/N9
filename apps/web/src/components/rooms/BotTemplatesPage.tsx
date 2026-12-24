@@ -14,8 +14,11 @@ import { isElectron } from "~/env";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatModelSelectionLabel } from "../../providerInstances";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
@@ -118,6 +121,10 @@ export function BotTemplatesPage() {
   }, [search.new, environmentId, canCreate]);
 
   const templates = listQuery.data?.templates ?? [];
+  const modelEnvironmentId = environmentId ?? EnvironmentId.make("__no_environment__");
+  const modelSettings = useEnvironmentSettings(modelEnvironmentId);
+  const modelProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(modelEnvironmentId)) ?? [];
   const activeDialog = dialog;
   const dialogTemplate =
     activeDialog === null || activeDialog.kind === "import" || activeDialog.templateId === null
@@ -360,7 +367,7 @@ export function BotTemplatesPage() {
                     {template.spec.persona || "-"}
                   </p>
                   <p className="text-muted-foreground text-xs">
-                    {`${template.spec.defaultModel.model} · ${m(runtimeModeConfig[template.spec.runtimeModeLimit].label)} · ${template.spec.allowMcp ? m(msg("MCP allowed")) : m(msg("MCP blocked"))}`}
+                    {`${formatModelSelectionLabel(template.spec.defaultModel, modelProviders, modelSettings)} · ${m(runtimeModeConfig[template.spec.runtimeModeLimit].label)} · ${template.spec.allowMcp ? m(msg("MCP allowed")) : m(msg("MCP blocked"))}`}
                   </p>
                 </li>
               ))}

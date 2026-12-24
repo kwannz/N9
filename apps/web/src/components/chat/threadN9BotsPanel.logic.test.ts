@@ -3,6 +3,7 @@
 // 不变量：优选结果属于启用且可用的模型集合；宿主房间匹配绝不回退无关房间；活动计数非负且可加和。
 import {
   BotId,
+  DEFAULT_SERVER_SETTINGS,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -16,6 +17,7 @@ import {
   type RoomMember,
   type RoomPendingDelivery,
   type RoomSummary,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
@@ -190,6 +192,56 @@ describe("selectPreferredBotModel", () => {
         null,
       ),
     ).toEqual(choices[1]);
+  });
+
+  it("Bot 模型选项尊重 hiddenModels、modelOrder 并排除图像模型", () => {
+    const providers = [
+      {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        models: [
+          { slug: "claude-opus-5-5", name: "Opus", isCustom: false, capabilities: null },
+          { slug: "deepseek-v4.1-flash", name: "DeepSeek", isCustom: true, capabilities: null },
+          { slug: "gpt-image-1", name: "Image", isCustom: true, capabilities: null },
+          {
+            slug: "legacy-model",
+            name: "Legacy",
+            isCustom: false,
+            isLegacy: true,
+            capabilities: null,
+          },
+          { slug: "embedding-model", name: "Embed", isCustom: false, capabilities: null },
+        ],
+      },
+    ] as unknown as ReadonlyArray<ServerProvider>;
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [ProviderInstanceId.make("claudeAgent")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {},
+        },
+      },
+      providerModelPreferences: {
+        ...DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+        [ProviderInstanceId.make("claudeAgent")]: {
+          hiddenModels: ["claude-opus-5-5"],
+          modelOrder: ["deepseek-v4.1-flash", "claude-opus-5-5"],
+        },
+      },
+    };
+
+    expect(botModelChoices(providers, settings).map((choice) => choice.key)).toEqual([
+      "claudeAgent:deepseek-v4.1-flash",
+    ]);
   });
 
   it("botModelChoices 只展平启用且可用、支持文本生成的模型", () => {

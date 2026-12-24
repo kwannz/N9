@@ -15,9 +15,19 @@ import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import type { MessageResolver } from "../../i18n/messages";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { serverEnvironment } from "../../state/server";
-import { botModelChoices, type BotModelChoice } from "../chat/threadN9BotsPanel.logic";
+import {
+  providerInstanceModels,
+  resolveProviderInstanceDisplayName,
+} from "@n9tools/shared/modelOptions";
+import { providerModelMatchesModelName } from "@n9tools/shared/model";
+import {
+  botModelChoices,
+  findBotModelChoiceForSelection,
+  type BotModelChoice,
+} from "../chat/threadN9BotsPanel.logic";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -31,10 +41,31 @@ import {
   type BotSpecDraft,
 } from "./botSpecDraft";
 
+function unavailableModelLabelFor(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  messages: MessageResolver,
+): string {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  if (provider === undefined) {
+    return `${selection.model} · ${selection.instanceId} (${messages(msg("Currently unavailable"))})`;
+  }
+  const model = providerInstanceModels(provider).find((candidate) =>
+    providerModelMatchesModelName(candidate, selection.model),
+  );
+  return `${resolveProviderInstanceDisplayName(provider)} · ${model?.name ?? selection.model} (${selection.instanceId}) (${messages(msg("Currently unavailable"))})`;
+}
+
 export function useBotSpecOptions(environmentId: EnvironmentId) {
   const settings = useEnvironmentSettings(environmentId);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
-  const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, null));
+  const modelChoices =
+    providers.length > 0
+      ? botModelChoices(providers, settings, {
+          projectId: null,
+          includeProjectEnabledInstances: true,
+        })
+      : botModelChoices(providerInstanceEntriesFor(providers, settings, null));
   const defaultModelKey = defaultBotModelKey(providers, settings, modelChoices);
   const managedPolicy = useManagedPolicy(environmentId);
   return { providers, modelChoices, defaultModelKey, managedPolicy };
@@ -59,7 +90,9 @@ export function BotSpecFields(props: {
   const initialModelKey = initialModel === null ? null : modelKeyOf(initialModel);
   const initialModelUnavailable =
     initialModelKey !== null &&
-    !props.modelChoices.some((choice) => choice.key === initialModelKey);
+    findBotModelChoiceForSelection(props.modelChoices, initialModel, {
+      requireInstance: true,
+    }) === null;
   const showNoModelEmptyState = props.modelChoices.length === 0 && initialModel === null;
   const resolvedModel = resolveBotSpecModel(props.draft, props.modelChoices, {
     initialModel,
@@ -78,7 +111,7 @@ export function BotSpecFields(props: {
   );
   const unavailableModelLabel =
     initialModelUnavailable && initialModel !== null && initialModelKey !== null
-      ? `${initialModel.model} · ${initialModel.instanceId} (${messages(msg("Currently unavailable"))})`
+      ? unavailableModelLabelFor(initialModel, props.providers, messages)
       : null;
   const displayedModelLabel =
     selectedChoice?.label ??

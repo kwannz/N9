@@ -1,6 +1,5 @@
 import { pipe } from "effect/Function";
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
@@ -17,6 +16,25 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@n9tools/client-runtime/state/provider-instance-display";
+import {
+  pickDefaultProviderInstanceModel,
+  providerInstanceModels,
+  type ProviderModelPreferences,
+} from "@n9tools/shared/modelOptions";
+import { providerModelMatchesModelName } from "@n9tools/shared/model";
+
+export function formatModelSelectionLabel(
+  selection: ModelSelection,
+  providers: ReadonlyArray<ServerProvider>,
+  settings?: Pick<ServerSettings, "providerInstances">,
+): string {
+  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+  if (provider === undefined) return `${selection.model} · ${selection.instanceId}`;
+  const model = providerInstanceModels(provider, settings).find((candidate) =>
+    providerModelMatchesModelName(candidate, selection.model),
+  );
+  return `${resolveProviderInstanceDisplayName(provider)} · ${model?.name ?? selection.model} (${selection.instanceId})`;
+}
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -227,18 +245,48 @@ function getProviderInstanceEntry(
   return deriveProviderInstanceEntries(providers).find((entry) => entry.instanceId === instanceId);
 }
 
+type ProviderModelChoiceSettingsInput = Pick<
+  ServerSettings,
+  "providerInstances" | "projectSettingsOverrides" | "providerModelPreferences"
+>;
+
+type ProviderInstanceModelOptions =
+  | {
+      readonly settings?: ProviderModelChoiceSettingsInput | undefined;
+      readonly hiddenModels?: ReadonlyArray<string> | undefined;
+      readonly modelOrder?: ReadonlyArray<string> | undefined;
+    }
+  | ProviderModelChoiceSettingsInput
+  | ProviderModelPreferences;
+
 export function getDefaultProviderInstanceModel(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
+  input: ProviderInstanceModelOptions = {},
 ): string | undefined {
   const entry = getProviderInstanceEntry(providers, instanceId);
   if (!entry) return undefined;
-  return (
-    entry.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
-    entry.models.find((model) => !model.isCustom)?.slug ??
-    entry.models[0]?.slug ??
-    DEFAULT_MODEL_BY_PROVIDER[entry.driverKind]
-  );
+  const settings: ProviderModelChoiceSettingsInput | undefined =
+    "settings" in input
+      ? input.settings
+      : "providerInstances" in input ||
+          "providerModelPreferences" in input ||
+          "projectSettingsOverrides" in input
+        ? (input as ProviderModelChoiceSettingsInput)
+        : undefined;
+  const hiddenModels =
+    "hiddenModels" in input && input.hiddenModels !== undefined
+      ? input.hiddenModels
+      : settings?.providerModelPreferences?.[instanceId]?.hiddenModels;
+  const modelOrder =
+    "modelOrder" in input && input.modelOrder !== undefined
+      ? input.modelOrder
+      : settings?.providerModelPreferences?.[instanceId]?.modelOrder;
+  const models = providerInstanceModels(entry.snapshot, settings);
+  return pickDefaultProviderInstanceModel(models, {
+    hiddenModels: hiddenModels ?? [],
+    modelOrder: modelOrder ?? [],
+  });
 }
 
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
@@ -271,11 +319,15 @@ export function resolveSelectableProviderInstance(
 export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
+  settings?: Pick<
+    ServerSettings,
+    "providerInstances" | "projectSettingsOverrides" | "providerModelPreferences"
+  >,
 ): ModelSelection | null {
   const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
   if (instanceId === undefined) return null;
   if (selection?.instanceId === instanceId) return selection;
-  const model = getDefaultProviderInstanceModel(providers, instanceId);
+  const model = getDefaultProviderInstanceModel(providers, instanceId, { settings });
   return model ? { instanceId, model } : null;
 }
 
@@ -291,6 +343,8 @@ export function resolveProjectDefaultProviderModelSelection(
       entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
       undefined,
     ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
+  const model = entry
+    ? getDefaultProviderInstanceModel(providers, entry.instanceId, { settings })
+    : undefined;
   return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

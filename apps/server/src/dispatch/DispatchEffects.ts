@@ -7,7 +7,6 @@ import {
   DispatchError,
   MessageId,
   ModelSelection,
-  ProviderInstanceId,
   ProjectId,
   RoomMemberOverrides,
   RuntimeMode,
@@ -62,11 +61,6 @@ const decodeBotTemplateSpec = Schema.decodeUnknownOption(BotTemplateSpec);
 const decodeMemberOverrides = Schema.decodeUnknownOption(RoomMemberOverrides);
 const isDispatchError = Schema.is(DispatchError);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-
-const FALLBACK_MODEL_SELECTION: ModelSelection = {
-  instanceId: ProviderInstanceId.make("n9"),
-  model: "deepseek-chat",
-};
 
 export interface DispatchEffectContext {
   readonly willRetry: boolean;
@@ -853,7 +847,6 @@ const make = Effect.gen(function* () {
           lease.placement.modelSelection === undefined
             ? undefined
             : Option.getOrUndefined(decodeModelSelection(lease.placement.modelSelection));
-        const modelSelection = requestedModel ?? parsedModel ?? FALLBACK_MODEL_SELECTION;
         const roomRow = yield* Store.loadRoomRow(sql, row.room_id);
         const roomCeiling = Option.getOrElse(
           roomRow === undefined
@@ -862,6 +855,7 @@ const make = Effect.gen(function* () {
           () => "approval-required" as const,
         );
         let effectiveCeiling: RuntimeMode = roomCeiling;
+        let memberDefaultModel: ModelSelection | undefined;
         const instanceId = row.instance_id ?? lease.route?.instanceId ?? null;
         if (instanceId !== null) {
           const member = yield* Store.loadMemberInstanceRow(sql, row.room_id, instanceId);
@@ -888,10 +882,18 @@ const make = Effect.gen(function* () {
                 effectiveCeiling,
                 effective.effectiveRuntimeModeLimit,
               );
+              memberDefaultModel = effective.defaultModel;
             } else {
               effectiveCeiling = minRuntimeMode(effectiveCeiling, "approval-required");
             }
           }
+        }
+        const modelSelection = requestedModel ?? memberDefaultModel ?? parsedModel;
+        if (modelSelection === undefined) {
+          return yield* failWith(
+            "invalid_request",
+            "No model selection is available for the dispatch worker: set an explicit model, a member default model, or a project default model.",
+          );
         }
         const runtimeMode: RuntimeMode =
           lease.placement.runtimeMode === undefined

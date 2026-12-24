@@ -251,6 +251,8 @@ export const RoomMember = Schema.Struct({
   folderAccess: Schema.optional(MemberFolderAccess),
   capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
   overrides: Schema.optional(RoomMemberOverrides),
+  /** Effective default model resolved from the pinned baseline and member overrides. */
+  defaultModel: Schema.optional(ModelSelection),
   /** `template_member` rows carry null; `bot_member` rows reference a Bot entity. */
   origin: Schema.optional(Schema.Literals(["template_member", "bot_member"])),
   sourceBotId: Schema.optional(Schema.NullOr(BotId)),

@@ -436,9 +436,50 @@ export interface CustomModelDefinition {
   readonly slug: string;
   readonly name: string;
   readonly capabilities: ModelCapabilities | null;
+  readonly supportsTextGeneration?: boolean | undefined;
 }
 
 const decodeCustomModelCapabilities = Schema.decodeUnknownOption(ModelCapabilities);
+
+const N9_HARNESS_MODEL_PREFIX = "n9-harness/";
+const IMAGE_ONLY_MODEL_PATTERN =
+  /(?:^|[/_.:-])(gpt-image|dall-e|imagen|image|images|stable-diffusion|sdxl|flux|midjourney|ideogram|seedream|recraft|kandinsky|wanx)(?:$|[/_.:-])/iu;
+const NON_TEXT_MODEL_PATTERN =
+  /(?:^|[/_.:-])(embedding|embeddings|embed|rerank|moderation|whisper|tts|speech|transcribe|transcription|audio|video|sora)(?:$|[/_.:-])/iu;
+
+export function isImageOnlyModelSlug(model: string): boolean {
+  return IMAGE_ONLY_MODEL_PATTERN.test(model.trim());
+}
+
+function isNonTextModelSlug(model: string): boolean {
+  return isImageOnlyModelSlug(model) || NON_TEXT_MODEL_PATTERN.test(model.trim());
+}
+
+export function modelSupportsTextGeneration(input: {
+  readonly slug?: string | null | undefined;
+  readonly name?: string | null | undefined;
+  readonly supportsTextGeneration?: boolean | null | undefined;
+}): boolean {
+  if (input.supportsTextGeneration === false) return false;
+  const slug = input.slug?.trim() ?? input.name?.trim() ?? "";
+  return slug.length > 0 && !isNonTextModelSlug(slug);
+}
+
+function expandModelNameVariants(model: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  const add = (raw: string) => {
+    const trimmed = raw.trim().toLowerCase();
+    if (trimmed.length === 0) return;
+    names.add(trimmed);
+    const prefixed = trimmed.startsWith(N9_HARNESS_MODEL_PREFIX);
+    const bare = prefixed ? trimmed.slice(N9_HARNESS_MODEL_PREFIX.length) : trimmed;
+    if (bare.length === 0) return;
+    if (prefixed) names.add(bare);
+    else names.add(`${N9_HARNESS_MODEL_PREFIX}${bare}`);
+  };
+  add(model);
+  return names;
+}
 
 export function readCustomModelEntries(value: unknown): CustomModelDefinition[] {
   if (!Array.isArray(value)) return [];
@@ -449,7 +490,12 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
       typeof raw === "string"
         ? { slug: raw }
         : raw !== null && typeof raw === "object"
-          ? (raw as { slug?: unknown; name?: unknown; capabilities?: unknown })
+          ? (raw as {
+              slug?: unknown;
+              name?: unknown;
+              capabilities?: unknown;
+              supportsTextGeneration?: unknown;
+            })
           : null;
     if (!record) continue;
     const slug = normalizeCustomModelSlug(typeof record.slug === "string" ? record.slug : null);
@@ -467,6 +513,9 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
       capabilities: capabilities
         ? createModelCapabilities({ optionDescriptors: capabilities.optionDescriptors ?? [] })
         : null,
+      ...(typeof record.supportsTextGeneration === "boolean"
+        ? { supportsTextGeneration: record.supportsTextGeneration }
+        : {}),
     });
   }
   return entries;
@@ -475,13 +524,18 @@ export function readCustomModelEntries(value: unknown): CustomModelDefinition[] 
 export function toCustomModelSetting(entry: CustomModelDefinition): CustomModelSetting {
   const descriptors = entry.capabilities?.optionDescriptors ?? [];
   const name = entry.name !== entry.slug ? entry.name : undefined;
-  if (!name && descriptors.length === 0) return entry.slug;
+  if (!name && descriptors.length === 0 && entry.supportsTextGeneration === undefined) {
+    return entry.slug;
+  }
   return {
     slug: entry.slug,
     ...(name ? { name } : {}),
     ...(descriptors.length > 0
       ? { capabilities: createModelCapabilities({ optionDescriptors: descriptors }) }
       : {}),
+    ...(entry.supportsTextGeneration === undefined
+      ? {}
+      : { supportsTextGeneration: entry.supportsTextGeneration }),
   };
 }
 
@@ -635,12 +689,28 @@ export function advertisedProviderModel(
   provider: ServerProvider,
   model: string,
 ): ServerProviderModel | undefined {
+  const trimmed = model.trim();
+  if (!trimmed) return undefined;
   return (
-    provider.models.find((candidate) => candidate.slug === model) ??
+    provider.models.find((candidate) => candidate.slug === trimmed) ??
     provider.models.find((candidate) =>
-      candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
-    )
+      candidate.aliases?.some((alias) => alias.toLowerCase() === trimmed.toLowerCase()),
+    ) ??
+    provider.models.find((candidate) => providerModelMatchesModelName(candidate, trimmed))
   );
+}
+
+export function providerModelMatchesModelName(
+  model: { readonly slug: string; readonly aliases?: ReadonlyArray<string> | undefined },
+  requested: string,
+): boolean {
+  const targetNames = expandModelNameVariants(requested);
+  const candidateNames = new Set<string>();
+  for (const raw of [model.slug, ...(model.aliases ?? [])]) {
+    for (const variant of expandModelNameVariants(raw)) candidateNames.add(variant);
+  }
+  for (const name of targetNames) if (candidateNames.has(name)) return true;
+  return false;
 }
 
 /** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */

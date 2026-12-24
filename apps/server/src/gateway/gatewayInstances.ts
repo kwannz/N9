@@ -2,6 +2,7 @@
 // 边界：纯函数，不触网络与设置存储；GatewayAccount 负责取数与落盘。
 // 不变量：实例 id 只由网关、平台对应驱动与分组 id 决定（`noexp-*`/`berserk-*`，与用户自建 id 不相交）；
 // 重复合并幂等；配置里唯一的密钥是该分组的 API 密钥；轮换只删同名旧钥、永不删刚建的那把。
+import { isImageOnlyModelSlug } from "@n9tools/shared/model";
 import {
   type CustomModelSetting,
   GATEWAY_ACCOUNTS,
@@ -70,11 +71,20 @@ const instanceId = (
   );
 
 const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelSetting[] =>
-  models.map((model) =>
-    model.contextWindow !== undefined && model.contextWindow > 0
-      ? { slug: model.id, contextWindow: model.contextWindow }
-      : model.id,
-  );
+  models.map((model) => {
+    const supportsTextGeneration =
+      model.supportsTextGeneration === false || isImageOnlyModelSlug(model.id)
+        ? false
+        : model.supportsTextGeneration;
+    const hasContextWindow = model.contextWindow !== undefined && model.contextWindow > 0;
+    return !hasContextWindow && supportsTextGeneration === undefined
+      ? model.id
+      : {
+          slug: model.id,
+          ...(hasContextWindow ? { contextWindow: model.contextWindow } : {}),
+          ...(supportsTextGeneration === undefined ? {} : { supportsTextGeneration }),
+        };
+  });
 
 const plain = (name: string, value: string): ProviderInstanceEnvironmentVariable => ({
   name,

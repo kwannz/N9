@@ -1509,6 +1509,26 @@ describe("mergeRelayCustomModels", () => {
     ]);
   });
 
+  it("preserves supportsTextGeneration and excludes image models from text choices", () => {
+    expect(
+      mergeRelayCustomModels({
+        existingCustomModels: [
+          { slug: "text-only", supportsTextGeneration: false },
+          { slug: "gpt-image-1" },
+        ],
+        selectedSlugs: ["gpt-4o", "gpt-image-1", "text-only"],
+        discoveredMetadataById: {
+          "gpt-4o": { id: "gpt-4o", supportsTextGeneration: true },
+          "text-only": { id: "text-only", supportsTextGeneration: false },
+        },
+      }),
+    ).toStrictEqual([
+      { slug: "gpt-4o", supportsTextGeneration: true },
+      { slug: "gpt-image-1", supportsTextGeneration: false },
+      { slug: "text-only", supportsTextGeneration: false },
+    ]);
+  });
+
   it("accepts record and map metadata identically", () => {
     const model: DiscoveredRelayModel = { id: "m", label: "Model M", contextWindow: 4_096 };
     const fromRecord = mergeRelayCustomModels({

@@ -22,7 +22,6 @@ import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { providerInstanceEntriesFor } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
@@ -39,11 +38,11 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import {
   botModelChoices,
   defaultSelectedBotIds,
+  findBotModelChoiceForSelection,
   pickHostThreadRoom,
   preferredRoomIdForThread,
   rememberDisplayedRoomMembers,
   rememberPreferredRoom,
-  selectPreferredBotModel,
 } from "./threadN9BotsPanel.logic";
 
 export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
@@ -134,7 +133,10 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
       : null,
   );
   const templates = activeBotTemplates(templatesQuery.data?.templates ?? []);
-  const modelChoices = botModelChoices(providerInstanceEntriesFor(providers, settings, projectId));
+  const modelChoices = botModelChoices(providers, settings, {
+    projectId,
+    includeProjectEnabledInstances: true,
+  });
   const botOverrides = botOverridesState.threadKey === threadKey ? botOverridesState.overrides : {};
   const modelOverrides =
     modelOverridesState.threadKey === threadKey ? modelOverridesState.byBotId : {};
@@ -215,17 +217,11 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
     rememberPreferredRoom(threadKey, roomId);
     const failures: Array<string> = [];
     for (const template of checkedTemplates) {
-      const preferred = selectPreferredBotModel(
-        { defaultModel: template.spec.defaultModel },
-        modelChoices,
-        null,
-      );
       const overrideKey = modelOverrides[template.templateId];
-      const overrideChoice =
+      const selectedChoice =
         overrideKey === undefined
           ? null
           : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
-      const selectedChoice = overrideChoice ?? preferred;
       const added = await instantiateMember({
         environmentId: threadRef.environmentId,
         input: {
@@ -382,17 +378,24 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
           ) : (
             <ul className="flex flex-col gap-2">
               {templates.map((template) => {
-                const preferred = selectPreferredBotModel(
-                  { defaultModel: template.spec.defaultModel },
+                const templateChoice = findBotModelChoiceForSelection(
                   modelChoices,
-                  null,
+                  template.spec.defaultModel,
+                  { requireInstance: true },
                 );
                 const overrideKey = modelOverrides[template.templateId];
                 const overrideChoice =
                   overrideKey === undefined
                     ? null
                     : (modelChoices.find((choice) => choice.key === overrideKey) ?? null);
-                const selectedKey = (overrideChoice ?? preferred)?.key ?? "";
+                const selectedKey = (overrideChoice ?? templateChoice)?.key ?? "";
+                const unavailableLabel =
+                  templateChoice === null
+                    ? `${template.spec.defaultModel.model} · ${template.spec.defaultModel.instanceId} (${messages(msg("Currently unavailable"))})`
+                    : templateChoice.label;
+                const selectedChoice =
+                  modelChoices.find((choice) => choice.key === selectedKey) ?? null;
+                const displayedLabel = selectedChoice?.label ?? unavailableLabel;
                 const preview = template.spec.persona.trim().slice(0, 140);
                 return (
                   <li
@@ -450,11 +453,7 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
                         className="w-full min-w-0"
                         aria-label={`${template.name}: ${messages(msg("Model"))}`}
                       >
-                        <SelectValue>
-                          {modelChoices.find((choice) => choice.key === selectedKey)?.label ?? (
-                            <T>No model available</T>
-                          )}
-                        </SelectValue>
+                        <SelectValue>{displayedLabel}</SelectValue>
                       </SelectTrigger>
                       <SelectPopup>
                         {modelChoices.map((choice) => (

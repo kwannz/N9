@@ -8,17 +8,27 @@ import {
   type MemberFolderAccess,
   type ProjectId,
   type Room,
+  type ModelSelection,
   type RoomId,
   type RoomMemberOverrides,
   type RuntimeMode,
 } from "@n9tools/contracts";
+import { createModelSelection } from "@n9tools/shared/model";
 import { roomMountedFolders, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { formatModelSelectionLabel } from "../../providerInstances";
 import { environmentSnapshotAtom } from "../../state/shell";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import {
+  botModelChoices,
+  findBotModelChoiceForSelection,
+  type BotModelChoice,
+} from "../chat/threadN9BotsPanel.logic";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
@@ -32,6 +42,7 @@ interface MemberDraft {
   readonly runtimeModeLimit: RuntimeMode | "inherit";
   readonly allowMcp: boolean | "inherit";
   readonly folderAccess: MemberFolderAccess;
+  readonly defaultModelKey: string;
 }
 
 function normalizeFolderAccess(
@@ -44,9 +55,26 @@ function normalizeFolderAccess(
   return folderAccess;
 }
 
+function modelKeyOfSelection(selection: ModelSelection): string {
+  return `${selection.instanceId}:${selection.model}`;
+}
+
+function savedModelKeyForMember(
+  member: RoomInstanceMember,
+  choices: ReadonlyArray<BotModelChoice>,
+): string {
+  const override = member.overrides?.defaultModel;
+  if (override === undefined || override.mode !== "override") return "inherit";
+  const choice = findBotModelChoiceForSelection(choices, override.value, {
+    requireInstance: true,
+  });
+  return choice?.key ?? modelKeyOfSelection(override.value);
+}
+
 function draftFromMember(
   member: RoomInstanceMember,
   boundProjectId: ProjectId | null,
+  choices: ReadonlyArray<BotModelChoice>,
 ): MemberDraft {
   const runtimeModeLimit = member.overrides?.runtimeModeLimit;
   const allowMcp = member.overrides?.allowMcp;
@@ -57,11 +85,38 @@ function draftFromMember(
       member.folderAccess ?? { kind: "all_mounted" },
       boundProjectId,
     ),
+    defaultModelKey: savedModelKeyForMember(member, choices),
   };
 }
 
 function isRuntimeMode(value: unknown): value is RuntimeMode {
   return runtimeModeOptions.includes(value as RuntimeMode);
+}
+
+function modelSelectionForDraft(
+  key: string,
+  choices: ReadonlyArray<BotModelChoice>,
+  initialOverride: ModelSelection | null,
+): ModelSelection | null {
+  if (key === "inherit") return null;
+  const choice = choices.find((candidate) => candidate.key === key);
+  if (choice !== undefined) {
+    const initialChoice =
+      initialOverride === null
+        ? null
+        : findBotModelChoiceForSelection(choices, initialOverride, {
+            requireInstance: true,
+          });
+    return createModelSelection(
+      choice.instanceId,
+      choice.model,
+      initialChoice?.key === choice.key ? initialOverride?.options : undefined,
+    );
+  }
+  if (initialOverride !== null && key === modelKeyOfSelection(initialOverride)) {
+    return initialOverride;
+  }
+  return null;
 }
 
 export function MemberInstanceEditor(props: {
@@ -78,6 +133,9 @@ export function MemberInstanceEditor(props: {
 }) {
   const m = useMessages();
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
+  const settings = useEnvironmentSettings(props.environmentId);
+  const modelProviders =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
   const canUpdate = useAtomValue(
     roomEnvironment.updateMemberInstance.permissionAtom(props.environmentId),
   );
@@ -107,12 +165,49 @@ export function MemberInstanceEditor(props: {
   const setUpgradeOpen = (open: boolean) => setUpgradeOpenFor(open ? memberScope : null);
 
   const boundProjectId = roomProjectBinding(props.room) === "project" ? props.room.projectId : null;
-  const saved = draftFromMember(props.member, boundProjectId);
+  const modelChoices = botModelChoices(modelProviders, settings, {
+    projectId: boundProjectId,
+    includeProjectEnabledInstances: true,
+  });
+  const saved = draftFromMember(props.member, boundProjectId, modelChoices);
   const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}:${boundProjectId ?? ""}`;
   const draft = draftState?.key === baselineKey ? draftState.draft : saved;
+  const baselineModel = props.template?.spec.defaultModel ?? props.member.defaultModel ?? null;
+  const savedModelOverride =
+    props.member.overrides?.defaultModel?.mode === "override"
+      ? props.member.overrides.defaultModel.value
+      : null;
+  const effectiveSelection =
+    modelSelectionForDraft(draft.defaultModelKey, modelChoices, savedModelOverride) ??
+    baselineModel;
+  const effectiveModelLabel =
+    effectiveSelection === null
+      ? null
+      : formatModelSelectionLabel(effectiveSelection, modelProviders, settings);
+  const savedModelChoice =
+    draft.defaultModelKey === "inherit"
+      ? null
+      : (modelChoices.find((choice) => choice.key === draft.defaultModelKey) ?? null);
+  const baselineModelLabel =
+    baselineModel === null
+      ? null
+      : formatModelSelectionLabel(baselineModel, modelProviders, settings);
+  const overrideUnavailableLabel =
+    draft.defaultModelKey !== "inherit" && savedModelChoice === null && savedModelOverride !== null
+      ? `${formatModelSelectionLabel(savedModelOverride, modelProviders, settings)} (${m(msg("Currently unavailable"))})`
+      : null;
+  const inheritModelLabel =
+    baselineModelLabel === null
+      ? m(msg("Template default"))
+      : `${m(msg("Template default"))} · ${baselineModelLabel}`;
+  const selectedModelLabel =
+    draft.defaultModelKey === "inherit"
+      ? inheritModelLabel
+      : (savedModelChoice?.label ?? overrideUnavailableLabel ?? inheritModelLabel);
   const dirty =
     draft.runtimeModeLimit !== saved.runtimeModeLimit ||
     draft.allowMcp !== saved.allowMcp ||
+    draft.defaultModelKey !== saved.defaultModelKey ||
     JSON.stringify(draft.folderAccess) !== JSON.stringify(saved.folderAccess);
   const projectTitles = new Map(
     (snapshot?.projects ?? []).map((project) => [project.id, project.title]),
@@ -143,10 +238,25 @@ export function MemberInstanceEditor(props: {
     const {
       runtimeModeLimit: _ignoredRuntimeModeLimit,
       allowMcp: _ignoredAllowMcp,
+      defaultModel: _ignoredDefaultModel,
       ...rest
     } = base;
+    const nextDefaultModel =
+      draft.defaultModelKey === "inherit"
+        ? base.defaultModel === undefined
+          ? undefined
+          : { mode: "inherit" as const }
+        : (() => {
+            const selection = modelSelectionForDraft(
+              draft.defaultModelKey,
+              modelChoices,
+              savedModelOverride,
+            );
+            return selection === null ? undefined : { mode: "override" as const, value: selection };
+          })();
     const overrides: RoomMemberOverrides = {
       ...rest,
+      ...(nextDefaultModel === undefined ? {} : { defaultModel: nextDefaultModel }),
       ...(draft.runtimeModeLimit === "inherit"
         ? {}
         : { runtimeModeLimit: { mode: "override" as const, value: draft.runtimeModeLimit } }),
@@ -211,6 +321,33 @@ export function MemberInstanceEditor(props: {
           </Button>
         ) : null}
       </div>
+      {effectiveModelLabel === null ? null : (
+        <p className="text-muted-foreground text-xs" data-member-model-summary>
+          {effectiveModelLabel}
+        </p>
+      )}
+      <Select
+        value={draft.defaultModelKey}
+        disabled={!props.canEdit || !canUpdate || busy}
+        onValueChange={(value) => {
+          if (typeof value === "string") updateDraft({ defaultModelKey: value });
+        }}
+      >
+        <SelectTrigger aria-label={m(msg("Default model"))}>
+          <SelectValue>{selectedModelLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value="inherit">{inheritModelLabel}</SelectItem>
+          {overrideUnavailableLabel === null || savedModelChoice !== null ? null : (
+            <SelectItem value={draft.defaultModelKey}>{overrideUnavailableLabel}</SelectItem>
+          )}
+          {modelChoices.map((choice) => (
+            <SelectItem key={choice.key} value={choice.key}>
+              {choice.label}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
       <Select
         value={draft.runtimeModeLimit}
         disabled={!props.canEdit || !canUpdate || busy}

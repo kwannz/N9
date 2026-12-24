@@ -2,6 +2,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
+  type ProviderInstanceId,
   type ServerProvider,
   type ServerSettings,
 } from "@n9tools/contracts";
@@ -10,6 +11,7 @@ import {
   advertisedProviderModel,
   advertisedProviderModelError,
   antigravitySuffixedProviderModel,
+  modelSupportsTextGeneration,
   normalizeProviderModelOptions,
   providerModelCatalogSwitchedByOptions,
   providerModelConstraints,
@@ -64,11 +66,25 @@ const issueFor = (
   selection: ModelSelection | null,
 ): RoomModelIssue => ({ code, message, selection });
 
+function isProviderInstanceEnabledForValidation(
+  settings: ServerSettings,
+  projectId: ProjectId | null,
+  instanceId: ProviderInstanceId,
+  allowProjectEnabled: boolean,
+): boolean {
+  if (resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)) return true;
+  if (!allowProjectEnabled || projectId !== null) return false;
+  return Object.values(settings.projectSettingsOverrides).some(
+    (overrides) => overrides?.providerInstances?.[instanceId]?.enabled === true,
+  );
+}
+
 function validateAgainst(
   selection: ModelSelection | null,
   settings: ServerSettings,
   providers: ReadonlyArray<ServerProvider>,
   projectId: ProjectId | null,
+  allowProjectEnabled: boolean,
 ): RoomModelValidation {
   if (selection === null) {
     return {
@@ -77,13 +93,20 @@ function validateAgainst(
       issue: issueFor("default_model_missing", ROOM_DEFAULT_MODEL_MISSING_MESSAGE, null),
     };
   }
-  if (!resolveProjectProviderInstanceEnabled(settings, projectId, selection.instanceId)) {
+  if (
+    !isProviderInstanceEnabledForValidation(
+      settings,
+      projectId,
+      selection.instanceId,
+      allowProjectEnabled,
+    )
+  ) {
     return {
       ok: false,
       normalizedSelection: null,
       issue: issueFor(
         "provider_disabled",
-        `Provider instance '${selection.instanceId}' is disabled for this project.`,
+        `Model '${selection.model}' cannot be used with provider instance '${selection.instanceId}': instance is disabled for this project.`,
         selection,
       ),
     };
@@ -95,7 +118,7 @@ function validateAgainst(
       normalizedSelection: null,
       issue: issueFor(
         "provider_unavailable",
-        `Provider instance '${selection.instanceId}' was not found.`,
+        `Model '${selection.model}' cannot be used with provider instance '${selection.instanceId}': provider instance was not found.`,
         selection,
       ),
     };
@@ -107,7 +130,7 @@ function validateAgainst(
       normalizedSelection: null,
       issue: issueFor(
         "provider_unavailable",
-        `Provider instance '${selection.instanceId}' is unavailable: ${constraints.join(" ")}`,
+        `Model '${selection.model}' on provider instance '${selection.instanceId}' is unavailable: ${constraints.join(" ")}`,
         selection,
       ),
     };
@@ -120,7 +143,7 @@ function validateAgainst(
     selection.options,
   );
   const advertised = advertisedProviderModel(provider, requestedModel);
-  if (provider.models.length > 0 && advertised === undefined && catalogModel === undefined) {
+  if (advertised === undefined && catalogModel === undefined) {
     const detail = advertisedProviderModelError(provider, requestedModel);
     return {
       ok: false,
@@ -148,7 +171,14 @@ function validateAgainst(
       ),
     };
   }
-  if (model?.supportsTextGeneration === false) {
+  if (
+    model?.supportsTextGeneration === false ||
+    !modelSupportsTextGeneration({
+      slug: model?.slug ?? requestedModel,
+      name: model?.name,
+      supportsTextGeneration: model?.supportsTextGeneration,
+    })
+  ) {
     return {
       ok: false,
       normalizedSelection: null,
@@ -200,6 +230,7 @@ export interface RoomModelValidationContext {
   readonly projectId: ProjectId | null;
   readonly project?: RoomModelProject | null;
   readonly workspaceRoot?: string | undefined;
+  readonly allowProjectEnabled?: boolean | undefined;
 }
 
 export function createRoomModelValidator(
@@ -214,7 +245,14 @@ export function createRoomModelValidator(
     input.providers,
     input.workspaceRoot ?? input.project?.workspaceRoot,
   );
-  return (selection) => validateAgainst(selection, resolved, providers, input.projectId);
+  return (selection) =>
+    validateAgainst(
+      selection,
+      resolved,
+      providers,
+      input.projectId,
+      input.allowProjectEnabled === true,
+    );
 }
 
 export function validateRoomModelSelection(
@@ -250,7 +288,7 @@ export function resolveRoomDefaultModelSelectionResult(input: {
     };
   }
   const validate = (candidate: ModelSelection): RoomModelValidation =>
-    validateAgainst(candidate, resolved, providers, input.projectId);
+    validateAgainst(candidate, resolved, providers, input.projectId, false);
   const configuredCheck = validate(configured);
   const fallback = resolved.fallbackModelSelection;
   const fallbackCanRun =

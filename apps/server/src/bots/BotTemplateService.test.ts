@@ -9,10 +9,12 @@ import {
   AuthProvidersManageScope,
   AuthSessionId,
   BotTemplateId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type AuthEnvironmentScope,
   type BotTemplateSpec,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
@@ -22,6 +24,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
 import { CurrentCaller } from "../rooms/access/RoomManagementGuard.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as BotTemplateService from "./BotTemplateService.ts";
 
 const baseSpec: BotTemplateSpec = {
@@ -49,6 +53,25 @@ const makeOwnerCaller = (
   scopes,
 });
 
+const testProvider = {
+  instanceId: ProviderInstanceId.make("n9"),
+  driver: ProviderDriverKind.make("n9"),
+  displayName: "N9 Harness",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [
+    {
+      slug: "deepseek-chat",
+      name: "DeepSeek Chat",
+      isCustom: false,
+      capabilities: null,
+    },
+  ],
+} as unknown as ServerProvider;
+
 const withTemplateDb = <A, E>(
   run: (
     service: BotTemplateService.BotTemplateServiceShape,
@@ -62,6 +85,20 @@ const withTemplateDb = <A, E>(
     Effect.provide(
       BotTemplateService.layer.pipe(
         Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            ServerSettings.layerTest({
+              providerInstances: {
+                [ProviderInstanceId.make("n9")]: {
+                  driver: ProviderDriverKind.make("n9"),
+                  enabled: true,
+                  config: {},
+                },
+              },
+            }),
+            ProviderRegistryMock.layer([testProvider]),
+          ),
+        ),
       ),
     ),
   );
@@ -403,6 +440,7 @@ describe("BotTemplateService", () => {
             );
           expect(imported.template.name).toBe("ImportedBot");
           expect(imported.template.spec.persona).toBe("Imported persona");
+          expect(imported.template.spec.defaultModel).toEqual(baseSpec.defaultModel);
 
           const exportTarget = NodePath.join(tempDir, "out");
           const missingFsWrite = yield* service

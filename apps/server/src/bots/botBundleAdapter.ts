@@ -8,7 +8,6 @@ import * as NodePath from "node:path";
 import {
   BotTemplateError,
   ModelSelection,
-  ProviderInstanceId,
   RuntimeMode,
   type BotBundleWarning,
   type BotSkillRef,
@@ -21,10 +20,6 @@ export const BOT_BUNDLE_MAX_FILES = 64;
 export const BOT_BUNDLE_MAX_FILE_BYTES = 256 * 1024;
 export const BOT_BUNDLE_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
 
-const DEFAULT_MODEL_SELECTION: ModelSelection = {
-  instanceId: ProviderInstanceId.make("n9"),
-  model: "deepseek-chat",
-};
 const DEFAULT_RUNTIME_MODE: RuntimeMode = "approval-required";
 const MEMORY_DESCRIPTION_PREFIX = "One line per fact, newest first.";
 const SAFE_SKILL_NAME = /^[A-Za-z0-9._-]+$/u;
@@ -46,10 +41,15 @@ const decodeModelSelection = Schema.decodeUnknownSync(ModelSelection);
 const decodeRuntimeMode = Schema.decodeUnknownSync(RuntimeMode);
 const isBotTemplateError = Schema.is(BotTemplateError);
 
+export type ImportedBotTemplateSpec = Omit<BotTemplateSpec, "defaultModel"> & {
+  readonly defaultModel?: ModelSelection | undefined;
+};
+
 export interface ImportedBotBundle {
   readonly canonicalRoot: string;
   readonly name: string;
-  readonly spec: BotTemplateSpec;
+  readonly spec: ImportedBotTemplateSpec;
+  readonly defaultModelProvided: boolean;
   readonly warnings: ReadonlyArray<BotBundleWarning>;
 }
 
@@ -297,7 +297,8 @@ const scanBundleDirectorySync = (
   walk(canonicalRoot, "");
 
   let nameFromManifest: string | undefined;
-  let defaultModel: ModelSelection = DEFAULT_MODEL_SELECTION;
+  let defaultModel: ModelSelection | undefined;
+  let defaultModelProvided = false;
   let runtimeModeLimit: RuntimeMode = DEFAULT_RUNTIME_MODE;
   let avatar: string | null | undefined;
   let systemPrompt: string | null | undefined;
@@ -367,6 +368,7 @@ const scanBundleDirectorySync = (
             message: "bot.json contains an invalid defaultModel.",
           });
         }
+        defaultModelProvided = true;
       }
       if (manifest.runtimeModeLimit !== undefined) {
         try {
@@ -483,9 +485,9 @@ const scanBundleDirectorySync = (
     });
   }
 
-  const spec: BotTemplateSpec = {
+  const spec: ImportedBotTemplateSpec = {
     persona,
-    defaultModel,
+    ...(defaultModel === undefined ? {} : { defaultModel }),
     runtimeModeLimit,
     ...(avatar !== undefined ? { avatar } : {}),
     ...(systemPrompt !== undefined ? { systemPrompt } : {}),
@@ -500,6 +502,7 @@ const scanBundleDirectorySync = (
     canonicalRoot,
     name: resolvedName,
     spec,
+    defaultModelProvided,
     warnings,
   };
 };

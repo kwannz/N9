@@ -120,6 +120,8 @@ export const CustomModelEntry = Schema.Struct({
   slug: TrimmedNonEmptyString,
   name: Schema.optional(TrimmedNonEmptyString),
   capabilities: Schema.optional(ModelCapabilities),
+  /** False when the provider can run the model in sessions but not for text generation. */
+  supportsTextGeneration: Schema.optional(Schema.Boolean),
   /** Tokens this model accepts; absent asks the provider for its own window. */
   contextWindow: Schema.optional(PositiveInt),
 });

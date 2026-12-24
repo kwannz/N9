@@ -20,7 +20,7 @@ Each template defines:
 
 - **Name.** Unique among active templates on that environment.
 - **Persona.** Description of the bot's role and style (exported as `SOUL.md`).
-- **Default model.** Provider instance and model used by members created from this template.
+- **Default model.** Provider instance and model used by members created from this template. The model picker only offers enabled, available, non-legacy text models and follows the same `hiddenModels` and `modelOrder` preferences as the normal model picker. Saved selections that later become hidden or unavailable stay unchanged until you pick another model; unrelated edits keep the stored value.
 - **Runtime mode limit.** Default maximum permission mode for members instantiated from this template.
 - **Allow MCP tools.** Default MCP setting (`Allowed` or `Blocked`) inherited by new members unless overridden in a room.
 - **Optional fields.** System prompt, specialty, and **seed notes** (copied into a member's room-local notes by default only when you add a member through the **Add member** dialog, not on the legacy `@` summon path, and never overwritten during template upgrades). Avatar, allowed tools, and attached skills from existing or imported templates are kept when you edit the template, but are not shown in the form.
@@ -50,7 +50,7 @@ You can import a bot template from a local folder on the host environment or exp
 
 A template bundle directory uses these files:
 
-- `bot.json`: template metadata (`name`, `defaultModel`, `runtimeModeLimit`, `allowMcp`, and optional `avatar`, `systemPrompt`, `specialty`, `allowedTools`).
+- `bot.json`: template metadata (`name`, `defaultModel`, `runtimeModeLimit`, `allowMcp`, and optional `avatar`, `systemPrompt`, `specialty`, `allowedTools`). If `defaultModel` is omitted, import resolves it from the environment's current default model and fails with a clear error when no usable text model exists. Aliases are normalized to the advertised model slug while keeping any model options.
 - `SOUL.md`: template persona text.
 - `MEMORY.md` (optional): bullet lines imported as `seedNotes` (one fact per line).
 - `skills/<name>/SKILL.md` (optional): attached skills, where `<name>` uses safe path characters (`A-Z`, `a-z`, `0-9`, `.`, `_`, `-`).

@@ -18,13 +18,12 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { projectEnvironment } from "../../state/projects";
-import { providerInstanceEntriesFor } from "../../providerInstances";
 import {
   createRoomModelValidator,
   resolveRoomDefaultModelSelectionResult,
 } from "@n9tools/shared/roomModelDefaults";
 import { withWorkspaceProviderModels } from "@n9tools/shared/model";
-import { botModelChoices } from "../chat/threadN9BotsPanel.logic";
+import { botModelChoiceMatchesModel, botModelChoices } from "../chat/threadN9BotsPanel.logic";
 import {
   DEFAULT_MODEL_ROOM_ERROR,
   type RoomModelFailureKind,
@@ -241,17 +240,16 @@ export function CreateRoomDialog(props: {
     projectId: effectiveProjectId,
     project: primaryProject,
   });
-  const modelChoices = botModelChoices(
-    providerInstanceEntriesFor(scopedProviders, settings, effectiveProjectId),
-  ).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
+  const modelChoices = botModelChoices(scopedProviders, settings, {
+    projectId: effectiveProjectId,
+    includeProjectEnabledInstances: true,
+  }).filter((choice) => validateModel({ instanceId: choice.instanceId, model: choice.model }).ok);
   const matchesSelection = (
     choice: (typeof modelChoices)[number],
     selection: ModelSelection,
   ): boolean =>
     choice.instanceId === selection.instanceId &&
-    (choice.model === selection.model ||
-      choice.aliases?.some((alias) => alias.toLowerCase() === selection.model.toLowerCase()) ===
-        true);
+    botModelChoiceMatchesModel(choice, selection.model);
   const projectDefaultChoice =
     projectDefaultSelection === null
       ? null
@@ -266,11 +264,25 @@ export function CreateRoomDialog(props: {
   const selectedModelKey = validModelKey.length > 0 ? validModelKey : projectDefaultKey;
   const selectedModelChoice =
     modelChoices.find((choice) => choice.key === selectedModelKey) ?? null;
+  const modelChoiceBaseLabel = (choice: (typeof modelChoices)[number]): string =>
+    choice.displayName !== undefined && choice.name !== undefined
+      ? `${choice.displayName} · ${choice.name}`
+      : choice.label;
+  const modelChoiceBaseCounts = new Map<string, number>();
+  for (const choice of modelChoices) {
+    const base = modelChoiceBaseLabel(choice);
+    modelChoiceBaseCounts.set(base, (modelChoiceBaseCounts.get(base) ?? 0) + 1);
+  }
+  const modelChoiceLabel = (choice: (typeof modelChoices)[number]): string => {
+    const base = modelChoiceBaseLabel(choice);
+    return (modelChoiceBaseCounts.get(base) ?? 0) > 1 ? `${base} (${choice.instanceId})` : base;
+  };
   const selectedModelLabel =
-    selectedModelChoice?.label ??
-    (projectDefaultSelection !== null
-      ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
-      : messages(msg("Choose a model")));
+    selectedModelChoice === null
+      ? projectDefaultSelection !== null
+        ? `${projectDefaultSelection.model} · ${projectDefaultSelection.instanceId}`
+        : messages(msg("Choose a model"))
+      : modelChoiceLabel(selectedModelChoice);
   const modelLoading = !providersLoaded || (workspaceScanning && projectDefaultSelection === null);
   const modelUnavailable =
     providersLoaded && modelChoices.length === 0 && projectDefaultSelection === null;
@@ -607,7 +619,7 @@ export function CreateRoomDialog(props: {
                     <SelectPopup>
                       {modelChoices.map((choice) => (
                         <SelectItem key={choice.key} value={choice.key}>
-                          {choice.label}
+                          {modelChoiceLabel(choice)}
                         </SelectItem>
                       ))}
                     </SelectPopup>
