@@ -2853,6 +2853,31 @@ const queryPlan = Effect.fn("queryPlan")(function* (statement: string | undefine
   return rows.map((row) => row.detail);
 });
 
+/**
+ * How many instructions read a column from the table itself instead of an index. Before 3.55
+ * SQLite does not call an index on expressions COVERING in its plan, even when it never does this.
+ */
+const tableColumnReads = Effect.fn("tableColumnReads")(function* (
+  statement: string | undefined,
+  table: string,
+) {
+  assert.isDefined(statement);
+  const sql = yield* SqlClient.SqlClient;
+  const [root] = yield* sql<{ readonly rootpage: number }>`
+    SELECT rootpage FROM sqlite_schema WHERE type = 'table' AND name = ${table}
+  `;
+  assert.isDefined(root);
+  const program = yield* sql.unsafe<{
+    readonly opcode: string;
+    readonly p1: number;
+    readonly p2: number;
+  }>(`EXPLAIN ${statement}`);
+  const cursors = new Set(
+    program.filter((op) => op.opcode === "OpenRead" && op.p2 === root.rootpage).map((op) => op.p1),
+  );
+  return program.filter((op) => op.opcode === "Column" && cursors.has(op.p1)).length;
+});
+
 // SQLite's plan wording changes between versions, so only the index search, the keys it seeks
 // and the absence of a temporary B-tree are pinned.
 const assertReadsThroughMessageOrdinalIndex = Effect.fn("assertReadsThroughMessageOrdinalIndex")(
@@ -3399,6 +3424,8 @@ it.effect("SQL list older settled threads below a cursor", () =>
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
     // A page must not read thread payloads: they are large, and the index holds every field.
+    const threads = "orchestration_v2_projection_threads";
+    assert.isAbove(yield* tableColumnReads(`SELECT payload_json FROM ${threads}`, threads), 0);
     for (const [projectIds, index] of [
       [undefined, "orchestration_v2_projection_threads_active_shell_idx"],
       [[ProjectId.make("project:a")], "orchestration_v2_projection_threads_project_settled_idx"],
@@ -3406,11 +3433,13 @@ it.effect("SQL list older settled threads below a cursor", () =>
       for (const limit of [0, 25]) {
         const { statements, tracer } = traceSqlStatements();
         yield* list(before, limit, projectIds).pipe(Effect.withTracer(tracer));
-        const plan = yield* queryPlan(statements.find((query) => query.includes("WITH older AS")));
+        const statement = statements.find((query) => query.includes("WITH older AS"));
+        const plan = yield* queryPlan(statement);
         assert.isTrue(
-          plan.some((detail) => detail.includes(`COVERING INDEX ${index}`)),
+          plan.some((detail) => detail.includes(`INDEX ${index}`)),
           plan.join("\n"),
         );
+        assert.equal(yield* tableColumnReads(statement, threads), 0, plan.join("\n"));
       }
     }
   }).pipe(Effect.provide(layerTest)),
@@ -12728,7 +12757,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )).map((row) => row.detail);
         assert.isTrue(
           plan.some((detail) =>
-            detail.includes("USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx"),
+            /USING (COVERING )?INDEX orchestration_v2_projection_runs_delegated_delivery_idx/.test(
+              detail,
+            ),
           ),
           `Expected delegated delivery partial index in awareness catch-up query, got: ${plan.join(" | ")}`,
         );
@@ -13090,7 +13121,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )).map((row) => row.detail);
         assert.isTrue(
           providerThreadPlan.some((detail) =>
-            /USING INDEX orchestration_v2_projection_provider_threads_pending_tasks_idx \(thread_id=\?\)/.test(
+            /USING (COVERING )?INDEX orchestration_v2_projection_provider_threads_pending_tasks_idx \(thread_id=\?\)/.test(
               detail,
             ),
           ),

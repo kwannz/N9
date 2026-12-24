@@ -133,7 +133,7 @@ describe("SidebarVersionControl", () => {
     await userEvent.click(screen.getByTestId("sidebar-version-tag"));
     await expect
       .element(page.getByTestId("version-popover-new-version"))
-      .toHaveTextContent("v0.3.6");
+      .toHaveTextContent("v0.3.6Available");
   });
 
   it("shows sidebar-new-version-tag from feed when desktopBridge is absent", async () => {
@@ -156,7 +156,7 @@ describe("SidebarVersionControl", () => {
     await userEvent.click(screen.getByTestId("sidebar-version-tag"));
     await expect
       .element(page.getByTestId("version-popover-new-version"))
-      .toHaveTextContent("v0.3.7");
+      .toHaveTextContent("v0.3.7Available");
   });
 
   it("persists Web automatic update checks toggle changes to localStorage", async () => {

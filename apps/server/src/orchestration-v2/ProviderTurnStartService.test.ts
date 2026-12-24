@@ -672,6 +672,7 @@ const testLayer = (control: HarnessControl) => {
         ServerSettings.layerTest({
           workflowsEnabled: control.fixture.workflowsEnabled ?? true,
           dynamicWorkflowKeywordEnabled: control.fixture.keywordEnabled ?? true,
+          dynamicWorkflowScaleSuggestion: "medium",
           backgroundCompactionEnabled: control.fixture.backgroundCompaction !== undefined,
           providerInstances,
         }),
