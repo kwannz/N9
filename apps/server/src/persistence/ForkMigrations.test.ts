@@ -190,6 +190,7 @@ describe("fork migrations", () => {
         [27, "F027_ActiveShellIndexCovering"],
         [28, "F028_RoomProjectBinding"],
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
+        [30, "F030_MemberModelSyncAndWakeProgress"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -362,6 +363,7 @@ describe("fork migrations", () => {
         [27, "F027_ActiveShellIndexCovering"],
         [28, "F028_RoomProjectBinding"],
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
+        [30, "F030_MemberModelSyncAndWakeProgress"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -461,6 +463,7 @@ describe("fork migrations", () => {
         [27, "F027_ActiveShellIndexCovering"],
         [28, "F028_RoomProjectBinding"],
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
+        [30, "F030_MemberModelSyncAndWakeProgress"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

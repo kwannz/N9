@@ -67,24 +67,18 @@ git merge --no-ff vX.Y.Z
 - 创建/召唤/从 Bot 线程创建房间必须绑定活动且未归档的项目并写入真实宿主线程；`rooms.addFolder` / `rooms.removeFolder` 统一拒绝，改由 `rooms.bindProject`（需停止且无活跃 dispatch/成员运行，幂等 `commandId`；旧 pending/openAsks/openTells 与活跃 round 在绑定事务内原子清空/取消并按代际隔离，旧队列不会在恢复或重启后派发）绑定旧版房间。
 - 旧版房间历史保持可读，但新发言、直接成员线程 turn/run、成员增删改与升级、编排/项目访问变更、恢复、定时任务（目标创建/修改被拒或运行跳过）、心跳与状态帖等写路径被拒绝并给出绑定提示（仅 pins/notes 元数据保留可写）；access policy / RuntimePolicyV2 / round / dispatch / MCP 均对 legacy 拒绝或跳过；旧合成宿主消息仍显示为不可打开。Web 与 Mobile/Nitro 房间页均对 legacy 禁用成员移除、Resume、composer/编排编辑并显示绑定提示；定时任务房间选择器过滤 legacy 房间，zero-folder legacy 任务保存不再调用 `ensureScratchProject`。
 - 项目归档与 scratch “No project” 均不可作为创建/绑定目标，且被房间引用的项目禁止删除（含强制删除）；`ManagedProjectFolders.isScratchProject` 在探测或项目读取失败时 fail-closed，RoomService 对 scratch 检测缺失或失败拒绝创建/绑定；Web/Mobile 新建房间表单与 Context 面板按单项目访问权限工作并过滤 scratch，Web 提供旧版房间绑定对话框（保留目标项目既有只读 access）。
-- 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不属于成员活动线程集合的 `thread` 路由参数。
+- 成员项目访问不能排除绑定项目；`MemberSessionView` 忽略不在成员活动线程集合中的外来 `thread` 路由参数，但接受刚唤醒返回的线程 ID（即使房间刷新尚未完成）。
 
 ### 2.5 Agent 模型适配（2026-12）
 
 - Bot 模板、Bot 实体与房间成员实例统一从 `ServerProvider[]`、`settings.providerInstances` 与 `providerModelPreferences` 派生模型选项，保留 `slug`、`aliases`、`options` 与 `capabilities`，过滤隐藏、legacy、非文本及纯图像模型（`hiddenModels` 对自定义模型豁免）；项目级启用的自定义实例在 `projectId=null` 的选择器中仍可见。
 - 模板/Bot/成员的创建、更新、克隆、summon 与成员添加等全部写入路径均由服务端统一校验并规范化 alias 为 advertised slug（兼容大小写与裸 `n9-harness/` 前缀），保留 options；旧模型未变更时，无关编辑不触发拒绝；校验上下文缺失时 fail-closed。
-- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型变更时，仅对规范化后仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`，跳过已删除线程并记录读取/派发失败。
-- Worker dispatch 缺失 explicit/lease 模型时读取成员 effective defaultModel，再回落项目默认；无可用模型时 fail-closed 报错，不再使用 `n9/deepseek-chat` 硬编码。
-- 模板/Bot/成员摘要与选择器显示 `实例名 · 模型名 (instanceId)`；成员编辑器使用成员 pinned baseline 的默认模型。
+- 新宿主、成员及独立线程使用 effective defaultModel；Bot/成员默认模型或推理等级变更时，仅对规范化后仍等于旧 effective defaultModel 的活跃线程派发 `thread.model-selection.set`，跳过已删除线程并记录读取/派发失败；忙碌线程的待同步选择会持久化，并在 run terminal / 下次投递前补偿派发，且绝不覆盖用户手选的不同模型。
+- 成员添加（模板实例化与加入已有 Bot）和成员设置均可选择底层 Agent（provider instance + model）及推理等级（`ModelSelection.options` 中的 reasoning/effort 选项），支持跟随模板/Bot 当前有效默认（含 Bot 级 override 与 options）或显式覆盖；显式 Room 级 override 在后续 Bot 更新/升级中保留，Bot 改名不覆盖自定义成员显示名，并处理房间内重名冲突。
+- 新增 `rooms.wakeMember` RPC（`{ roomId, memberId, commandId? }`）及 `ROOM_ACTIONS`、WS 方法表、contracts RPC、client-runtime 命令与权限接线；仅允许 project-bound、未归档、未停止、非 group_engine 房间的 active bot 成员，复用已有活跃线程或按目录/只读规则与 room/host/org bounds 创建线程，再派发一次固定唤醒 turn（wake 标记不进入公共时间线、不计 handoff），`commandId` 先预留回执并支持跨房间/并发幂等重试。
+- Web 成员会话页头部与左侧展开成员行提供 **Wake** 按钮，未开始/空闲/完成/失败可用，其余状态（工作、停滞、等待关注、排队、归档、legacy、group_engine、无权限）禁用并显示本地化原因；UI 每次唤醒生成并传递 `commandId`，失败重试复用同一 `commandId`。
 
-### 2.6 Room 成员默认模型/推理等级、直接唤醒与 Bot 配置同步（item 640）
-
-- 成员添加（模板实例化与加入已有 Bot）和成员设置均可选择底层 Agent（provider instance + model）及推理等级（`ModelSelection.options` 中的 reasoning/effort 选项），支持继承模板/Bot 默认或显式覆盖；`rooms.addBotMember` 同时接受 `overrides` 与 `modelSelection`（两者互斥），服务端统一校验并规范化 alias/options。
-- 成员默认模型或推理等级变更、以及 `bots.update` / `bots.upgrade` 经 `syncMemberships` 同步关联房间成员与活跃线程，按完整 `ModelSelection`（含 options）判断是否派发 `thread.model-selection.set`；Room 级成员 override 优先且不被 Bot 更新丢失。
-- 新增 `rooms.wakeMember` RPC（`{ roomId, memberId, commandId? }`）及 `ROOM_ACTIONS`、WS 方法表、contracts RPC、client-runtime 命令与权限接线；仅允许 project-bound、未归档、未停止房间的 active bot 成员，复用已有活跃线程或按目录/只读/scratch 规则与 room/host/org bounds 创建线程，再派发一次固定唤醒 turn（wake 标记不进入公共时间线、不计 handoff），`commandId` 回执幂等；忙碌/运行中成员返回明确冲突错误。
-- Web 成员会话页空态与左侧展开成员行提供 **Wake** 按钮，归档/停止/legacy/忙碌状态禁用并说明原因；文档、集成/浏览器测试与证据文件同步更新。
-
-## 4. Fork 迁移账本（F001–F029）
+## 4. Fork 迁移账本（F001–F030）
 
 - 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。
 - F001–F015：fork 账本基线、本地问题与 Rooms/RoomContext、动态工作流、摘要/置顶/索引、文件夹/管理员 Bot、归档、定时任务、成员心跳、帖子等。

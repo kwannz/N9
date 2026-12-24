@@ -173,7 +173,7 @@ export function MemberInstanceEditor(props: {
     includeProjectEnabledInstances: true,
   });
   const saved = draftFromMember(props.member, boundProjectId, modelChoices);
-  const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}:${boundProjectId ?? ""}`;
+  const baselineKey = `${props.member.instanceId}:${JSON.stringify(props.member.overrides ?? {})}:${JSON.stringify(props.member.folderAccess ?? null)}:${JSON.stringify(props.member.baselineDefaultModel ?? null)}:${boundProjectId ?? ""}`;
   const draft = draftState?.key === baselineKey ? draftState.draft : saved;
   const baselineModel =
     props.member.baselineDefaultModel ??
@@ -413,14 +413,12 @@ export function MemberInstanceEditor(props: {
         <SelectTrigger aria-label={m(msg("Runtime mode limit"))}>
           <SelectValue>
             {draft.runtimeModeLimit === "inherit"
-              ? m(msg("Template default"))
+              ? inheritModelLabel
               : m(runtimeModeConfig[draft.runtimeModeLimit].label)}
           </SelectValue>
         </SelectTrigger>
         <SelectPopup>
-          <SelectItem value="inherit">
-            <T>Template default</T>
-          </SelectItem>
+          <SelectItem value="inherit">{inheritModelLabel}</SelectItem>
           {runtimeModeOptions.map((mode) => (
             <SelectItem key={mode} value={mode}>
               {m(runtimeModeConfig[mode].label)}
@@ -471,16 +469,14 @@ export function MemberInstanceEditor(props: {
         <SelectTrigger aria-label={m(msg("Allow MCP tools"))}>
           <SelectValue>
             {draft.allowMcp === "inherit"
-              ? m(msg("Template default"))
+              ? inheritModelLabel
               : draft.allowMcp
                 ? m(msg("Allowed"))
                 : m(msg("Blocked"))}
           </SelectValue>
         </SelectTrigger>
         <SelectPopup>
-          <SelectItem value="inherit">
-            <T>Template default</T>
-          </SelectItem>
+          <SelectItem value="inherit">{inheritModelLabel}</SelectItem>
           <SelectItem value="allowed">
             <T>Allowed</T>
           </SelectItem>

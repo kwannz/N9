@@ -75,6 +75,7 @@ import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import { IsolatedTurnSessionPort } from "./round/IsolatedTurnSessionPort.ts";
 import { cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import {
+  applyMemberOverridesToBaseline,
   applyUpgradeResolutions,
   diffTemplateUpgrade,
   memberThreadRuntimeCeiling,
@@ -1508,6 +1509,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                     message: `Bot '${input.botId}' is already in room '${input.roomId}'.`,
                   });
                 }
+                const customName = input.displayName !== undefined;
                 const baseDisplayName = (input.displayName ?? bot.name).trim();
                 if (baseDisplayName.length === 0 || baseDisplayName.toLowerCase() === "everyone") {
                   return yield* new RoomError({
@@ -1566,23 +1568,13 @@ const makeRoomMemberService = Effect.gen(function* () {
                         },
                       }),
                 };
-                const mergedOverrides =
-                  Object.keys(requestedOverrides).length === 0
-                    ? parsedOverrides
-                    : { ...parsedOverrides, ...requestedOverrides };
                 const normalized = yield* normalizeMemberModel(
                   input.roomId,
-                  baselineSpec.value,
-                  mergedOverrides,
+                  applyMemberOverridesToBaseline(baselineSpec.value, parsedOverrides),
+                  requestedOverrides,
                 );
-                const baselineJson =
-                  normalized.baseline === baselineSpec.value
-                    ? bot.baseline_json
-                    : encodeUnknownJson(normalized.baseline);
-                const overridesJson =
-                  normalized.overrides === parsedOverrides
-                    ? bot.overrides_json
-                    : encodeUnknownJson(normalized.overrides);
+                const baselineJson = encodeUnknownJson(normalized.baseline);
+                const overridesJson = encodeUnknownJson(normalized.overrides);
                 const now = yield* nowIso;
                 const instanceId = RoomMemberInstanceId.make(`rmi:${NodeCrypto.randomUUID()}`);
                 const folderAccess = input.folderAccess ?? { kind: "all_mounted" };
@@ -1591,12 +1583,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                 yield* sql`
                 INSERT INTO room_member_instances (
                   instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
-                  display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
-                  current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
-                  created_at, updated_at, source_bot_id
+                  display_name, display_name_source, baseline_json, overrides_json,
+                  folder_access_json, capabilities_json, current_thread_id, heartbeat_json,
+                  joined_at, removed_at, removed_at_sequence, created_at, updated_at, source_bot_id
                 ) VALUES (
                   ${instanceId}, ${input.roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)},
-                  'active', ${displayName}, ${baselineJson}, ${overridesJson},
+                  'active', ${displayName}, ${customName ? "custom" : "bot"}, ${baselineJson}, ${overridesJson},
                   ${encodeUnknownJson(folderAccess)}, ${encodeUnknownJson(capabilities)}, NULL, NULL,
                   ${now}, NULL, NULL, ${now}, ${now}, ${input.botId}
                 )
@@ -1775,6 +1767,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   UPDATE room_member_instances
                   SET
                     display_name = ${nextDisplayName},
+                    display_name_source = COALESCE(${metadataChanged ? "custom" : null}, display_name_source),
                     baseline_json = COALESCE(${
                       nextBaseline === current.baseline ? null : encodeUnknownJson(nextBaseline)
                     }, baseline_json),

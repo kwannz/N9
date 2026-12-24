@@ -513,4 +513,63 @@ describe("AddMemberDialog", () => {
         },
       });
   });
+  it("joins a Bot with Bot default inheritance including reasoning options", async () => {
+    state.templates = [];
+    state.calls = [];
+    state.bots = [
+      {
+        botId: BotId.make("bot:scout"),
+        name: "Scout",
+        status: "active",
+        templateId: reviewerTemplate.templateId,
+        pinnedVersion: 1,
+        baseline: spec,
+        overrides: {
+          defaultModel: {
+            mode: "override",
+            value: {
+              instanceId: ProviderInstanceId.make("n9"),
+              model: "deepseek-reasoner",
+              options: [{ id: "effort", value: "high" }],
+            },
+          },
+        },
+        standaloneThreadId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        deletedAt: null,
+      },
+    ];
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={roomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Bot" }));
+    await userEvent.click(page.getByRole("option", { name: "Scout" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await expect
+      .element(
+        page.getByRole("option", {
+          name: "Bot default · N9 · DeepSeek Reasoner (n9) · High",
+        }),
+      )
+      .toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(page.getByRole("button", { name: "Add Bot" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId: "room:1",
+          botId: BotId.make("bot:scout"),
+          folderAccess: { kind: "all_mounted" },
+        },
+      });
+  });
 });

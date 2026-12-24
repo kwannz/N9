@@ -1,4 +1,4 @@
-// 职责：直接唤醒按钮的纯状态判定：房间绑定/归档/停止、成员忙碌或已有待投任务时给出阻断原因。
+// 职责：直接唤醒按钮的纯状态判定与最近唤醒线程线索：房间绑定/归档/停止/群引擎、成员忙碌或已有待投任务时给出阻断原因。
 // 边界：只读契约与派生的会话状态，不发 RPC；具体文案由组件本地化。
 import {
   roomProjectBinding,
@@ -8,7 +8,16 @@ import {
 } from "@n9tools/contracts";
 import type { RoomMemberWorkStatus } from "@n9tools/client-runtime/state/rooms";
 
-export type MemberWakeBlock = "archived" | "legacy" | "stopped" | "not_bot" | "queued" | "running";
+export type MemberWakeBlock =
+  | "archived"
+  | "legacy"
+  | "stopped"
+  | "group_engine"
+  | "not_bot"
+  | "queued"
+  | "running"
+  | "stalled"
+  | "needs_attention";
 
 export function memberWakeBlock(input: {
   readonly room: Pick<
@@ -20,6 +29,7 @@ export function memberWakeBlock(input: {
     | "archivedAt"
     | "projectBinding"
     | "paused"
+    | "orchestration"
   >;
   readonly member: Pick<RoomMember, "kind" | "memberId">;
   readonly paused?: boolean | undefined;
@@ -28,17 +38,31 @@ export function memberWakeBlock(input: {
 }): MemberWakeBlock | null {
   if (input.room.archivedAt !== null) return "archived";
   if (roomProjectBinding(input.room) !== "project") return "legacy";
+  if (input.room.orchestration?.mode === "group_engine") return "group_engine";
   if (input.paused === true || input.room.paused === true) return "stopped";
   if (input.member.kind !== "bot") return "not_bot";
   if (input.pending?.some((entry) => entry.targetMemberId === input.member.memberId) === true) {
     return "queued";
   }
-  if (
-    input.sessionStatus === "working" ||
-    input.sessionStatus === "stalled" ||
-    input.sessionStatus === "needs_attention"
-  ) {
-    return "running";
-  }
+  if (input.sessionStatus === "working") return "running";
+  if (input.sessionStatus === "stalled") return "stalled";
+  if (input.sessionStatus === "needs_attention") return "needs_attention";
   return null;
+}
+
+const recentWokenThreads = new Map<string, string>();
+
+export function rememberWokenThread(
+  key: { readonly environmentId: string; readonly roomId: string; readonly memberId: string },
+  threadId: string | null,
+): void {
+  if (threadId === null) return;
+  recentWokenThreads.set(`${key.environmentId}:${key.roomId}:${key.memberId}`, threadId);
+}
+
+export function isRecentWokenThread(
+  key: { readonly environmentId: string; readonly roomId: string; readonly memberId: string },
+  threadId: string,
+): boolean {
+  return recentWokenThreads.get(`${key.environmentId}:${key.roomId}:${key.memberId}`) === threadId;
 }

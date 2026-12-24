@@ -164,6 +164,7 @@ function MemberNavItem(props: {
         sessionStatus={state.status}
         size="compact"
         variant="ghost"
+        showHint
         onWoken={(threadId) => {
           props.onNavigate?.();
           void navigate({

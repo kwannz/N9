@@ -31,6 +31,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
+import { isRecentWokenThread } from "./memberWake";
 import { WakeMemberButton } from "./WakeMemberButton";
 
 function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
@@ -145,9 +146,27 @@ export function MemberSessionView(props: {
   const memberThreadIdSet = new Set(
     roomMemberThreadIds(member).filter((threadId) => !isPendingRoomThreadId(threadId)),
   );
-  const requestedThreadId =
-    props.threadId != null && memberThreadIdSet.has(props.threadId as RoomMember["threadId"])
+  const routeThreadId =
+    props.threadId != null && !isPendingRoomThreadId(props.threadId as RoomMember["threadId"])
       ? (props.threadId as RoomMember["threadId"])
+      : null;
+  const routeThreadKnownInSnapshot =
+    routeThreadId !== null &&
+    (snapshot?.threads.some((thread) => thread.id === routeThreadId) === true ||
+      snapshot?.archivedThreads.some((thread) => thread.id === routeThreadId) === true);
+  const requestedThreadId =
+    routeThreadId !== null &&
+    (memberThreadIdSet.has(routeThreadId) ||
+      isRecentWokenThread(
+        {
+          environmentId: props.environmentId,
+          roomId: props.roomId,
+          memberId: props.memberId,
+        },
+        routeThreadId,
+      ) ||
+      !routeThreadKnownInSnapshot)
+      ? routeThreadId
       : null;
   const threadOptions: Array<{
     readonly threadId: RoomMember["threadId"];
@@ -306,6 +325,31 @@ export function MemberSessionView(props: {
               <T>Open full thread</T>
             </Button>
           )}
+          {member.kind === "bot" ? (
+            <WakeMemberButton
+              environmentId={props.environmentId}
+              roomId={props.roomId}
+              room={room}
+              paused={summary.state.paused}
+              pending={summary.state.pending}
+              member={member}
+              sessionStatus={activeSession.status}
+              showHint
+              onWoken={(threadId) => {
+                if (threadId === null) return;
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: {
+                    env: props.environmentId,
+                    member: props.memberId,
+                    thread: threadId,
+                  },
+                  replace: true,
+                });
+              }}
+            />
+          ) : null}
           <Button
             size="compact"
             variant="outline"
@@ -354,16 +398,6 @@ export function MemberSessionView(props: {
             </T>
           </p>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <WakeMemberButton
-              environmentId={props.environmentId}
-              roomId={props.roomId}
-              room={room}
-              paused={summary.state.paused}
-              pending={summary.state.pending}
-              member={member}
-              sessionStatus={activeSession.status}
-              showHint
-            />
             <Button
               size="compact"
               variant="outline"

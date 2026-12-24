@@ -32,6 +32,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
@@ -233,6 +234,7 @@ const withHarness = <A, E>(
   options: {
     readonly instrumentSql?: boolean;
     readonly emitDispatchEvents?: boolean;
+    readonly failMessageDispatchTimes?: number;
     readonly stopWaitTimeoutMs?: number;
     readonly forceStopClearsActive?: boolean;
     readonly trackMcp?: {
@@ -256,6 +258,7 @@ const withHarness = <A, E>(
     let queryCount = 0;
     const deferCreatedThreadShells = yield* Ref.make(false);
     const createdThreadShells = yield* Ref.make<Readonly<Record<string, CreatedThreadShell>>>({});
+    let remainingMessageDispatchFailures = options.failMessageDispatchTimes ?? 0;
     const busy = yield* Ref.make<ReadonlySet<string>>(new Set());
     const waiting = yield* Ref.make<ReadonlySet<string>>(new Set());
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
@@ -366,6 +369,10 @@ const withHarness = <A, E>(
       dispatch: (command) =>
         Effect.gen(function* () {
           if (command.type === "message.dispatch") {
+            if (remainingMessageDispatchFailures > 0) {
+              remainingMessageDispatchFailures -= 1;
+              return yield* Effect.die("simulated message dispatch failure");
+            }
             yield* Ref.update(dispatched, (current) => [
               ...current,
               {
@@ -8297,16 +8304,9 @@ describe("room host model validation closure", () => {
             assert.lengthOf(rows, 1);
             assert.deepStrictEqual(
               (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
-              selection("claudeAgent", "claude-legacy"),
+              selection("claudeAgent", "claude-opus-5-5"),
             );
-            assert.deepStrictEqual(
-              (JSON.parse(rows[0]!.overrides_json) as { readonly defaultModel?: unknown })
-                .defaultModel,
-              {
-                mode: "override",
-                value: selection("claudeAgent", "claude-opus-5-5"),
-              },
-            );
+            assert.deepStrictEqual(JSON.parse(rows[0]!.overrides_json), {});
           }),
         {
           providers: [
@@ -8779,6 +8779,330 @@ describe("RoomService wakeMember", () => {
             assert.include(legacy.message, "not bound to a project");
           }),
         { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("rejects direct wake in group_engine rooms", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              UPDATE rooms
+              SET orchestration_json = '{"mode":"group_engine","engineMode":"free_form","moderatorInstanceId":null,"maxTurnsPerRound":2}'
+              WHERE room_id = ${room.room.id}
+            `;
+            const failed = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make(member.instanceId),
+                commandId: "wake-group-engine",
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(failed), "invalid_request");
+            assert.include(failed.message, "group_engine");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("allows only one room to consume a shared wake commandId under concurrency", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const roomA = yield* harness.rooms.createRoom(roomInput(4));
+            const roomB = yield* harness.rooms.createRoom({
+              ...roomInput(4),
+              name: "second",
+              hostThreadId: undefined,
+            });
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const memberA = yield* harness.members.addBotMember({
+              roomId: roomA.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberB = yield* harness.members.addBotMember({
+              roomId: roomB.room.id,
+              botId: bot.botId as BotId,
+            });
+            const createsBefore = (yield* Ref.get(harness.threadCreates)).length;
+            const dispatchesBefore = (yield* Ref.get(harness.dispatched)).length;
+            const exits = yield* Effect.all(
+              [
+                harness.rooms
+                  .wakeMember({
+                    roomId: roomA.room.id,
+                    memberId: RoomMemberId.make(memberA.instanceId),
+                    commandId: "wake-shared",
+                  })
+                  .pipe(Effect.exit),
+                harness.rooms
+                  .wakeMember({
+                    roomId: roomB.room.id,
+                    memberId: RoomMemberId.make(memberB.instanceId),
+                    commandId: "wake-shared",
+                  })
+                  .pipe(Effect.exit),
+              ],
+              { concurrency: 2 },
+            );
+            const successes = exits.filter((exit) => exit._tag === "Success");
+            const failures = exits.filter((exit) => exit._tag === "Failure");
+            assert.lengthOf(successes, 1);
+            assert.lengthOf(failures, 1);
+            const failure = failures[0]!;
+            assert.strictEqual(failure._tag, "Failure");
+            const cause = failure._tag === "Failure" ? failure.cause : undefined;
+            const error = cause === undefined ? undefined : Cause.squash(cause);
+            assert.strictEqual(errorCode(error as RoomError), "conflict");
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, createsBefore + 1);
+            assert.strictEqual((yield* Ref.get(harness.dispatched)).length, dispatchesBefore + 1);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("replays a completed same-room wake without duplicating counters or side effects", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const exits = yield* Effect.all(
+              [
+                harness.rooms
+                  .wakeMember({
+                    roomId: room.room.id,
+                    memberId,
+                    commandId: "wake-same-room",
+                  })
+                  .pipe(Effect.exit),
+                harness.rooms
+                  .wakeMember({
+                    roomId: room.room.id,
+                    memberId,
+                    commandId: "wake-same-room",
+                  })
+                  .pipe(Effect.exit),
+              ],
+              { concurrency: 2 },
+            );
+            assert.lengthOf(
+              exits.filter((exit) => exit._tag === "Success"),
+              2,
+            );
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            const sql = yield* SqlClient.SqlClient;
+            const counters = () =>
+              sql<{ readonly delivered: number | null }>`
+                SELECT SUM(delivered_bytes_since_rotation) AS delivered
+                FROM room_instance_sessions
+                WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+              `;
+            const before = yield* counters();
+            const replay = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-same-room",
+            });
+            const after = yield* counters();
+            assert.deepStrictEqual(after, before);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            assert.strictEqual(replay.roomId, room.room.id);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("recovers a reserved wake after dispatch failure and resumes pending receipts", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const firstExit = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-resume",
+              })
+              .pipe(Effect.exit);
+            assert.strictEqual(firstExit._tag, "Failure");
+            const sql = yield* SqlClient.SqlClient;
+            const [pendingReceipt] = yield* sql<{ readonly result_json: string }>`
+              SELECT result_json FROM room_command_receipts
+              WHERE command_id = 'wake-resume'
+            `;
+            assert.include(pendingReceipt?.result_json ?? "", "__n9WakeReceiptPending");
+            const result = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-resume",
+            });
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            // Simulate a crash after side effects but before the receipt was finalized.
+            yield* sql`
+              UPDATE room_command_receipts
+              SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-resume'
+            `;
+            yield* Ref.update(harness.busy, (current) => {
+              const next = new Set(current);
+              next.add(String(result.threadId));
+              return next;
+            });
+            const resumed = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-resume",
+            });
+            assert.deepStrictEqual(resumed, result);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            const counters = yield* sql<{ readonly delivered: number | null }>`
+              SELECT SUM(delivered_bytes_since_rotation) AS delivered
+              FROM room_instance_sessions
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            assert.strictEqual(counters.length, 1);
+          }),
+        { providers, failMessageDispatchTimes: 1 },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("hides wake prompts from the real timeline projection and keeps handoff zero", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const result = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId: RoomMemberId.make(member.instanceId),
+              commandId: "wake-projection",
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const [timelineRow] = yield* sql<{
+              readonly message_id: string;
+              readonly run_id: string | null;
+            }>`
+              SELECT message_id, run_id FROM room_timeline_messages
+              WHERE room_id = ${room.room.id} AND thread_id = ${result.threadId}
+                AND role = 'user'
+              LIMIT 1
+            `;
+            assert.isDefined(timelineRow);
+            const createdAt = "2026-12-13T00:00:00.000Z";
+            yield* insertMarkedUserProjection(sql, {
+              id: timelineRow!.message_id,
+              threadId: result.threadId,
+              runId: timelineRow!.run_id,
+              text: `[Room ${room.room.name}] Wake up, Scout: the user woke you directly.`,
+              context: {
+                version: 1,
+                records: [
+                  roomMarkerRecord(
+                    {
+                      roomId: room.room.id,
+                      epoch: 0,
+                      kind: "wake",
+                      author: { kind: "human", name: "User" },
+                      sourceMessageId: MessageId.make(timelineRow!.message_id),
+                    },
+                    room.room.name,
+                  ),
+                ],
+              },
+              createdAt,
+            });
+            yield* insertAssistantProjection(sql, {
+              id: "assistant:wake-reply",
+              threadId: result.threadId,
+              runId: timelineRow!.run_id ?? "run:wake",
+              text: "Awake and ready.",
+              createdAt: "2026-12-13T00:00:01.000Z",
+            });
+            yield* insertTimelineRow(sql, {
+              roomId: room.room.id,
+              messageId: "assistant:wake-reply",
+              threadId: result.threadId,
+              runId: timelineRow!.run_id,
+              role: "assistant",
+              eventSequence: 2,
+              createdAt: "2026-12-13T00:00:01.000Z",
+            });
+            const timeline = yield* harness.rooms.timeline({ roomId: room.room.id });
+            assert.isTrue(
+              timeline.items.some(
+                (item) => item.type === "message" && item.messageId === "assistant:wake-reply",
+              ),
+            );
+            assert.isFalse(
+              timeline.items.some(
+                (item) =>
+                  item.type === "message" &&
+                  (item.messageId === timelineRow!.message_id ||
+                    item.text.includes("Wake up, Scout")),
+              ),
+            );
+            const after = yield* harness.rooms.getRoom(room.room.id);
+            assert.strictEqual(after.state.handoffCount, 0);
+            assert.lengthOf(after.state.pending, 0);
+          }),
+        { providers, emitDispatchEvents: true },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

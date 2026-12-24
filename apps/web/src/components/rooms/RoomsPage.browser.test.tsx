@@ -11,6 +11,7 @@ import {
   type RoomMember,
   type RoomSummary,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -23,6 +24,8 @@ const state = vi.hoisted(() => ({
   refresh: vi.fn(),
   links: [] as Array<unknown>,
   wakeCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  wakeFailure: null as string | null,
+  wakeThreadId: null as string | null,
   snapshot: { projects: [], threads: [], archivedThreads: [] } as unknown,
   roomsQuery: {
     data: { rooms: [] } as unknown,
@@ -124,7 +127,25 @@ vi.mock(import("./roomAtoms"), async () => {
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly __key?: string }) =>
     (value: { readonly environmentId: string; readonly input: unknown }) => {
-      if (command.__key === "wakeMember") state.wakeCalls.push(value);
+      if (command.__key === "wakeMember") {
+        state.wakeCalls.push(value);
+        if (state.wakeFailure !== null) {
+          return Promise.resolve(AsyncResult.failure(Cause.fail(new Error(state.wakeFailure))));
+        }
+        if (state.wakeThreadId !== null) {
+          const input = value.input as {
+            readonly roomId: string;
+            readonly memberId: string;
+          };
+          return Promise.resolve(
+            AsyncResult.success({
+              roomId: input.roomId,
+              memberId: input.memberId,
+              threadId: state.wakeThreadId,
+            }),
+          );
+        }
+      }
       return Promise.resolve(AsyncResult.success(undefined));
     }) as never,
 }));
@@ -723,7 +744,12 @@ describe("RoomsPage", () => {
     await userEvent.click(page.getByRole("button", { name: "Wake" }));
     await expect
       .poll(() => state.wakeCalls)
-      .toEqual([{ environmentId, input: { roomId, memberId: "rmi:scout" } }]);
+      .toEqual([
+        {
+          environmentId,
+          input: { roomId, memberId: "rmi:scout", commandId: expect.any(String) },
+        },
+      ]);
     await expect
       .poll(() => state.navigations)
       .toEqual([
@@ -733,5 +759,101 @@ describe("RoomsPage", () => {
           search: { env: environmentId, member: "rmi:scout" },
         },
       ]);
+  });
+  it("shows a visible disabled reason for a busy sidebar member", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const roomId = RoomId.make("room:a");
+    const room = makeSummary(roomId, "Alpha", {
+      members: [makeHuman(roomId), makeMember(roomId, "Scout", { health: "working" })],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:a" };
+    state.roomsQuery = {
+      data: { rooms: [room] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    state.wakeFailure = null;
+    state.wakeThreadId = null;
+    await using _screen = await render(<RoomsPage />);
+    await expect.element(page.getByText("Scout")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Wake" })).toBeDisabled();
+    await expect
+      .element(
+        page.getByText("This member is already running. Wait for it to finish before waking it."),
+      )
+      .toBeVisible();
+  });
+
+  it("navigates to the returned threadId after a sidebar wake", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const roomId = RoomId.make("room:a");
+    const room = makeSummary(roomId, "Alpha", {
+      members: [makeHuman(roomId), makeMember(roomId, "Scout")],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:a" };
+    state.navigations = [];
+    state.links = [];
+    state.wakeCalls = [];
+    state.wakeFailure = null;
+    state.wakeThreadId = "thread:new";
+    state.roomsQuery = {
+      data: { rooms: [room] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    await expect.element(page.getByText("Scout")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect
+      .poll(() => state.wakeCalls)
+      .toEqual([
+        {
+          environmentId,
+          input: { roomId, memberId: "rmi:scout", commandId: expect.any(String) },
+        },
+      ]);
+    await expect
+      .poll(() => state.navigations)
+      .toEqual([
+        {
+          to: "/rooms/$roomId",
+          params: { roomId },
+          search: { env: environmentId, member: "rmi:scout", thread: "thread:new" },
+        },
+      ]);
+  });
+
+  it("shows wake failure feedback inline in the sidebar", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const roomId = RoomId.make("room:a");
+    const room = makeSummary(roomId, "Alpha", {
+      members: [makeHuman(roomId), makeMember(roomId, "Scout")],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:a" };
+    state.navigations = [];
+    state.links = [];
+    state.wakeCalls = [];
+    state.wakeThreadId = null;
+    state.wakeFailure = "This member is already running. Wait for it to finish before waking it.";
+    state.roomsQuery = {
+      data: { rooms: [room] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    await expect.element(page.getByText("Scout")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("This member is already running. Wait for it to finish before waking it.");
   });
 });

@@ -269,7 +269,7 @@ export const RoomStopReason = Schema.Literals(["user", "handoff_limit"]);
 export type RoomStopReason = typeof RoomStopReason.Type;
 
 /**
- * `heartbeat`, `nudge` and `ask_expired` are server-authored: they never count as handoffs and
+ * `heartbeat`, `nudge`, `ask_expired` and `wake` are server-authored: they never count as handoffs and
  * carry no other bot's words.
  */
 export const RoomDeliveryKind = Schema.Literals([

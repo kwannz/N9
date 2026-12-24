@@ -128,6 +128,27 @@ const resolveField = <T>(baseValue: T, entry: OverrideEntry<T> | undefined): T =
   entry !== undefined && entry.mode === "override" ? entry.value : baseValue;
 
 /**
+ * Materializes Bot/owner-level overrides into a baseline spec. Bot members store this effective
+ * baseline so their own `overrides` stay strictly local (and inherit keeps following Bot updates).
+ */
+export function applyMemberOverridesToBaseline(
+  baseline: BotTemplateSpec,
+  overrides: RoomMemberOverrides,
+): BotTemplateSpec {
+  return {
+    ...baseline,
+    persona: resolveField(baseline.persona, overrides.persona),
+    defaultModel: resolveField(baseline.defaultModel, overrides.defaultModel),
+    runtimeModeLimit: resolveField(baseline.runtimeModeLimit, overrides.runtimeModeLimit),
+    avatar: resolveField(baseline.avatar, overrides.avatar),
+    systemPrompt: resolveField(baseline.systemPrompt, overrides.systemPrompt),
+    specialty: resolveField(baseline.specialty, overrides.specialty),
+    allowMcp: resolveField(baseline.allowMcp, overrides.allowMcp),
+    allowedTools: resolveField(baseline.allowedTools, overrides.allowedTools),
+  };
+}
+
+/**
  * Computes effective member configuration by layering tri-state overrides over the pinned baseline
  * and clamping `runtimeModeLimit` against the room ceiling (defaulting to `approval-required`) and
  * optional host/organization ceilings.
