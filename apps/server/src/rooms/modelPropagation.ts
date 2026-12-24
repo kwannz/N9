@@ -19,7 +19,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { loadModelValidationContext } from "./modelValidation.ts";
+import { loadModelValidationContext, type ModelValidationDependencies } from "./modelValidation.ts";
 
 export interface ThreadModelUpdate {
   readonly threadId: ThreadId;
@@ -58,7 +58,7 @@ function canonicalModelName(
   }
   const normalized = normalizeModelSlug(
     selection.model,
-    ProviderDriverKind.make(selection.instanceId),
+    provider?.driver ?? ProviderDriverKind.make(selection.instanceId),
   );
   return normalized ?? selection.model;
 }
@@ -105,10 +105,15 @@ export const dispatchThreadModelSelectionUpdates = Effect.fn(
 )(function* (input: {
   readonly threads: ThreadManagementService.ThreadManagementService["Service"] | undefined;
   readonly updates: ReadonlyArray<ThreadModelUpdate>;
+  readonly providers?: ReadonlyArray<ServerProvider> | undefined;
+  readonly validation?: ModelValidationDependencies | undefined;
 }) {
   if (input.threads === undefined || input.updates.length === 0) return;
-  const context = yield* loadModelValidationContext;
-  const providers = context?.providers;
+  const context =
+    input.providers === undefined && input.validation !== undefined
+      ? yield* loadModelValidationContext(input.validation)
+      : null;
+  const providers = input.providers ?? context?.providers;
   for (const update of input.updates) {
     if (modelSelectionsEquivalent(update.previous, update.next, providers)) continue;
     const records = yield* input.threads.getThreadRecords(update.threadId, []).pipe(

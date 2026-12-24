@@ -194,10 +194,20 @@ const makeIntegrationLayer = (input: {
       Effect.flatMap(Orchestrator.OrchestratorV2, (orch) => orch.dispatch(command as never)),
   } as never);
 
-  const templateLayer = BotTemplateService.layer.pipe(Layer.provide(sqliteLayer));
+  const templateLayer = BotTemplateService.layer.pipe(
+    Layer.provide(Layer.mergeAll(sqliteLayer, settingsLayer, providerLayer)),
+  );
   const roomMemberLayer = RoomMemberService.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(sqliteLayer, replayLayer, writeLockLayer, mcpLayer, isolatedPortLayer),
+      Layer.mergeAll(
+        sqliteLayer,
+        replayLayer,
+        writeLockLayer,
+        mcpLayer,
+        isolatedPortLayer,
+        settingsLayer,
+        providerLayer,
+      ),
     ),
   );
   const roomServiceLayer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
@@ -785,7 +795,15 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
         const earlyRoomConsumer = Layer.effectDiscard(RoomService.RoomService).pipe(
           Layer.provide(
             RoomService.layer.pipe(
-              Layer.provide(Layer.mergeAll(sharedRoomInfra, managedFoldersLayer, threadMgmtLayer)),
+              Layer.provide(
+                Layer.mergeAll(
+                  sharedRoomInfra,
+                  managedFoldersLayer,
+                  threadMgmtLayer,
+                  ServerSettings.layerTest({ defaultModelSelection: MODEL }),
+                  providerSnapshotLayer(MODEL),
+                ),
+              ),
             ),
           ),
         );
@@ -797,6 +815,8 @@ describe("Wave 1 group-engine integration (RoomService + RoomMemberService)", ()
           Layer.provideMerge(sharedRoomInfra),
           Layer.provide(managedFoldersLayer),
           Layer.provide(threadMgmtLayer),
+          Layer.provide(ServerSettings.layerTest({ defaultModelSelection: MODEL })),
+          Layer.provide(providerSnapshotLayer(MODEL)),
         );
 
         const prodLikeLayer = Layer.mergeAll(routerLikeLayer, earlyRoomConsumer).pipe(

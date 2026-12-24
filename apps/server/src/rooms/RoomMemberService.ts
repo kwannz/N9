@@ -53,6 +53,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -79,7 +81,11 @@ import {
 } from "./memberUpgrade.ts";
 import { collectAndTombstoneRoomDispatchThreads } from "./roomDispatchThreads.ts";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
-import { loadModelValidationContext, validateModelSelection } from "./modelValidation.ts";
+import {
+  loadModelValidationContext,
+  validateModelSelection,
+  type ModelValidationDependencies,
+} from "./modelValidation.ts";
 import {
   dispatchThreadModelSelectionUpdates,
   threadModelUpdate,
@@ -526,6 +532,12 @@ export class RoomMemberService extends Context.Service<RoomMemberService, RoomMe
 
 const makeRoomMemberService = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const modelValidationDeps: ModelValidationDependencies = {
+    settings: serverSettings,
+    providerRegistry,
+  };
   const maybeOrchestrator = yield* Effect.serviceOption(Orchestrator.OrchestratorV2);
   const maybeProviderSessions = yield* Effect.serviceOption(
     ProviderSessionManager.ProviderSessionManagerV2,
@@ -654,7 +666,7 @@ const makeRoomMemberService = Effect.gen(function* () {
     if (previousEffective !== undefined && modelSelectionsEqual(previousEffective, effective)) {
       return { baseline, overrides, effective };
     }
-    const context = yield* loadModelValidationContext;
+    const context = yield* loadModelValidationContext(modelValidationDeps);
     const projectId = yield* boundProjectIdOfRoom(roomId).pipe(Effect.orElseSucceed(() => null));
     const workspaceRoot = projectId === null ? undefined : yield* projectWorkspaceRoot(projectId);
     const check = validateModelSelection(context, effective, {
@@ -712,7 +724,11 @@ const makeRoomMemberService = Effect.gen(function* () {
       );
       if (pendingUpdate !== null) updates.push(pendingUpdate);
     }
-    yield* dispatchThreadModelSelectionUpdates({ threads, updates });
+    yield* dispatchThreadModelSelectionUpdates({
+      threads,
+      updates,
+      validation: modelValidationDeps,
+    });
   });
 
   const assertMemberFolderAccessForRoom = Effect.fn(
@@ -2832,7 +2848,10 @@ const makeRoomMemberService = Effect.gen(function* () {
   } satisfies RoomMemberServiceShape;
 });
 
-export const layer: Layer.Layer<RoomMemberService, never, SqlClient.SqlClient> = Layer.effect(
+export const layer: Layer.Layer<
   RoomMemberService,
-  makeRoomMemberService,
-);
+  never,
+  | SqlClient.SqlClient
+  | ServerSettingsModule.ServerSettingsService
+  | ProviderRegistry.ProviderRegistry
+> = Layer.effect(RoomMemberService, makeRoomMemberService);

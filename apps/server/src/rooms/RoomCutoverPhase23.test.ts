@@ -289,10 +289,19 @@ const makeHarnessLayer = (
       ),
     ),
   );
-  const templateLayer = BotTemplateService.layer.pipe(Layer.provide(sqliteLayer));
+  const templateLayer = BotTemplateService.layer.pipe(
+    Layer.provide(Layer.mergeAll(sqliteLayer, settingsLayer, providerLayer)),
+  );
   const roomMemberLayer = RoomMemberService.layer.pipe(
     Layer.provide(
-      Layer.mergeAll(sqliteLayer, instrumentedOrchestratorLayer, writeLockLayer, mcpLayer),
+      Layer.mergeAll(
+        sqliteLayer,
+        instrumentedOrchestratorLayer,
+        writeLockLayer,
+        mcpLayer,
+        settingsLayer,
+        providerLayer,
+      ),
     ),
   );
   const roomServiceLayer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(

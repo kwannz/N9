@@ -128,6 +128,57 @@ describe("providerModelChoices", () => {
     );
   });
 
+  it("uses explicit object custom model names without dropping snapshot custom models", () => {
+    const n9 = ProviderInstanceId.make("n9");
+    const n9Provider = {
+      ...provider,
+      instanceId: n9,
+      models: [
+        {
+          slug: "n9-harness/deepseek-flash",
+          name: "DeepSeek Flash",
+          aliases: ["deepseek-flash"],
+          isCustom: true,
+          capabilities: null,
+        },
+        {
+          slug: "old-custom",
+          name: "Old Custom",
+          isCustom: true,
+          capabilities: null,
+        },
+      ],
+    } as unknown as ServerProvider;
+    const choices = providerModelChoices({
+      providers: [n9Provider],
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          ...DEFAULT_SERVER_SETTINGS.providerInstances,
+          [n9]: {
+            driver: ProviderDriverKind.make("n9"),
+            enabled: true,
+            config: {
+              customModels: [
+                { slug: "deepseek-flash", name: "Team Flash" },
+                { slug: "team-model", name: "Team Model" },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(choices.map((choice) => choice.key)).toEqual([
+      "n9:n9-harness/deepseek-flash",
+      "n9:old-custom",
+      "n9:team-model",
+    ]);
+    expect(choices.find((choice) => choice.key === "n9:n9-harness/deepseek-flash")?.name).toBe(
+      "Team Flash",
+    );
+    expect(choices.find((choice) => choice.key === "n9:team-model")?.name).toBe("Team Model");
+  });
+
   it("keeps hidden custom models visible while still hiding hidden built-ins", () => {
     const hiddenCustomSettings = {
       ...settings,
@@ -410,6 +461,96 @@ describe("validateRoomModelSelection", () => {
         allowProjectEnabled: true,
       }).ok,
     ).toBe(false);
+  });
+
+  it("rejects an image-only unlisted target model behind an ACP option switch", () => {
+    const acp = ProviderInstanceId.make("acpRegistry");
+    const acpSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [acp]: {
+          driver: ProviderDriverKind.make("acpRegistry"),
+          enabled: true,
+          config: {},
+        },
+      },
+    };
+    const catalogProvider = {
+      ...provider,
+      instanceId: acp,
+      driver: ProviderDriverKind.make("acpRegistry"),
+      models: [
+        {
+          slug: "catalog-target",
+          name: "Catalog Target",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "catalog",
+                label: "Catalog",
+                type: "select",
+                options: [
+                  { id: "first", label: "First" },
+                  { id: "second", label: "Second" },
+                ],
+                currentValue: "first",
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ServerProvider;
+    const check = validateRoomModelSelection({
+      selection: {
+        instanceId: acp,
+        model: "gpt-image-1",
+        options: [{ id: "catalog", value: "second" }],
+      },
+      settings: acpSettings,
+      providers: [catalogProvider],
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    expect(check.ok).toBe(false);
+    expect(check.issue?.code).toBe("model_unavailable");
+  });
+
+  it("honors explicit text capability boundaries and rejects empty static catalogs", () => {
+    const withCapability = (supportsTextGeneration: boolean | undefined, slug: string) =>
+      ({
+        ...provider,
+        models: [
+          {
+            slug,
+            name: slug,
+            isCustom: false,
+            ...(supportsTextGeneration === undefined ? {} : { supportsTextGeneration }),
+            capabilities: null,
+          },
+        ],
+      }) as unknown as ServerProvider;
+    const validate = (model: string, supportsTextGeneration?: boolean) =>
+      validateRoomModelSelection({
+        selection: { instanceId: claude, model },
+        settings,
+        providers: [withCapability(supportsTextGeneration, model)],
+        projectId: null,
+        allowProjectEnabled: true,
+      });
+    expect(validate("gemini-audio-video").ok).toBe(true);
+    expect(validate("gpt-image-1", true).ok).toBe(true);
+    expect(validate("deepseek-chat", false).ok).toBe(false);
+    const emptyStatic = validateRoomModelSelection({
+      selection: { instanceId: claude, model: "deepseek-chat" },
+      settings,
+      providers: [{ ...provider, models: [] } as unknown as ServerProvider],
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    expect(emptyStatic.ok).toBe(false);
+    expect(emptyStatic.issue?.code).toBe("model_unavailable");
   });
 
   it("accepts an empty runtime catalog snapshot for a runtime-catalog driver", () => {

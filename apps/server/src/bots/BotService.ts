@@ -62,9 +62,15 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
 import { applyUpgradeResolutions, resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
-import { loadModelValidationContext, validateModelSelection } from "../rooms/modelValidation.ts";
+import {
+  loadModelValidationContext,
+  validateModelSelection,
+  type ModelValidationDependencies,
+} from "../rooms/modelValidation.ts";
 import {
   dispatchThreadModelSelectionUpdates,
   threadModelUpdate,
@@ -158,6 +164,7 @@ interface ClampPlan {
 }
 
 const normalizeBotModel = Effect.fn("BotService.normalizeBotModel")(function* (
+  validationDeps: ModelValidationDependencies,
   baseline: BotTemplateSpec,
   overrides: RoomMemberOverrides,
   previousEffective?: ModelSelection | undefined,
@@ -170,7 +177,7 @@ const normalizeBotModel = Effect.fn("BotService.normalizeBotModel")(function* (
   if (previousEffective !== undefined && modelSelectionsEqual(previousEffective, effective)) {
     return { baseline, overrides, effective };
   }
-  const context = yield* loadModelValidationContext;
+  const context = yield* loadModelValidationContext(validationDeps);
   const check = validateModelSelection(context, effective, {
     projectId: null,
     allowProjectEnabled: true,
@@ -699,6 +706,12 @@ const standaloneClampPlan = (
 
 const makeBotService = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const modelValidationDeps: ModelValidationDependencies = {
+    settings: serverSettings,
+    providerRegistry,
+  };
   const maybeManagedFolders = yield* Effect.serviceOption(
     ManagedProjectFolders.ManagedProjectFolders,
   );
@@ -960,7 +973,11 @@ const makeBotService = Effect.gen(function* () {
         }
         yield* clampThreadToCeiling(threads, threadId, entry.targetCeiling);
       }
-      yield* dispatchThreadModelSelectionUpdates({ threads, updates });
+      yield* dispatchThreadModelSelectionUpdates({
+        threads,
+        updates,
+        validation: modelValidationDeps,
+      });
     }
     const standalone = plan.standalone;
     if (standalone !== null) {
@@ -984,7 +1001,11 @@ const makeBotService = Effect.gen(function* () {
         }
         yield* clampThreadToCeiling(threads, threadId, standalone.targetCeiling);
       }
-      yield* dispatchThreadModelSelectionUpdates({ threads, updates });
+      yield* dispatchThreadModelSelectionUpdates({
+        threads,
+        updates,
+        validation: modelValidationDeps,
+      });
     }
   });
 
@@ -1204,7 +1225,7 @@ const makeBotService = Effect.gen(function* () {
           template = yield* loadTemplate(sql, input.templateId, input.pinnedVersion);
           baselineSpec = template.spec;
           overrides = input.overrides ?? {};
-          const normalized = yield* normalizeBotModel(baselineSpec, overrides);
+          const normalized = yield* normalizeBotModel(modelValidationDeps, baselineSpec, overrides);
           baselineSpec = normalized.baseline;
           overrides = normalized.overrides;
           baselineJson =
@@ -1214,7 +1235,7 @@ const makeBotService = Effect.gen(function* () {
           template = { ...template, spec: baselineSpec, specJson: baselineJson };
         } else {
           templateId = `tpl:${NodeCrypto.randomUUID()}`;
-          const normalized = yield* normalizeBotModel(input.spec, {});
+          const normalized = yield* normalizeBotModel(modelValidationDeps, input.spec, {});
           baselineSpec = normalized.baseline;
           overrides = normalized.overrides;
           const specJson = json(baselineSpec);
@@ -1321,6 +1342,7 @@ const makeBotService = Effect.gen(function* () {
               previous.overrides,
             ).defaultModel;
             const normalized = yield* normalizeBotModel(
+              modelValidationDeps,
               previous.baseline,
               input.overrides ?? previous.overrides,
               previousEffective,
@@ -1558,6 +1580,7 @@ const makeBotService = Effect.gen(function* () {
               previous.overrides,
             ).defaultModel;
             const normalized = yield* normalizeBotModel(
+              modelValidationDeps,
               template.spec,
               applied.nextOverrides,
               previousEffective,

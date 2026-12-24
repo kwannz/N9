@@ -8102,6 +8102,14 @@ describe("room host model validation closure", () => {
               member!.defaultModel,
               selection("claudeAgent", "claude-opus-5-5"),
             );
+            const createdThread = (yield* Ref.get(harness.threadCreates)).find(
+              (command) => command.threadId === member!.threadId,
+            );
+            assert.isDefined(createdThread);
+            assert.deepStrictEqual(
+              createdThread!.modelSelection,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
             const rows = yield* sql<{
               readonly baseline_json: string;
               readonly overrides_json: string;
@@ -8189,6 +8197,250 @@ describe("room host model validation closure", () => {
               instanceId: "claudeAgent",
               driver: "claudeAgent",
               models: [{ slug: "claude-opus-5-5" }, { slug: "claude-legacy", isLegacy: true }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("summon validates and normalizes Bot overrides before inserting a member", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const baseSpec: BotTemplateSpec = {
+        persona: "Scout persona",
+        defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+        runtimeModeLimit: "approval-required",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const created = yield* harness.bots.create({
+              spec: baseSpec,
+              name: "Scout",
+              copySeedNotes: false,
+            });
+            const setBotState = (baseline: BotTemplateSpec["defaultModel"], overrides: unknown) =>
+              sql`
+                UPDATE bots
+                SET baseline_json = ${JSON.stringify({ ...baseSpec, defaultModel: baseline })},
+                    overrides_json = ${JSON.stringify(overrides)}
+                WHERE bot_id = ${created.botId}
+              `;
+            yield* sql`
+              UPDATE bots SET overrides_json = '{bad' WHERE bot_id = ${created.botId}
+            `;
+            const corrupt = yield* harness.rooms
+              .summon({ threadId: hostThread, text: "@Scout hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(corrupt), "invalid_request");
+            assert.include(corrupt.message, "overrides are unreadable");
+            yield* setBotState(selection("claudeAgent", "claude-legacy"), {
+              defaultModel: {
+                mode: "override",
+                value: selection("claudeAgent", "gpt-image-1"),
+              },
+            });
+            const rejected = yield* harness.rooms
+              .summon({ threadId: hostThread, text: "@Scout hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "model_unavailable");
+            const rejectedRows = yield* sql<{ readonly instance_id: string }>`
+              SELECT instance_id FROM room_member_instances WHERE instance_id <> ''
+            `;
+            assert.lengthOf(rejectedRows, 0);
+
+            yield* setBotState(selection("claudeAgent", "claude-legacy"), {
+              defaultModel: { mode: "override", value: selection("claudeAgent", "opus") },
+            });
+            const summoned = yield* harness.rooms.summon({
+              threadId: hostThread,
+              text: "@Scout hi",
+            });
+            const member = summoned.room.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === "Scout",
+            );
+            assert.isDefined(member);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json FROM room_member_instances LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-legacy"),
+            );
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.overrides_json) as { readonly defaultModel?: unknown })
+                .defaultModel,
+              {
+                mode: "override",
+                value: selection("claudeAgent", "claude-opus-5-5"),
+              },
+            );
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                {
+                  slug: "claude-opus-5-5",
+                  aliases: ["opus"],
+                  capabilities: null,
+                },
+                { slug: "claude-legacy", isLegacy: true, capabilities: null },
+                { slug: "gpt-image-1", supportsTextGeneration: false, capabilities: null },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("persists normalized addMember selections when binding an existing thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "full-access",
+            });
+            const createsBefore = (yield* Ref.get(harness.threadCreates)).length;
+            const added = yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+              threadId: blueThread,
+              modelSelection: selection("claudeAgent", "opus"),
+            });
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, createsBefore);
+            const member = added.members.find((candidate) => candidate.kind === "bot");
+            assert.isDefined(member);
+            assert.strictEqual(member!.threadId, blueThread);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json FROM room_member_instances LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            assert.strictEqual(rows[0]!.overrides_json, "{}");
+            const bindings = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_instance_threads WHERE room_id = ${room.room.id}
+            `;
+            assert.deepStrictEqual(
+              bindings.map((row) => row.thread_id),
+              [String(blueThread)],
+            );
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [{ slug: "claude-opus-5-5", aliases: ["opus"], capabilities: null }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("validates and normalizes legacy bot create and update models", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const createRejected = yield* harness.rooms
+              .createBot({
+                name: "legacy-bot",
+                persona: "reviewer",
+                defaultModel: selection("claudeAgent", "claude-legacy"),
+                runtimeModeLimit: "approval-required",
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(createRejected), "model_unavailable");
+            const created = yield* harness.rooms.createBot({
+              name: "created-bot",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "opus"),
+              runtimeModeLimit: "approval-required",
+            });
+            assert.deepStrictEqual(
+              created.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const updateRejected = yield* harness.rooms
+              .updateBot({
+                botId: created.id,
+                defaultModel: selection("claudeAgent", "gpt-image-1"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(updateRejected), "model_unavailable");
+            const updated = yield* harness.rooms.updateBot({
+              botId: created.id,
+              defaultModel: selection("claudeAgent", "opus"),
+            });
+            assert.deepStrictEqual(
+              updated.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const versions = yield* sql<{ readonly spec_json: string }>`
+              SELECT spec_json FROM bot_template_versions
+              WHERE template_id = ${String(created.id).replace(/^bot:/u, "")}
+              ORDER BY version ASC
+            `;
+            assert.lengthOf(versions, 2);
+            assert.deepStrictEqual(
+              (JSON.parse(versions[1]!.spec_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                { slug: "claude-opus-5-5", aliases: ["opus"], capabilities: null },
+                { slug: "claude-legacy", isLegacy: true, capabilities: null },
+                { slug: "gpt-image-1", supportsTextGeneration: false, capabilities: null },
+              ],
             }),
           ],
         },

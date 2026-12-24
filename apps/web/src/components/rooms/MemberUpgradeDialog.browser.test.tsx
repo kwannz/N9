@@ -3,13 +3,16 @@
 // 边界：以最小 query/command 替身隔离 WebSocket 运行时。
 import {
   BotTemplateId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RoomId,
   RoomMemberInstanceId,
   type BotTemplate,
   type BotTemplateSpec,
   type RoomMemberUpgradePreview,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import * as Cause from "effect/Cause";
 import { Atom, AsyncResult } from "effect/reactivity";
@@ -62,6 +65,8 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   preview: null as RoomMemberUpgradePreview | null,
   upgradeFailure: null as string | null,
+  providers: [] as ReadonlyArray<ServerProvider>,
+  settings: null as unknown,
 }));
 
 vi.mock(
@@ -106,6 +111,23 @@ vi.mock(import("../../state/use-atom-command"), () => {
         commands.set(command.__key, fn);
       }
       return fn;
+    },
+  } as never;
+});
+
+vi.mock(
+  import("../../hooks/useSettings"),
+  () =>
+    ({
+      useEnvironmentSettings: () => state.settings,
+    }) as never,
+);
+
+vi.mock(import("../../state/server"), async () => {
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      providersValueAtom: () => AtomModule.make(state.providers),
     },
   } as never;
 });
@@ -265,5 +287,87 @@ describe("MemberUpgradeDialog", () => {
       .poll(() => state.calls.filter((call) => call.command === "previewMemberUpgrade"))
       .toHaveLength(2);
     await expect.element(apply).toBeDisabled();
+  });
+
+  it("formats defaultModel diff and local override labels with workspace provider names", async () => {
+    state.calls = [];
+    state.preview = {
+      changedFields: ["defaultModel"],
+      autoAppliedFields: [],
+      conflicts: [
+        {
+          field: "defaultModel",
+          baselineValue: { instanceId: ProviderInstanceId.make("n9"), model: "base-model" },
+          localOverrideValue: { instanceId: ProviderInstanceId.make("n9"), model: "base-model" },
+          targetValue: { instanceId: ProviderInstanceId.make("n9"), model: "workspace-only" },
+        },
+      ],
+      willClampThreads: false,
+      willRevokeMcp: false,
+    };
+    state.upgradeFailure = null;
+    state.settings = { ...DEFAULT_SERVER_SETTINGS };
+    state.providers = [
+      {
+        instanceId: ProviderInstanceId.make("n9"),
+        driver: ProviderDriverKind.make("n9"),
+        displayName: "N9",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        availability: "available",
+        auth: { status: "authenticated" },
+        models: [
+          {
+            slug: "base-model",
+            name: "Base Model",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        workspaceSnapshots: [
+          {
+            cwd: "/workspace/project",
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [
+              { slug: "base-model", name: "Base Model", isCustom: false, capabilities: null },
+              {
+                slug: "workspace-only",
+                name: "Workspace Only",
+                isCustom: false,
+                capabilities: null,
+              },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as unknown as ServerProvider,
+    ];
+    await using screen = await render(
+      <MemberUpgradeDialog
+        environmentId={environmentId}
+        roomId={roomId}
+        instanceId={instanceId}
+        memberName="red"
+        pinnedVersion={1}
+        template={template}
+        workspaceRoot="/workspace/project"
+        open
+        onOpenChange={() => {}}
+        canUpgrade
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(
+        page.getByRole("dialog").getByText("N9 · Base Model (n9) → N9 · Workspace Only (n9)"),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("dialog").getByText("Local override: N9 · Base Model (n9)"))
+      .toBeVisible();
   });
 });

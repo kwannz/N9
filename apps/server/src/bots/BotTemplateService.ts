@@ -42,13 +42,16 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { authorizeBotTemplateAction } from "../rooms/access/RoomManagementGuard.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
 import { exportBotBundleDirectory, importBotBundleDirectory } from "./botBundleAdapter.ts";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
 import {
   loadModelValidationContext,
   resolveEnvironmentDefaultModel,
   validateModelSelection,
+  type ModelValidationDependencies,
 } from "../rooms/modelValidation.ts";
 import type { ModelSelection } from "@n9tools/contracts";
 
@@ -200,6 +203,12 @@ export class BotTemplateService extends Context.Service<
 
 const makeBotTemplateService = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const modelValidationDeps: ModelValidationDependencies = {
+    settings: serverSettings,
+    providerRegistry,
+  };
   // Serializes directory import/export receipt checks + filesystem I/O without coupling to room locks.
   const ioLock = yield* Semaphore.make(1);
 
@@ -215,7 +224,7 @@ const makeBotTemplateService = Effect.gen(function* () {
     ) {
       return spec;
     }
-    const context = yield* loadModelValidationContext;
+    const context = yield* loadModelValidationContext(modelValidationDeps);
     const check = validateModelSelection(context, spec.defaultModel, {
       projectId: null,
       allowProjectEnabled: true,
@@ -982,10 +991,13 @@ const makeBotTemplateService = Effect.gen(function* () {
             defaultModel: imported.spec.defaultModel,
           } as BotTemplateSpec);
         } else {
-          const resolved = resolveEnvironmentDefaultModel(yield* loadModelValidationContext, {
-            projectId: null,
-            allowProjectEnabled: true,
-          });
+          const resolved = resolveEnvironmentDefaultModel(
+            yield* loadModelValidationContext(modelValidationDeps),
+            {
+              projectId: null,
+              allowProjectEnabled: true,
+            },
+          );
           if (resolved.selection === null) {
             return yield* new BotTemplateError({
               code: "invalid_request",

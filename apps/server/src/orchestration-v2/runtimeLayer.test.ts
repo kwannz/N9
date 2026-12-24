@@ -9,6 +9,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -55,6 +56,7 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  type ServerProvider,
   ThreadId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
@@ -5827,6 +5829,18 @@ const productionBotProjectId = ProjectId.make("project:production-bot-test");
 // Production-layer assembly direction: the shared orchestration graph and leaves are
 // dependencies built underneath, while BotService depends on the same memoized
 // ThreadManagementService/OrchestratorV2/ManagedProjectFolders/ProviderSessionManager layers.
+const productionBotProviderSnapshot = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  displayName: "Codex test",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [{ slug: modelSelection.model, name: "GPT-5.4", isCustom: false, capabilities: null }],
+} as unknown as ServerProvider;
+
 const layerProductionBotServiceTest = Layer.mergeAll(RuntimeLayer.layerCore).pipe(
   Layer.provideMerge(RuntimeLayer.layerBotServiceProduction),
   Layer.provideMerge(RuntimeLayer.layerManagedProjectFoldersProvided),
@@ -5839,6 +5853,7 @@ const layerProductionBotServiceTest = Layer.mergeAll(RuntimeLayer.layerCore).pip
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(ProviderRegistryMock.layer([productionBotProviderSnapshot])),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerPlatformTest),
 );

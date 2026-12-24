@@ -1041,6 +1041,30 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     },
   );
 
+  const validateGlobalRoomModel = Effect.fn("RoomService.validateGlobalRoomModel")(function* (
+    selection: ModelSelection | null,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(toRoomError("read settings")),
+    );
+    const providers = yield* providerRegistry.getProviders;
+    const check = validateRoomModelSelection({
+      selection,
+      settings,
+      providers,
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    if (!check.ok || check.normalizedSelection === null) {
+      const issue = check.issue ?? {
+        code: "default_model_missing",
+        message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+      };
+      return yield* fail(issue.code, issue.message);
+    }
+    return check.normalizedSelection;
+  });
+
   const allocateZeroFolderScratch = Effect.fn("RoomService.allocateZeroFolderScratch")(function* (
     _roomId: RoomId,
     threadId: ThreadId,
@@ -3683,11 +3707,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (existing.length > 0) {
           return yield* fail("conflict", `A bot named ${name} already exists.`);
         }
+        const defaultModel = yield* validateGlobalRoomModel(input.defaultModel);
         const now = yield* nowIso;
         const templateId = BotTemplateId.make(`tpl:${yield* random.uuidV4()}`);
         const spec: BotTemplateSpec = {
           persona: input.persona,
-          defaultModel: input.defaultModel,
+          defaultModel,
           runtimeModeLimit: input.runtimeModeLimit,
           allowMcp: true,
           skills: [],
@@ -3719,7 +3744,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           id: BotId.make(templateId),
           name,
           persona: input.persona,
-          defaultModel: input.defaultModel,
+          defaultModel,
           runtimeModeLimit: input.runtimeModeLimit,
           admin: false,
           createdAt: now,
@@ -3764,7 +3789,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const now = yield* nowIso;
         const persona = input.persona ?? current.persona;
-        const defaultModel = input.defaultModel ?? current.defaultModel;
+        const defaultModel =
+          input.defaultModel === undefined
+            ? current.defaultModel
+            : yield* validateGlobalRoomModel(input.defaultModel);
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
         const existingSpec = Option.getOrElse(
           templateSpecDecode(parseJson(currentRow.spec_json)),
@@ -4209,11 +4237,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     roomId: RoomId,
     botId: string,
   ) {
-    const loadedRoom = yield* loadRoom(roomId);
-    if (loadedRoom.room.projectBinding !== "project") return yield* legacyBindingRequired;
     return yield* lockRoom(
       roomId,
       Effect.gen(function* () {
+        const loadedRoom = yield* loadRoom(roomId);
+        if (loadedRoom.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        const projectId = loadedRoom.room.projectId;
         let fences: Array<ThreadStopFence> = [];
         yield* sql
           .withTransaction(
@@ -4249,18 +4278,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 return yield* fail("invalid_request", `Bot '${botId}' baseline is unreadable.`);
               }
               const baselineSpec = parsedBaseline.value;
-              const overrides = Option.getOrElse(
-                memberOverridesJsonDecode(bot.overrides_json),
-                (): RoomMemberOverrides => ({}),
-              );
+              const parsedOverrides = memberOverridesJsonDecode(bot.overrides_json);
+              if (Option.isNone(parsedOverrides)) {
+                return yield* fail("invalid_request", `Bot '${botId}' overrides are unreadable.`);
+              }
+              const overrides = parsedOverrides.value;
               const effective =
                 overrides.defaultModel?.mode === "override"
                   ? overrides.defaultModel.value
                   : baselineSpec.defaultModel;
-              const normalizedSelection = yield* validateRoomModelForProject(
-                loadedRoom.room.projectId,
-                effective,
-              );
+              const normalizedSelection = yield* validateRoomModelForProject(projectId, effective);
               const normalizedBaseline =
                 overrides.defaultModel?.mode === "override"
                   ? baselineSpec

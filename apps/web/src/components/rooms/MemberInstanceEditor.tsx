@@ -468,6 +468,7 @@ export function MemberInstanceEditor(props: {
           memberName={props.member.name}
           pinnedVersion={pinnedVersion}
           template={props.template}
+          workspaceRoot={boundProjectWorkspaceRoot}
           open={upgradeOpen}
           onOpenChange={setUpgradeOpen}
           canUpgrade={props.canEdit && canUpgrade}

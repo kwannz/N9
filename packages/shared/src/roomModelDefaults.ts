@@ -180,14 +180,17 @@ function validateAgainst(
       ),
     };
   }
-  if (
-    !(providerEmptyCatalog && model === undefined) &&
-    (model?.supportsTextGeneration === false ||
-      !modelSupportsTextGeneration({
+  const catalogTarget = advertised === undefined && catalogModel !== undefined;
+  const targetSupportsText = catalogTarget
+    ? modelSupportsTextGeneration({ slug: requestedModel })
+    : modelSupportsTextGeneration({
         slug: model?.slug ?? requestedModel,
         name: model?.name,
         supportsTextGeneration: model?.supportsTextGeneration,
-      }))
+      });
+  if (
+    !(providerEmptyCatalog && model === undefined) &&
+    (model?.supportsTextGeneration === false || !targetSupportsText)
   ) {
     return {
       ok: false,

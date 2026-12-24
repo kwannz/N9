@@ -12,6 +12,7 @@ import type {
   RoomMemberUpgradeResolution,
   RoomMemberUpgradeResolutionChoice,
 } from "@n9tools/contracts";
+import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
@@ -69,14 +70,16 @@ export function MemberUpgradeDialog(props: {
   readonly memberName: string;
   readonly pinnedVersion: BotTemplateVersionNumber;
   readonly template: BotTemplate;
+  readonly workspaceRoot?: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly canUpgrade: boolean;
 }) {
   const m = useMessages();
   const settings = useEnvironmentSettings(props.environmentId);
-  const modelProviders =
+  const rawModelProviders =
     useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const modelProviders = withWorkspaceProviderModels(rawModelProviders, props.workspaceRoot);
   const formatFieldValue = (field: RoomMemberUpgradeField, value: unknown): string => {
     if (
       field === "defaultModel" &&

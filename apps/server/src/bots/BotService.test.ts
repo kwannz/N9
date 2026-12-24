@@ -677,8 +677,8 @@ describe("BotService", () => {
       const sql = yield* SqlClient.SqlClient;
 
       const secondRoomId = RoomId.make("room:test-2");
-      yield* insertRoom(sql, roomId, "approval-required");
-      yield* insertRoom(sql, secondRoomId, "approval-required", "thread:room-host-2");
+      yield* insertRoom(sql, roomId, "full-access");
+      yield* insertRoom(sql, secondRoomId, "full-access", "thread:room-host-2");
       const template = yield* templates.create({ name: "Builder", spec: baseSpec });
       const bot = yield* bots.create({
         templateId: template.templateId,
@@ -705,6 +705,8 @@ describe("BotService", () => {
               model: "deepseek-reasoner",
             },
           },
+          runtimeModeLimit: { mode: "override", value: "full-access" },
+          allowMcp: { mode: "override", value: false },
         },
       });
       yield* sql`
@@ -767,12 +769,16 @@ describe("BotService", () => {
       `;
       const localRow = rows.find((row) => row.instance_id === localMember.instanceId);
       const followingRow = rows.find((row) => row.instance_id === followingMember.instanceId);
-      expect(JSON.parse(localRow!.overrides_json).defaultModel).toEqual({
-        mode: "override",
-        value: {
-          instanceId: ProviderInstanceId.make("n9"),
-          model: "deepseek-reasoner",
+      expect(JSON.parse(localRow!.overrides_json)).toEqual({
+        defaultModel: {
+          mode: "override",
+          value: {
+            instanceId: ProviderInstanceId.make("n9"),
+            model: "deepseek-reasoner",
+          },
         },
+        runtimeModeLimit: { mode: "override", value: "full-access" },
+        allowMcp: { mode: "override", value: false },
       });
       expect(JSON.parse(followingRow!.overrides_json)).toEqual({});
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));

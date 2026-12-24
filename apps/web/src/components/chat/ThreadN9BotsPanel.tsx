@@ -8,6 +8,7 @@ import {
   roomMemberThreadIds,
   roomMountedFolders,
 } from "@n9tools/client-runtime/state/rooms";
+import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import {
   ROOM_DEFAULT_HANDOFF_LIMIT,
   roomProjectBinding,
@@ -24,6 +25,7 @@ import { useEffect, useState } from "react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { formatModelSelectionLabel } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -53,8 +55,9 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const navigate = useNavigate();
   const roomsLabsEnabled = useRoomsLabsEnabled();
   const shell = useQuietThreadShell(threadRef);
+  const snapshot = useAtomValue(environmentSnapshotAtom(threadRef.environmentId));
   const settings = useEnvironmentSettings(threadRef.environmentId);
-  const providers =
+  const rawProviders =
     useAtomValue(serverEnvironment.providersValueAtom(threadRef.environmentId)) ?? [];
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(threadRef.environmentId));
   const canInstantiate = useAtomValue(
@@ -97,6 +100,11 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
   const selectedRoomId = selection.threadKey === threadKey ? selection.roomId : null;
   const creating = selection.threadKey === threadKey ? selection.creating : false;
   const projectId = shell?.projectId ?? null;
+  const projectWorkspaceRoot =
+    projectId === null
+      ? undefined
+      : snapshot?.projects.find((project) => project.id === projectId)?.workspaceRoot;
+  const providers = withWorkspaceProviderModels(rawProviders, projectWorkspaceRoot);
   const allRooms = listQuery.data?.rooms ?? [];
   const fallbackRoom =
     createdRoom !== null &&

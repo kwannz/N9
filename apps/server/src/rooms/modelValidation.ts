@@ -27,26 +27,30 @@ export interface ModelValidationContextValue {
   readonly providers: ReadonlyArray<ServerProvider>;
 }
 
+export interface ModelValidationDependencies {
+  readonly settings: ServerSettingsModule.ServerSettingsService["Service"];
+  readonly providerRegistry: ProviderRegistry.ProviderRegistry["Service"];
+}
+
 export interface ValidateModelOptions {
   readonly projectId?: ProjectId | null | undefined;
   readonly allowProjectEnabled?: boolean | undefined;
   readonly workspaceRoot?: string | undefined;
 }
 
-export const loadModelValidationContext = Effect.gen(function* () {
-  const maybeSettings = yield* Effect.serviceOption(ServerSettingsModule.ServerSettingsService);
-  const maybeProviders = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  if (Option.isNone(maybeSettings) || Option.isNone(maybeProviders)) return null;
-  const settings = yield* maybeSettings.value.getSettings.pipe(Effect.option);
-  if (Option.isNone(settings)) return null;
-  const providers = yield* maybeProviders.value.getProviders.pipe(
-    Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
-  );
-  return {
-    settings: settings.value,
-    providers,
-  } satisfies ModelValidationContextValue;
-});
+export const loadModelValidationContext = Effect.fn("modelValidation.loadModelValidationContext")(
+  function* (deps: ModelValidationDependencies) {
+    const settings = yield* deps.settings.getSettings.pipe(Effect.option);
+    if (Option.isNone(settings)) return null;
+    const providers = yield* deps.providerRegistry.getProviders.pipe(
+      Effect.orElseSucceed(() => [] as ReadonlyArray<ServerProvider>),
+    );
+    return {
+      settings: settings.value,
+      providers,
+    } satisfies ModelValidationContextValue;
+  },
+);
 
 export function validateModelSelection(
   context: ModelValidationContextValue | null,

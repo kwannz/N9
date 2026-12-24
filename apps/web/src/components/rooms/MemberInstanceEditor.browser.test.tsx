@@ -1,0 +1,240 @@
+// oxlint-disable n9code/no-mock-soup-in-tests -- 本切片要求以最小原子/命令替身验证成员编辑器 pinned baseline 展示，隔离 WebSocket 运行时。
+// 职责：验证成员实例编辑器的 pinned baseline 默认模型摘要与继承标签不跟随模板 head 漂移。
+// 边界：以最小原子/命令替身隔离 WebSocket 运行时，只渲染成员编辑器组件。
+import {
+  BotId,
+  BotTemplateId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RoomId,
+  RoomMemberId,
+  RoomMemberInstanceId,
+  ThreadId,
+  type BotTemplate,
+  type BotTemplateSpec,
+  type ServerProvider,
+} from "@n9tools/contracts";
+import { Atom, AsyncResult } from "effect/reactivity";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+
+const state = vi.hoisted(() => ({
+  providers: [] as ReadonlyArray<ServerProvider>,
+  settings: null as unknown,
+  projects: [] as ReadonlyArray<{
+    readonly id: ProjectId;
+    readonly title: string;
+    readonly workspaceRoot?: string;
+  }>,
+  calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+}));
+
+vi.mock(
+  import("../../state/shell"),
+  () => ({ environmentSnapshotAtom: () => Atom.make({ projects: state.projects }) }) as never,
+);
+vi.mock(
+  import("../../hooks/useSettings"),
+  () =>
+    ({
+      useEnvironmentSettings: () => state.settings,
+    }) as never,
+);
+vi.mock(import("../../state/server"), async () => {
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      providersValueAtom: () => AtomModule.make(state.providers),
+    },
+  } as never;
+});
+vi.mock(
+  import("../../state/use-atom-command"),
+  () =>
+    ({
+      useAtomCommand:
+        (command: { readonly __key?: string }) =>
+        (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
+          state.calls.push({ command: command.__key ?? "unknown", value });
+          return Promise.resolve(AsyncResult.success(undefined));
+        },
+    }) as never,
+);
+vi.mock(
+  import("./roomAtoms"),
+  () =>
+    ({
+      roomEnvironment: {
+        updateMemberInstance: {
+          __key: "updateMemberInstance",
+          permissionAtom: () => Atom.make(true),
+        },
+        upgradeMemberInstance: {
+          __key: "upgradeMemberInstance",
+          permissionAtom: () => Atom.make(true),
+        },
+      },
+      botTemplateEnvironment: {
+        getVersion: () => ({ __key: "version" }),
+      },
+    }) as never,
+);
+vi.mock(
+  import("./roomContextAtoms"),
+  () =>
+    ({
+      roomContextEnvironment: {
+        rotateMemberSession: {
+          __key: "rotateMemberSession",
+          permissionAtom: () => Atom.make(true),
+        },
+      },
+    }) as never,
+);
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { MemberInstanceEditor } from "./MemberInstanceEditor";
+
+const environmentId = EnvironmentId.make("env");
+const roomId = RoomId.make("room:1");
+const projectId = ProjectId.make("project:1");
+const n9 = ProviderInstanceId.make("n9");
+const pinnedModel = { instanceId: n9, model: "pinned-model" };
+const headModel = { instanceId: n9, model: "head-model" };
+const template: BotTemplate = {
+  templateId: BotTemplateId.make("tpl:reviewer"),
+  name: "Reviewer",
+  status: "active",
+  headVersion: 2,
+  spec: {
+    persona: "new head persona",
+    defaultModel: headModel,
+    runtimeModeLimit: "approval-required",
+    allowMcp: true,
+    skills: [],
+    seedNotes: [],
+  } satisfies BotTemplateSpec,
+  contentHash: "hash-2",
+  source: { kind: "manual" },
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-02T00:00:00.000Z",
+  deletedAt: null,
+};
+const room = {
+  id: roomId,
+  projectId,
+  folders: [projectId],
+  mountedFolders: [
+    {
+      projectId,
+      access: "read-write" as const,
+      mountedAt: "2026-01-01T00:00:00.000Z",
+      sortOrder: 0,
+    },
+  ],
+  isZeroFolder: false,
+  projectBinding: "project" as const,
+};
+const baseMember = {
+  roomId,
+  memberId: RoomMemberId.make("bot:red"),
+  kind: "bot" as const,
+  botId: BotId.make("bot-red"),
+  instanceId: RoomMemberInstanceId.make("rmi:red"),
+  templateId: template.templateId,
+  pinnedVersion: 1,
+  status: "active" as const,
+  folderAccess: { kind: "all_mounted" as const },
+  threadId: ThreadId.make("thread:bot"),
+  name: "red",
+  threads: [],
+  joinedAt: "2026-01-01T00:00:00.000Z",
+  defaultModel: pinnedModel,
+  baselineDefaultModel: pinnedModel,
+};
+
+const setup = () => {
+  state.projects = [{ id: projectId, title: "Home app", workspaceRoot: "/workspace/app" }];
+  state.settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [n9]: { driver: ProviderDriverKind.make("n9"), enabled: true, config: {} },
+    },
+  };
+  state.providers = [
+    {
+      instanceId: n9,
+      driver: ProviderDriverKind.make("n9"),
+      displayName: "N9",
+      enabled: true,
+      installed: true,
+      status: "ready",
+      availability: "available",
+      auth: { status: "authenticated" },
+      models: [
+        { slug: "pinned-model", name: "Pinned Model", isCustom: false, capabilities: null },
+        { slug: "head-model", name: "Head Model", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    } as unknown as ServerProvider,
+  ];
+  state.calls = [];
+};
+
+describe("MemberInstanceEditor", () => {
+  it("shows the pinned baseline model instead of the template head for an inheriting member", async () => {
+    setup();
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={room}
+        member={baseMember as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-model-summary]") as HTMLElement)
+      .toHaveTextContent("N9 · Pinned Model (n9)");
+    await expect
+      .element(page.getByRole("combobox", { name: "Default model" }))
+      .toHaveTextContent("Template default · N9 · Pinned Model (n9)");
+    expect(document.querySelector("[data-member-model-summary]")?.textContent).not.toContain(
+      "Head Model",
+    );
+  });
+
+  it("keeps the pinned baseline as the inherit choice while showing a local override", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      defaultModel: headModel,
+      overrides: { defaultModel: { mode: "override" as const, value: headModel } },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={room}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-model-summary]") as HTMLElement)
+      .toHaveTextContent("N9 · Head Model (n9)");
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await expect
+      .element(page.getByRole("option", { name: "Template default · N9 · Pinned Model (n9)" }))
+      .toBeVisible();
+  });
+});
