@@ -22,6 +22,7 @@ import {
 } from "@n9tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
+import { threadLimitsRoomBots } from "@n9tools/client-runtime/state/rooms";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   pickRuntimeMode,
@@ -44,6 +45,7 @@ import { msg } from "gt-i18n";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { roomListLookup } from "../features/rooms/roomAtoms.ts";
 import { m } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -344,7 +346,7 @@ export function showThreadCommandFailure(title: string, error: unknown) {
   alert(m(title), errorDisplayMessage(error, m) ?? m(msg("Try again.")));
 }
 
-/** The permissions the next message runs with; a lower mode reaches a running turn at once. */
+/** The permissions the next message runs with; a lower mode reaches a running turn or a room at once. */
 export async function setComposerRuntimeMode(ref: ThreadRef, mode: RuntimeMode) {
   await pickRuntimeMode({
     mode,
@@ -352,6 +354,13 @@ export async function setComposerRuntimeMode(ref: ThreadRef, mode: RuntimeMode) 
     thread: appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref)),
     capabilities: appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))
       ?.environment.capabilities,
+    limitsRoomBots: async () => {
+      const rooms = await runAtomCommand(appAtomRegistry, roomListLookup, {
+        environmentId: ref.environmentId,
+        input: {},
+      });
+      return rooms._tag === "Success" && threadLimitsRoomBots(rooms.value.rooms, ref.threadId);
+    },
     save: () => saveThreadRuntimeMode(ref, mode),
     showFailure: (error) =>
       showThreadCommandFailure(msg("Could not change the permission mode"), error),

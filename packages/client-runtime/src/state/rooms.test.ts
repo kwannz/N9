@@ -5,15 +5,17 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import type {
-  OrchestrationV2ShellSnapshot,
-  RoomMember,
-  RoomTimelineItem,
+import {
+  ThreadId,
+  type OrchestrationV2ShellSnapshot,
+  type RoomMember,
+  type RoomTimelineItem,
 } from "@n9tools/contracts";
 
 import {
   DEFAULT_MODEL_ROOM_ERROR,
   isBotMemberThread,
+  threadLimitsRoomBots,
   isPendingRoomThreadId,
   leadingBotSummon,
   mergeRoomTimelineIncrement,
@@ -1137,4 +1139,26 @@ describe("roomModelFailureKind", () => {
     expect(roomModelFailureKind({ code: "forbidden", message: "nope" })).toBeNull();
     expect(roomModelFailureKind(null)).toBeNull();
   });
+});
+
+it("finds the threads whose permission mode limits a room's bots", () => {
+  const summary = (
+    hostThreadId: string,
+    room: { readonly archivedAt?: string; readonly projectBinding?: "project" | "legacy" } = {},
+  ) => ({
+    room: {
+      hostThreadId: ThreadId.make(hostThreadId),
+      archivedAt: room.archivedAt ?? null,
+      projectBinding: room.projectBinding ?? ("project" as const),
+    },
+  });
+  const rooms = [
+    summary("thread-host"),
+    summary("thread-archived", { archivedAt: "2026-01-01T00:00:00.000Z" }),
+    summary("thread-legacy", { projectBinding: "legacy" }),
+  ];
+  expect(threadLimitsRoomBots(rooms, "thread-host")).toBe(true);
+  expect(threadLimitsRoomBots(rooms, "thread-archived")).toBe(false);
+  expect(threadLimitsRoomBots(rooms, "thread-legacy")).toBe(false);
+  expect(threadLimitsRoomBots(rooms, "thread-other")).toBe(false);
 });

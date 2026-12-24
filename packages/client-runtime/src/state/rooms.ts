@@ -18,6 +18,7 @@ import {
   type RoomReplyPolicy,
   type RoomRouteStateSummary,
   type RoomTimelineItem,
+  roomProjectBinding,
 } from "@n9tools/contracts";
 import { stripRoomMentionMarkdown } from "@n9tools/shared/roomMentions";
 import * as Effect from "effect/Effect";
@@ -652,6 +653,21 @@ export function isBotMemberThread(
     summary.members.some(
       (member) => member.kind === "bot" && roomMemberThreadIds(member).includes(threadId),
     ),
+  );
+}
+
+/** Whether the thread's permission mode caps the bots of a room it hosts. */
+export function threadLimitsRoomBots(
+  rooms: ReadonlyArray<{
+    readonly room: Pick<Room, "hostThreadId" | "archivedAt" | "projectBinding">;
+  }>,
+  threadId: string,
+): boolean {
+  return rooms.some(
+    ({ room }) =>
+      room.hostThreadId === threadId &&
+      room.archivedAt === null &&
+      roomProjectBinding(room) === "project",
   );
 }
 

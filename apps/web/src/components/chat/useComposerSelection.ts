@@ -1,10 +1,7 @@
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
-import { thrownErrorMessage, wasBlockedByActiveTurn } from "@n9tools/client-runtime/errors";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@n9tools/client-runtime/state/runtime";
-import { savesLowerModeNow } from "@n9tools/client-runtime/state/thread-runtime-mode";
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { threadLimitsRoomBots } from "@n9tools/client-runtime/state/rooms";
+import { pickRuntimeMode } from "@n9tools/client-runtime/state/thread-runtime-mode";
 import type { UnifiedSettings } from "@n9tools/contracts";
 import { msg, useMessages } from "gt-react";
 import type { Dispatch } from "react";
@@ -12,7 +9,9 @@ import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraf
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { fetchRoomList } from "../rooms/roomAtoms";
 import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 import {
   type EnvironmentId,
@@ -113,33 +112,48 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     reportFailure: false,
   });
 
-  const saveLowerMode = async (threadId: ThreadId, mode: RuntimeMode) => {
-    const result = await setThreadRuntimeMode({
-      environmentId,
-      input: { threadId, runtimeMode: mode, createdAt: new Date().toISOString() },
+  const fetchRooms = useAtomCommand(fetchRoomList, { reportFailure: false });
+
+  const pickThreadRuntimeMode = (
+    target: Exclude<ComposerThreadTarget, string>,
+    thread: EnvironmentThreadShell,
+    mode: RuntimeMode,
+  ) =>
+    pickRuntimeMode({
+      mode,
+      thread,
+      capabilities,
+      pick: {
+        current: () =>
+          useComposerDraftStore.getState().getComposerDraft(target)?.runtimeMode ?? undefined,
+        set: (picked) => setComposerDraftRuntimeMode(target, picked),
+        // The composer keeps showing the pick, which is the thread's mode once saved.
+        release: () => {},
+      },
+      limitsRoomBots: async () => {
+        const rooms = await fetchRooms({ environmentId, input: {} });
+        return rooms._tag === "Success" && threadLimitsRoomBots(rooms.value.rooms, thread.id);
+      },
+      save: () =>
+        setThreadRuntimeMode({
+          environmentId,
+          input: { threadId: thread.id, runtimeMode: mode, createdAt: new Date().toISOString() },
+        }),
+      showFailure: (error) =>
+        setThreadError(
+          thread.id,
+          thrownErrorMessage(error, m) ?? m(msg("Failed to update permission mode.")),
+        ),
     });
-    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-    const error = squashAtomCommandFailure(result);
-    // The live session really runs in Full access: the pick stays for the next message.
-    if (wasBlockedByActiveTurn(error)) return;
-    setThreadError(
-      threadId,
-      thrownErrorMessage(error, m) ?? m(msg("Failed to update permission mode.")),
-    );
-  };
 
   const handleRuntimeModeChange = (mode: RuntimeMode) => {
     if (mode === runtimeMode) return;
     cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
-    setComposerDraftRuntimeMode(composerDraftTarget, mode);
-    if (isLocalDraftThread) {
-      setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
-    } else if (
-      activeThread &&
-      typeof composerDraftTarget !== "string" &&
-      savesLowerModeNow({ capabilities, thread: activeThread, mode })
-    ) {
-      void saveLowerMode(activeThread.id, mode);
+    if (!isLocalDraftThread && activeThread && typeof composerDraftTarget !== "string") {
+      void pickThreadRuntimeMode(composerDraftTarget, activeThread, mode);
+    } else {
+      setComposerDraftRuntimeMode(composerDraftTarget, mode);
+      if (isLocalDraftThread) setDraftThreadContext(composerDraftTarget, { runtimeMode: mode });
     }
     scheduleComposerFocus();
   };

@@ -39,7 +39,7 @@ interface ModePickTarget {
  * working thread's approvals while it is in Full access, so a lower pick has to end that at once.
  * Work left in the background after a turn asks for approval too.
  */
-export function savesLowerModeNow({ mode, thread, capabilities }: ModePickTarget): boolean {
+function savesLowerModeNow({ mode, thread, capabilities }: ModePickTarget): boolean {
   return (
     capabilities?.stopAskingInThread === true &&
     thread?.runtimeMode === "full-access" &&
@@ -64,24 +64,34 @@ export async function approveAndStopAsking(input: {
   }
 }
 
-/** Picks the thread's permission mode. The next message saves it, except for `savesLowerModeNow`. */
+/**
+ * Picks the thread's permission mode. The next message saves it, except for `savesLowerModeNow` and
+ * for a lower pick on a thread whose mode limits a room's bots: they work without that message.
+ */
 export async function pickRuntimeMode(
   input: ModePickTarget & {
     readonly pick: RuntimeModePick;
+    /** Reads the rooms, so it runs only for a lower pick. */
+    readonly limitsRoomBots: () => Promise<boolean>;
     readonly save: () => Promise<CommandResult>;
     readonly showFailure: (error: unknown) => void;
   },
 ): Promise<void> {
-  const { mode, pick } = input;
+  const { mode, pick, thread } = input;
   pick.set(mode);
-  if (!savesLowerModeNow(input)) return;
+  if (!savesLowerModeNow(input)) {
+    if (!thread || !isRuntimeModeAbove(thread.runtimeMode, mode)) return;
+    if (!(await input.limitsRoomBots()) || pick.current() !== mode) return;
+  }
   const result = await input.save();
   if (result._tag === "Success") {
     pick.release(mode);
     return;
   }
   const error = squashAtomCommandFailure(result);
+  if (isAtomCommandInterrupted(result)) return;
   // A session that really runs in full access cannot change mid-turn; the next message saves it.
-  if (isAtomCommandInterrupted(result) || wasBlockedByActiveTurn(error)) return;
+  // The room's bots keep their mode until then, so there the person has to know.
+  if (wasBlockedByActiveTurn(error) && !(await input.limitsRoomBots())) return;
   input.showFailure(error);
 }

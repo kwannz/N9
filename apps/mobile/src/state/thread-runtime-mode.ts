@@ -4,6 +4,7 @@
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
 import { type AtomCommandResult, runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { threadLimitsRoomBots } from "@n9tools/client-runtime/state/rooms";
 import {
   canStopAskingInThread,
   type ThreadPendingApproval,
@@ -23,6 +24,7 @@ import {
 import { msg } from "gt-react-native";
 
 import * as Dialog from "../components/ui/Dialog";
+import { roomListLookup } from "../features/rooms/roomAtoms";
 import { m } from "../i18n/messages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
@@ -118,6 +120,13 @@ export async function pickThreadRuntimeMode(ref: ScopedThreadRef, mode: RuntimeM
       : null,
     capabilities: appAtomRegistry.get(environmentServerConfigsAtom).get(ref.environmentId)
       ?.environment.capabilities,
+    limitsRoomBots: async () => {
+      const rooms = await runAtomCommand(appAtomRegistry, roomListLookup, {
+        environmentId: ref.environmentId,
+        input: {},
+      });
+      return rooms._tag === "Success" && threadLimitsRoomBots(rooms.value.rooms, ref.threadId);
+    },
     save: () =>
       runAtomCommand(appAtomRegistry, threadEnvironment.setRuntimeMode, {
         environmentId: ref.environmentId,
