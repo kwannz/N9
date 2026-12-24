@@ -149,6 +149,7 @@ const harness = Effect.gen(function* () {
     })),
     [WS_METHODS.botTemplatesRestore]: record("botTemplates.restore", () => template),
     [WS_METHODS.roomsSetFolderAccess]: record("rooms.setFolderAccess", () => ({}) as RoomSummary),
+    [WS_METHODS.roomsBindProject]: record("rooms.bindProject", () => ({}) as RoomSummary),
     [WS_METHODS.roomsUpdateOrchestration]: record(
       "rooms.updateOrchestration",
       () => ({}) as RoomSummary,
@@ -352,6 +353,25 @@ describe("phase 2 RPC operations", () => {
         "rooms.updateMemberNote",
         "rooms.removeMemberNote",
       ]);
+    }),
+  );
+
+  it.effect("refreshes room queries and the shell after bindProject succeeds", () =>
+    Effect.gen(function* () {
+      const { rpcCalls, registry, rooms } = yield* harness;
+      const refresh = vi.spyOn(registry, "refresh");
+      const update = vi.spyOn(registry, "update");
+      yield* rooms.bindProject.run(registry, {
+        environmentId,
+        input: { roomId, projectId },
+      });
+      expect(rpcCalls.map((call) => call.method)).toEqual(["rooms.bindProject"]);
+      expect(refresh).toHaveBeenCalledWith(rooms.get({ environmentId, input: { roomId } }));
+      expect(refresh).toHaveBeenCalledWith(rooms.timeline({ environmentId, input: { roomId } }));
+      expect(refresh).toHaveBeenCalledWith(rooms.list({ environmentId, input: {} }));
+      expect(update).toHaveBeenCalledTimes(1);
+      refresh.mockRestore();
+      update.mockRestore();
     }),
   );
 

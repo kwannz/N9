@@ -24460,5 +24460,8 @@
   "27de87e8484ad4ba": "Project archived",
   "ccdd2018e03f4434": "Legacy room · bind to a project",
   "99d39e4412591ae7": "This room is not bound to a project yet. Bind it to a project before continuing.",
-  "6074450d046d605e": "This room is not bound to a project yet. Bind it to a project before continuing."
+  "6074450d046d605e": "This room is not bound to a project yet. Bind it to a project before continuing.",
+  "941b711c9d0abc00": "Stop and bind",
+  "6b281f4536c3385e": "This room is running. Binding stops it first.",
+  "953123e691624e3e": "Stop and bind this legacy room to one project."
 }

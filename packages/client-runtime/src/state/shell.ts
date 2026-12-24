@@ -30,7 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -275,7 +275,9 @@ interface LiveShell {
   readonly origin: Persistence.ShellCacheOrigin | undefined;
 }
 
-export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* () {
+export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")(function* (
+  refreshSignal?: Atom.Atom<number>,
+) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
@@ -323,6 +325,16 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // Only a server snapshot renews it; `snapshot-required` drops it.
   const origin = yield* Ref.make(cachedOrigin);
   const reloadRequests = yield* Queue.unbounded<void>();
+  const atomRegistry = yield* Effect.serviceOption(AtomRegistry.AtomRegistry);
+  if (refreshSignal !== undefined && Option.isSome(atomRegistry)) {
+    let seen = atomRegistry.value.get(refreshSignal);
+    const unsubscribe = atomRegistry.value.subscribe(refreshSignal, (value) => {
+      if (value === seen) return;
+      seen = value;
+      Queue.offerUnsafe(reloadRequests, undefined);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+  }
   let defectRetries = 0;
   const latestLive = yield* Ref.make<Option.Option<LiveShell>>(Option.none());
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
@@ -1383,10 +1395,26 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   return state;
 });
 
+const shellRefreshSignals = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(0).pipe(Atom.withLabel(`environment-shell-refresh:${environmentId}`)),
+);
+
+/** Resubscribes a mounted shell from its cursor so threads created by a mutation load. */
+export function refreshEnvironmentShell(
+  registry: AtomRegistry.AtomRegistry,
+  environmentId: EnvironmentId,
+): void {
+  registry.update(shellRefreshSignals(environmentId), (value) => value + 1);
+}
+
 function shellStateChanges(environmentId: EnvironmentId) {
   return followStreamInEnvironment(
     environmentId,
-    Stream.unwrap(makeEnvironmentShellState().pipe(Effect.map(SubscriptionRef.changes))),
+    Stream.unwrap(
+      makeEnvironmentShellState(shellRefreshSignals(environmentId)).pipe(
+        Effect.map(SubscriptionRef.changes),
+      ),
+    ),
   );
 }
 

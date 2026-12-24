@@ -17,6 +17,8 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   bindFailure: null as string | null,
   bindFailureCode: null as string | null,
+  stopFailure: null as string | null,
+  stopFailureCode: null as string | null,
   canBind: true,
   config: null as unknown,
 }));
@@ -37,6 +39,13 @@ vi.mock(
         (command: { readonly __key: string }) =>
         (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
           state.calls.push({ command: command.__key, value });
+          if (command.__key === "stop" && state.stopFailure !== null) {
+            const failure =
+              state.stopFailureCode === null
+                ? new Error(state.stopFailure)
+                : Object.assign(new Error(state.stopFailure), { code: state.stopFailureCode });
+            return Promise.resolve(AsyncResult.failure(Cause.fail(failure as never)));
+          }
           if (command.__key === "bindProject" && state.bindFailure !== null) {
             const failure =
               state.bindFailureCode === null
@@ -55,6 +64,7 @@ vi.mock(
     ({
       roomEnvironment: {
         setFolderAccess: { __key: "setFolderAccess", permissionAtom: () => Atom.make(true) },
+        stop: { __key: "stop", permissionAtom: () => Atom.make(true) },
         bindProject: {
           __key: "bindProject",
           permissionAtom: () => Atom.make(state.canBind),
@@ -126,11 +136,12 @@ function boundRoom(): Pick<
   };
 }
 
-function legacyRoom(): Pick<
+function legacyRoom(paused = true): Pick<
   Room,
   "id" | "projectId" | "folders" | "mountedFolders" | "isZeroFolder" | "projectBinding"
 > & {
   readonly hostThreadId?: Room["hostThreadId"] | null;
+  readonly paused: boolean;
 } {
   return {
     id: "room:legacy" as Room["id"],
@@ -140,6 +151,7 @@ function legacyRoom(): Pick<
     isZeroFolder: true,
     projectBinding: "legacy",
     hostThreadId: null,
+    paused,
   };
 }
 
@@ -215,6 +227,7 @@ describe("RoomFoldersSection", () => {
           },
         },
       });
+    expect(state.calls.map((call) => call.command)).toEqual(["bindProject"]);
   });
 
   it("disables binding when there are no active projects or the permission is missing", async () => {
@@ -295,5 +308,73 @@ describe("RoomFoldersSection", () => {
           input: { roomId: "room:legacy", projectId: home, access: "read-only" },
         },
       });
+  });
+
+  it("stops a running legacy room before binding it to a project", async () => {
+    state.projects = [{ id: home, title: "Home app" }];
+    state.canBind = true;
+    state.bindFailure = null;
+    state.bindFailureCode = null;
+    state.stopFailure = null;
+    state.stopFailureCode = null;
+    state.calls = [];
+    await using _screen = await render(
+      <RoomFoldersSection environmentId={environmentId} room={legacyRoom(false)} canEdit />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
+    await expect
+      .element(page.getByText("This room is running. Binding stops it first."))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Stop and bind" }));
+    await expect
+      .poll(() => state.calls)
+      .toEqual([
+        {
+          command: "stop",
+          value: { environmentId, input: { roomId: "room:legacy" } },
+        },
+        {
+          command: "bindProject",
+          value: {
+            environmentId,
+            input: { roomId: "room:legacy", projectId: home, access: "read-write" },
+          },
+        },
+      ]);
+  });
+
+  it("aborts binding and shows why when stopping the room fails", async () => {
+    state.projects = [{ id: home, title: "Home app" }];
+    state.canBind = true;
+    state.bindFailure = null;
+    state.bindFailureCode = null;
+    state.stopFailure = "The room could not be stopped.";
+    state.stopFailureCode = null;
+    state.calls = [];
+    await using _screen = await render(
+      <RoomFoldersSection environmentId={environmentId} room={legacyRoom(false)} canEdit />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
+    await userEvent.click(page.getByRole("button", { name: "Stop and bind" }));
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("The room could not be stopped.");
+    expect(state.calls.map((call) => call.command)).toEqual(["stop"]);
+  });
+
+  it("binds an already stopped legacy room without calling stop", async () => {
+    state.projects = [{ id: home, title: "Home app" }];
+    state.canBind = true;
+    state.bindFailure = null;
+    state.bindFailureCode = null;
+    state.stopFailure = null;
+    state.stopFailureCode = null;
+    state.calls = [];
+    await using _screen = await render(
+      <RoomFoldersSection environmentId={environmentId} room={legacyRoom(true)} canEdit />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bind to project" }));
+    await userEvent.click(page.getByRole("button", { name: "Bind project" }));
+    await expect.poll(() => state.calls.map((call) => call.command)).toEqual(["bindProject"]);
   });
 });

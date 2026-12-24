@@ -29,6 +29,7 @@ import {
   createEnvironmentRpcQueryAtomFamily,
 } from "./runtime.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { refreshEnvironmentShell } from "./shell.ts";
 
 /** One environment's rooms, bots and timelines, refreshed after every mutation. */
 export function createRoomEnvironmentAtoms<R, E>(
@@ -132,6 +133,8 @@ export function createRoomEnvironmentAtoms<R, E>(
       tag: WS_METHODS.roomsBindProject,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
+      onSuccess: (target, registry) =>
+        Effect.sync(() => refreshEnvironmentShell(registry, target.environmentId)),
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),

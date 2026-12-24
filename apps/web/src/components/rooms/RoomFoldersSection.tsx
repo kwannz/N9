@@ -1,5 +1,5 @@
 // 职责：房间上下文面板的「项目」节：绑定房间显示单个项目与访问权限；legacy 房间显示只读提示并提供绑定项目对话框。
-// 边界：只调用 rooms.setFolderAccess / rooms.bindProject；项目名称来自外壳快照，服务端负责校验与拒绝。
+// 边界：只调用 rooms.setFolderAccess / rooms.stop / rooms.bindProject；项目名称来自外壳快照，服务端负责校验与拒绝。
 // 不变量：每个房间只属于一个项目，不在此处添加或移除文件夹；legacy 绑定前不修改其历史数据，绑定需用户显式选项目。
 import type { AsyncResult } from "effect/reactivity";
 import {
@@ -84,6 +84,7 @@ export function RoomFoldersSection(props: {
     readonly projectBinding?: Room["projectBinding"];
     readonly hostThreadId?: Room["hostThreadId"] | null;
     readonly hasHostThread?: Room["hasHostThread"];
+    readonly paused?: boolean;
   };
   readonly canEdit?: boolean;
 }) {
@@ -99,12 +100,14 @@ export function RoomFoldersSection(props: {
     reportFailure: false,
   });
   const bindProject = useAtomCommand(roomEnvironment.bindProject, { reportFailure: false });
+  const stopRoom = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bindOpen, setBindOpen] = useState(false);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const projects = snapshot?.projects ?? [];
+  const roomRunning = props.room.paused === false;
   const rows = roomFolderRows(props.room, projects);
   const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
   const activeProjects = projects
@@ -243,7 +246,9 @@ export function RoomFoldersSection(props: {
           <SharedTooltipTrigger
             label={
               canEdit
-                ? m(msg("Bind this legacy room to one project."))
+                ? roomRunning
+                  ? m(msg("Stop and bind this legacy room to one project."))
+                  : m(msg("Bind this legacy room to one project."))
                 : m(msg("Restore the room before binding it to a project."))
             }
             render={
@@ -275,16 +280,28 @@ export function RoomFoldersSection(props: {
           projects={activeProjects}
           existingMounts={props.room.mountedFolders ?? []}
           busy={busy || !canEdit || !canBind}
+          roomRunning={roomRunning}
           onClose={() => setBindOpen(false)}
           onSubmit={async (input) => {
             setBusy(true);
             setError(null);
-            const result = await bindProject({
-              environmentId: props.environmentId,
-              input,
-            });
+            const stopFailure = roomRunning
+              ? roomCommandFailureInfo(
+                  await stopRoom({
+                    environmentId: props.environmentId,
+                    input: { roomId: props.room.id },
+                  }),
+                )
+              : null;
+            const failure =
+              stopFailure ??
+              roomCommandFailureInfo(
+                await bindProject({
+                  environmentId: props.environmentId,
+                  input,
+                }),
+              );
             setBusy(false);
-            const failure = roomCommandFailureInfo(result);
             if (failure !== null) return failure;
             setBindOpen(false);
             return null;
@@ -309,6 +326,7 @@ function BindProjectDialog(props: {
     readonly access: RoomFolderAccessMode;
   }>;
   readonly busy: boolean;
+  readonly roomRunning: boolean;
   readonly onClose: () => void;
   readonly onSubmit: (input: {
     readonly roomId: Room["id"];
@@ -442,6 +460,11 @@ function BindProjectDialog(props: {
             </DialogDescription>
           </DialogHeader>
           <DialogPanel>
+            {props.roomRunning ? (
+              <p role="status" className="text-muted-foreground text-sm">
+                <T>This room is running. Binding stops it first.</T>
+              </p>
+            ) : null}
             {props.projects.length === 0 ? (
               <p className="text-muted-foreground text-sm">
                 <T>No active projects. Create a project first.</T>
@@ -588,7 +611,7 @@ function BindProjectDialog(props: {
                 modelUnavailable
               }
             >
-              <T>Bind project</T>
+              {props.roomRunning ? <T>Stop and bind</T> : <T>Bind project</T>}
             </Button>
           </DialogFooter>
         </form>

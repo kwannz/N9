@@ -116,7 +116,7 @@ A scheduled task can post its prompt into a room as you instead of into a single
 
 Choose **Context** in the room header to inspect and manage room state beside the timeline.
 
-- **Project.** View the bound project, switch its access between **Read-only** and **Read-write**, or bind a legacy room to a project. Add, remove, and per-folder controls are not available because a room belongs to one project.
+- **Project.** View the bound project, switch its access between **Read-only** and **Read-write**, or bind a legacy room to a project. Binding a running legacy room stops it first. Add, remove, and per-folder controls are not available because a room belongs to one project.
 - **Orchestration.** Switch between **Router** and **Group engine** and edit their parameters. Legacy rooms show this section read-only with a bind prompt.
 - **Rolling summary.** Four fixed sections: goal and status, settled conclusions, open questions, and current member activity. Structured handoff fields feed the conclusions deterministically.
 - **Watermark.** Displays `Watermark: <lastMessageId>` for the last message covered by the stored summary.
