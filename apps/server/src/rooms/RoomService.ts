@@ -51,6 +51,8 @@ import {
   type RoomUpdateOrchestrationInput,
   type RoomSummonInput,
   type RoomSummonResult,
+  type RoomWakeMemberInput,
+  RoomWakeMemberResult,
   ModelSelection,
   ProjectId,
   ProviderDriverKind,
@@ -169,6 +171,7 @@ import {
   isNoReply,
   nextHeartbeatAt,
   ROOM_ASK_DEFAULT_DEADLINE_MS,
+  wakeText,
 } from "./roomHeartbeat.ts";
 import {
   appendBotNote,
@@ -259,6 +262,7 @@ const folderAccessDecode = Schema.decodeUnknownOption(MemberFolderAccess);
 const capabilitiesDecode = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
 const orchestrationDecode = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
 const runtimeModeDecode = Schema.decodeUnknownOption(RuntimeMode);
+const wakeMemberResultDecode = Schema.decodeUnknownOption(RoomWakeMemberResult);
 
 const ZERO_FOLDER_COMPAT_PROJECT_ID = ProjectId.make("__chat__");
 
@@ -659,6 +663,10 @@ export interface RoomServiceShape {
   readonly runHeartbeatNow: (
     input: RoomRunHeartbeatNowInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
+  /** Starts one wake turn in the member's thread, creating that thread when it has none yet. */
+  readonly wakeMember: (
+    input: RoomWakeMemberInput,
+  ) => Effect.Effect<RoomWakeMemberResult, RoomError>;
   /** A bot's status update on the timeline. It wakes nobody and is allowed while stopped. */
   readonly post: (input: {
     readonly room: string;
@@ -7050,6 +7058,129 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
 
   let postCounter = 0;
+  const wakeMember = Effect.fn("RoomService.wakeMember")(function* (input: RoomWakeMemberInput) {
+    yield* authorizeAction("rooms.wakeMember");
+    return yield* lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        const commandId = input.commandId?.trim();
+        const hasCommandId = commandId !== undefined && commandId.length > 0;
+        const requestHash = canonicalJsonDigest({
+          roomId: input.roomId,
+          memberId: input.memberId,
+        });
+        if (hasCommandId) {
+          const existing = yield* sql<{
+            readonly domain: string;
+            readonly scope_id: string;
+            readonly action: string;
+            readonly request_hash: string;
+            readonly result_json: string;
+          }>`
+            SELECT domain, scope_id, action, request_hash, result_json
+            FROM room_command_receipts
+            WHERE command_id = ${commandId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check a wake receipt")));
+          const receipt = existing[0];
+          if (receipt !== undefined) {
+            if (
+              receipt.domain !== "room" ||
+              receipt.scope_id !== input.roomId ||
+              receipt.action !== "rooms.wakeMember" ||
+              receipt.request_hash !== requestHash
+            ) {
+              return yield* fail(
+                "conflict",
+                `commandId '${commandId}' was already used for a different room action or payload.`,
+              );
+            }
+            const decoded = wakeMemberResultDecode(parseJson(receipt.result_json));
+            if (Option.isSome(decoded)) return decoded.value;
+            return yield* fail("internal", "The stored wake receipt could not be read.");
+          }
+        }
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.state.paused) {
+          return yield* fail("paused", "This room is stopped. Resume it first.");
+        }
+        const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
+        if (member === undefined) {
+          const removed = yield* sql<{ readonly status: string }>`
+            SELECT status FROM room_member_instances
+            WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("read a member's status")));
+          if (removed[0]?.status === "removed") {
+            return yield* fail("conflict", "That member was removed from this room.");
+          }
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only bot members can be woken.");
+        }
+        if (loaded.state.pending.some((entry) => entry.targetMemberId === member.memberId)) {
+          return yield* fail(
+            "conflict",
+            "This member already has queued work. Wait for it to finish before waking it.",
+          );
+        }
+        if (!(yield* memberReady(member))) {
+          return yield* fail(
+            "conflict",
+            "This member is already running. Wait for it to finish before waking it.",
+          );
+        }
+        yield* ensureSummaryBeforeDelivery(loaded);
+        const createdAt = yield* nowIso;
+        const sourceKey = hasCommandId ? `wake:${commandId}` : `wake:${yield* random.uuidV4()}`;
+        const deliveryId = roomDeliveryId(input.roomId, sourceKey, member.memberId);
+        const authorName =
+          loaded.members.find((candidate) => candidate.kind === "human")?.name ?? "User";
+        const entry: RoomPendingDelivery = {
+          deliveryId,
+          sequence: loaded.state.lastSequence + 1,
+          sourceKey,
+          sourceMessageId: deliveryId,
+          targetMemberId: member.memberId,
+          kind: "wake",
+          text: wakeText({ roomName: loaded.room.name, memberName: member.name }),
+          author: { kind: "human", name: authorName },
+          runtimeModeCeiling: null,
+          status: "pending",
+          epoch: loaded.state.epoch,
+          createdAt,
+        };
+        const placement = yield* placeDelivery(loaded, member, entry);
+        if (placement.kind === "drop") {
+          return yield* fail(
+            "invalid_request",
+            "This member has no available folder or default model to wake in.",
+          );
+        }
+        const delivered = yield* dispatchEntry(loaded, member, entry, placement);
+        const result: RoomWakeMemberResult = {
+          roomId: loaded.room.id,
+          memberId: member.memberId,
+          threadId: delivered.threadId,
+        };
+        if (hasCommandId) {
+          yield* sql`
+            INSERT INTO room_command_receipts (
+              command_id, domain, scope_id, action, request_hash, result_json, created_at
+            ) VALUES (
+              ${commandId}, 'room', ${input.roomId}, 'rooms.wakeMember', ${requestHash},
+              ${json(result)}, ${createdAt}
+            )
+          `.pipe(Effect.mapError(toRoomError("save a wake receipt")));
+        }
+        return result;
+      }),
+    );
+  });
+
   const post = Effect.fn("RoomService.post")(function* (input: {
     readonly room: string;
     readonly text: string;
@@ -7999,6 +8130,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     observeMemberMessage,
     updateMemberHeartbeat,
     runHeartbeatNow,
+    wakeMember,
     post,
     getActiveRound,
     listRounds,

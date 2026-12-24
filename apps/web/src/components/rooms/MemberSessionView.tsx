@@ -31,6 +31,7 @@ import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
+import { WakeMemberButton } from "./WakeMemberButton";
 
 function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
@@ -348,23 +349,35 @@ export function MemberSessionView(props: {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
           <p className="max-w-sm text-muted-foreground text-sm">
             <T>
-              This member has not started work yet. Go back to the room and @mention it (or
-              @everyone) to start its first session.
+              This member has not started work yet. Wake it to start its first session, or go back
+              to the room and @mention it (or @everyone).
             </T>
           </p>
-          <Button
-            size="compact"
-            variant="outline"
-            render={
-              <Link
-                to="/rooms/$roomId"
-                params={{ roomId: props.roomId }}
-                search={{ env: props.environmentId }}
-              />
-            }
-          >
-            <T>Back to room</T>
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <WakeMemberButton
+              environmentId={props.environmentId}
+              roomId={props.roomId}
+              room={room}
+              paused={summary.state.paused}
+              pending={summary.state.pending}
+              member={member}
+              sessionStatus={activeSession.status}
+              showHint
+            />
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/rooms/$roomId"
+                  params={{ roomId: props.roomId }}
+                  search={{ env: props.environmentId }}
+                />
+              }
+            >
+              <T>Back to room</T>
+            </Button>
+          </div>
         </div>
       ) : (
         <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">

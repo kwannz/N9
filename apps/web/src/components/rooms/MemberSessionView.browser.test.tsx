@@ -12,12 +12,14 @@ import {
   type RoomMember,
   type RoomSummary,
 } from "@n9tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   links: [] as Array<unknown>,
   navigations: [] as Array<unknown>,
+  wakeCalls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   snapshot: null as unknown,
   summary: null as unknown,
   templates: [] as ReadonlyArray<unknown>,
@@ -111,10 +113,29 @@ vi.mock(
   import("./roomAtoms"),
   () =>
     ({
-      roomEnvironment: { get: (input: unknown) => ({ __key: "get", input }) },
+      roomEnvironment: {
+        get: (input: unknown) => ({ __key: "get", input }),
+        wakeMember: {
+          __key: "wakeMember",
+          permissionAtom: () => Atom.make(true),
+        },
+      },
       botTemplateEnvironment: { list: (input: unknown) => ({ __key: "templates", input }) },
     }) as never,
 );
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: ((command: { readonly __key?: string }) =>
+    (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
+      state.wakeCalls.push({ command: command.__key ?? "unknown", value });
+      return Promise.resolve(
+        AsyncResult.success({
+          roomId,
+          memberId,
+          threadId: ThreadId.make("thread:woken"),
+        }),
+      );
+    }) as never,
+}));
 
 import "~/index.css";
 import { render } from "../../../test/render";
@@ -332,8 +353,9 @@ describe("MemberSessionView", () => {
 });
 
 describe("MemberSessionView states", () => {
-  it("shows the not-started state for pending members without opening a thread", async () => {
+  it("shows the not-started state and wakes a pending member without a thread", async () => {
     state.links = [];
+    state.wakeCalls = [];
     state.summary = makeSummary({
       members: [makeMember({ threadId: ThreadId.make("pending:rmi:scout") })],
     });
@@ -343,6 +365,32 @@ describe("MemberSessionView states", () => {
     );
     expect(page.getByText(/This member has not started work yet/)).toBeVisible();
     expect(page.getByTestId("chat-view").elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect
+      .poll(() => state.wakeCalls)
+      .toEqual([
+        {
+          command: "wakeMember",
+          value: { environmentId, input: { roomId, memberId } },
+        },
+      ]);
+  });
+
+  it("disables waking a pending member while the room is archived", async () => {
+    state.links = [];
+    const base = makeSummary();
+    state.summary = makeSummary({
+      room: { ...base.room, archivedAt: "2026-01-02T00:00:00.000Z" },
+      members: [makeMember({ threadId: ThreadId.make("pending:rmi:scout") })],
+    });
+    state.snapshot = { projects: [], threads: [], archivedThreads: [] };
+    await using _screen = await render(
+      <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+    );
+    await expect.element(page.getByRole("button", { name: "Wake" })).toBeDisabled();
+    await expect
+      .element(page.getByText("This room is archived. Restore it before waking a member."))
+      .toBeVisible();
   });
 
   it("disables direct messages for archived and stopped rooms", async () => {

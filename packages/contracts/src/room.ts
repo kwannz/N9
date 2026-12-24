@@ -280,6 +280,7 @@ export const RoomDeliveryKind = Schema.Literals([
   "heartbeat",
   "nudge",
   "ask_expired",
+  "wake",
 ]);
 export type RoomDeliveryKind = typeof RoomDeliveryKind.Type;
 
@@ -794,6 +795,21 @@ export const RoomRunHeartbeatNowInput = Schema.Struct({
   memberId: RoomMemberId,
 });
 export type RoomRunHeartbeatNowInput = typeof RoomRunHeartbeatNowInput.Type;
+
+/** Starts one wake turn for a bot member, ensuring its thread exists first. */
+export const RoomWakeMemberInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomWakeMemberInput = typeof RoomWakeMemberInput.Type;
+
+export const RoomWakeMemberResult = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  threadId: ThreadId,
+});
+export type RoomWakeMemberResult = typeof RoomWakeMemberResult.Type;
 
 export const RoomRemoveMemberInput = Schema.Struct({
   roomId: RoomId,

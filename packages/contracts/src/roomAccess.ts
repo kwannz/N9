@@ -496,6 +496,11 @@ export const ROOM_ACTIONS = {
     destructive: false,
     allowBotCaller: false,
   },
+  "rooms.wakeMember": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
   "rooms.addPin": {
     requiredScopes: [AuthOrchestrationOperateScope],
     destructive: false,

@@ -11,6 +11,7 @@ import {
   type RoomMember,
   type RoomSummary,
 } from "@n9tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -21,6 +22,7 @@ const state = vi.hoisted(() => ({
   params: {} as Record<string, string | undefined>,
   refresh: vi.fn(),
   links: [] as Array<unknown>,
+  wakeCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   snapshot: { projects: [], threads: [], archivedThreads: [] } as unknown,
   roomsQuery: {
     data: { rooms: [] } as unknown,
@@ -112,9 +114,20 @@ vi.mock(import("./roomAtoms"), async () => {
       list: (input: unknown) => ({ __key: "rooms-list", input }),
       create: { permissionAtom: () => Atom.make(true) },
       instantiateMember: { permissionAtom: () => Atom.make(true) },
+      wakeMember: {
+        __key: "wakeMember",
+        permissionAtom: () => Atom.make(true),
+      },
     },
   } as never;
 });
+vi.mock(import("../../state/use-atom-command"), () => ({
+  useAtomCommand: ((command: { readonly __key?: string }) =>
+    (value: { readonly environmentId: string; readonly input: unknown }) => {
+      if (command.__key === "wakeMember") state.wakeCalls.push(value);
+      return Promise.resolve(AsyncResult.success(undefined));
+    }) as never,
+}));
 vi.mock(import("../../state/shell"), async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -685,5 +698,40 @@ describe("RoomsPage", () => {
     await userEvent.click(page.getByRole("button", { name: "Expand Bound Room" }));
     const addButtons = page.getByRole("button", { name: "Add member" });
     expect(addButtons.elements()).toHaveLength(1);
+  });
+
+  it("wakes a member from the expanded sidebar row", async () => {
+    resetExpandedStorage();
+    await page.viewport(1280, 900);
+    const roomId = RoomId.make("room:a");
+    const room = makeSummary(roomId, "Alpha", {
+      members: [makeHuman(roomId), makeMember(roomId, "Scout")],
+    });
+    state.search = { env: environmentId };
+    state.params = { roomId: "room:a" };
+    state.navigations = [];
+    state.links = [];
+    state.wakeCalls = [];
+    state.roomsQuery = {
+      data: { rooms: [room] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<RoomsPage />);
+    await expect.element(page.getByText("Scout")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect
+      .poll(() => state.wakeCalls)
+      .toEqual([{ environmentId, input: { roomId, memberId: "rmi:scout" } }]);
+    await expect
+      .poll(() => state.navigations)
+      .toEqual([
+        {
+          to: "/rooms/$roomId",
+          params: { roomId },
+          search: { env: environmentId, member: "rmi:scout" },
+        },
+      ]);
   });
 });

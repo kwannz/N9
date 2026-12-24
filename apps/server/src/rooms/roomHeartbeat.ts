@@ -92,6 +92,17 @@ export function heartbeatText(input: {
   ].join("\n");
 }
 
+/** The fixed prompt a direct wake turn carries; it never enters the public room timeline. */
+export function wakeText(input: {
+  readonly roomName: string;
+  readonly memberName: string;
+}): string {
+  return [
+    `[Room ${input.roomName}] Wake up, ${input.memberName}: the user woke you directly.`,
+    "Review the room context, your notes, and your folders, then continue any unfinished work or report what you need.",
+  ].join("\n");
+}
+
 /** A reply whose last non-empty line is exactly NO_REPLY stays out of the room timeline. */
 export function isNoReply(text: string): boolean {
   const lines = text.trimEnd().split("\n");

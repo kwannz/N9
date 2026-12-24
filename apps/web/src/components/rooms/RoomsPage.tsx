@@ -40,6 +40,7 @@ import { MemberSessionView } from "./MemberSessionView";
 import { RoomView } from "./RoomView";
 import { roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
+import { WakeMemberButton } from "./WakeMemberButton";
 import { Button } from "../ui/button";
 import { SidebarInset } from "../ui/sidebar";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
@@ -118,34 +119,65 @@ const STATUS_DOT: Record<RoomMemberWorkStatus, string> = {
 function MemberNavItem(props: {
   readonly environmentId: EnvironmentIdType;
   readonly roomId: RoomId;
+  readonly room: RoomSummary["room"];
+  readonly paused: boolean;
+  readonly pending: RoomSummary["state"]["pending"];
   readonly member: RoomInstanceMember;
   readonly selected: boolean;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
   readonly onNavigate?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const navigate = useNavigate();
   const state = roomMemberSessionState(props.member, props.snapshot);
   const label = workStatusLabel(state.status, gt);
   return (
-    <Link
-      to="/rooms/$roomId"
-      params={{ roomId: props.roomId }}
-      search={{ env: props.environmentId, member: props.member.memberId }}
-      onClick={props.onNavigate}
+    <div
       data-selected={props.selected ? "true" : undefined}
-      className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-start hover:bg-accent data-[selected=true]:bg-accent"
+      className="flex items-center gap-1 rounded-md pe-1 hover:bg-accent data-[selected=true]:bg-accent"
     >
-      <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 font-medium text-3xs text-primary">
-        {props.member.name.slice(0, 1).toUpperCase()}
-      </span>
-      <span className="min-w-0 flex-1 truncate text-sm">{props.member.name}</span>
-      <span
-        role="img"
-        aria-label={label}
-        className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[state.status])}
+      <Link
+        to="/rooms/$roomId"
+        params={{ roomId: props.roomId }}
+        search={{ env: props.environmentId, member: props.member.memberId }}
+        onClick={props.onNavigate}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-start"
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 font-medium text-3xs text-primary">
+          {props.member.name.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-sm">{props.member.name}</span>
+        <span
+          role="img"
+          aria-label={label}
+          className={cn("size-1.5 shrink-0 rounded-full", STATUS_DOT[state.status])}
+        />
+        <span className="shrink-0 text-3xs text-muted-foreground">{label}</span>
+      </Link>
+      <WakeMemberButton
+        environmentId={props.environmentId}
+        roomId={props.roomId}
+        room={props.room}
+        paused={props.paused}
+        pending={props.pending}
+        member={props.member}
+        sessionStatus={state.status}
+        size="compact"
+        variant="ghost"
+        onWoken={(threadId) => {
+          props.onNavigate?.();
+          void navigate({
+            to: "/rooms/$roomId",
+            params: { roomId: props.roomId },
+            search: {
+              env: props.environmentId,
+              member: props.member.memberId,
+              ...(threadId === null ? {} : { thread: threadId }),
+            },
+          });
+        }}
       />
-      <span className="shrink-0 text-3xs text-muted-foreground">{label}</span>
-    </Link>
+    </div>
   );
 }
 
@@ -248,6 +280,9 @@ function RoomNavItem(props: {
                 key={member.memberId}
                 environmentId={props.environmentId}
                 roomId={summary.room.id}
+                room={summary.room}
+                paused={summary.state.paused}
+                pending={summary.state.pending}
                 member={member}
                 selected={rowSelected && props.selectedMemberId === member.memberId}
                 snapshot={props.snapshot}

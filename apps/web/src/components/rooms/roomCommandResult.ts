@@ -10,7 +10,7 @@ import {
   roomModelFailureKind,
   type RoomModelFailureKind,
 } from "@n9tools/client-runtime/state/rooms";
-import { m } from "../../i18n/messages";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export interface RoomCommandFailureInfo {
   readonly kind: RoomModelFailureKind | null;
@@ -30,4 +30,46 @@ export function roomCommandFailureInfo<A, E>(
 
 export function roomCommandFailure<A, E>(result: AsyncResult.AsyncResult<A, E>): string | null {
   return roomCommandFailureInfo(result)?.message ?? null;
+}
+
+function localizedModelFailure(
+  kind: RoomModelFailureKind | null,
+  resolve: MessageResolver,
+): string | null {
+  return kind === "default_model_missing"
+    ? resolve(msg("Choose a default model in Settings before creating a room in this folder."))
+    : kind === "provider_disabled"
+      ? resolve(
+          msg(
+            "The selected provider is disabled for this project. Choose another model or update its project settings.",
+          ),
+        )
+      : kind === "provider_unavailable"
+        ? resolve(
+            msg(
+              "The selected provider is unavailable. Choose another model or check provider settings.",
+            ),
+          )
+        : kind === "model_unavailable"
+          ? resolve(
+              msg(
+                "The selected model is not available for its provider. Choose another model or update the provider.",
+              ),
+            )
+          : kind === "invalid_model_options"
+            ? resolve(
+                msg(
+                  "The selected model options are not supported. Choose another model or reset its options.",
+                ),
+              )
+            : null;
+}
+
+export function roomCommandFailureLocalized<A, E>(
+  result: AsyncResult.AsyncResult<A, E>,
+  resolve: MessageResolver,
+): string | null {
+  const info = roomCommandFailureInfo(result);
+  if (info === null) return null;
+  return localizedModelFailure(info.kind, resolve) ?? info.message;
 }

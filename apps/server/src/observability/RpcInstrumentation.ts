@@ -264,6 +264,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.roomsStop]: "rooms",
   [WS_METHODS.roomsUpdateMemberHeartbeat]: "rooms",
   [WS_METHODS.roomsRunHeartbeatNow]: "rooms",
+  [WS_METHODS.roomsWakeMember]: "rooms",
   [WS_METHODS.roomsInstantiateMember]: "rooms",
   [WS_METHODS.roomsUpdateMemberInstance]: "rooms",
   [WS_METHODS.roomsPreviewMemberUpgrade]: "rooms",

@@ -538,7 +538,7 @@ describe("room projection", () => {
 });
 
 describe("room projection of server-authored deliveries", () => {
-  const marker = (kind: "heartbeat" | "ask_expired") => ({
+  const marker = (kind: "heartbeat" | "ask_expired" | "wake") => ({
     version: 1 as const,
     records: [
       {
@@ -551,7 +551,7 @@ describe("room projection of server-authored deliveries", () => {
           epoch: 0,
           kind,
           author:
-            kind === "heartbeat"
+            kind === "heartbeat" || kind === "wake"
               ? { kind: "human" as const, name: "You" }
               : { kind: "bot" as const, botId: "bot-id:blue", name: "blue" },
         },
@@ -636,6 +636,44 @@ describe("room projection of server-authored deliveries", () => {
           ["message", "assistant:after"],
         ],
       );
+    }),
+  );
+
+  it.effect("hides direct wake prompts from the public timeline", () =>
+    Effect.sync(() => {
+      const items = projectRoomTimeline({
+        room: {
+          id: roomId,
+          name: "Timeline",
+          projectId: "project" as never,
+          folders: [],
+          hostThreadId: hostThread,
+          replyPolicy: "mentions",
+          handoffLimit: 3,
+          epoch: 0,
+          paused: false,
+          archivedAt: null,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+        members,
+        state: emptyRoomRouteState(roomId, 3),
+        rows: [
+          {
+            eventSequence: 1,
+            message: message({
+              id: "room:wake",
+              threadId: redThread,
+              role: "user",
+              text: "Wake up, red",
+              runId: "run:wake",
+              minute: 1,
+              context: marker("wake") as never,
+            }),
+          },
+        ],
+      });
+      assert.deepStrictEqual(items, []);
     }),
   );
 });

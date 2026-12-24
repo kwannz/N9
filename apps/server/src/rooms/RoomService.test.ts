@@ -75,6 +75,7 @@ import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionMana
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "../bots/BotService.ts";
+import * as RoomMemberService from "./RoomMemberService.ts";
 import { CurrentCaller, type CallerContext } from "./access/RoomManagementGuard.ts";
 import { executeThreadStop } from "./RoomStop.ts";
 import * as RoomService from "./RoomService.ts";
@@ -172,6 +173,7 @@ interface CreatedThreadShell {
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
   readonly bots: BotService.BotService["Service"];
+  readonly members: RoomMemberService.RoomMemberService["Service"];
   readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
   readonly threadCreates: Ref.Ref<ReadonlyArray<ThreadCreateCommand>>;
   readonly threadDeletes: Ref.Ref<ReadonlyArray<ThreadDeleteCommand>>;
@@ -592,6 +594,11 @@ const withHarness = <A, E>(
       Layer.provide(settingsLayer),
       Layer.provide(providerLayer),
     );
+    const membersLayer = RoomMemberService.layer.pipe(
+      Layer.provide(database),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
+    );
     return yield* Effect.gen(function* () {
       yield* runMigrations();
       const setupSql = yield* SqlClient.SqlClient;
@@ -606,9 +613,11 @@ const withHarness = <A, E>(
       `;
       const rooms = yield* RoomService.RoomService;
       const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
       return yield* use({
         rooms,
         bots,
+        members,
         dispatched,
         threadCreates,
         threadDeletes,
@@ -629,7 +638,15 @@ const withHarness = <A, E>(
     }).pipe(
       Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
       Effect.provide(
-        Layer.mergeAll(database, layer, mcpLayer, botsLayer, settingsLayer, providerLayer),
+        Layer.mergeAll(
+          database,
+          layer,
+          mcpLayer,
+          botsLayer,
+          membersLayer,
+          settingsLayer,
+          providerLayer,
+        ),
       ),
     );
   });
@@ -8444,6 +8461,324 @@ describe("room host model validation closure", () => {
             }),
           ],
         },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("RoomService wakeMember", () => {
+  const selection = (
+    instanceId: string,
+    model: string,
+    options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>,
+  ) =>
+    ({
+      instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    }) as unknown as ModelSelection;
+  const effortDescriptor = {
+    id: "effort",
+    label: "Effort",
+    type: "select" as const,
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+    ],
+    currentValue: "low",
+  };
+  const providers = [
+    providerFixture({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: [
+        {
+          slug: "claude-opus-5-5",
+          aliases: ["opus"],
+          capabilities: { optionDescriptors: [effortDescriptor] },
+        },
+      ],
+    }),
+  ];
+  const botSpec: BotTemplateSpec = {
+    persona: "reviewer",
+    defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+    runtimeModeLimit: "full-access",
+    allowMcp: true,
+    skills: [],
+    seedNotes: [],
+  };
+
+  it.effect(
+    "creates a member thread with its effective model options and replays by commandId",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const room = yield* harness.rooms.createRoom(roomInput(4));
+              const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+              const otherBot = yield* harness.bots.create({ name: "Quill", spec: botSpec });
+              const member = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: bot.botId as BotId,
+                overrides: {
+                  defaultModel: {
+                    mode: "override",
+                    value: selection("claudeAgent", "opus", [{ id: "effort", value: "high" }]),
+                  },
+                },
+              });
+              const otherMember = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: otherBot.botId as BotId,
+                modelSelection: selection("claudeAgent", "opus", [{ id: "effort", value: "low" }]),
+              });
+              assert.strictEqual(member.currentThreadId, null);
+              assert.deepStrictEqual(otherMember.overrides.defaultModel, {
+                mode: "override",
+                value: selection("claudeAgent", "claude-opus-5-5", [
+                  { id: "effort", value: "low" },
+                ]),
+              });
+              const memberId = RoomMemberId.make(member.instanceId);
+              const result = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-1",
+              });
+              assert.strictEqual(result.roomId, room.room.id);
+              assert.strictEqual(result.memberId, memberId);
+              assert.isFalse(String(result.threadId).startsWith("pending:"));
+              const creates = yield* Ref.get(harness.threadCreates);
+              assert.lengthOf(creates, 1);
+              assert.strictEqual(creates[0]!.threadId, result.threadId);
+              assert.deepStrictEqual(
+                creates[0]!.modelSelection,
+                selection("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "high" }]),
+              );
+              const dispatches = yield* Ref.get(harness.dispatched);
+              assert.lengthOf(dispatches, 1);
+              assert.strictEqual(dispatches[0]!.threadId, result.threadId);
+              assert.include(dispatches[0]!.text, "Wake up, Scout");
+              assert.include(JSON.stringify(dispatches[0]!.context), '"kind":"wake"');
+              const sql = yield* SqlClient.SqlClient;
+              const rows = yield* sql<{
+                readonly current_thread_id: string | null;
+                readonly overrides_json: string;
+              }>`
+              SELECT current_thread_id, overrides_json FROM room_member_instances
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+              assert.strictEqual(rows[0]?.current_thread_id, result.threadId);
+              assert.deepStrictEqual(
+                (
+                  JSON.parse(rows[0]!.overrides_json) as {
+                    readonly defaultModel?: unknown;
+                  }
+                ).defaultModel,
+                {
+                  mode: "override",
+                  value: selection("claudeAgent", "claude-opus-5-5", [
+                    { id: "effort", value: "high" },
+                  ]),
+                },
+              );
+              const bindings = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_instance_threads
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+                AND binding_status = 'active'
+            `;
+              assert.deepStrictEqual(
+                bindings.map((row) => row.thread_id),
+                [String(result.threadId)],
+              );
+              const after = yield* harness.rooms.getRoom(room.room.id);
+              assert.strictEqual(after.state.handoffCount, 0);
+              assert.lengthOf(after.state.pending, 0);
+              const replayed = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-1",
+              });
+              assert.deepStrictEqual(replayed, result);
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+              const conflict = yield* harness.rooms
+                .wakeMember({
+                  roomId: room.room.id,
+                  memberId: RoomMemberId.make(otherMember.instanceId),
+                  commandId: "wake-1",
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(conflict), "conflict");
+            }),
+          { providers },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("reuses an active thread, rejects busy members, and applies room/folder bounds", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const threadId = blueThread;
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.room.id}, ${member.instanceId}, ${projectId}, 'mounted', 'active',
+                ${threadId}, NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`
+              UPDATE room_member_instances SET current_thread_id = ${threadId}
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+            const memberId = RoomMemberId.make(member.instanceId);
+            const beforeCreates = (yield* Ref.get(harness.threadCreates)).length;
+            const reused = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+            });
+            assert.strictEqual(reused.threadId, threadId);
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, beforeCreates);
+            const dispatches = yield* Ref.get(harness.dispatched);
+            assert.lengthOf(dispatches, 1);
+            assert.strictEqual(dispatches[0]!.threadId, threadId);
+
+            yield* Ref.update(harness.busy, (current) => new Set([...current, threadId]));
+            const busy = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-busy" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(busy), "conflict");
+            assert.include(busy.message, "already running");
+            yield* Ref.update(harness.busy, (current) => {
+              const next = new Set(current);
+              next.delete(threadId);
+              return next;
+            });
+            yield* Ref.update(harness.waiting, (current) => new Set([...current, threadId]));
+            const waiting = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-waiting" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(waiting), "conflict");
+            yield* Ref.update(harness.waiting, () => new Set());
+
+            yield* harness.rooms.setFolderAccess({
+              roomId: room.room.id,
+              projectId,
+              access: "read-only",
+            });
+            const bot2 = yield* harness.bots.create({ name: "ReadOnly", spec: botSpec });
+            const readOnlyMember = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot2.botId as BotId,
+            });
+            const readOnlyWake = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId: RoomMemberId.make(readOnlyMember.instanceId),
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const created = creates.find((command) => command.threadId === readOnlyWake.threadId);
+            assert.isDefined(created);
+            assert.strictEqual(created!.runtimeMode, "approval-required");
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects human, removed, paused, archived, legacy, and unknown members", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const human = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make("human:room"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(human), "invalid_request");
+            assert.include(human.message, "Only bot members");
+            const unknown = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make("rmi:missing"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(unknown), "not_found");
+            yield* sql`
+              UPDATE room_member_instances SET status = 'removed', removed_at = '2026-01-02T00:00:00.000Z'
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+            const removed = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make(member.instanceId),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(removed), "conflict");
+            assert.include(removed.message, "removed");
+
+            const activeBot = yield* harness.bots.create({ name: "Active", spec: botSpec });
+            const activeMember = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: activeBot.botId as BotId,
+            });
+            const activeId = RoomMemberId.make(activeMember.instanceId);
+            yield* harness.rooms.stop(room.room.id);
+            const paused = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(paused), "paused");
+            yield* harness.rooms.resume(room.room.id);
+            yield* harness.rooms.archive(room.room.id);
+            const archived = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(archived), "invalid_request");
+            assert.include(archived.message, "archived");
+            yield* harness.rooms.unarchive(room.room.id);
+            yield* sql`
+              UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${room.room.id}
+            `;
+            const legacy = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(legacy), "invalid_request");
+            assert.include(legacy.message, "not bound to a project");
+          }),
+        { providers },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

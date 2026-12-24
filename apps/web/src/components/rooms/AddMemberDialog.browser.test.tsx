@@ -2,13 +2,18 @@
 // 职责：验证 AddMemberDialog 的 DEF-08 滚动布局类、模板列表过滤与实例化载荷。
 // 边界：以最小 query/command 替身隔离 WebSocket 运行时。
 import {
+  BotId,
   BotTemplateId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type Bot,
   type BotTemplate,
   type BotTemplateSpec,
   type RoomSummary,
+  type ServerProvider,
 } from "@n9tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -17,6 +22,45 @@ import { page, userEvent } from "vite-plus/test/browser";
 const home = ProjectId.make("project:home");
 const api = ProjectId.make("project:api");
 const model = { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" };
+const reasoningModel = {
+  instanceId: ProviderInstanceId.make("n9"),
+  model: "deepseek-reasoner",
+  options: [{ id: "effort", value: "high" as const }],
+};
+const provider = {
+  instanceId: ProviderInstanceId.make("n9"),
+  driver: ProviderDriverKind.make("n9"),
+  displayName: "N9",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [
+    { slug: "deepseek-chat", name: "DeepSeek Chat", isCustom: false, capabilities: null },
+    {
+      slug: "deepseek-reasoner",
+      name: "DeepSeek Reasoner",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            options: [
+              { id: "low", label: "Low" },
+              { id: "high", label: "High" },
+            ],
+            currentValue: "low",
+          },
+        ],
+      },
+    },
+  ],
+  slashCommands: [],
+  skills: [],
+} as unknown as ServerProvider;
 const spec: BotTemplateSpec = {
   persona: "Reviewer",
   defaultModel: model,
@@ -48,6 +92,9 @@ const oldTemplate: BotTemplate = {
 
 const state = vi.hoisted(() => ({
   templates: [] as ReadonlyArray<BotTemplate>,
+  bots: [] as ReadonlyArray<Bot>,
+  providers: [] as ReadonlyArray<ServerProvider>,
+  settings: null as unknown,
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
 }));
 
@@ -72,7 +119,7 @@ vi.mock(import("../../state/query"), async (original) => ({
       atom?.__key === "templates"
         ? { templates: state.templates }
         : atom?.__key === "bots"
-          ? { bots: [] }
+          ? { bots: state.bots }
           : atom?.__key === "versions"
             ? { versions: [{ version: 2 }, { version: 1 }] }
             : null;
@@ -99,7 +146,7 @@ vi.mock(
         },
         addBotMember: {
           __key: "addBotMember",
-          permissionAtom: () => Atom.make(false),
+          permissionAtom: () => Atom.make(true),
         },
       },
       botEnvironment: {
@@ -123,12 +170,35 @@ vi.mock(
         },
     }) as never,
 );
+vi.mock(
+  import("../../hooks/useSettings"),
+  () => ({ useEnvironmentSettings: () => state.settings }) as never,
+);
+vi.mock(import("../../state/server"), async () => {
+  const { Atom: AtomModule } = await import("effect/reactivity");
+  return {
+    serverEnvironment: {
+      providersValueAtom: () => AtomModule.make(state.providers),
+    },
+  } as never;
+});
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { AddMemberDialog } from "./AddMemberDialog";
 
 const environmentId = EnvironmentId.make("env");
+state.settings = {
+  ...DEFAULT_SERVER_SETTINGS,
+  providerInstances: {
+    [ProviderInstanceId.make("n9")]: {
+      driver: ProviderDriverKind.make("n9"),
+      enabled: true,
+      config: {},
+    },
+  },
+};
+state.providers = [provider];
 
 function roomSummary(): RoomSummary {
   return {
@@ -356,5 +426,91 @@ describe("AddMemberDialog", () => {
     expect(rect.bottom).toBeLessThanOrEqual(window.innerHeight);
     expect(rect.top).toBeGreaterThanOrEqual(0);
     await expect.element(page.getByRole("button", { name: "Add member" })).toBeVisible();
+  });
+
+  it("instantiates a template member with an explicit model and reasoning level", async () => {
+    state.templates = [reviewerTemplate];
+    state.bots = [];
+    state.calls = [];
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={roomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Template" }));
+    await userEvent.click(page.getByRole("option", { name: "Reviewer" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Reasoner (n9)" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Reasoning level" }));
+    await userEvent.click(page.getByRole("option", { name: "High" }));
+    await userEvent.click(page.getByRole("button", { name: "Add member" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId: "room:1",
+          templateId: "tpl:reviewer",
+          version: 2,
+          copySeedNotes: true,
+          folderAccess: { kind: "all_mounted" },
+          overrides: {
+            defaultModel: { mode: "override", value: reasoningModel },
+          },
+        },
+      });
+  });
+
+  it("joins an existing Bot with a per-room model override", async () => {
+    state.templates = [];
+    state.calls = [];
+    state.bots = [
+      {
+        botId: BotId.make("bot:scout"),
+        name: "Scout",
+        status: "active",
+        templateId: reviewerTemplate.templateId,
+        pinnedVersion: 1,
+        baseline: spec,
+        overrides: {},
+        standaloneThreadId: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        deletedAt: null,
+      },
+    ];
+    await using screen = await render(
+      <AddMemberDialog
+        environmentId={environmentId}
+        room={roomSummary()}
+        open
+        onOpenChange={() => {}}
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Bot" }));
+    await userEvent.click(page.getByRole("option", { name: "Scout" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Default model" }));
+    await userEvent.click(page.getByRole("option", { name: "N9 · DeepSeek Reasoner (n9)" }));
+    await userEvent.click(page.getByRole("combobox", { name: "Reasoning level" }));
+    await userEvent.click(page.getByRole("option", { name: "High" }));
+    await userEvent.click(page.getByRole("button", { name: "Add Bot" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId: "room:1",
+          botId: BotId.make("bot:scout"),
+          folderAccess: { kind: "all_mounted" },
+          overrides: {
+            defaultModel: { mode: "override", value: reasoningModel },
+          },
+        },
+      });
   });
 });

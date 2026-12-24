@@ -1462,6 +1462,8 @@ const makeRoomMemberService = Effect.gen(function* () {
                 displayName: input.displayName ?? null,
                 folderAccess: input.folderAccess ?? null,
                 capabilities: input.capabilities ?? null,
+                overrides: input.overrides ?? null,
+                modelSelection: input.modelSelection ?? null,
               },
               postCommit: () => ({ stopFences }),
               run: Effect.gen(function* () {
@@ -1543,10 +1545,35 @@ const makeRoomMemberService = Effect.gen(function* () {
                   decodeUnknownJson(bot.overrides_json).pipe(Option.flatMap(decodeOverrides)),
                   () => ({}) as RoomMemberOverrides,
                 );
+                if (
+                  input.modelSelection !== undefined &&
+                  input.overrides?.defaultModel !== undefined
+                ) {
+                  return yield* new RoomError({
+                    code: "invalid_request",
+                    message:
+                      "Provide either modelSelection or overrides.defaultModel for a Bot member, not both.",
+                  });
+                }
+                const requestedOverrides: RoomMemberOverrides = {
+                  ...input.overrides,
+                  ...(input.modelSelection === undefined
+                    ? {}
+                    : {
+                        defaultModel: {
+                          mode: "override" as const,
+                          value: input.modelSelection,
+                        },
+                      }),
+                };
+                const mergedOverrides =
+                  Object.keys(requestedOverrides).length === 0
+                    ? parsedOverrides
+                    : { ...parsedOverrides, ...requestedOverrides };
                 const normalized = yield* normalizeMemberModel(
                   input.roomId,
                   baselineSpec.value,
-                  parsedOverrides,
+                  mergedOverrides,
                 );
                 const baselineJson =
                   normalized.baseline === baselineSpec.value

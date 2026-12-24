@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BotTemplateId, BotTemplateSpec, BotTemplateVersionNumber } from "./botTemplate.ts";
+import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { BotId, RoomId } from "./room.ts";
 import {
@@ -228,6 +229,10 @@ export const RoomAddBotMemberInput = Schema.Struct({
   displayName: Schema.optional(TrimmedNonEmptyString),
   folderAccess: Schema.optional(MemberFolderAccess),
   capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
+  /** Room-scoped overrides, such as a member default model different from the Bot default. */
+  overrides: Schema.optional(RoomMemberOverrides),
+  /** Convenience default-model override for the joining member; mutually exclusive with overrides.defaultModel. */
+  modelSelection: Schema.optional(ModelSelection),
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomAddBotMemberInput = typeof RoomAddBotMemberInput.Type;

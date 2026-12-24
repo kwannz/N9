@@ -182,8 +182,8 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       });
       continue;
     }
-    // 心跳与提醒是服务端写给单个 bot 的，不进时间线；过期只留一条通知。
-    if (marker.kind === "heartbeat" || marker.kind === "nudge") continue;
+    // 心跳、直接唤醒与提醒是服务端写给单个 bot 的，不进时间线；过期只留一条通知。
+    if (marker.kind === "heartbeat" || marker.kind === "nudge" || marker.kind === "wake") continue;
     if (marker.kind === "ask_expired") {
       const asker = memberByThread.get(message.threadId);
       if (asker === undefined || asker.kind !== "bot" || marker.author.kind !== "bot") continue;

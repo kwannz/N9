@@ -1,7 +1,7 @@
 # N9-Harness（lixeo/N9）项目说明
 
 > 本文档说明本仓库与上游 N9 的关系、在原始 N9 基础上所做的主要改动与调整，以及上游同步来源与方式。
-> 截至 2026-12-23，对应应用版本 `0.4.0`，`main` 为 `857131e9`。
+> 截至 2026-12-24，对应应用版本 `0.4.0`，`main` 为 `5cee3542`。
 
 ## 1. 仓库关系与上游来源
 
@@ -77,7 +77,14 @@ git merge --no-ff vX.Y.Z
 - Worker dispatch 缺失 explicit/lease 模型时读取成员 effective defaultModel，再回落项目默认；无可用模型时 fail-closed 报错，不再使用 `n9/deepseek-chat` 硬编码。
 - 模板/Bot/成员摘要与选择器显示 `实例名 · 模型名 (instanceId)`；成员编辑器使用成员 pinned baseline 的默认模型。
 
-## 3. Fork 迁移账本（F001–F029）
+### 2.6 Room 成员默认模型/推理等级、直接唤醒与 Bot 配置同步（item 640）
+
+- 成员添加（模板实例化与加入已有 Bot）和成员设置均可选择底层 Agent（provider instance + model）及推理等级（`ModelSelection.options` 中的 reasoning/effort 选项），支持继承模板/Bot 默认或显式覆盖；`rooms.addBotMember` 同时接受 `overrides` 与 `modelSelection`（两者互斥），服务端统一校验并规范化 alias/options。
+- 成员默认模型或推理等级变更、以及 `bots.update` / `bots.upgrade` 经 `syncMemberships` 同步关联房间成员与活跃线程，按完整 `ModelSelection`（含 options）判断是否派发 `thread.model-selection.set`；Room 级成员 override 优先且不被 Bot 更新丢失。
+- 新增 `rooms.wakeMember` RPC（`{ roomId, memberId, commandId? }`）及 `ROOM_ACTIONS`、WS 方法表、contracts RPC、client-runtime 命令与权限接线；仅允许 project-bound、未归档、未停止房间的 active bot 成员，复用已有活跃线程或按目录/只读/scratch 规则与 room/host/org bounds 创建线程，再派发一次固定唤醒 turn（wake 标记不进入公共时间线、不计 handoff），`commandId` 回执幂等；忙碌/运行中成员返回明确冲突错误。
+- Web 成员会话页空态与左侧展开成员行提供 **Wake** 按钮，归档/停止/legacy/忙碌状态禁用并说明原因；文档、集成/浏览器测试与证据文件同步更新。
+
+## 4. Fork 迁移账本（F001–F029）
 
 - 迁移目录：`apps/server/src/persistence/ForkMigrations/`，独立账本表 `fork_sql_migrations`，由 `apps/server/src/persistence/ForkMigrations.ts` 懒加载执行。
 - F001–F015：fork 账本基线、本地问题与 Rooms/RoomContext、动态工作流、摘要/置顶/索引、文件夹/管理员 Bot、归档、定时任务、成员心跳、帖子等。

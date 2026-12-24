@@ -178,6 +178,14 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
+    wakeMember: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:wake-member",
+      tag: WS_METHODS.roomsWakeMember,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
+    }),
     removeMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:remove-member",
       tag: WS_METHODS.roomsRemoveMember,
