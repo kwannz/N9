@@ -274,8 +274,12 @@ describe("isGatewayPaymentRequired", () => {
 describe("isGatewayKeyQuotaExceeded", () => {
   // rust/dataplane proxy.rs `payment_required` bodies, as each provider surfaces them.
   const QUOTA_MESSAGE = "API Key 配额不足（充值无法解除，请在控制台调整该 Key 配额或换用其他 Key）";
+  // The dataplane's wording since it started naming the remaining quota (seen on the live stack).
+  const QUOTA_MESSAGE_NOW =
+    "该 API Key 的额度不足：剩余 ¥0.0000000001，本次需预留 ¥0.000262。充值无法解除，请传入较小的 max_tokens，或在控制台新建 Key";
   const quotaErrors = [
     `402 ${QUOTA_MESSAGE}`,
+    `402 ${QUOTA_MESSAGE_NOW}`,
     `API Error: 402 {"error":{"message":"${QUOTA_MESSAGE}","type":"insufficient_quota","code":"api_key_quota_exceeded","quota":"1","quota_used":"1","required":"0.04","unit":"CNY"}}`,
     'unexpected status 402 Payment Required: {"error":{"code":"api_key_quota_exceeded"}}',
   ];

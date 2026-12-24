@@ -177,7 +177,7 @@ export const isGatewayPaymentRequired = (message: string | null | undefined): bo
  */
 export const isGatewayKeyQuotaExceeded = (message: string | null | undefined): boolean =>
   isGatewayPaymentRequired(message) &&
-  /api_key_quota_exceeded|API\s*Key\s*配额不足/iu.test(message ?? "");
+  /api_key_quota_exceeded|API\s*Key\s*的?\s*(?:配额|额度)不足/iu.test(message ?? "");
 
 /**
  * A second factor N9 forwards: a 6-digit TOTP, or a controlplane recovery code (`abcde-fghjk`,
