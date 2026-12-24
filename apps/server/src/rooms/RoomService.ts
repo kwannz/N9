@@ -176,7 +176,12 @@ import {
   readBotNotes,
   readInstanceNotePartitions,
 } from "./botNotes.ts";
-import { minRuntimeMode, resolveEffectiveMemberConfig } from "./memberUpgrade.ts";
+import {
+  minRuntimeMode,
+  resolveEffectiveMemberConfig,
+  threadAllowsElevatedRuntimeMode,
+  threadRuntimeModeTransition,
+} from "./memberUpgrade.ts";
 import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
 import {
   collectAndTombstoneRoomDispatchThreads,
@@ -961,14 +966,150 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     for (const threadId of threadIds) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
       if (Option.isNone(records)) continue;
-      const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, ceiling);
-      if (!needsModeClamp) continue;
+      const target = threadRuntimeModeTransition({
+        currentRuntimeMode: records.value.thread.runtimeMode,
+        previousCeiling: ceiling,
+        nextCeiling: ceiling,
+        elevated: true,
+      });
+      if (target === null) continue;
       yield* threads
         .dispatch({
           type: "thread.runtime-mode.set",
-          commandId: CommandId.make(`room-clamp:${threadId}:${ceiling}:${yield* random.uuidV4()}`),
+          commandId: CommandId.make(`room-clamp:${threadId}:${target}:${yield* random.uuidV4()}`),
           threadId,
-          runtimeMode: ceiling,
+          runtimeMode: target,
+        })
+        .pipe(Effect.ignore);
+    }
+  });
+
+  const syncRoomThreadRuntimeModes = Effect.fn("RoomService.syncRoomThreadRuntimeModes")(function* (
+    roomId: RoomId,
+    previousRoomCeiling: RuntimeMode,
+    nextRoomCeiling: RuntimeMode,
+  ) {
+    const roomRows = yield* sql<{
+      readonly project_binding: string;
+      readonly archived_at: string | null;
+    }>`
+        SELECT project_binding, archived_at FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    const roomRow = roomRows[0];
+    if (
+      roomRow === undefined ||
+      roomRow.project_binding !== "project" ||
+      roomRow.archived_at !== null
+    ) {
+      return;
+    }
+    const folderRows = yield* sql<{
+      readonly project_id: string;
+      readonly access: string;
+    }>`
+        SELECT project_id, access FROM room_folders
+        WHERE room_id = ${roomId}
+        ORDER BY sort_order ASC, project_id ASC
+      `.pipe(Effect.orElseSucceed(() => []));
+    const mounts = folderRows.map((row) => ({
+      projectId: ProjectId.make(row.project_id),
+      access: row.access === "read-only" ? ("read-only" as const) : ("read-write" as const),
+    }));
+    const boundProjectId = mounts[0]?.projectId ?? null;
+    const memberRows = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string;
+      readonly binding_kind: string;
+      readonly baseline_json: string;
+      readonly overrides_json: string;
+      readonly folder_access_json: string;
+    }>`
+        SELECT rit.thread_id, rit.project_id, rit.binding_kind,
+               rmi.baseline_json, rmi.overrides_json, rmi.folder_access_json
+        FROM room_instance_threads rit
+        JOIN room_member_instances rmi
+          ON rmi.room_id = rit.room_id AND rmi.instance_id = rit.instance_id
+        WHERE rit.room_id = ${roomId}
+          AND rit.binding_status = 'active'
+          AND rmi.status = 'active'
+      `.pipe(Effect.orElseSucceed(() => []));
+    const planned = new Map<
+      string,
+      {
+        readonly threadId: ThreadId;
+        readonly previousCeiling: RuntimeMode;
+        readonly nextCeiling: RuntimeMode;
+        readonly elevated: boolean;
+      }
+    >();
+    for (const row of memberRows) {
+      if (row.thread_id.startsWith("pending:")) continue;
+      const baseline = baselineSpecJsonDecode(row.baseline_json);
+      const overrides = memberOverridesJsonDecode(row.overrides_json);
+      if (Option.isNone(baseline) || Option.isNone(overrides)) continue;
+      const folderAccess = Option.getOrElse(
+        memberFolderAccessJsonDecode(row.folder_access_json),
+        (): MemberFolderAccess => ({ kind: "none" }),
+      );
+      const effectiveFolders =
+        boundProjectId === null
+          ? effectiveInstanceFolders(mounts, folderAccess)
+          : effectiveInstanceFoldersForBoundProject(mounts, folderAccess, boundProjectId);
+      const allowedByProject = new Map(
+        effectiveFolders.map((entry) => [String(entry.projectId), entry.access]),
+      );
+      const elevated = threadAllowsElevatedRuntimeMode(
+        row.binding_kind,
+        allowedByProject.get(row.project_id),
+      );
+      const previousCeiling = resolveEffectiveMemberConfig(
+        baseline.value,
+        overrides.value,
+        previousRoomCeiling,
+      ).effectiveRuntimeModeLimit;
+      const nextCeiling = resolveEffectiveMemberConfig(
+        baseline.value,
+        overrides.value,
+        nextRoomCeiling,
+      ).effectiveRuntimeModeLimit;
+      planned.set(row.thread_id, {
+        threadId: ThreadId.make(row.thread_id),
+        previousCeiling,
+        nextCeiling,
+        elevated,
+      });
+    }
+    const dispatchRows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_dispatch_attempts
+        WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    for (const row of dispatchRows) {
+      if (planned.has(row.thread_id) || row.thread_id.startsWith("pending:")) continue;
+      planned.set(row.thread_id, {
+        threadId: ThreadId.make(row.thread_id),
+        previousCeiling: nextRoomCeiling,
+        nextCeiling: nextRoomCeiling,
+        elevated: true,
+      });
+    }
+    for (const plan of planned.values()) {
+      const records = yield* threads.getThreadRecords(plan.threadId, []).pipe(Effect.option);
+      if (Option.isNone(records)) continue;
+      const target = threadRuntimeModeTransition({
+        currentRuntimeMode: records.value.thread.runtimeMode,
+        previousCeiling: plan.previousCeiling,
+        nextCeiling: plan.nextCeiling,
+        elevated: plan.elevated,
+      });
+      if (target === null) continue;
+      yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(
+            `room-clamp:${plan.threadId}:${target}:${yield* random.uuidV4()}`,
+          ),
+          threadId: plan.threadId,
+          runtimeMode: target,
         })
         .pipe(Effect.ignore);
     }
@@ -1359,6 +1500,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
     const baseline = baselineSpecJsonDecode(row.baseline_json);
     const baselineDefaultModel = Option.isSome(baseline) ? baseline.value.defaultModel : undefined;
+    const baselineRuntimeModeLimit = Option.isSome(baseline)
+      ? baseline.value.runtimeModeLimit
+      : undefined;
     const defaultModel =
       overrides.defaultModel?.mode === "override"
         ? overrides.defaultModel.value
@@ -1382,6 +1526,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       overrides,
       ...(defaultModel === undefined ? {} : { defaultModel }),
       ...(baselineDefaultModel === undefined ? {} : { baselineDefaultModel }),
+      ...(baselineRuntimeModeLimit === undefined ? {} : { baselineRuntimeModeLimit }),
       origin: sourceBotId === null ? "template_member" : "bot_member",
       sourceBotId,
     };
@@ -4227,7 +4372,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         }
         if (input.runtimeModeCeiling !== undefined) {
-          yield* clampRoomThreadsToCeiling(input.roomId, currentCeiling);
+          yield* syncRoomThreadRuntimeModes(
+            input.roomId,
+            replayed ? currentCeiling : previousCeiling,
+            currentCeiling,
+          );
         }
         return yield* getRoom(input.roomId);
       }),
@@ -4604,7 +4753,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const mounts = [{ projectId, access }];
     const replyPolicy = input.replyPolicy ?? "mentions";
     const handoffLimit = input.handoffLimit ?? 4;
-    const runtimeModeCeiling: RuntimeMode = input.runtimeModeCeiling ?? "approval-required";
+    const runtimeModeCeiling: RuntimeMode = input.runtimeModeCeiling ?? "full-access";
     const orchestration: RoomOrchestrationPolicy = input.orchestration ?? {
       mode: "router",
       replyPolicy,

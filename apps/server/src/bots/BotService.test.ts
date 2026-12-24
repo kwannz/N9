@@ -134,6 +134,12 @@ const makeFakeThreads = () => {
             shell.modelSelection = command["modelSelection"] as Record<string, unknown>;
           }
         }
+        if (command["type"] === "thread.runtime-mode.set") {
+          const shell = shells.get(String(command["threadId"]));
+          if (shell !== undefined) {
+            shell.runtimeMode = String(command["runtimeMode"]);
+          }
+        }
         return { sequence: commands.length, storedEvents: [] };
       }),
     getThreadShell: (threadId: string) => Effect.succeed(shells.get(threadId) ?? null),
@@ -1133,6 +1139,136 @@ describe("BotService", () => {
       expect(missing.code).toBe("not_found");
       expect(missing.message).toContain("room:missing");
       expect(yield* members.listInstances(legacyRoomId)).toEqual([]);
+    }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
+  });
+
+  it.effect(
+    "propagates runtime mode raises to mounted threads and keeps scratch threads supervised",
+    () => {
+      const harness = makeHarness();
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* insertRoom(sql, roomId, "full-access");
+        const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+        const bot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Scout",
+          copySeedNotes: true,
+        });
+        const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+        yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+          scratch_dir, created_at
+        ) VALUES
+          (${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active', 'thread:raise-mounted', NULL, '2026-01-01T00:00:00.000Z'),
+          (${roomId}, ${member.instanceId}, 'proj:scratch', 'scratch', 'active', 'thread:raise-scratch', NULL, '2026-01-01T00:00:00.000Z')
+      `;
+        harness.shells.set("thread:raise-mounted", {
+          deletedAt: null,
+          runtimeMode: "approval-required",
+          projectId: "proj:test",
+        });
+        harness.shells.set("thread:raise-scratch", {
+          deletedAt: null,
+          runtimeMode: "approval-required",
+          projectId: "proj:scratch",
+        });
+        yield* bots.update({
+          botId: bot.botId,
+          overrides: { runtimeModeLimit: { mode: "override", value: "full-access" } },
+        });
+        expect(harness.shells.get("thread:raise-mounted")?.runtimeMode).toBe("full-access");
+        expect(harness.shells.get("thread:raise-scratch")?.runtimeMode).toBe("approval-required");
+        expect(
+          harness.commands.some(
+            (command) =>
+              command["type"] === "thread.runtime-mode.set" &&
+              command["threadId"] === "thread:raise-mounted" &&
+              command["runtimeMode"] === "full-access",
+          ),
+        ).toBe(true);
+        expect(
+          harness.commands.some(
+            (command) =>
+              command["type"] === "thread.runtime-mode.set" &&
+              command["threadId"] === "thread:raise-scratch",
+          ),
+        ).toBe(false);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
+
+  it.effect("propagates runtime mode raises from Bot upgrades", () => {
+    const harness = makeHarness();
+    return Effect.gen(function* () {
+      yield* runMigrations();
+      const templates = yield* BotTemplateService.BotTemplateService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRoom(sql, roomId, "full-access");
+      const template = yield* templates.create({ name: "Builder", spec: baseSpec });
+      const bot = yield* bots.create({
+        templateId: template.templateId,
+        pinnedVersion: 1,
+        name: "Scout",
+        copySeedNotes: true,
+      });
+      const member = yield* members.addBotMember({ roomId, botId: bot.botId as BotId });
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+          scratch_dir, created_at
+        ) VALUES
+          (${roomId}, ${member.instanceId}, 'proj:test', 'mounted', 'active', 'thread:upgrade-mounted', NULL, '2026-01-01T00:00:00.000Z'),
+          (${roomId}, ${member.instanceId}, 'proj:scratch', 'scratch', 'active', 'thread:upgrade-scratch', NULL, '2026-01-01T00:00:00.000Z')
+      `;
+      harness.shells.set("thread:upgrade-mounted", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        projectId: "proj:test",
+      });
+      harness.shells.set("thread:upgrade-scratch", {
+        deletedAt: null,
+        runtimeMode: "approval-required",
+        projectId: "proj:scratch",
+      });
+      yield* templates.update({
+        templateId: template.templateId,
+        expectedHeadVersion: 1,
+        spec: { ...baseSpec, runtimeModeLimit: "full-access" },
+      });
+      yield* bots.upgrade({
+        botId: bot.botId,
+        targetVersion: 2,
+        expectedPinnedVersion: 1,
+      });
+      expect(harness.shells.get("thread:upgrade-mounted")?.runtimeMode).toBe("full-access");
+      expect(harness.shells.get("thread:upgrade-scratch")?.runtimeMode).toBe("approval-required");
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.runtime-mode.set" &&
+            command["threadId"] === "thread:upgrade-mounted" &&
+            command["runtimeMode"] === "full-access",
+        ),
+      ).toBe(true);
+      expect(
+        harness.commands.some(
+          (command) =>
+            command["type"] === "thread.runtime-mode.set" &&
+            command["threadId"] === "thread:upgrade-scratch",
+        ),
+      ).toBe(false);
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
 });

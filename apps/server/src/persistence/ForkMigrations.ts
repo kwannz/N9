@@ -62,6 +62,10 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
     () => import("./ForkMigrations/F027_ActiveShellIndexCovering.ts"),
   ],
   ["F028_RoomProjectBinding", () => import("./ForkMigrations/F028_RoomProjectBinding.ts")],
+  [
+    "F029_RoomRuntimeModeCeilingBackfill",
+    () => import("./ForkMigrations/F029_RoomRuntimeModeCeilingBackfill.ts"),
+  ],
 ];
 
 const forkMigrationId = (name: string): number => {

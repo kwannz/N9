@@ -248,6 +248,7 @@ describe("CreateRoomDialog folders", () => {
         mountedFolders: [{ projectId: home, access: "read-only" }],
         replyPolicy: "mentions",
         handoffLimit: 8,
+        runtimeModeCeiling: "full-access",
       },
     });
     expect(onCreated).toHaveBeenCalledWith("room:new");
@@ -369,6 +370,7 @@ describe("CreateRoomDialog folders", () => {
           instanceId: ProviderInstanceId.make("codex"),
           model: "deepseek-reasoner",
         },
+        runtimeModeCeiling: "full-access",
       },
     });
     expect(onCreated).toHaveBeenCalledWith("room:new");
@@ -443,6 +445,7 @@ describe("CreateRoomDialog folders", () => {
         mountedFolders: [{ projectId: home, access: "read-write" }],
         replyPolicy: "mentions",
         handoffLimit: 8,
+        runtimeModeCeiling: "full-access",
       },
     });
   });
@@ -892,5 +895,35 @@ describe("CreateRoomDialog folders", () => {
     await expect
       .element(page.getByRole("combobox", { name: "Default model" }))
       .toHaveTextContent("Codex · GPT (claudeAgent)");
+  });
+
+  it("defaults the room permission ceiling to full-access and submits a chosen ceiling", async () => {
+    setup();
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+        defaultProjectId={home}
+      />,
+    );
+    await expect
+      .element(page.getByRole("combobox", { name: "Room permission ceiling" }))
+      .toHaveTextContent("Full access");
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "ops room");
+    await userEvent.click(page.getByRole("combobox", { name: "Room permission ceiling" }));
+    await expect.element(page.getByRole("option", { name: "Supervised" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Supervised" }));
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    expect(state.calls[0]).toMatchObject({
+      environmentId,
+      input: {
+        name: "ops room",
+        projectId: home,
+        runtimeModeCeiling: "approval-required",
+      },
+    });
   });
 });

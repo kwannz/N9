@@ -255,6 +255,8 @@ export const RoomMember = Schema.Struct({
   defaultModel: Schema.optional(ModelSelection),
   /** Pinned baseline default model, independent of member overrides. */
   baselineDefaultModel: Schema.optional(ModelSelection),
+  /** Pinned baseline runtime mode limit, independent of member overrides. */
+  baselineRuntimeModeLimit: Schema.optional(RuntimeMode),
   /** `template_member` rows carry null; `bot_member` rows reference a Bot entity. */
   origin: Schema.optional(Schema.Literals(["template_member", "bot_member"])),
   sourceBotId: Schema.optional(Schema.NullOr(BotId)),
@@ -713,7 +715,7 @@ export const RoomCreateInput = Schema.Struct({
   hostThreadId: Schema.optional(ThreadId),
   replyPolicy: RoomReplyPolicy,
   handoffLimit: NonNegativeInt,
-  /** Room-wide runtime mode ceiling; defaults to `approval-required`. */
+  /** Room-wide runtime mode ceiling; defaults to `full-access` when creating a room. */
   runtimeModeCeiling: Schema.optional(RuntimeMode),
   /** Room orchestration policy; defaults to router mode using replyPolicy and handoffLimit. */
   orchestration: Schema.optional(RoomOrchestrationPolicy),

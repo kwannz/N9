@@ -8,6 +8,7 @@ import {
   type ProjectId,
   type RoomFolderAccessMode,
   type RoomReplyPolicy,
+  type RuntimeMode,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
@@ -45,6 +46,7 @@ import {
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
@@ -59,6 +61,7 @@ interface CreateRoomFormState {
   /** An explicit project choice; empty means derive from default/auto selection. */
   readonly projectId: string;
   readonly projectAccess: RoomFolderAccessMode;
+  readonly runtimeModeCeiling: RuntimeMode;
   readonly creatingProject: boolean;
   readonly newProjectName: string;
   readonly createdProjects: ReadonlyArray<CreatedProject>;
@@ -74,6 +77,7 @@ const EMPTY_FORM: CreateRoomFormState = {
   name: "",
   projectId: "",
   projectAccess: "read-write",
+  runtimeModeCeiling: "full-access",
   creatingProject: false,
   newProjectName: "",
   createdProjects: [],
@@ -152,6 +156,7 @@ export function CreateRoomDialog(props: {
     name,
     projectId: chosenProjectId,
     projectAccess,
+    runtimeModeCeiling,
     creatingProject,
     newProjectName,
     createdProjects,
@@ -357,6 +362,7 @@ export function CreateRoomDialog(props: {
         mountedFolders: [{ projectId: effectiveProjectId, access: projectAccess }],
         replyPolicy,
         handoffLimit: limit,
+        runtimeModeCeiling,
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
     });
@@ -576,6 +582,36 @@ export function CreateRoomDialog(props: {
                   <SelectItem value="read-write">
                     <T>Read-write</T>
                   </SelectItem>
+                </SelectPopup>
+              </Select>
+            </label>
+            <label className="flex flex-col gap-1.5 text-sm">
+              <span className="font-medium">
+                <T>Room permission ceiling</T>
+              </span>
+              <Select
+                value={runtimeModeCeiling}
+                disabled={submitting}
+                onValueChange={(value) => {
+                  if (
+                    value === "approval-required" ||
+                    value === "auto-accept-edits" ||
+                    value === "auto" ||
+                    value === "full-access"
+                  ) {
+                    updateForm({ runtimeModeCeiling: value });
+                  }
+                }}
+              >
+                <SelectTrigger aria-label={gt`Room permission ceiling`}>
+                  <SelectValue>{messages(runtimeModeConfig[runtimeModeCeiling].label)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {runtimeModeOptions.map((mode) => (
+                    <SelectItem key={mode} value={mode}>
+                      {messages(runtimeModeConfig[mode].label)}
+                    </SelectItem>
+                  ))}
                 </SelectPopup>
               </Select>
             </label>

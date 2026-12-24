@@ -3903,6 +3903,10 @@ it.effect(
             },
             commandId: CommandId.make("cmd-r6-legacy-upgrade"),
           });
+          assert.strictEqual(
+            (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
+            "full-access",
+          );
           yield* orchestrator.dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make("cmd-r6-legacy-raise"),
@@ -4114,6 +4118,7 @@ it.effect(
             runtimeModeCeiling: "full-access",
             commandId: CommandId.make("cmd-r6-ceiling-up"),
           });
+          assert.strictEqual(yield* threadMode(), "full-access");
           yield* orchestrator.dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make("cmd-r6-ceiling-raise"),
@@ -4322,6 +4327,7 @@ it.effect(
             expectedPinnedVersion: upgradedV2.pinnedVersion,
             resolutions: [],
           });
+          assert.strictEqual(yield* threadMode(), "full-access");
           yield* orchestrator.dispatch({
             type: "thread.runtime-mode.set",
             commandId: CommandId.make("cmd-r7-upgrade-raise"),
@@ -4741,7 +4747,7 @@ it.effect("R9-3: replaying cmd1 keeps stop fences after member removal", () =>
         });
         assert.strictEqual(
           (yield* orchestrator.getThreadRecords(t1, [])).thread.runtimeMode,
-          "approval-required",
+          "full-access",
         );
         yield* members.removeInstance({
           roomId: room.id,
@@ -5672,6 +5678,7 @@ it.effect(
             replyPolicy: "mentions",
             handoffLimit: 4,
           })).room;
+          assert.strictEqual(room.runtimeModeCeiling, "full-access");
           const tpl = yield* templates.create({
             commandId: CommandId.make("cmd-legacy-mw-tpl"),
             name: "LegacyMW",
@@ -5756,4 +5763,228 @@ it.effect(
         NodeFS.rmSync(work, { recursive: true, force: true });
       }
     }),
+);
+
+it.effect("orchestration ceiling raise updates only eligible active member threads", () =>
+  Effect.gen(function* () {
+    const work = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-mode-ceiling-"));
+    const repoA = NodePath.join(work, "repo-a");
+    NodeFS.mkdirSync(repoA, { recursive: true });
+    const dispatched: Array<{
+      readonly type: string;
+      readonly threadId?: ThreadId;
+      readonly runtimeMode?: string;
+    }> = [];
+    const layer = makeHarnessLayer(work, {
+      onOrchestratorDispatch: (command) =>
+        Effect.sync(() => {
+          dispatched.push({
+            type: command.type,
+            ...(command.threadId === undefined ? {} : { threadId: command.threadId }),
+            ...(command.runtimeMode === undefined ? {} : { runtimeMode: command.runtimeMode }),
+          });
+        }),
+    });
+    try {
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const rooms = yield* RoomService.RoomService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const projA = ProjectId.make("proj-mode-ceiling");
+        yield* insertProjectRow(sql, projA, "Repo A", repoA);
+
+        const tplFull = yield* templates.create({
+          commandId: CommandId.make("cmd-mode-ceiling-full-tpl"),
+          name: "FullCeilingBot",
+          spec: {
+            persona: "mode",
+            defaultModel: MODEL,
+            runtimeModeLimit: "full-access",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          },
+        });
+        const tplApproval = yield* templates.create({
+          commandId: CommandId.make("cmd-mode-ceiling-approval-tpl"),
+          name: "ApprovalCeilingBot",
+          spec: {
+            persona: "mode",
+            defaultModel: MODEL,
+            runtimeModeLimit: "approval-required",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          },
+        });
+        const room = (yield* rooms.createRoom({
+          name: "Ceiling Propagation Room",
+          projectId: projA,
+          mountedFolders: [{ projectId: projA, access: "read-write" }],
+          replyPolicy: "mentions",
+          handoffLimit: 4,
+          runtimeModeCeiling: "approval-required",
+          commandId: CommandId.make("cmd-mode-ceiling-room"),
+        })).room;
+        assert.strictEqual(room.runtimeModeCeiling, "approval-required");
+
+        const addMember = (
+          templateId: typeof tplFull.templateId,
+          folderAccess:
+            | { kind: "all_mounted" }
+            | {
+                kind: "subset";
+                folders: ReadonlyArray<{ projectId: ProjectId; access: "read-only" }>;
+              },
+        ) => members.instantiate({ roomId: room.id, templateId, folderAccess });
+        const addThread = (
+          instanceId: RoomMemberInstanceId,
+          threadId: ThreadId,
+          bindingKind: "mounted" | "scratch",
+          runtimeMode: "approval-required" | "auto",
+          bindingProjectId: ProjectId = projA,
+        ) =>
+          Effect.gen(function* () {
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make(`cmd-ceiling-thread-${threadId}`),
+              threadId,
+              projectId: projA,
+              title: String(threadId),
+              modelSelection: MODEL,
+              runtimeMode,
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${instanceId}, ${bindingProjectId}, ${bindingKind}, 'active', ${threadId},
+                NULL, '2026-01-01T00:00:01.000Z'
+              )
+            `;
+          });
+
+        const instFullA = yield* addMember(tplFull.templateId, { kind: "all_mounted" });
+        const tA = ThreadId.make("thread-ceiling-a");
+        yield* addThread(instFullA.instanceId, tA, "mounted", "approval-required");
+        const tAScratch = ThreadId.make("thread-ceiling-a-scratch");
+        yield* addThread(
+          instFullA.instanceId,
+          tAScratch,
+          "scratch",
+          "approval-required",
+          ProjectId.make("proj-ceiling-scratch"),
+        );
+
+        const instApproval = yield* addMember(tplApproval.templateId, { kind: "all_mounted" });
+        const tB = ThreadId.make("thread-ceiling-b");
+        yield* addThread(instApproval.instanceId, tB, "mounted", "approval-required");
+
+        const instReadOnly = yield* addMember(tplFull.templateId, {
+          kind: "subset",
+          folders: [{ projectId: projA, access: "read-only" }],
+        });
+        const tC = ThreadId.make("thread-ceiling-c");
+        yield* addThread(instReadOnly.instanceId, tC, "mounted", "approval-required");
+
+        const instManual = yield* addMember(tplFull.templateId, { kind: "all_mounted" });
+        const tE = ThreadId.make("thread-ceiling-e");
+        yield* addThread(instManual.instanceId, tE, "mounted", "auto");
+
+        const instPaused = yield* addMember(tplFull.templateId, { kind: "all_mounted" });
+        const tD = ThreadId.make("thread-ceiling-d");
+        yield* addThread(instPaused.instanceId, tD, "mounted", "approval-required");
+
+        yield* sql`PRAGMA ignore_check_constraints = ON`;
+        yield* sql`UPDATE room_member_instances SET status = 'paused' WHERE instance_id = ${instPaused.instanceId}`;
+        yield* sql`PRAGMA ignore_check_constraints = OFF`;
+        const pausedFailure = yield* members
+          .updateInstance({
+            roomId: room.id,
+            instanceId: instPaused.instanceId,
+            displayName: "Paused Rename",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(pausedFailure.code, "conflict");
+        assert.include(pausedFailure.message, "paused");
+
+        const modeOf = (id: ThreadId) =>
+          orchestrator
+            .getThreadRecords(id, [])
+            .pipe(Effect.map((records) => records.thread.runtimeMode));
+        const hasSet = (id: ThreadId, mode?: string) =>
+          dispatched.some(
+            (command) =>
+              command.type === "thread.runtime-mode.set" &&
+              command.threadId === id &&
+              (mode === undefined || command.runtimeMode === mode),
+          );
+
+        dispatched.length = 0;
+        const orchestration = {
+          mode: "router" as const,
+          replyPolicy: "mentions" as const,
+          handoffLimit: 4,
+        };
+        yield* rooms.updateOrchestration({
+          roomId: room.id,
+          orchestration,
+          runtimeModeCeiling: "full-access",
+          commandId: CommandId.make("cmd-ceiling-raise"),
+        });
+        assert.strictEqual(yield* modeOf(tA), "full-access");
+        assert.strictEqual(yield* modeOf(tAScratch), "approval-required");
+        assert.strictEqual(yield* modeOf(tB), "approval-required");
+        assert.strictEqual(yield* modeOf(tC), "approval-required");
+        assert.strictEqual(yield* modeOf(tD), "approval-required");
+        assert.strictEqual(yield* modeOf(tE), "auto");
+        assert.isTrue(hasSet(tA, "full-access"));
+        for (const guard of [tAScratch, tB, tC, tD, tE]) {
+          assert.isFalse(hasSet(guard), String(guard));
+        }
+
+        dispatched.length = 0;
+        yield* rooms.updateOrchestration({
+          roomId: room.id,
+          orchestration,
+          runtimeModeCeiling: "approval-required",
+          commandId: CommandId.make("cmd-ceiling-lower"),
+        });
+        assert.strictEqual(yield* modeOf(tA), "approval-required");
+        assert.strictEqual(yield* modeOf(tE), "approval-required");
+
+        yield* sql`UPDATE rooms SET archived_at = '2026-01-02T00:00:00.000Z' WHERE room_id = ${room.id}`;
+        const archivedFailure = yield* rooms
+          .updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "full-access",
+            commandId: CommandId.make("cmd-ceiling-archived"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(archivedFailure.code, "invalid_request");
+
+        yield* sql`UPDATE rooms SET archived_at = NULL, project_binding = 'legacy' WHERE room_id = ${room.id}`;
+        const legacyFailure = yield* rooms
+          .updateOrchestration({
+            roomId: room.id,
+            orchestration,
+            runtimeModeCeiling: "full-access",
+            commandId: CommandId.make("cmd-ceiling-legacy"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(legacyFailure.code, "invalid_request");
+      }).pipe(Effect.provideService(CurrentCaller, OWNER_CALLER), Effect.provide(layer));
+    } finally {
+      NodeFS.rmSync(work, { recursive: true, force: true });
+    }
+  }),
 );

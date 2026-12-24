@@ -6,7 +6,7 @@ Rooms are multi-agent group chats where you and several bots share one timeline,
 
 There are two ways to start a room.
 
-- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, choose one active project (or create a new one inline) and set the room's **Read-only** or **Read-write** project access, then pick the initial reply policy and handoff limit. Then add members from your [Bot templates](./bot-templates.md). A room always belongs to exactly one project and works in that project's workspace.
+- **New room.** Choose **New room** on the Rooms page or in the command palette. Give it a name, choose one active project (or create a new one inline), set the room's **Read-only** or **Read-write** project access, and pick the initial reply policy, **Room permission ceiling** (defaults to **Full access**), and handoff limit. Then add members from your [Bot templates](./bot-templates.md). A room always belongs to exactly one project and works in that project's workspace.
 - **Summon from a thread.** In any of your own threads, start a message with `@` and a bot's name, such as `@reviewer check the parser change`. Bots appear under **Bots** in the `@` suggestions. Instead of running a turn in your thread, N9 creates or reopens the room attached to that thread's project, adds the bots you named, and posts your message there. Replies appear in the thread's **Bots** panel. Summoning works from your threads only, not from a bot's thread.
 
 **Stop** pauses the room and issues fenced stops to active member runs and delegated tasks until you reply or choose **Resume**.
@@ -36,7 +36,7 @@ Adding a bot to a room creates an isolated **member instance** from an active [B
 Each member instance carries its own room-scoped settings:
 
 - **Display name.** Optional per-room label for this member.
-- **Runtime mode limit.** Inherit the template default or override it for this room. The effective limit is the stricter of the member's resolved limit (the template default or your local override) and the room ceiling (which defaults to **Approval required** when unset); managed-policy ceilings also apply when threads run.
+- **Runtime mode limit.** Inherit the template default or override it for this room. The effective limit is the stricter of the member's resolved limit (the template default or your local override) and the room permission ceiling (which defaults to **Full access** for new rooms); managed-policy ceilings also apply when threads run. Raising an effective limit sends `thread.runtime-mode.set` to active member threads still at the old effective limit, while threads bound to a read-only or scratch folder stay at **Supervised** and any other hand-picked mode is left alone. The member editor shows the effective permission and warns when the room ceiling lowers an override.
 - **Default model.** Inherit the template default or override it for this member. The server validates that the provider instance exists and is enabled, the model is advertised or resolves through an alias, and options are valid; legacy and image-only models are rejected. Every member creation path, including summoned bots and newly added members, stores the normalized selection. Model labels show the instance name, model name, and instance ID.
 - **Allow MCP tools.** Inherit the template default, set **Allowed**, or set **Blocked** for this member.
 - **Project access.** Choose **All mounted folders** or **Subset** to narrow the room's project to **Read-only**. A member of a project-bound room cannot exclude the bound project or gain more access than the room; grants never widen a read-only room or expose other projects.
@@ -119,7 +119,7 @@ A scheduled task can post its prompt into a room as you instead of into a single
 Choose **Context** in the room header to inspect and manage room state beside the timeline.
 
 - **Project.** View the bound project, switch its access between **Read-only** and **Read-write**, or bind a legacy room to a project. Binding a running legacy room stops it first. Add, remove, and per-folder controls are not available because a room belongs to one project.
-- **Orchestration.** Switch between **Router** and **Group engine** and edit their parameters. Legacy rooms show this section read-only with a bind prompt.
+- **Orchestration.** Switch between **Router** and **Group engine**, edit their parameters, and set the **Room permission ceiling**. Legacy rooms show this section read-only with a bind prompt.
 - **Rolling summary.** Four fixed sections: goal and status, settled conclusions, open questions, and current member activity. Structured handoff fields feed the conclusions deterministically.
 - **Watermark.** Displays `Watermark: <lastMessageId>` for the last message covered by the stored summary.
 - **Source.** Expand a conclusion or open question to inspect its excerpt and jump to **Open source message** in the timeline or member thread.

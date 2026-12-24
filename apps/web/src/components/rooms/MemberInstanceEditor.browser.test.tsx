@@ -237,4 +237,32 @@ describe("MemberInstanceEditor", () => {
       .element(page.getByRole("option", { name: "Template default · N9 · Pinned Model (n9)" }))
       .toBeVisible();
   });
+
+  it("shows effective runtime mode and warns when the override exceeds the room ceiling", async () => {
+    setup();
+    const member = {
+      ...baseMember,
+      baselineRuntimeModeLimit: "approval-required" as const,
+      overrides: {
+        runtimeModeLimit: { mode: "override" as const, value: "full-access" as const },
+      },
+    };
+    await using screen = await render(
+      <MemberInstanceEditor
+        environmentId={environmentId}
+        roomId={roomId}
+        room={{ ...room, runtimeModeCeiling: "approval-required" }}
+        member={member as never}
+        template={template}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await expect
+      .element(document.querySelector("[data-member-effective-runtime-mode]") as HTMLElement)
+      .toHaveTextContent("Effective permission: Supervised");
+    await expect
+      .element(document.querySelector("[data-member-runtime-mode-ceiling]") as HTMLElement)
+      .toHaveTextContent("Limited by the room permission ceiling to Supervised.");
+  });
 });

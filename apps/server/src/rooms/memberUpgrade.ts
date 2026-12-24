@@ -4,9 +4,11 @@
 import {
   ROOM_MEMBER_UPGRADE_FIELDS,
   canonicalJsonDigest,
+  isRuntimeModeAbove,
   type BotTemplateSpec,
   type ModelSelection,
   type OverrideEntry,
+  type RoomFolderAccessMode,
   type RoomMemberOverrides,
   type RoomMemberUpgradeConflict,
   type RoomMemberUpgradeField,
@@ -43,6 +45,37 @@ export function minRuntimeMode(
     }
   }
   return strictest;
+}
+
+/** Whether a thread bound to `bindingKind` in a folder with `folderAccess` may exceed approval-required. */
+export function threadAllowsElevatedRuntimeMode(
+  bindingKind: string,
+  folderAccess: RoomFolderAccessMode | undefined,
+): boolean {
+  return bindingKind !== "scratch" && folderAccess === "read-write";
+}
+
+/**
+ * Returns the runtime mode a member thread should move to when its effective ceiling changes, or
+ * null when its current mode should stay. Downward changes clamp every mode above the new ceiling;
+ * upward changes raise only threads still at the old effective ceiling, never a hand-picked mode.
+ */
+export function threadRuntimeModeTransition(input: {
+  readonly currentRuntimeMode: RuntimeMode;
+  readonly previousCeiling: RuntimeMode;
+  readonly nextCeiling: RuntimeMode;
+  readonly elevated: boolean;
+}): RuntimeMode | null {
+  const previousTarget = input.elevated ? input.previousCeiling : "approval-required";
+  const nextTarget = input.elevated ? input.nextCeiling : "approval-required";
+  if (isRuntimeModeAbove(input.currentRuntimeMode, nextTarget)) return nextTarget;
+  if (
+    input.currentRuntimeMode === previousTarget &&
+    isRuntimeModeAbove(nextTarget, previousTarget)
+  ) {
+    return nextTarget;
+  }
+  return null;
 }
 
 export interface EffectiveMemberConfig {

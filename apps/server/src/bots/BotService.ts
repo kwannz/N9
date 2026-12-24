@@ -11,6 +11,7 @@ import {
   BotTemplateSpec,
   BotTemplateVersionNumber,
   CommandId,
+  MemberFolderAccess,
   MessageId,
   ProjectId,
   RoomError,
@@ -18,6 +19,8 @@ import {
   ThreadId,
   botContextBlockRecord,
   canonicalJsonDigest,
+  effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
   isRuntimeModeAbove,
   type Bot,
   type BotId,
@@ -43,7 +46,7 @@ import {
   type OrchestrationMessageContext,
   type RoomActionName,
   type RoomId,
-  type RoomMemberOverrides,
+  RoomMemberOverrides,
   type RoomMemberUpgradeResolution,
 } from "@n9tools/contracts";
 
@@ -65,7 +68,12 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
-import { applyUpgradeResolutions, resolveEffectiveMemberConfig } from "../rooms/memberUpgrade.ts";
+import {
+  applyUpgradeResolutions,
+  resolveEffectiveMemberConfig,
+  threadAllowsElevatedRuntimeMode,
+  threadRuntimeModeTransition,
+} from "../rooms/memberUpgrade.ts";
 import {
   loadModelValidationContext,
   validateModelSelection,
@@ -96,6 +104,9 @@ const encodeUnknownJson = Schema.encodeSync(UnknownJson);
 const decodeSpecJson = Schema.decodeUnknownSync(Schema.fromJsonString(BotTemplateSpec));
 const decodeTemplateSourceJson = Schema.decodeUnknownSync(Schema.fromJsonString(BotTemplateSource));
 const decodeRuntimeMode = Schema.decodeUnknownOption(RuntimeMode);
+const decodeBaselineOption = Schema.decodeOption(Schema.fromJsonString(BotTemplateSpec));
+const decodeOverridesOption = Schema.decodeOption(Schema.fromJsonString(RoomMemberOverrides));
+const decodeFolderAccessOption = Schema.decodeOption(Schema.fromJsonString(MemberFolderAccess));
 const isRoomError = Schema.is(RoomError);
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -134,7 +145,10 @@ interface MembershipSyncRow {
   readonly instance_id: string;
   readonly room_id: string;
   readonly display_name: string;
+  readonly status: string;
   readonly runtime_mode_ceiling: string;
+  readonly archived_at: string | null;
+  readonly project_binding: string;
   readonly baseline_json: string;
   readonly overrides_json: string;
 }
@@ -147,6 +161,7 @@ interface ModelUpdatePlan {
 interface MembershipClamp {
   readonly roomId: string;
   readonly instanceId: string;
+  readonly previousCeiling?: RuntimeMode | undefined;
   readonly targetCeiling: RuntimeMode;
   readonly revokeMcp: boolean;
   readonly modelUpdate?: ModelUpdatePlan | undefined;
@@ -522,7 +537,8 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     });
   if (!nameChanged && !configChanged) return { clamps: [], stopFences: [] };
   const rows = yield* sql<MembershipSyncRow>`
-    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, r.runtime_mode_ceiling,
+    SELECT rmi.instance_id, rmi.room_id, rmi.display_name, rmi.status,
+           r.runtime_mode_ceiling, r.archived_at, r.project_binding,
            rmi.baseline_json, rmi.overrides_json
     FROM room_member_instances rmi
     JOIN rooms r ON r.room_id = rmi.room_id
@@ -569,14 +585,14 @@ const syncMemberships = Effect.fn("BotService.syncMemberships")(function* (
     const after = resolveEffectiveMemberConfig(params.nextBaseline, mergedOverrides, ceiling);
     const revokeMcp = before.allowMcp && !after.allowMcp;
     const modelChanged = !modelSelectionsEqual(before.defaultModel, after.defaultModel);
-    if (
-      isRuntimeModeAbove(before.effectiveRuntimeModeLimit, after.effectiveRuntimeModeLimit) ||
-      revokeMcp ||
-      modelChanged
-    ) {
+    const modeChanged = before.effectiveRuntimeModeLimit !== after.effectiveRuntimeModeLimit;
+    const propagationAllowed =
+      row.status === "active" && row.archived_at === null && row.project_binding === "project";
+    if (propagationAllowed && (modeChanged || revokeMcp || modelChanged)) {
       clamps.push({
         roomId: row.room_id,
         instanceId: row.instance_id,
+        previousCeiling: before.effectiveRuntimeModeLimit,
         targetCeiling: after.effectiveRuntimeModeLimit,
         revokeMcp,
         ...(modelChanged
@@ -902,10 +918,12 @@ const makeBotService = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(mapSqlError));
 
-  const clampThreadToCeiling = Effect.fn("BotService.clampThreadToCeiling")(function* (
+  const syncThreadRuntimeMode = Effect.fn("BotService.syncThreadRuntimeMode")(function* (
     threads: ThreadManagementService.ThreadManagementService["Service"],
     threadId: ThreadId,
-    ceiling: RuntimeMode,
+    previousCeiling: RuntimeMode,
+    nextCeiling: RuntimeMode,
+    elevated: boolean,
   ) {
     const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
     if (Option.isNone(records)) return;
@@ -916,18 +934,90 @@ const makeBotService = Effect.gen(function* () {
         | undefined
     )?.thread;
     const current = shell?.runtimeMode;
-    if (current === undefined || !isRuntimeModeAbove(current, ceiling)) return;
+    if (current === undefined) return;
+    const target = threadRuntimeModeTransition({
+      currentRuntimeMode: current,
+      previousCeiling,
+      nextCeiling,
+      elevated,
+    });
+    if (target === null) return;
     yield* threads
       .dispatch({
         type: "thread.runtime-mode.set",
-        commandId: CommandId.make(`bot-clamp:${threadId}:${ceiling}:${NodeCrypto.randomUUID()}`),
+        commandId: CommandId.make(`bot-clamp:${threadId}:${target}:${NodeCrypto.randomUUID()}`),
         threadId,
-        runtimeMode: ceiling,
+        runtimeMode: target,
       })
       .pipe(Effect.ignore);
   });
 
-  const applyClampPlan = Effect.fn("BotService.applyClampPlan")(function* (plan: ClampPlan) {
+  const readRuntimeModeContext = Effect.fn("BotService.readRuntimeModeContext")(function* (
+    roomId: string,
+    instanceId: string,
+  ) {
+    const rows = yield* sql<{
+      readonly runtime_mode_ceiling: string;
+      readonly archived_at: string | null;
+      readonly project_binding: string;
+      readonly status: string;
+      readonly baseline_json: string;
+      readonly overrides_json: string;
+      readonly folder_access_json: string;
+    }>`
+      SELECT r.runtime_mode_ceiling, r.archived_at, r.project_binding, rmi.status,
+             rmi.baseline_json, rmi.overrides_json, rmi.folder_access_json
+      FROM rooms r
+      JOIN room_member_instances rmi ON rmi.room_id = r.room_id
+      WHERE r.room_id = ${roomId} AND rmi.instance_id = ${instanceId}
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const row = rows[0];
+    if (row === undefined) return null;
+    const baseline = decodeBaselineOption(row.baseline_json);
+    const overrides = decodeOverridesOption(row.overrides_json);
+    if (Option.isNone(baseline) || Option.isNone(overrides)) return null;
+    const folderAccess = Option.getOrElse(
+      decodeFolderAccessOption(row.folder_access_json),
+      (): MemberFolderAccess => ({ kind: "none" }),
+    );
+    const folderRows = yield* sql<{ readonly project_id: string; readonly access: string }>`
+      SELECT project_id, access FROM room_folders
+      WHERE room_id = ${roomId}
+      ORDER BY sort_order ASC, project_id ASC
+    `.pipe(Effect.orElseSucceed(() => []));
+    const mounts = folderRows.map((folder) => ({
+      projectId: ProjectId.make(folder.project_id),
+      access: folder.access === "read-only" ? ("read-only" as const) : ("read-write" as const),
+    }));
+    const boundProjectId =
+      row.project_binding === "project" ? (mounts[0]?.projectId ?? null) : null;
+    const effectiveFolders =
+      boundProjectId === null
+        ? effectiveInstanceFolders(mounts, folderAccess)
+        : effectiveInstanceFoldersForBoundProject(mounts, folderAccess, boundProjectId);
+    const allowedByProject = new Map(
+      effectiveFolders.map((entry) => [String(entry.projectId), entry.access] as const),
+    );
+    return {
+      status: row.status,
+      archived: row.archived_at !== null,
+      projectBinding: row.project_binding,
+      ceiling: Option.getOrElse(
+        decodeRuntimeMode(row.runtime_mode_ceiling),
+        () => "approval-required" as const,
+      ),
+      baseline: baseline.value,
+      overrides: overrides.value,
+      allowedByProject,
+    };
+  });
+
+  const applyClampPlan = Effect.fn("BotService.applyClampPlan")(function* (
+    plan: ClampPlan,
+    options: { readonly replayed?: boolean } = {},
+  ) {
+    const replayed = options.replayed === true;
     const threads = resolveThreads();
     if (threads === undefined) return;
     const mcpServices = {
@@ -951,8 +1041,23 @@ const makeBotService = Effect.gen(function* () {
       );
     }
     for (const entry of plan.memberships) {
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT thread_id FROM room_instance_threads
+      const live = yield* readRuntimeModeContext(entry.roomId, entry.instanceId);
+      const modeSyncAllowed =
+        live !== null &&
+        live.status === "active" &&
+        !live.archived &&
+        live.projectBinding === "project";
+      const liveCeiling =
+        live === null
+          ? null
+          : resolveEffectiveMemberConfig(live.baseline, live.overrides, live.ceiling)
+              .effectiveRuntimeModeLimit;
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly binding_kind: string;
+      }>`
+        SELECT thread_id, project_id, binding_kind FROM room_instance_threads
         WHERE room_id = ${entry.roomId} AND instance_id = ${entry.instanceId}
           AND binding_status = 'active'
       `.pipe(Effect.orElseSucceed(() => []));
@@ -971,7 +1076,22 @@ const makeBotService = Effect.gen(function* () {
           );
           if (update !== null) updates.push(update);
         }
-        yield* clampThreadToCeiling(threads, threadId, entry.targetCeiling);
+        if (modeSyncAllowed && live !== null && liveCeiling !== null) {
+          const previousCeiling =
+            !replayed && liveCeiling === entry.targetCeiling
+              ? (entry.previousCeiling ?? entry.targetCeiling)
+              : liveCeiling;
+          yield* syncThreadRuntimeMode(
+            threads,
+            threadId,
+            previousCeiling,
+            liveCeiling,
+            threadAllowsElevatedRuntimeMode(
+              row.binding_kind,
+              live.allowedByProject.get(row.project_id),
+            ),
+          );
+        }
       }
       yield* dispatchThreadModelSelectionUpdates({
         threads,
@@ -999,7 +1119,13 @@ const makeBotService = Effect.gen(function* () {
           );
           if (update !== null) updates.push(update);
         }
-        yield* clampThreadToCeiling(threads, threadId, standalone.targetCeiling);
+        yield* syncThreadRuntimeMode(
+          threads,
+          threadId,
+          standalone.targetCeiling,
+          standalone.targetCeiling,
+          true,
+        );
       }
       yield* dispatchThreadModelSelectionUpdates({
         threads,
@@ -1402,7 +1528,9 @@ const makeBotService = Effect.gen(function* () {
             };
           }),
         });
-        if (outcome.postCommit !== undefined) yield* applyClampPlan(outcome.postCommit);
+        if (outcome.postCommit !== undefined) {
+          yield* applyClampPlan(outcome.postCommit, { replayed: outcome.replayed });
+        }
         return outcome.value;
       }),
     );
@@ -1531,7 +1659,9 @@ const makeBotService = Effect.gen(function* () {
             return { value: bot };
           }),
         });
-        if (outcome.postCommit !== undefined) yield* applyClampPlan(outcome.postCommit);
+        if (outcome.postCommit !== undefined) {
+          yield* applyClampPlan(outcome.postCommit, { replayed: outcome.replayed });
+        }
         return outcome.value;
       }),
     );
@@ -1638,7 +1768,9 @@ const makeBotService = Effect.gen(function* () {
             };
           }),
         });
-        if (outcome.postCommit !== undefined) yield* applyClampPlan(outcome.postCommit);
+        if (outcome.postCommit !== undefined) {
+          yield* applyClampPlan(outcome.postCommit, { replayed: outcome.replayed });
+        }
         return outcome.value;
       }),
     );

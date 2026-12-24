@@ -346,4 +346,42 @@ describe("RoomOrchestrationSection", () => {
     await expect.element(page.getByRole("spinbutton", { name: "Handoff limit" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Save orchestration" })).toBeDisabled();
   });
+
+  it("saves a changed room permission ceiling through updateOrchestration", async () => {
+    state.calls = [];
+    state.canUpdate = true;
+    await using screen = await render(
+      <RoomOrchestrationSection
+        environmentId={environmentId}
+        room={{
+          id: roomId,
+          replyPolicy: "mentions",
+          handoffLimit: 8,
+          projectBinding: "project",
+          runtimeModeCeiling: "full-access",
+        }}
+        members={[red as never]}
+        canEdit
+      />,
+    );
+    expect(screen).toBeDefined();
+    await userEvent.click(page.getByRole("combobox", { name: "Room permission ceiling" }));
+    await expect.element(page.getByRole("option", { name: "Supervised" })).toBeVisible();
+    await userEvent.click(page.getByRole("option", { name: "Supervised" }));
+    await userEvent.click(page.getByRole("button", { name: "Save orchestration" }));
+    await expect
+      .poll(() => state.calls[0])
+      .toEqual({
+        environmentId,
+        input: {
+          roomId,
+          orchestration: {
+            mode: "router",
+            replyPolicy: "mentions",
+            handoffLimit: 8,
+          },
+          runtimeModeCeiling: "approval-required",
+        },
+      });
+  });
 });

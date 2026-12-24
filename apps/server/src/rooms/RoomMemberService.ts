@@ -78,6 +78,8 @@ import {
   applyUpgradeResolutions,
   diffTemplateUpgrade,
   resolveEffectiveMemberConfig,
+  threadAllowsElevatedRuntimeMode,
+  threadRuntimeModeTransition,
 } from "./memberUpgrade.ts";
 import { collectAndTombstoneRoomDispatchThreads } from "./roomDispatchThreads.ts";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
@@ -250,6 +252,7 @@ export const shouldReplayStopIsolatedSessions = Effect.fn(
 const encodePersistedClampSpec = (
   spec: {
     readonly baseCeiling: RuntimeMode;
+    readonly previousBaseCeiling: RuntimeMode;
     readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
   } | null,
 ):
@@ -259,6 +262,7 @@ const encodePersistedClampSpec = (
   | {
       readonly kind: "apply";
       readonly baseCeiling: RuntimeMode;
+      readonly previousBaseCeiling: RuntimeMode;
       readonly allowedByProject: ReadonlyArray<readonly [string, RoomFolderAccessMode]>;
     } =>
   spec === null
@@ -266,6 +270,7 @@ const encodePersistedClampSpec = (
     : {
         kind: "apply",
         baseCeiling: spec.baseCeiling,
+        previousBaseCeiling: spec.previousBaseCeiling,
         allowedByProject: [...spec.allowedByProject.entries()],
       };
 
@@ -273,6 +278,7 @@ const decodePersistedClampSpec = (
   raw: unknown,
 ): {
   readonly baseCeiling: RuntimeMode;
+  readonly previousBaseCeiling: RuntimeMode;
   readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
 } | null => {
   if (typeof raw !== "object" || raw === null) return null;
@@ -283,11 +289,13 @@ const decodePersistedClampSpec = (
   const spec = record.clampSpec as {
     readonly kind?: unknown;
     readonly baseCeiling?: unknown;
+    readonly previousBaseCeiling?: unknown;
     readonly allowedByProject?: unknown;
   };
   if (spec.kind === "none" || (spec.kind !== undefined && spec.kind !== "apply")) return null;
   const baseCeiling = decodeRuntimeMode(spec.baseCeiling);
   if (Option.isNone(baseCeiling)) return null;
+  const previousBaseCeiling = decodeRuntimeMode(spec.previousBaseCeiling);
   if (!Array.isArray(spec.allowedByProject)) return null;
   const allowedByProject = new Map<string, RoomFolderAccessMode>();
   for (const entry of spec.allowedByProject) {
@@ -303,6 +311,9 @@ const decodePersistedClampSpec = (
   }
   return {
     baseCeiling: baseCeiling.value,
+    previousBaseCeiling: Option.isSome(previousBaseCeiling)
+      ? previousBaseCeiling.value
+      : baseCeiling.value,
     allowedByProject,
   };
 };
@@ -1042,6 +1053,7 @@ const makeRoomMemberService = Effect.gen(function* () {
       instanceId: RoomMemberInstanceId,
       ceiling: RuntimeMode,
       allowedByProject?: ReadonlyMap<string, RoomFolderAccessMode>,
+      previousCeiling: RuntimeMode = ceiling,
     ) {
       if (Option.isNone(maybeOrchestrator)) return;
       const orchestrator = maybeOrchestrator.value;
@@ -1050,23 +1062,31 @@ const makeRoomMemberService = Effect.gen(function* () {
         readonly project_id: string;
         readonly binding_kind: string;
       }>`
-        SELECT thread_id, project_id, binding_kind
-        FROM room_instance_threads
-        WHERE room_id = ${roomId}
-          AND instance_id = ${instanceId}
-          AND binding_status = 'active'
+        SELECT rit.thread_id, rit.project_id, rit.binding_kind
+        FROM room_instance_threads rit
+        JOIN room_member_instances rmi
+          ON rmi.room_id = rit.room_id AND rmi.instance_id = rit.instance_id
+        WHERE rit.room_id = ${roomId}
+          AND rit.instance_id = ${instanceId}
+          AND rit.binding_status = 'active'
+          AND rmi.status = 'active'
       `.pipe(Effect.mapError(mapSqlError));
       for (const row of activeThreads) {
-        const targetCeiling: RuntimeMode =
-          row.binding_kind === "scratch" ||
-          (allowedByProject !== undefined && allowedByProject.get(row.project_id) !== "read-write")
-            ? "approval-required"
-            : ceiling;
+        if (row.thread_id.startsWith("pending:")) continue;
         const threadId = ThreadId.make(row.thread_id);
         const records = yield* orchestrator.getThreadRecords(threadId, []).pipe(Effect.option);
         if (Option.isNone(records)) continue;
-        const needsModeClamp = isRuntimeModeAbove(records.value.thread.runtimeMode, targetCeiling);
-        if (!needsModeClamp) continue;
+        const elevated = threadAllowsElevatedRuntimeMode(
+          row.binding_kind,
+          allowedByProject === undefined ? "read-write" : allowedByProject.get(row.project_id),
+        );
+        const target = threadRuntimeModeTransition({
+          currentRuntimeMode: records.value.thread.runtimeMode,
+          previousCeiling,
+          nextCeiling: ceiling,
+          elevated,
+        });
+        if (target === null) continue;
         yield* orchestrator
           .dispatch({
             type: "thread.runtime-mode.set",
@@ -1074,7 +1094,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               `room-clamp:${instanceId}:${threadId}:${NodeCrypto.randomUUID()}`,
             ),
             threadId,
-            runtimeMode: targetCeiling,
+            runtimeMode: target,
           })
           .pipe(Effect.ignore);
       }
@@ -1523,6 +1543,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         const postCommit: {
           clampSpec: {
             readonly baseCeiling: RuntimeMode;
+            readonly previousBaseCeiling: RuntimeMode;
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
           } | null;
           stopFences: Array<ThreadStopFence>;
@@ -1573,6 +1594,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                   return yield* new RoomError({
                     code: "conflict",
                     message: `Member instance '${input.instanceId}' has been removed.`,
+                  });
+                }
+                if (current.status === "paused") {
+                  return yield* new RoomError({
+                    code: "conflict",
+                    message: `Member instance '${input.instanceId}' is paused.`,
                   });
                 }
 
@@ -1887,6 +1914,7 @@ const makeRoomMemberService = Effect.gen(function* () {
                   }
                   postCommit.clampSpec = {
                     baseCeiling: effective.effectiveRuntimeModeLimit,
+                    previousBaseCeiling: previousEffective.effectiveRuntimeModeLimit,
                     allowedByProject,
                   };
                 } else if (metadataChanged) {
@@ -1963,6 +1991,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               input.instanceId,
               persistedClampSpec.baseCeiling,
               persistedClampSpec.allowedByProject,
+              persistedClampSpec.previousBaseCeiling,
             );
           }
           const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
@@ -2070,6 +2099,7 @@ const makeRoomMemberService = Effect.gen(function* () {
         const postCommit: {
           clampSpec: {
             readonly baseCeiling: RuntimeMode;
+            readonly previousBaseCeiling: RuntimeMode;
             readonly allowedByProject: ReadonlyMap<string, RoomFolderAccessMode>;
           } | null;
           stopFences: Array<ThreadStopFence>;
@@ -2106,6 +2136,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                   return yield* new RoomError({
                     code: "conflict",
                     message: `Member instance '${input.instanceId}' has been removed.`,
+                  });
+                }
+                if (current.status === "paused") {
+                  return yield* new RoomError({
+                    code: "conflict",
+                    message: `Member instance '${input.instanceId}' is paused.`,
                   });
                 }
                 if (current.sourceBotId != null) {
@@ -2178,11 +2214,12 @@ const makeRoomMemberService = Effect.gen(function* () {
                   ),
                 );
 
-                const previousEffective = resolveEffectiveMemberConfig(
+                const previousEffectiveConfig = resolveEffectiveMemberConfig(
                   current.baseline,
                   current.overrides,
                   roomCeiling,
-                ).defaultModel;
+                );
+                const previousEffective = previousEffectiveConfig.defaultModel;
                 const normalized = yield* normalizeMemberModel(
                   input.roomId,
                   applied.nextBaseline,
@@ -2223,54 +2260,64 @@ const makeRoomMemberService = Effect.gen(function* () {
                   nextOverrides,
                   roomCeiling,
                 );
+                const modeBefore = previousEffectiveConfig.effectiveRuntimeModeLimit;
+                const modeAfter = effective.effectiveRuntimeModeLimit;
+                const modeChanged = modeBefore !== modeAfter;
                 const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
                   roomId: input.roomId,
                   nowIso: now,
                 }).pipe(Effect.mapError(mapSqlError));
                 const narrowedIds: Array<string> = roomDispatchRows.map((row) => row.thread_id);
-                if (applied.willClampThreads) {
+                if (modeChanged || applied.willClampThreads) {
                   const allowedByProject = yield* readEffectiveAllowedFolders(
                     input.roomId,
                     current.folderAccess,
                   );
-                  postCommit.clampSpec = {
-                    baseCeiling: effective.effectiveRuntimeModeLimit,
-                    allowedByProject,
-                  };
-                  const stopThreads = yield* resolveStopThreads;
-                  const activeThreads = yield* sql<{
-                    readonly thread_id: string;
-                    readonly project_id: string;
-                    readonly binding_kind: string;
-                  }>`
-                    SELECT thread_id, project_id, binding_kind
-                    FROM room_instance_threads
-                    WHERE room_id = ${input.roomId}
-                      AND instance_id = ${input.instanceId}
-                      AND binding_status IN ('active', 'detached')
-                  `.pipe(Effect.orElseSucceed(() => []));
-                  for (const row of activeThreads) {
-                    if (row.thread_id.startsWith("pending:")) continue;
-                    const targetCeiling: RuntimeMode =
-                      row.binding_kind === "scratch" ||
-                      allowedByProject.get(row.project_id) !== "read-write"
-                        ? "approval-required"
-                        : effective.effectiveRuntimeModeLimit;
-                    const records =
-                      stopThreads === undefined
-                        ? null
-                        : yield* stopThreads
-                            .getThreadRecords(row.thread_id as ThreadId, [])
-                            .pipe(Effect.orElseSucceed(() => null));
-                    const mode = (
-                      records as { readonly thread?: { readonly runtimeMode?: RuntimeMode } } | null
-                    )?.thread?.runtimeMode;
-                    if (
-                      records === null ||
-                      mode === undefined ||
-                      isRuntimeModeAbove(mode, targetCeiling)
-                    ) {
-                      narrowedIds.push(row.thread_id);
+                  if (modeChanged) {
+                    postCommit.clampSpec = {
+                      baseCeiling: modeAfter,
+                      previousBaseCeiling: modeBefore,
+                      allowedByProject,
+                    };
+                  }
+                  if (applied.willClampThreads) {
+                    const stopThreads = yield* resolveStopThreads;
+                    const activeThreads = yield* sql<{
+                      readonly thread_id: string;
+                      readonly project_id: string;
+                      readonly binding_kind: string;
+                    }>`
+                      SELECT thread_id, project_id, binding_kind
+                      FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${input.instanceId}
+                        AND binding_status IN ('active', 'detached')
+                    `.pipe(Effect.orElseSucceed(() => []));
+                    for (const row of activeThreads) {
+                      if (row.thread_id.startsWith("pending:")) continue;
+                      const targetCeiling: RuntimeMode =
+                        row.binding_kind === "scratch" ||
+                        allowedByProject.get(row.project_id) !== "read-write"
+                          ? "approval-required"
+                          : effective.effectiveRuntimeModeLimit;
+                      const records =
+                        stopThreads === undefined
+                          ? null
+                          : yield* stopThreads
+                              .getThreadRecords(row.thread_id as ThreadId, [])
+                              .pipe(Effect.orElseSucceed(() => null));
+                      const mode = (
+                        records as {
+                          readonly thread?: { readonly runtimeMode?: RuntimeMode };
+                        } | null
+                      )?.thread?.runtimeMode;
+                      if (
+                        records === null ||
+                        mode === undefined ||
+                        isRuntimeModeAbove(mode, targetCeiling)
+                      ) {
+                        narrowedIds.push(row.thread_id);
+                      }
                     }
                   }
                 }
@@ -2347,6 +2394,7 @@ const makeRoomMemberService = Effect.gen(function* () {
               input.instanceId,
               persistedClampSpec.baseCeiling,
               persistedClampSpec.allowedByProject,
+              persistedClampSpec.previousBaseCeiling,
             );
           }
           const roomCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`

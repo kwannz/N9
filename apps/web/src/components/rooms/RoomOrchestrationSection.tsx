@@ -7,6 +7,7 @@ import {
   type RoomMemberInstanceId,
   type RoomOrchestrationPolicy,
   type RoomReplyPolicy,
+  type RuntimeMode,
 } from "@n9tools/contracts";
 import { roomOrchestration, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,12 +17,14 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 interface OrchestrationDraft {
   readonly mode: "router" | "group_engine";
+  readonly runtimeModeCeiling: RuntimeMode;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly engineMode: "free_form" | "moderated" | "round_robin";
@@ -30,12 +33,14 @@ interface OrchestrationDraft {
 }
 
 function draftFromRoom(
-  room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration">,
+  room: Pick<Room, "id" | "replyPolicy" | "handoffLimit" | "orchestration" | "runtimeModeCeiling">,
 ): OrchestrationDraft {
   const policy = roomOrchestration(room);
+  const runtimeModeCeiling = room.runtimeModeCeiling ?? "approval-required";
   return policy.mode === "router"
     ? {
         mode: "router",
+        runtimeModeCeiling,
         replyPolicy: policy.replyPolicy,
         handoffLimit: String(policy.handoffLimit),
         engineMode: "free_form",
@@ -44,6 +49,7 @@ function draftFromRoom(
       }
     : {
         mode: "group_engine",
+        runtimeModeCeiling,
         replyPolicy: room.replyPolicy,
         handoffLimit: String(room.handoffLimit),
         engineMode: policy.engineMode,
@@ -55,6 +61,7 @@ function draftFromRoom(
 function sameDraft(left: OrchestrationDraft, right: OrchestrationDraft): boolean {
   return (
     left.mode === right.mode &&
+    left.runtimeModeCeiling === right.runtimeModeCeiling &&
     left.replyPolicy === right.replyPolicy &&
     left.handoffLimit === right.handoffLimit &&
     left.engineMode === right.engineMode &&
@@ -80,7 +87,7 @@ function engineModeLabel(
 
 type RoomOrchestrationTarget = Pick<
   Room,
-  "id" | "replyPolicy" | "handoffLimit" | "orchestration"
+  "id" | "replyPolicy" | "handoffLimit" | "orchestration" | "runtimeModeCeiling"
 > & {
   readonly projectBinding?: Room["projectBinding"] | undefined;
   readonly folders?: Room["folders"] | undefined;
@@ -146,7 +153,13 @@ export function RoomOrchestrationSection(props: {
           };
     const result = await updateOrchestration({
       environmentId: props.environmentId,
-      input: { roomId: props.room.id, orchestration },
+      input: {
+        roomId: props.room.id,
+        orchestration,
+        ...(draft.runtimeModeCeiling === saved.runtimeModeCeiling
+          ? {}
+          : { runtimeModeCeiling: draft.runtimeModeCeiling }),
+      },
     });
     setBusy(false);
     const failure = roomCommandFailure(result);
@@ -188,6 +201,36 @@ export function RoomOrchestrationSection(props: {
           </SelectItem>
         </SelectPopup>
       </Select>
+      <label className="flex flex-col gap-1.5 text-sm">
+        <span className="font-medium">
+          <T>Room permission ceiling</T>
+        </span>
+        <Select
+          value={draft.runtimeModeCeiling}
+          disabled={!canEdit || busy}
+          onValueChange={(value) => {
+            if (
+              value === "approval-required" ||
+              value === "auto-accept-edits" ||
+              value === "auto" ||
+              value === "full-access"
+            ) {
+              updateDraft({ runtimeModeCeiling: value });
+            }
+          }}
+        >
+          <SelectTrigger aria-label={m(msg("Room permission ceiling"))}>
+            <SelectValue>{m(runtimeModeConfig[draft.runtimeModeCeiling].label)}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {runtimeModeOptions.map((mode) => (
+              <SelectItem key={mode} value={mode}>
+                {m(runtimeModeConfig[mode].label)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      </label>
       {draft.mode === "router" ? (
         <>
           <Select

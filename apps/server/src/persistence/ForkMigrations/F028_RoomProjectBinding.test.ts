@@ -291,7 +291,9 @@ describe("F028 Room project binding migration", () => {
       `;
       assert.lengthOf(folders, 11);
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM fork_sql_migrations ORDER BY migration_id DESC LIMIT 1
+        SELECT migration_id, name FROM fork_sql_migrations
+        WHERE name = 'F028_RoomProjectBinding'
+        LIMIT 1
       `;
       assert.strictEqual(ledger[0]?.migration_id, 28);
       assert.strictEqual(ledger[0]?.name, "F028_RoomProjectBinding");

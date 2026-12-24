@@ -13,6 +13,8 @@ import {
   minRuntimeMode,
   resolveEffectiveMemberConfig,
   runtimeModeRank,
+  threadAllowsElevatedRuntimeMode,
+  threadRuntimeModeTransition,
 } from "./memberUpgrade.ts";
 
 const baseSpec: BotTemplateSpec = {
@@ -169,4 +171,43 @@ describe("memberUpgrade", () => {
         expect(effective.allowMcp).toBe(false);
       }),
   );
+
+  it("computes upward and downward thread runtime mode transitions", () => {
+    expect(threadAllowsElevatedRuntimeMode("mounted", "read-write")).toBe(true);
+    expect(threadAllowsElevatedRuntimeMode("scratch", "read-write")).toBe(false);
+    expect(threadAllowsElevatedRuntimeMode("mounted", "read-only")).toBe(false);
+
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "approval-required",
+        previousCeiling: "approval-required",
+        nextCeiling: "full-access",
+        elevated: true,
+      }),
+    ).toBe("full-access");
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "full-access",
+        previousCeiling: "full-access",
+        nextCeiling: "auto",
+        elevated: true,
+      }),
+    ).toBe("auto");
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "approval-required",
+        previousCeiling: "approval-required",
+        nextCeiling: "full-access",
+        elevated: false,
+      }),
+    ).toBeNull();
+    expect(
+      threadRuntimeModeTransition({
+        currentRuntimeMode: "auto",
+        previousCeiling: "approval-required",
+        nextCeiling: "full-access",
+        elevated: true,
+      }),
+    ).toBeNull();
+  });
 });

@@ -1,6 +1,7 @@
 // 职责：房间成员的实例级配置编辑器：展示 pinnedVersion 与模板新版本，编辑运行模式上限、MCP 开关与目录授权子集。
 // 边界：只调用 rooms.updateMemberInstance / rooms.rotateMemberSession；不修改模板本身。
 import {
+  isRuntimeModeAbove,
   memberFolderAccessIncludesProject,
   roomProjectBinding,
   type BotTemplate,
@@ -124,6 +125,7 @@ export function MemberInstanceEditor(props: {
   readonly roomId: RoomId;
   readonly room: Pick<Room, "projectId" | "folders" | "mountedFolders" | "isZeroFolder"> & {
     readonly projectBinding?: Room["projectBinding"];
+    readonly runtimeModeCeiling?: Room["runtimeModeCeiling"];
   };
   readonly member: RoomInstanceMember;
   readonly template: BotTemplate | null;
@@ -186,6 +188,18 @@ export function MemberInstanceEditor(props: {
     props.member.overrides?.defaultModel?.mode === "override"
       ? props.member.overrides.defaultModel.value
       : null;
+  const baselineRuntimeModeLimit =
+    props.member.baselineRuntimeModeLimit ??
+    props.template?.spec.runtimeModeLimit ??
+    "approval-required";
+  const rawRuntimeModeLimit =
+    draft.runtimeModeLimit === "inherit" ? baselineRuntimeModeLimit : draft.runtimeModeLimit;
+  const roomRuntimeModeCeiling = props.room.runtimeModeCeiling ?? "approval-required";
+  const effectiveRuntimeModeLimit = isRuntimeModeAbove(rawRuntimeModeLimit, roomRuntimeModeCeiling)
+    ? roomRuntimeModeCeiling
+    : rawRuntimeModeLimit;
+  const limitedByRoomCeiling = effectiveRuntimeModeLimit !== rawRuntimeModeLimit;
+  const effectiveRuntimeModeLabel = m(runtimeModeConfig[effectiveRuntimeModeLimit].label);
   const effectiveSelection =
     modelSelectionForDraft(draft.defaultModelKey, modelChoices, savedModelOverride) ??
     baselineModel;
@@ -384,6 +398,16 @@ export function MemberInstanceEditor(props: {
           ))}
         </SelectPopup>
       </Select>
+      <p className="text-muted-foreground text-xs" data-member-effective-runtime-mode>
+        {m(msg`Effective permission: ${{ mode: effectiveRuntimeModeLabel }}`)}
+      </p>
+      {limitedByRoomCeiling ? (
+        <p role="status" className="text-xs text-info-foreground" data-member-runtime-mode-ceiling>
+          {m(
+            msg`Limited by the room permission ceiling to ${{ mode: effectiveRuntimeModeLabel }}.`,
+          )}
+        </p>
+      ) : null}
       <Select
         value={draft.allowMcp === "inherit" ? "inherit" : draft.allowMcp ? "allowed" : "blocked"}
         disabled={!props.canEdit || !canUpdate || busy}
