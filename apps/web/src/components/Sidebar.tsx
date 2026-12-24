@@ -270,6 +270,7 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarBotCard } from "./sidebar/SidebarBotCard";
+import { SidebarFunctionCard } from "./sidebar/SidebarFunctionCard";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3515,12 +3516,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarFunctionCard />
       <SidebarBotCard />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
         fixedHeader={
           <SidebarGroup className="z-[1]">
+            {projects.length > 0 ? <SidebarProjectsHeader /> : null}
             <SidebarThreadHeader
               hasProjects={projectGroups.length > 0}
               projectScope={
@@ -3652,7 +3655,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
               {projects.length === 0 ? (
                 <>
                   <span>
@@ -3691,7 +3694,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads && projects.length > 0 ? <SidebarProjectsHeader /> : null}
           {!isSearchingThreads ? (
             <DndContext
               sensors={dndSensors}

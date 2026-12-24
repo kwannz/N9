@@ -54,7 +54,7 @@ git merge --no-ff vX.Y.Z
 
 ### 2.3 Bot 创建入口去重与表单体验（2026-12）
 
-- 侧栏顶部 `Add bot` 为唯一主创建入口并常驻可见（非空态显示 `+` 按钮，受 `providers:manage` 门控）；房间页重复的 `Create Bot` 按钮与本地创建对话框挂载已移除。
+- 侧栏顶部功能卡片中的 `Add bot` 为唯一主创建入口并常驻可见（受 `providers:manage` 门控）；房间页重复的 `Create Bot` 按钮与本地创建对话框挂载已移除。
 - `Bot templates` 入口从侧栏底部移至 N9 Bots 页面头部并携带当前 `env`，保留 `/bot-templates` 的 `?env` / `?new=1` 深链行为。
 - 新建 Bot 默认「自定义」模式：名称（文本，必填 trim）、人设（文本）、默认模型（环境/解析默认/首个可用模型选择器）、默认权限/审批模式（含 managed policy 与 provider 兼容性禁用原因）、Allow MCP tools（Allowed / Blocked）；支持「保存为模板」及本地大小写不敏感重名预检、本地化冲突兜底提示。
 - 模板编辑对话框复用 `BotSpecFields` / `botSpecDraft`，隐藏 Avatar / Allowed tools / Skills 但保留编辑前旧值；提交中锁定全部交互控件并守卫 Escape / X / 遮罩关闭。

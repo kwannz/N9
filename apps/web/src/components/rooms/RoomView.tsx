@@ -367,11 +367,19 @@ export function RoomView(props: {
   const stopNow = async (roomId: RoomId) => {
     await run(() => stop({ environmentId: props.environmentId, input: { roomId } }));
   };
-  const coyote = useCoyoteUndo<RoomCoyoteAction>((action) => {
+  const commitAction = (action: RoomCoyoteAction) => {
     const target = roomCoyoteTarget(action);
     if (target.kind === "stop") void stopNow(target.roomId);
     else void removeMemberNow(target.roomId, target.instanceId);
-  });
+  };
+  const coyote = useCoyoteUndo<RoomCoyoteAction>(commitAction);
+  /** Only one action can wait for undo, so a second one sends the first instead of dropping it. */
+  const armAction = (action: RoomCoyoteAction) => {
+    if (coyote.state.status === "armed" && coyote.state.action !== null) {
+      commitAction(coyote.state.action);
+    }
+    coyote.arm(action);
+  };
   const discardPendingPinRemoval = useRef<((roomId: RoomId) => (() => void) | null) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
   const pendingAction = armedAction?.roomId === props.roomId ? armedAction : null;
@@ -701,7 +709,7 @@ export function RoomView(props: {
                     disabled={!canOperate || stopPending}
                     aria-label={gt`Stop`}
                     title={gt`Stop`}
-                    onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
+                    onClick={() => armAction({ kind: "stop", roomId: props.roomId })}
                   >
                     <SquareIcon aria-hidden />
                     <span className={actionLabelClass}>
@@ -865,7 +873,7 @@ export function RoomView(props: {
                       !legacyRoom &&
                       instanceId !== undefined
                         ? () =>
-                            coyote.arm({
+                            armAction({
                               kind: "removeMember",
                               roomId: props.roomId,
                               memberId: member.memberId,
@@ -1018,7 +1026,7 @@ export function RoomView(props: {
                   onRemoveMember={
                     canRemoveMember && !archived && !legacyRoom
                       ? (member: RoomInstanceMember) =>
-                          coyote.arm({
+                          armAction({
                             kind: "removeMember",
                             roomId: props.roomId,
                             memberId: member.memberId,
@@ -1054,7 +1062,7 @@ export function RoomView(props: {
               onRemoveMember={
                 canRemoveMember && !archived && !legacyRoom
                   ? (member: RoomInstanceMember) =>
-                      coyote.arm({
+                      armAction({
                         kind: "removeMember",
                         roomId: props.roomId,
                         memberId: member.memberId,

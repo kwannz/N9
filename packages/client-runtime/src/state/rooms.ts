@@ -585,6 +585,13 @@ export function partitionArchivedRooms<
   return { active, archived };
 }
 
+/** `@leo, look` names leo, while `@leo.ts` and `@src/index.ts` are file names. */
+function endsRoomMention(rest: string): boolean {
+  let cursor = 0;
+  while (cursor < rest.length && ROOM_MENTION_TRAILING.test(rest[cursor]!)) cursor += 1;
+  return cursor > 0 && (cursor === rest.length || !/[A-Za-z0-9_/\\-]/u.test(rest[cursor]!));
+}
+
 /**
  * The bots a composer message summons: the text must open with `@Name` of a known bot (case- and
  * Unicode-normalization-insensitive, longest name wins). Returns null for ordinary messages, so a
@@ -602,7 +609,7 @@ export function leadingBotSummon<Bot extends { readonly name: string }>(
     const name = bot.name.normalize("NFC").toLowerCase();
     if (!rest.startsWith(name)) continue;
     const next = rest.charAt(name.length);
-    if (next !== "" && !/\s/u.test(next)) continue;
+    if (next !== "" && !/\s/u.test(next) && !endsRoomMention(rest.slice(name.length))) continue;
     if (best === null || name.length > best.name.length) best = bot;
   }
   return best;

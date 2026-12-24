@@ -428,6 +428,8 @@ function ConnectedRooms(props: {
   const canAddMember = useAtomValue(
     roomEnvironment.instantiateMember.permissionAtom(props.environmentId),
   );
+  // A refresh keeps the list it has: replacing the room would drop its open panel and drafts.
+  const listLoading = listQuery.isPending && listQuery.data === null;
   const rooms = listQuery.data?.rooms ?? [];
   const { active: activeRooms, archived: archivedRooms } = partitionArchivedRooms(rooms);
   const selectedRoom =
@@ -467,7 +469,7 @@ function ConnectedRooms(props: {
     selectedMemberId,
     snapshot,
     listError: listQuery.error,
-    listPending: listQuery.isPending,
+    listPending: listLoading,
     canCreateRoom,
     canAddMember,
     archivedOpen: showArchived,
@@ -490,7 +492,7 @@ function ConnectedRooms(props: {
           <T>Retry</T>
         </Button>
       </div>
-    ) : listQuery.isPending ? (
+    ) : listLoading ? (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
         <p role="status" className="text-muted-foreground text-sm">
           <T>Loading N9 Bots rooms…</T>

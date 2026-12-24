@@ -146,6 +146,7 @@ export function CreateRoomDialog(props: {
   };
   const activeScopeRef = useRef(scopeKey);
   const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- guards late create callbacks after the dialog closes or switches environment
   useEffect(() => {
     activeScopeRef.current = scopeKey;
@@ -302,7 +303,8 @@ export function CreateRoomDialog(props: {
       : projectDefaultChoice !== null && chosenModel.key === projectDefaultChoice.key
         ? null
         : { instanceId: chosenModel.instanceId, model: chosenModel.model };
-  const limit = Number.parseInt(handoffLimit, 10);
+  // "1.5" is not a count; parseInt would silently save 1.
+  const limit = /^\d+$/u.test(handoffLimit.trim()) ? Number(handoffLimit) : Number.NaN;
   const runtimeModeChoices = runtimeModeOptions.map((mode) => ({
     mode,
     label: messages(runtimeModeConfig[mode].label),
@@ -315,9 +317,8 @@ export function CreateRoomDialog(props: {
       ? managedCeiling
       : runtimeModeCeiling;
   const valid =
-    name.trim().length > 0 &&
-    Number.isFinite(limit) &&
-    limit >= 0 &&
+    /[^\s\p{Cf}]/u.test(name) &&
+    Number.isSafeInteger(limit) &&
     !submitting &&
     !showProjectForm &&
     effectiveProjectId !== null &&
@@ -368,7 +369,9 @@ export function CreateRoomDialog(props: {
   };
 
   const submit = async () => {
-    if (!valid || effectiveProjectId === null) return;
+    // A second submit in the same tick still sees the old `submitting` state.
+    if (!valid || effectiveProjectId === null || inFlightRef.current) return;
+    inFlightRef.current = true;
     const submitScope = scopeKey;
     updateForm({ submitting: true, error: null, errorKind: null });
     const result = await create({
@@ -383,6 +386,7 @@ export function CreateRoomDialog(props: {
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
     });
+    inFlightRef.current = false;
     if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailureInfo(result);
     if (failure !== null) {

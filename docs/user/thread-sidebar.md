@@ -33,6 +33,8 @@ If a turn fails because its workspace folder is missing, N9 pauses sending and s
 
 ## Sidebar layout and organization
 
+On web and desktop, the sidebar has three parts: quick actions (**Add bot**, **New room**, **Report error to GitHub**), **Bots and rooms**, and your projects. Click the **Bots and rooms** heading to fold it.
+
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).

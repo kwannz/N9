@@ -858,6 +858,9 @@ describe("bot summons and multi-folder members", () => {
     expect(leadingBotSummon("@red fix the build", bots)?.name).toBe("Red");
     expect(leadingBotSummon("  @Red-Team look", bots)?.name).toBe("Red-Team");
     expect(leadingBotSummon("@审查员", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@red, fix the build", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@审查员，看一下", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@red.ts explain", bots)).toBeNull();
     expect(leadingBotSummon("@redder hi", bots)).toBeNull();
     expect(leadingBotSummon("ask @red later", bots)).toBeNull();
     expect(leadingBotSummon("@src/index.ts explain", bots)).toBeNull();

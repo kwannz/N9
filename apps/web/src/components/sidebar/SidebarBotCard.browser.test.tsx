@@ -1,5 +1,5 @@
-// 职责：侧栏 Bot 卡片的浏览器组件测试：有 Bot 的卡片、空态、权限门控与图标折叠态。
-// 边界：只测展示组件 SidebarBotCardView，数据与导航由 props 注入，不挂 RPC 或路由。
+// 职责：侧栏功能卡片与 Bots / 房间板块的浏览器组件测试：Bot 与房间行、空态、折叠、权限门控与图标折叠态。
+// 边界：只测展示组件，数据与导航由 props 注入，不挂 RPC 或路由。
 // 不变量：折叠态（data-collapsible=icon）名称不可见但头像按钮仍可点击并带可读标签。
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -7,7 +7,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarBotCardView } from "./SidebarBotCard";
-import type { SidebarBotCardModel } from "./sidebarBotCards.logic";
+import type { SidebarBotCardModel, SidebarRoomRowModel } from "./sidebarBotCards.logic";
+import { SidebarFunctionCardView } from "./SidebarFunctionCard";
 
 const card = (overrides: Partial<SidebarBotCardModel>): SidebarBotCardModel => ({
   botId: "bot-1",
@@ -21,6 +22,32 @@ const card = (overrides: Partial<SidebarBotCardModel>): SidebarBotCardModel => (
   ...overrides,
 });
 
+const room = (overrides: Partial<SidebarRoomRowModel>): SidebarRoomRowModel => ({
+  roomId: "room-1",
+  name: "Release room",
+  status: "idle",
+  paused: false,
+  ...overrides,
+});
+
+const section = {
+  rooms: [],
+  expanded: true,
+  onToggle: () => {},
+  onOpen: () => {},
+  onOpenAll: () => {},
+  onOpenRoom: () => {},
+  onOpenAllRooms: () => {},
+};
+
+const functions = {
+  onBackdrop: true,
+  onAddBot: () => {},
+  onNewRoom: () => {},
+  buildReportUrl: () => "https://example.invalid",
+  onUploadReport: () => Promise.reject(new Error("unused")),
+};
+
 describe("SidebarBotCardView", () => {
   it("shows each bot's name, status, task count and description, and opens it on click", async () => {
     const onOpen = vi.fn();
@@ -32,13 +59,7 @@ describe("SidebarBotCardView", () => {
       activeCount: 2,
     });
     await using screen = await render(
-      <SidebarBotCardView
-        cards={[working, card({})]}
-        onOpen={onOpen}
-        onOpenAll={() => {}}
-        onAddBot={() => {}}
-        canCreate={true}
-      />,
+      <SidebarBotCardView {...section} cards={[working, card({})]} onOpen={onOpen} />,
     );
     const buttons = screen.container.querySelectorAll<HTMLButtonElement>("button[data-bot-status]");
     expect([...buttons].map((button) => button.dataset.botStatus)).toEqual(["working", "idle"]);
@@ -56,13 +77,7 @@ describe("SidebarBotCardView", () => {
       card({ botId: name, name, initial: name }),
     );
     await using screen = await render(
-      <SidebarBotCardView
-        cards={cards}
-        onOpen={() => {}}
-        onOpenAll={onOpenAll}
-        onAddBot={() => {}}
-        canCreate={true}
-      />,
+      <SidebarBotCardView {...section} cards={cards} onOpenAll={onOpenAll} />,
     );
     expect(screen.container.querySelectorAll("button[data-bot-status]")).toHaveLength(3);
     const all = [...screen.container.querySelectorAll("button")].find((button) =>
@@ -73,78 +88,43 @@ describe("SidebarBotCardView", () => {
     expect(onOpenAll).toHaveBeenCalledOnce();
   });
 
-  it("offers an add-bot action when there are no bots", async () => {
-    const onAddBot = vi.fn();
+  it("lists rooms under the bots, caps them at three and opens one on click", async () => {
+    const onOpenRoom = vi.fn();
+    const onOpenAllRooms = vi.fn();
+    const rooms = ["a", "b", "c", "d"].map((name) => room({ roomId: name, name }));
     await using screen = await render(
       <SidebarBotCardView
+        {...section}
         cards={[]}
-        onOpen={() => {}}
-        onOpenAll={() => {}}
-        onAddBot={onAddBot}
-        canCreate={true}
+        rooms={rooms}
+        onOpenRoom={onOpenRoom}
+        onOpenAllRooms={onOpenAllRooms}
       />,
     );
-    expect(screen.container.querySelector("[data-testid=sidebar-bot-card-empty]")).not.toBeNull();
     expect(screen.container.textContent).toContain("No bots yet");
-    const addButton = page.getByRole("button", { name: "Add bot" });
-    await expect.element(addButton).toBeVisible();
-    await userEvent.click(addButton);
-    expect(onAddBot).toHaveBeenCalledOnce();
+    expect(screen.container.querySelectorAll("button[data-room-status]")).toHaveLength(3);
+    await userEvent.click(page.getByRole("button", { name: "Open room b" }));
+    expect(onOpenRoom).toHaveBeenCalledWith(rooms[1]);
+    await userEvent.click(page.getByRole("button", { name: "All rooms (+1)" }));
+    expect(onOpenAllRooms).toHaveBeenCalledOnce();
   });
 
-  it("keeps the add-bot action visible when bots already exist", async () => {
-    const onAddBot = vi.fn();
-    await using _screen = await render(
-      <SidebarBotCardView
-        cards={[card({})]}
-        onOpen={() => {}}
-        onOpenAll={() => {}}
-        onAddBot={onAddBot}
-        canCreate={true}
-      />,
+  it("folds to its heading and still says when something needs the person", async () => {
+    await using screen = await render(
+      <SidebarBotCardView {...section} cards={[card({ status: "attention" })]} expanded={false} />,
     );
-    const addButton = page.getByRole("button", { name: "Add bot" });
-    await expect.element(addButton).toBeVisible();
-    await userEvent.click(addButton);
-    expect(onAddBot).toHaveBeenCalledOnce();
-  });
-
-  it("hides the add-bot action without the create permission", async () => {
-    await using _screen = await render(
-      <SidebarBotCardView
-        cards={[card({})]}
-        onOpen={() => {}}
-        onOpenAll={() => {}}
-        onAddBot={() => {}}
-        canCreate={false}
-      />,
-    );
-    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
-  });
-
-  it("hides the add-bot action in the empty state without permission", async () => {
-    await using _screen = await render(
-      <SidebarBotCardView
-        cards={[]}
-        onOpen={() => {}}
-        onOpenAll={() => {}}
-        onAddBot={() => {}}
-        canCreate={false}
-      />,
-    );
-    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
+    expect(
+      screen.container.querySelector<HTMLElement>("[data-bot-status]")!.offsetParent,
+    ).toBeNull();
+    await expect
+      .element(page.getByRole("button", { name: "Bots and rooms Needs you" }))
+      .toBeVisible();
   });
 
   it("shows only the avatar in an icon-collapsed sidebar", async () => {
     await using screen = await render(
       <div className="group" data-collapsible="icon">
-        <SidebarBotCardView
-          cards={[card({})]}
-          onOpen={() => {}}
-          onOpenAll={() => {}}
-          onAddBot={() => {}}
-          canCreate={true}
-        />
+        <SidebarBotCardView {...section} cards={[card({})]} />
       </div>,
     );
     const name = screen.container.querySelector<HTMLElement>("[data-testid=sidebar-bot-name]")!;
@@ -157,16 +137,31 @@ describe("SidebarBotCardView", () => {
   it("shows the name when the sidebar is expanded (witness for the collapsed check)", async () => {
     await using screen = await render(
       <div className="group" data-collapsible="">
-        <SidebarBotCardView
-          cards={[card({})]}
-          onOpen={() => {}}
-          onOpenAll={() => {}}
-          onAddBot={() => {}}
-          canCreate={true}
-        />
+        <SidebarBotCardView {...section} cards={[card({})]} />
       </div>,
     );
     const name = screen.container.querySelector<HTMLElement>("[data-testid=sidebar-bot-name]")!;
     expect(name.offsetParent).not.toBeNull();
+  });
+});
+
+describe("SidebarFunctionCardView", () => {
+  it("runs its actions and leaves out the ones the person may not use", async () => {
+    const onAddBot = vi.fn();
+    const onNewRoom = vi.fn();
+    await using screen = await render(
+      <SidebarFunctionCardView {...functions} onAddBot={onAddBot} onNewRoom={onNewRoom} />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Add bot" }));
+    expect(onAddBot).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "New room" }));
+    expect(onNewRoom).toHaveBeenCalledOnce();
+    await screen.rerender(
+      <SidebarFunctionCardView {...functions} onAddBot={null} onNewRoom={null} />,
+    );
+    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
+    await expect
+      .element(page.getByRole("button", { name: "Report error to GitHub" }))
+      .toBeVisible();
   });
 });

@@ -38,8 +38,8 @@ export const SidebarProjectsHeader = memo(function SidebarProjectsHeader() {
   const projectSortOrder = useClientSettings((settings) => settings.sidebarProjectSortOrder);
 
   return (
-    <div className="mb-1 flex h-7 items-center justify-between px-(--sidebar-row-content-inset)">
-      <span className="select-none text-xs font-medium text-sidebar-muted-foreground">
+    <div className="mb-1 flex h-7 items-center justify-between px-2">
+      <span className="select-none text-xs font-medium text-sidebar-foreground/80">
         {sidebarGroupByProject ? <T>Projects</T> : <T>Threads</T>}
       </span>
       <Menu>

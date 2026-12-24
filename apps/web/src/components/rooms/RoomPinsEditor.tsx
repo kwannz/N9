@@ -70,6 +70,7 @@ export function RoomPinsEditor(props: {
     setBusy(false);
     const failure = roomCommandFailure(result);
     if (failure !== null) setError(failure);
+    else setConfirmedPins((current) => current.filter((pin) => pin.pinId !== action.pinId));
   };
   // Losing edit rights mid-grace (the room was archived) drops the removal instead of sending it.
   const coyote = useCoyoteUndo<RoomPinCoyoteAction>((action) => {

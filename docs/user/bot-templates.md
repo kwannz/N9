@@ -50,7 +50,7 @@ You can import a bot template from a local folder on the host environment or exp
 
 A template bundle directory uses these files:
 
-- `bot.json`: template metadata (`name`, `defaultModel`, `runtimeModeLimit`, `allowMcp`, and optional `avatar`, `systemPrompt`, `specialty`, `allowedTools`). If `defaultModel` is omitted, import resolves it from the environment's current default model and fails with a clear error when no usable text model exists. Aliases are normalized to the advertised model slug while keeping any model options.
+- `bot.json`: template metadata (`name`, `defaultModel`, `runtimeModeLimit`, `allowMcp`, and optional `avatar`, `systemPrompt`, `specialty`, `allowedTools`). If `defaultModel` is omitted, import resolves it from the environment's current default model and fails with a clear error when no usable text model exists. Aliases are normalized to the advertised model slug while keeping any model options. If `runtimeModeLimit` is omitted, the template is limited to **Approval required**.
 - `SOUL.md`: template persona text.
 - `MEMORY.md` (optional): bullet lines imported as `seedNotes` (one fact per line).
 - `skills/<name>/SKILL.md` (optional): attached skills, where `<name>` uses safe path characters (`A-Z`, `a-z`, `0-9`, `.`, `_`, `-`).

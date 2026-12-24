@@ -181,3 +181,50 @@ export function sidebarBotCards(input: {
   );
   return cards.map(({ card }) => card);
 }
+
+export interface SidebarRoomRowModel {
+  readonly roomId: string;
+  readonly name: string;
+  readonly status: SidebarBotStatus;
+  readonly paused: boolean;
+}
+
+/** The open rooms for the sidebar: those that need the person first, then working, then the rest. */
+export function sidebarRoomRows(input: {
+  readonly rooms: ReadonlyArray<
+    Pick<RoomSummary, "members"> & {
+      readonly room: Pick<RoomSummary["room"], "id" | "name" | "archivedAt">;
+      readonly state: Pick<RoomSummary["state"], "paused">;
+    }
+  >;
+  readonly live: ReadonlyMap<string, LiveThreadState>;
+}): ReadonlyArray<SidebarRoomRowModel> {
+  return input.rooms
+    .filter((summary) => summary.room.archivedAt === null)
+    .map((summary) => {
+      const states = [...botMemberThreadIds([summary])].map((id) => input.live.get(id));
+      const status: SidebarBotStatus = states.includes("attention")
+        ? "attention"
+        : states.includes("working")
+          ? "working"
+          : "idle";
+      return {
+        roomId: summary.room.id,
+        name: summary.room.name,
+        status,
+        paused: summary.state.paused,
+      };
+    })
+    .toSorted((left, right) => STATUS_RANK[left.status] - STATUS_RANK[right.status]);
+}
+
+/** The first `limit` rows, with the open one swapped in for the last when it falls outside them. */
+export function rowsWithActive<Row>(
+  rows: ReadonlyArray<Row>,
+  limit: number,
+  isActive: (row: Row) => boolean,
+): ReadonlyArray<Row> {
+  const shown = rows.slice(0, limit);
+  const active = rows.slice(limit).find(isActive);
+  return active === undefined ? shown : [...shown.slice(0, limit - 1), active];
+}

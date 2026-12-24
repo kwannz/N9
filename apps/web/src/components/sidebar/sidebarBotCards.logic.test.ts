@@ -8,6 +8,7 @@ import {
   botDescription,
   liveThreadSignature,
   parseLiveThreadSignature,
+  rowsWithActive,
   sidebarBotCards,
 } from "./sidebarBotCards.logic";
 
@@ -170,5 +171,13 @@ describe("botDescription", () => {
         threadId: "thread:standalone",
       },
     ]);
+  });
+});
+
+describe("rowsWithActive", () => {
+  it("keeps the open row in view without growing the list", () => {
+    const rows = ["a", "b", "c", "d"];
+    expect(rowsWithActive(rows, 3, (row) => row === "d")).toEqual(["a", "b", "d"]);
+    expect(rowsWithActive(rows, 3, (row) => row === "b")).toEqual(["a", "b", "c"]);
   });
 });

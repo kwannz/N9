@@ -280,4 +280,27 @@ describe("botBundleAdapter", () => {
         }),
       ),
   );
+
+  it.effect("imports a bundle without runtimeModeLimit as approval-required", () =>
+    withTempDir((tmpRoot) =>
+      Effect.gen(function* () {
+        const importLimit = (name: string, manifest: Record<string, unknown>) => {
+          const bundle = NodePath.join(tmpRoot, name);
+          NodeFS.mkdirSync(bundle);
+          NodeFS.writeFileSync(
+            NodePath.join(bundle, "bot.json"),
+            JSON.stringify({ name, ...manifest }),
+          );
+          return importBotBundleDirectory(bundle).pipe(
+            Effect.map((imported) => imported.spec.runtimeModeLimit),
+          );
+        };
+
+        expect(yield* importLimit("silent", {})).toBe("approval-required");
+        expect(yield* importLimit("declared", { runtimeModeLimit: "full-access" })).toBe(
+          "full-access",
+        );
+      }),
+    ),
+  );
 });

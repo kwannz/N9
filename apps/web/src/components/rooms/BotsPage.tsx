@@ -5,10 +5,12 @@ import { activeBots } from "@n9tools/client-runtime/state/bots";
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { LayoutTemplateIcon } from "lucide-react";
+import { ArrowLeftIcon, LayoutTemplateIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "~/env";
+import { useObservedWidth } from "../../hooks/useObservedWidth";
+import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
 import {
@@ -24,6 +26,9 @@ import { BotConversationView } from "./BotConversationView";
 import { BotCreateDialog } from "./BotCreateDialog";
 import { botEnvironment, botTemplateEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
+
+/** Below this page width the bot list and the conversation take turns. */
+const BOTS_COMPACT_MAX_WIDTH = 640;
 
 export interface BotsSearch {
   readonly env?: string | undefined;
@@ -62,7 +67,9 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
   const canCreateTemplate = useAtomValue(
     botTemplateEnvironment.create.permissionAtom(environmentId),
   );
+  const botsLoading = botsQuery.isPending && botsQuery.data === null;
   const bots = activeBots(botsQuery.data?.bots ?? []);
+  const [layoutRef, compact] = useObservedWidth<HTMLDivElement>(BOTS_COMPACT_MAX_WIDTH);
   const environmentLabel =
     environmentId === null
       ? null
@@ -92,8 +99,18 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
       {...workspaceAreaProps("rooms", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
+          {compact && routeBotId !== undefined ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`All bots`}
+              render={<Link to="/bots" search={{ env: environmentId ?? undefined }} />}
+            >
+              <ArrowLeftIcon />
+            </Button>
+          ) : null}
           <h1 className="min-w-0 flex-1 truncate font-semibold">
             <T>Bots</T>
           </h1>
@@ -121,7 +138,7 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
                 ))}
               </SelectPopup>
             </Select>
-          ) : environmentLabel === null ? null : (
+          ) : environmentLabel === null || compact ? null : (
             <span className="truncate text-muted-foreground text-xs">{environmentLabel}</span>
           )}
           <Button
@@ -157,7 +174,11 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
         <div className="flex min-h-0 min-w-0 flex-1">
           <aside
             aria-label={gt`Bots`}
-            className="flex w-56 min-h-0 shrink-0 flex-col border-e border-border/60"
+            className={cn(
+              "min-h-0 shrink-0 flex-col border-border/60",
+              // A narrow page shows the list or one bot, never both squeezed side by side.
+              !compact ? "flex w-56 border-e" : routeBotId === undefined ? "flex w-full" : "hidden",
+            )}
           >
             <div className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">
               <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
@@ -182,19 +203,18 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
                     <T>Retry</T>
                   </Button>
                 </>
-              ) : botsQuery.isPending ? (
+              ) : botsLoading ? (
                 <p role="status" className="p-2 text-muted-foreground text-sm">
                   <T>Loading Bots…</T>
                 </p>
               ) : bots.length === 0 ? (
-                <>
-                  <p className="p-2 font-medium">
-                    <T>No Bots yet.</T>
-                  </p>
-                  <p className="p-2 text-muted-foreground text-sm">
+                <p className="p-2 text-muted-foreground text-sm">
+                  {compact ? (
                     <T>Create a Bot to chat with it outside rooms.</T>
-                  </p>
-                </>
+                  ) : (
+                    <T>No Bots yet.</T>
+                  )}
+                </p>
               ) : (
                 <ul className="flex flex-col gap-1">
                   {bots.map((bot) => (
@@ -221,7 +241,12 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
               botId={routeBotId}
             />
           ) : (
-            <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-8 text-center">
+            <div
+              className={cn(
+                "min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center",
+                compact ? "hidden" : "flex",
+              )}
+            >
               {environmentId === null ? (
                 <>
                   <p className="font-medium">
@@ -244,7 +269,7 @@ function BotsSurface(props: { readonly botId?: string | undefined }) {
                     <T>Retry</T>
                   </Button>
                 </>
-              ) : botsQuery.isPending ? (
+              ) : botsLoading ? (
                 <p role="status" className="text-muted-foreground text-sm">
                   <T>Loading Bots…</T>
                 </p>
