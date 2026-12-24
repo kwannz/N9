@@ -1436,6 +1436,52 @@ const sleep = (ms: number): Promise<void> =>
     AbortSignal.timeout(ms).addEventListener("abort", () => resolve(), { once: true });
   });
 
+function gatedAgentPort(outcomeFor: (prompt: string) => AgentOutcome): {
+  readonly port: { agent(request: AgentRequest): Promise<AgentOutcome> };
+  readonly hooks: Pick<DynamicWorkflowHooks, "onAgentEnd">;
+  started(prompt: string): Promise<void>;
+  ended(prompt: string): Promise<void>;
+  release(prompt: string): void;
+} {
+  const gates = new Map<string, Deferred<void>>();
+  const starts = new Map<string, Deferred<void>>();
+  const ends = new Map<string, Deferred<void>>();
+  const at = <T>(map: Map<string, T>, key: string, create: () => T): T => {
+    let value = map.get(key);
+    if (value === undefined) {
+      value = create();
+      map.set(key, value);
+    }
+    return value;
+  };
+  return {
+    port: {
+      async agent(request) {
+        at(starts, request.prompt, () => deferred<void>()).resolve();
+        await at(gates, request.prompt, () => deferred<void>()).promise;
+        return outcomeFor(request.prompt);
+      },
+    },
+    hooks: {
+      onAgentEnd: (event) => {
+        at(ends, event.prompt, () => deferred<void>()).resolve();
+      },
+    },
+    started: (prompt) => at(starts, prompt, () => deferred<void>()).promise,
+    ended: (prompt) => at(ends, prompt, () => deferred<void>()).promise,
+    release: (prompt) => at(gates, prompt, () => deferred<void>()).resolve(),
+  };
+}
+
+function eventually<T>(promise: Promise<T>, message: string): Promise<T> {
+  return Promise.race([
+    promise,
+    sleep(5_000).then((): never => {
+      throw new Error(message);
+    }),
+  ]);
+}
+
 it("does not leak a late resolvePromise handle when the watchdog trips on a full job batch", async () => {
   // 背景微任务让第一批就跑满 512 步，顶层 Promise 恰好在同一批里结算；随后看门狗立刻中断，
   // 迟到的结算句柄必须在 context dispose 前就地释放，否则 JS_FreeRuntime 会断言。
@@ -1600,7 +1646,6 @@ return { nested, blocked }`);
 });
 
 it("replays a multi-step concurrent chain in its original completion order", async () => {
-  const delays: Record<string, number> = { A1: 25, A2: 1, B1: 3, B2: 3, B3: 3, C: 1 };
   const source = script(`const results = await Promise.all([
   (async () => { const a1 = await agent("A1"); const a2 = await agent("A2"); return [a1, a2] })(),
   (async () => { const b1 = await agent("B1"); const b2 = await agent("B2"); const b3 = await agent("B3"); return [b1, b2, b3] })()
@@ -1608,19 +1653,37 @@ it("replays a multi-step concurrent chain in its original completion order", asy
 let stopped = null
 try { await agent("C") } catch (error) { stopped = "failed" }
 return { results, stopped }`);
-  const first = await runWorkflow({
-    script: source,
-    maxConcurrency: 8,
-    agentPort: {
-      async agent(request: AgentRequest): Promise<AgentOutcome> {
-        await sleep(delays[request.prompt] ?? 1);
-        if (request.prompt === "C") return { status: "error", message: "C exploded" };
-        return { status: "ok", value: `v:${request.prompt}` };
-      },
-    },
-  });
+  const control = gatedAgentPort((prompt) =>
+    prompt === "C"
+      ? { status: "error", message: "C exploded" }
+      : { status: "ok", value: `v:${prompt}` },
+  );
+  const first = await eventually(
+    (async () => {
+      const run = runWorkflow({
+        script: source,
+        maxConcurrency: 8,
+        agentPort: control.port,
+        hooks: control.hooks,
+      });
+      await Promise.all([control.started("A1"), control.started("B1")]);
+      control.release("B1");
+      await control.ended("B1");
+      control.release("B2");
+      await control.ended("B2");
+      control.release("B3");
+      await control.ended("B3");
+      control.release("A1");
+      await control.ended("A1");
+      control.release("A2");
+      await control.ended("A2");
+      control.release("C");
+      return run;
+    })(),
+    "gated concurrent chain did not settle",
+  );
   expect(first.status).toBe("completed");
-  // 首轮完成序与发起序不同：A1 最后落地，A2 因此排到 B 链之后。
+  // 首轮完成序与发起序不同：A1 先发起但最后落地，A2 因此排到 B 链之后。
   expect(first.journal.map((entry) => `${entry.prompt}:${entry.doneSeq}`)).toEqual([
     "A1:3",
     "B1:0",
@@ -1648,49 +1711,87 @@ return { results, stopped }`);
   expect(replay.value).toEqual(first.value);
 });
 
-it("replays any two randomly delayed multi-step chains without rerunning a completed call", async () => {
-  // 两条链的速度刻意不对称：慢链第一步最后落地时，快链已经推进了好几步。
-  const slowChain = fc.array(fc.integer({ min: 6, max: 12 }), { minLength: 1, maxLength: 3 });
-  const fastChain = fc.array(fc.integer({ min: 1, max: 3 }), { minLength: 1, maxLength: 3 });
-  const chain = (prefix: string, lengths: readonly number[]): string =>
-    `(async () => { const out = [];\n${lengths
-      .map((_, index) => `out.push(await agent("${prefix}${index}"))`)
-      .join("\n")}\nreturn out })()`;
+it("replays any two interleaved multi-step chains without rerunning a completed call", async () => {
+  // 两条链的完成顺序由 gate 逐步控制，不依赖定时器时长。
+  const chainLength = fc.integer({ min: 1, max: 3 });
+  const chain = (prefix: string, length: number): string =>
+    `(async () => { const out = [];\n${Array.from(
+      { length },
+      (_, index) => `out.push(await agent("${prefix}${index}"))`,
+    ).join("\n")}\nreturn out })()`;
   await fc.assert(
-    fc.asyncProperty(slowChain, fastChain, async (left, right) => {
-      const delays = new Map<string, number>();
-      left.forEach((ms, index) => delays.set(`L${index}`, ms));
-      right.forEach((ms, index) => delays.set(`R${index}`, ms));
-      const source = script(
-        `const results = await Promise.all([${chain("L", left)}, ${chain("R", right)}])\nreturn results`,
-      );
-      const first = await runWorkflow({
-        script: source,
-        maxConcurrency: 8,
-        agentPort: {
-          async agent(request: AgentRequest): Promise<AgentOutcome> {
-            await sleep(delays.get(request.prompt) ?? 1);
-            return { status: "ok", value: `v:${request.prompt}` };
+    fc.asyncProperty(
+      chainLength,
+      chainLength,
+      fc.array(fc.boolean(), { minLength: 6, maxLength: 6 }),
+      async (leftLength, rightLength, bits) => {
+        const total = leftLength + rightLength;
+        const schedule: ("L" | "R")[] = [];
+        let leftIndex = 0;
+        let rightIndex = 0;
+        for (let index = 0; index < total; index += 1) {
+          const preferLeft = bits[index] === true;
+          const leftAvailable = leftIndex < leftLength;
+          const rightAvailable = rightIndex < rightLength;
+          if (leftAvailable && (!rightAvailable || preferLeft)) {
+            schedule.push("L");
+            leftIndex += 1;
+          } else {
+            schedule.push("R");
+            rightIndex += 1;
+          }
+        }
+        const source = script(
+          `const results = await Promise.all([
+  ${chain("L", leftLength)},
+  ${chain("R", rightLength)}
+])
+return results`,
+        );
+        const control = gatedAgentPort((prompt) => ({
+          status: "ok",
+          value: `v:${prompt}`,
+        }));
+        const first = await eventually(
+          (async () => {
+            const run = runWorkflow({
+              script: source,
+              maxConcurrency: 8,
+              agentPort: control.port,
+              hooks: control.hooks,
+            });
+            await Promise.all([control.started("L0"), control.started("R0")]);
+            let nextLeft = 0;
+            let nextRight = 0;
+            for (const side of schedule) {
+              const prompt = side === "L" ? `L${nextLeft}` : `R${nextRight}`;
+              if (side === "L") nextLeft += 1;
+              else nextRight += 1;
+              control.release(prompt);
+              await control.ended(prompt);
+            }
+            return run;
+          })(),
+          `interleaved chains did not settle: ${schedule.join("")}`,
+        );
+        expect(first.status).toBe("completed");
+        const calls: string[] = [];
+        const replay = await runWorkflow({
+          script: source,
+          maxConcurrency: 8,
+          replayJournal: first.journal,
+          agentPort: {
+            async agent(request: AgentRequest): Promise<AgentOutcome> {
+              calls.push(request.prompt);
+              return { status: "ok", value: "rerun" };
+            },
           },
-        },
-      });
-      expect(first.status).toBe("completed");
-      const calls: string[] = [];
-      const replay = await runWorkflow({
-        script: source,
-        maxConcurrency: 8,
-        replayJournal: first.journal,
-        agentPort: {
-          async agent(request: AgentRequest): Promise<AgentOutcome> {
-            calls.push(request.prompt);
-            return { status: "ok", value: "rerun" };
-          },
-        },
-      });
-      expect(calls).toEqual([]);
-      expect(replay.status).toBe("completed");
-      expect(replay.value).toEqual(first.value);
-    }),
+        });
+        expect(calls).toEqual([]);
+        expect(replay.status).toBe("completed");
+        expect(replay.value).toEqual(first.value);
+      },
+    ),
     { numRuns: 6 },
   );
 });
@@ -1698,22 +1799,35 @@ it("replays any two randomly delayed multi-step chains without rerunning a compl
 it("replays a journal without a recorded completion order without rerunning completed calls", async () => {
   // 旧日志（或经数据库往返后丢了 doneSeq 的日志）没有完成序：只要同组还有在飞的调用，
   // 组内顺序依旧不可比，重放不能因此重跑已完成的代理。
-  const delays: Record<string, number> = { A1: 20, A2: 1, B1: 2, B2: 2, B3: 2 };
   const source = script(`const results = await Promise.all([
   (async () => { const a1 = await agent("A1"); const a2 = await agent("A2"); return [a1, a2] })(),
   (async () => { const b1 = await agent("B1"); const b2 = await agent("B2"); const b3 = await agent("B3"); return [b1, b2, b3] })()
 ])
 return results`);
-  const first = await runWorkflow({
-    script: source,
-    maxConcurrency: 8,
-    agentPort: {
-      async agent(request: AgentRequest): Promise<AgentOutcome> {
-        await sleep(delays[request.prompt] ?? 1);
-        return { status: "ok", value: `v:${request.prompt}` };
-      },
-    },
-  });
+  const control = gatedAgentPort((prompt) => ({ status: "ok", value: `v:${prompt}` }));
+  const first = await eventually(
+    (async () => {
+      const run = runWorkflow({
+        script: source,
+        maxConcurrency: 8,
+        agentPort: control.port,
+        hooks: control.hooks,
+      });
+      await Promise.all([control.started("A1"), control.started("B1")]);
+      control.release("B1");
+      await control.ended("B1");
+      control.release("B2");
+      await control.ended("B2");
+      control.release("B3");
+      await control.ended("B3");
+      control.release("A1");
+      await control.ended("A1");
+      control.release("A2");
+      await control.ended("A2");
+      return run;
+    })(),
+    "legacy-journal chain did not settle",
+  );
   expect(first.status).toBe("completed");
   const legacyJournal = first.journal.map(({ doneSeq: _doneSeq, ...rest }) => rest);
   const calls: string[] = [];
