@@ -6,13 +6,11 @@ import {
   type BotId,
   type EnvironmentId,
   type RoomSummary,
-  type RuntimeMode,
   type ThreadId,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
-import { runtimeModeConfig, runtimeModeOptions } from "../chat/runtimeModeConfig";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -30,26 +28,25 @@ import {
   DialogPopup,
   DialogTitle,
 } from "../ui/dialog";
-import { Checkbox } from "../ui/checkbox";
-import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Textarea } from "../ui/textarea";
 import { BotAdminBadge } from "./BotAdminBadge";
+import {
+  BotModelSelect,
+  EMPTY_NEW_BOT,
+  NewBotFields,
+  newBotInput,
+  type NewBotDraft,
+} from "./NewBotFields";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
 const NEW_BOT = "__new__";
-const DEFAULT_RUNTIME_MODE_LIMIT: RuntimeMode = "approval-required";
 
 type MemberThreadMode = "auto" | "existing";
 
-interface AddMemberFormState {
+interface AddMemberFormState extends NewBotDraft {
   readonly botChoice: string;
-  readonly newBotName: string;
-  readonly persona: string;
   readonly modelKey: string;
-  readonly runtimeModeLimit: RuntimeMode;
-  readonly admin: boolean;
   readonly memberThreadMode: MemberThreadMode;
   readonly threadId: ThreadId | null;
   readonly createdBotId: BotId | null;
@@ -58,12 +55,9 @@ interface AddMemberFormState {
 }
 
 const EMPTY_FORM: AddMemberFormState = {
+  ...EMPTY_NEW_BOT,
   botChoice: NEW_BOT,
-  newBotName: "",
-  persona: "",
   modelKey: "",
-  runtimeModeLimit: DEFAULT_RUNTIME_MODE_LIMIT,
-  admin: false,
   memberThreadMode: "auto",
   threadId: null,
   createdBotId: null,
@@ -78,7 +72,6 @@ export function AddMemberDialog(props: {
   readonly onOpenChange: (open: boolean) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   // 房间页面不在 SettingsScopeProvider 内；用环境设置即可满足 provider 条目的项目覆盖。
   const settings = useEnvironmentSettings(props.environmentId);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
@@ -117,19 +110,7 @@ export function AddMemberDialog(props: {
     };
   }, []);
 
-  const {
-    botChoice,
-    newBotName,
-    persona,
-    modelKey,
-    runtimeModeLimit,
-    admin,
-    memberThreadMode,
-    threadId,
-    createdBotId,
-    submitting,
-    error,
-  } = form;
+  const { botChoice, modelKey, memberThreadMode, threadId, createdBotId, submitting, error } = form;
   const hasCreatedBot = createdBotId !== null;
 
   const memberBotIds = new Set(
@@ -171,7 +152,7 @@ export function AddMemberDialog(props: {
     (memberThreadMode === "auto" || (thread !== null && !modeAboveHost)) &&
     (hasCreatedBot ||
       (creatingNew
-        ? newBotName.trim().length > 0 && selectedModel !== null
+        ? form.newBotName.trim().length > 0 && selectedModel !== null
         : existingBot !== null));
 
   const resetAndClose = () => {
@@ -189,16 +170,7 @@ export function AddMemberDialog(props: {
     if (creatingNew && botId === null && selectedModel !== null) {
       const created = await createBot({
         environmentId: props.environmentId,
-        input: {
-          name: newBotName.trim(),
-          persona,
-          defaultModel: {
-            instanceId: selectedModel.instanceId,
-            model: selectedModel.model,
-          },
-          runtimeModeLimit,
-          ...(admin ? { admin } : {}),
-        },
+        input: newBotInput(form, selectedModel),
       });
       if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
       const failure = roomCommandFailure(created);
@@ -329,100 +301,19 @@ export function AddMemberDialog(props: {
               ) : null}
             </label>
             {creatingNew ? (
-              <>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Name</T>
-                  </span>
-                  <Input
-                    value={newBotName}
-                    disabled={submitting || hasCreatedBot}
-                    onChange={(event) => updateForm({ newBotName: event.currentTarget.value })}
-                    placeholder={gt`reviewer`}
-                  />
-                  <span className="text-xs text-muted-foreground">
-                    <T>Letters, digits, underscores or dashes, and unique on this machine.</T>
-                  </span>
-                </label>
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Persona</T>
-                  </span>
-                  <Textarea
-                    rows={3}
-                    value={persona}
-                    disabled={submitting || hasCreatedBot}
-                    onChange={(event) => updateForm({ persona: event.currentTarget.value })}
-                    placeholder={gt`How this bot should work in rooms.`}
-                  />
-                </label>
-
-                <label className="flex flex-col gap-1.5 text-sm">
-                  <span className="font-medium">
-                    <T>Runtime mode limit</T>
-                  </span>
-                  <Select
-                    value={runtimeModeLimit}
-                    disabled={submitting || hasCreatedBot}
-                    onValueChange={(value) =>
-                      updateForm({
-                        runtimeModeLimit: runtimeModeOptions.includes(value as RuntimeMode)
-                          ? (value as RuntimeMode)
-                          : DEFAULT_RUNTIME_MODE_LIMIT,
-                      })
-                    }
-                  >
-                    <SelectTrigger aria-label={gt`Runtime mode limit`}>
-                      <SelectValue>{m(runtimeModeConfig[runtimeModeLimit].label)}</SelectValue>
-                    </SelectTrigger>
-                    <SelectPopup>
-                      {runtimeModeOptions.map((mode) => (
-                        <SelectItem key={mode} value={mode}>
-                          {m(runtimeModeConfig[mode].label)}
-                        </SelectItem>
-                      ))}
-                    </SelectPopup>
-                  </Select>
-                </label>
-                <label className="flex cursor-pointer items-start gap-2 text-sm">
-                  <Checkbox
-                    className="mt-0.5"
-                    checked={admin}
-                    disabled={submitting || hasCreatedBot}
-                    onCheckedChange={(checked) => updateForm({ admin: checked === true })}
-                  />
-                  <span className="flex flex-col gap-0.5">
-                    <span>
-                      <T>Admin: may work in any folder</T>
-                    </span>
-                    <span className="text-xs text-muted-foreground">
-                      <T>Other bots only work in this room's folders.</T>
-                    </span>
-                  </span>
-                </label>
-              </>
-            ) : null}
-            <label className="flex flex-col gap-1.5 text-sm">
-              <span className="font-medium">
-                <T>Default model</T>
-              </span>
-              <Select
-                value={selectedModel?.key ?? ""}
+              <NewBotFields
+                draft={form}
                 disabled={submitting || hasCreatedBot}
-                onValueChange={(value) => updateForm({ modelKey: String(value) })}
-              >
-                <SelectTrigger aria-label={gt`Default model`}>
-                  <SelectValue>{selectedModel?.label ?? <T>No model available</T>}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {modelChoices.map((choice) => (
-                    <SelectItem key={choice.key} value={choice.key}>
-                      {choice.label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </label>
+                adminHint={<T>Other bots only work in this room's folders.</T>}
+                onChange={updateForm}
+              />
+            ) : null}
+            <BotModelSelect
+              choices={modelChoices}
+              selected={selectedModel}
+              disabled={submitting || hasCreatedBot}
+              onChange={(modelKey) => updateForm({ modelKey })}
+            />
             <div className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Member thread</T>

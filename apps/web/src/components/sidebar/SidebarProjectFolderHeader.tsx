@@ -1,34 +1,18 @@
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { groupIconFallbacks } from "@n9tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@n9tools/contracts";
 import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { memo } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const FOLDER_DOT_CLASS_NAME = {
-  attention: "bg-warning",
-  failed: "bg-error",
-  unread: "bg-success",
-  working: "bg-info",
-} as const;
-
-const FOLDER_DOT_LABEL = {
-  attention: msg({ context: "project folder status, read after its name" })`, needs you`,
-  failed: msg({ context: "project folder status, read after its name" })`, failed`,
-  unread: msg({ context: "project folder status, read after its name" })`, done`,
-  working: msg({ context: "project folder status, read after its name" })`, working`,
-} as const;
+import { SidebarHiddenThreadsDot } from "./SidebarHiddenThreadsDot";
 
 /** The folder's sidebar tree row; its thread rows name it as their parent. */
 export function sidebarFolderRowId(projectKey: string) {
@@ -44,6 +28,12 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   group: SidebarProjectSnapshot;
   collapsed: boolean;
   hiddenThreads: readonly EnvironmentThreadShell[];
+  /** The tree row of the section or group the folder sits in. */
+  navigationParent: string;
+  /** Inside a group of projects. */
+  indented: boolean;
+  /** Right under a heading, so it needs no gap above. */
+  first: boolean;
   onToggle: (group: SidebarProjectSnapshot) => void;
   onNewThread: (group: SidebarProjectSnapshot) => void;
   onContextMenu: (
@@ -53,33 +43,22 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   ) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const { group, collapsed, hiddenThreads } = props;
   const rowId = sidebarFolderRowId(group.projectKey);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
       data-testid="sidebar-project-folder"
-      className="group/project-folder relative mt-3 list-none first:mt-0.5"
+      className={cn(
+        "group/project-folder relative list-none",
+        props.first ? "mt-0.5" : "mt-3",
+        props.indented && "ps-3",
+      )}
     >
       <button
         type="button"
         data-sidebar-row={rowId}
+        data-sidebar-parent={props.navigationParent}
         data-project-folder={group.projectKey}
         aria-expanded={!collapsed}
         onClick={() => props.onToggle(group)}
@@ -111,11 +90,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         >
           {group.displayName}
         </span>
-        {dot ? (
-          <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
-            <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>
-          </span>
-        ) : null}
+        <SidebarHiddenThreadsDot threads={hiddenThreads} />
         {/* Widens to the new-thread button while it shows; empty, it also gives back its flex gap. */}
         <span
           className={cn(

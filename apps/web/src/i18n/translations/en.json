@@ -1,11 +1,53 @@
 {
+  "0a75196df2aa988a": "Create group",
+  "0dba9b46a691d14e": "New and organize projects",
+  "15803be23a4fc975": "New bot",
+  "16ffdfec60df751d": "Create bot",
+  "1c5617cb446c6210": "Hide settled",
+  "204167c06dc9fb6e": "Status",
+  "305cbe27cea5acb6": "New group…",
+  "30f6e0e7264890c3": "Nothing to group yet",
+  "35965403fc5e2fcc": "Created",
+  "371713580903985e": ["Open ", ["name"], ", ", ["status"], ", ", ["count"], " active"],
   "45107efd7c6294d5": "Agents in any permission mode can read and control apps on the computer that runs this environment, including anything signed in there. Applies when the agent session next starts.",
+  "4c86020ced5afd21": [
+    "In ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4e21dbc3d6e47be2": "No projects to show",
   "58340a699c9ec941": "Side chat",
+  "5bbb8b9c722f7823": "Ungroup",
+  "69d1141bccec3edb": "Edit group",
+  "73745e8f316f2b2e": "Edit group…",
+  "77650c962a6ec4e9": "New and organize",
+  "786ffe6d75255ac0": "Last activity",
+  "7c29d09ce57fb7b8": "Items in this group",
+  "7f25ea8e6d9478f3": [
+    "Show all ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8497c174f38804bd": "New and organize chats",
+  "8c832a04815bdfdd": "Chats",
+  "9c5789644bd6daa7": "New and organize bots",
+  "b46f60e74a0514c9": ["Open ", ["name"], ", ", ["status"]],
+  "b6363a52eb8619d8": "Bots",
+  "ba765dc290c11de7": "Other bots only work in the folders of their rooms.",
+  "c1db0052e92de8f7": "You can add it to rooms later.",
+  "ce9a4284583ec40b": "New project",
+  "da9ea5b042584463": "New chat",
+  "dbb729c061777ecf": "Show settled",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
+  "f890146a188a88d1": "New group",
   "fcf990eb937638a9": "Init submodules",
   "42b05b340a956216": "Run setup script",
   "aeeabf2cdf4cabc9": "Start agent",
@@ -6550,7 +6592,10 @@
   "706b12932495f1a4": "To stop asking, this thread switches to Full access. You can change it back in the permissions menu.",
   "7d575e4d80fb645b": [
     "To stop asking, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " switches to Full access. You can change it back in that thread's permissions menu."
   ],
   "ef155cbaee60822c": "Failed to update permission mode.",
@@ -22657,7 +22702,6 @@
   "64e7665634e8b0d7": "GitHub CLI is not authenticated on this host. Review and submit in browser.",
   "2038cd5d50f945d9": "Upload rate limit reached. Review and submit in browser.",
   "e657bb5b3a264d93": "Automatic upload is unavailable. Review and submit in browser.",
-  "0f8bf9c96f5dc5c4": [["count"], " active"],
   "b71743d57e4927d2": "Could not load bots",
   "fead2da31d774527": "No bots yet",
   "99231380acfad1a2": "Add bot",
@@ -22752,7 +22796,6 @@
   "8a595b148fe04689": "Group by project",
   "4ab277c9d2b07245": "Two-line folder rows",
   "7a15e4ea6611d2c2": "Show empty projects",
-  "c63a595081f9fc6c": "Project order",
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
   "079c938b15263152": [

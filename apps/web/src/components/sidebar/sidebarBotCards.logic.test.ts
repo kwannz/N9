@@ -4,7 +4,9 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
+import { DEFAULT_SIDEBAR_SECTIONS } from "./sidebarSections.logic";
 import {
+  arrangeSidebarBots,
   botDescription,
   liveThreadSignature,
   parseLiveThreadSignature,
@@ -131,6 +133,70 @@ describe("sidebarBotCards", () => {
       roomId: "busy",
     });
     expect(cards[1]).toMatchObject({ botId: "b", status: "idle", activeCount: 0, roomId: null });
+  });
+});
+
+describe("arrangeSidebarBots", () => {
+  const cards = sidebarBotCards({
+    bots: ["a", "b", "c", "d", "e"].map(bot),
+    rooms: [room("r", [member("b", "t")])],
+    live: new Map(),
+  });
+  const group = { id: "g", name: "G", members: ["b", "gone"], collapsed: false };
+  const arrange = (sections: Partial<typeof DEFAULT_SIDEBAR_SECTIONS>, bots = cards) =>
+    arrangeSidebarBots({
+      cards: bots,
+      sections: { ...DEFAULT_SIDEBAR_SECTIONS, ...sections },
+      openRoomId: "r",
+    });
+  const ids = (list: ReturnType<typeof arrange>) => [
+    ...list.groups.flatMap(({ shown }) => shown.map((card) => card.botId)),
+    ...list.rest.map((card) => card.botId),
+  ];
+
+  it("names the first drawn row and loses no bot (property)", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: cards.length }),
+        fc.boolean(),
+        fc.boolean(),
+        fc.subarray(["a", "b", "c", "d", "e", "gone"]),
+        (count, botShowAll, collapsed, members) => {
+          const list = arrange(
+            {
+              botShowAll,
+              collapsed: collapsed ? ["bots"] : [],
+              botGroups: members.length > 0 ? [{ ...group, members }] : [],
+            },
+            cards.slice(0, count),
+          );
+          const drawn = list.groups.length > 0 ? "group" : list.rest.length > 0 ? "bot" : "empty";
+          expect(list.first).toBe(collapsed ? "header" : drawn);
+          if (!collapsed)
+            expect([...ids(list), ...list.hidden.map((card) => card.botId)].toSorted()).toEqual(
+              cards
+                .slice(0, count)
+                .map((card) => card.botId)
+                .toSorted(),
+            );
+          if (botShowAll) expect(list.hidden).toEqual([]);
+        },
+      ),
+    );
+  });
+
+  it("limits ungrouped bots, ignores gone members and keeps the open room's bot (witness)", () => {
+    const grouped = arrange({ botGroups: [group] });
+    expect([grouped.first, ids(grouped), grouped.hidden.map((card) => card.botId)]).toEqual([
+      "group",
+      ["b", "a", "c", "d"],
+      ["e"],
+    ]);
+    expect(arrange({ botGroups: [{ ...group, members: ["gone"] }] }).first).toBe("bot");
+    expect(
+      ids(arrange({ botGroups: [{ ...group, members: ["a", "b"], collapsed: true }] })),
+    ).toEqual(["b", "c", "d", "e"]);
+    expect(ids(arrange({ collapsed: ["bots"] }))).toEqual(["b"]);
   });
 });
 

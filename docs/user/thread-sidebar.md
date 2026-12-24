@@ -64,9 +64,13 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Group threads by project (beta)
+### Bots, Projects, and Chats
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web, desktop, or mobile (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+With **Group by project** on (**Settings → General**, per device), active threads list in collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
+
+On web and desktop, the sidebar has separate sections for **Bots** (when enabled), **Projects**, and **Chats**, which are threads without a project. The **+** on each section creates an item or a group and sets how the section is sorted. A collapsed section or group still lists the thread you have open.
+
+Groups of bots and projects are saved in this browser or app only. Groups of chats are [thread groups](#thread-groups-beta): they follow you to every device, and need that setting on the chats' machine.
 
 ## Settle, snooze, and archive
 

@@ -1,17 +1,16 @@
-// 职责：侧栏 N9 标志下方的 Bot 卡片：头像首字母、名称、状态点、活跃任务数与 SOUL.md 首行简介，点击打开该 Bot 所在房间。
-// 边界：数据只来自已有的 rooms RPC 查询（bots / list）与外壳快照，不轮询、不读文件；推导在 sidebarBotCards.logic.ts。
-// 不变量：Labs 关闭或无连接环境时不渲染；Bot 列表未返回前不渲染（不闪空态）；状态点静态无动画；
-// 图标折叠（data-collapsible=icon）时只剩头像，名称与简介靠 tooltip。
+// 职责：侧栏 Bots 分区：标题栏与 + 菜单、本地分组、Bot 行（头像、名称、状态、活跃任务数、简介），点击打开该 Bot 所在房间。
+// 边界：数据只来自已有的 rooms RPC 查询与外壳快照，不轮询、不读文件；推导在 sidebarBotCards.logic.ts，本地状态在 useSidebarSections.ts。
+// 不变量：Labs 关闭、无连接环境或 Bot 列表未返回时不渲染；图标折叠时只剩头像；状态点静态无动画；data-sidebar-art 说明哪一行压在
+// 天空图上，index.css 据此裁切，因此标题 2rem、分组标题 2rem、Bot 行 3rem、空态 4rem 的高度不可单独改动。
 import type { EnvironmentId, RoomSummary } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { BugIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { attachSidebarTree } from "../../lib/sidebarTree";
 import { cn } from "../../lib/utils";
-import { readLocalApi } from "../../localApi";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
@@ -25,13 +24,19 @@ import {
   reportGithubIssueViaServer,
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
+import { CreateBotDialog } from "../rooms/CreateBotDialog";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
-import { Button } from "../ui/button";
+import { MenuCheckboxItem, MenuItem, MenuSeparator } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useSidebarMobile } from "../ui/sidebar";
-import { toastManager } from "../ui/toast";
+import { SidebarBotsEmpty } from "./SidebarBotsEmpty";
+import { SidebarGroupDialog } from "./SidebarGroupDialog";
+import { SidebarSectionBar, sidebarSectionRowId } from "./SidebarSectionBar";
+import { SidebarSectionGroupHeading, sidebarSectionGroupRowId } from "./SidebarSectionGroupHeading";
+import { SidebarSortMenu } from "./SidebarSortMenu";
 import {
+  arrangeSidebarBots,
   botMemberThreadIds,
   liveThreadSignature,
   parseLiveThreadSignature,
@@ -39,9 +44,9 @@ import {
   type SidebarBotCardModel,
   type SidebarBotStatus,
 } from "./sidebarBotCards.logic";
+import type { SidebarLocalGroup } from "./sidebarSections.logic";
+import { useSidebarSections } from "./useSidebarSections";
 
-/** The sidebar shows this many bots; the rest are one click away on the N9 Bots page. */
-const SIDEBAR_BOT_CARD_LIMIT = 3;
 const NO_ROOMS: ReadonlyArray<RoomSummary> = [];
 
 const STATUS_DOT: Record<SidebarBotStatus, string> = {
@@ -50,223 +55,286 @@ const STATUS_DOT: Record<SidebarBotStatus, string> = {
   idle: "bg-muted-foreground/40",
 };
 
-export function SidebarBotCardView(props: {
-  readonly cards: ReadonlyArray<SidebarBotCardModel>;
+function SidebarBotRow(props: {
+  readonly card: SidebarBotCardModel;
+  readonly parent: string;
+  readonly indented?: boolean;
+  readonly isOpen: boolean;
+  readonly onBackdrop: boolean;
   readonly onOpen: (card: SidebarBotCardModel) => void;
-  readonly onOpenAll: () => void;
-  readonly buildReportUrl?: () => string;
-  readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
-  readonly loadError?: string | null;
-  readonly onBackdrop?: boolean;
 }) {
   const gt = useGT();
-  const [isReporting, setIsReporting] = useState(false);
-  const statusLabel = (status: SidebarBotStatus) =>
-    status === "attention" ? gt`Needs you` : status === "working" ? gt`Working` : gt`Idle`;
-  const getReportUrl =
-    props.buildReportUrl ??
-    (() => buildGithubDiagnosticsIssueUrl({ source: "sidebar-bot-card", error: props.loadError }));
-
-  const openUrl = (url: string) => {
-    const api = readLocalApi();
-    if (api) {
-      void api.shell.openExternal(url).catch(() => undefined);
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
-
-  const handleUploadReport = () => {
-    if (isReporting) return;
-    if (!props.onUploadReport) {
-      openUrl(getReportUrl());
-      return;
-    }
-    setIsReporting(true);
-    void props
-      .onUploadReport()
-      .then((result) => {
-        if (result.uploaded && result.issueUrl) {
-          const issueUrl = result.issueUrl;
-          toastManager.add({
-            type: "success",
-            title: gt`Issue uploaded to GitHub`,
-            description:
-              result.collectedServerFailures > 0
-                ? gt`Collected ${{ count: result.collectedServerFailures }} server failures and opened the issue.`
-                : gt`Diagnostics were collected and uploaded automatically.`,
-            actionProps: {
-              children: gt`View issue`,
-              onClick: () => openUrl(issueUrl),
-            },
-          });
-          return;
-        }
-        if (result.reason === "duplicate" && result.issueUrl) {
-          const issueUrl = result.issueUrl;
-          toastManager.add({
-            type: "info",
-            title: gt`Matching issue already uploaded`,
-            actionProps: {
-              children: gt`View issue`,
-              onClick: () => openUrl(issueUrl),
-            },
-          });
-          return;
-        }
-        openUrl(result.fallbackUrl);
-        toastManager.add({
-          type: "warning",
-          title: gt`Opened pre-filled GitHub issue`,
-          description:
-            result.reason === "unauthenticated"
-              ? gt`GitHub CLI is not authenticated on this host. Review and submit in browser.`
-              : result.reason === "rate_limited"
-                ? gt`Upload rate limit reached. Review and submit in browser.`
-                : gt`Automatic upload is unavailable. Review and submit in browser.`,
-        });
-      })
-      .finally(() => setIsReporting(false));
-  };
-
-  if (props.cards.length === 0) {
-    const onBackdrop = props.onBackdrop === true;
-    return (
-      <div
-        data-testid="sidebar-bot-card-empty"
-        className={cn(
-          "relative z-10 mx-2 flex flex-col gap-1 rounded-lg p-2 ring-1 ring-inset group-data-[collapsible=icon]:hidden",
-          onBackdrop
-            ? "bg-black/35 text-white ring-white/20 backdrop-blur-xs"
-            : "ring-foreground/[0.08]",
-        )}
-      >
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              "min-w-0 flex-1 truncate text-sm",
-              onBackdrop ? "font-medium text-white" : "text-muted-foreground",
-            )}
-          >
-            {props.loadError ? <T>Could not load bots</T> : <T>No bots yet</T>}
-          </span>
-          {onBackdrop ? (
-            <button
-              type="button"
-              onClick={props.onOpenAll}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 font-medium text-white text-sm outline-hidden ring-white/70 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-inset [&_svg]:size-3.5 [&_svg]:shrink-0"
-            >
-              <PlusIcon />
-              <T>Add bot</T>
-            </button>
-          ) : (
-            <Button type="button" size="sm" variant="ghost" onClick={props.onOpenAll}>
-              <PlusIcon />
-              <T>Add bot</T>
-            </Button>
-          )}
-        </div>
-        {onBackdrop ? (
-          <button
-            type="button"
-            disabled={isReporting}
-            data-testid="sidebar-report-github-button"
-            onClick={handleUploadReport}
-            className="inline-flex h-6 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 font-medium text-white text-xs outline-hidden ring-white/70 hover:bg-white/15 focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-60 [&_svg]:size-3.5 [&_svg]:shrink-0"
-          >
-            <BugIcon />
-            {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
-            <ExternalLinkIcon />
-          </button>
-        ) : (
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            disabled={isReporting}
-            data-testid="sidebar-report-github-button"
-            onClick={handleUploadReport}
-          >
-            <BugIcon />
-            {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
-            <ExternalLinkIcon />
-          </Button>
-        )}
-      </div>
-    );
-  }
-
-  const shown = props.cards.slice(0, SIDEBAR_BOT_CARD_LIMIT);
-  const hidden = props.cards.length - shown.length;
+  const { card, isOpen, onBackdrop } = props;
+  const status =
+    card.status === "attention"
+      ? gt`Needs you`
+      : card.status === "working"
+        ? gt`Working`
+        : gt`Idle`;
+  const secondary = onBackdrop ? "text-white/90" : "text-sidebar-muted-foreground";
   return (
-    <div data-testid="sidebar-bot-card" className="relative z-10 mx-2 flex flex-col gap-0.5">
-      {shown.map((card) => {
-        const status = statusLabel(card.status);
-        const tooltip = (
+    <li className={cn("list-none", props.indented && "ps-3 group-data-[collapsible=icon]:ps-0")}>
+      <SharedTooltipTrigger
+        side="right"
+        label={
           <span className="flex max-w-64 flex-col">
             <span className="font-medium">
               {card.name} · {status}
             </span>
             {card.description.length > 0 ? <span>{card.description}</span> : null}
           </span>
-        );
-        return (
-          <SharedTooltipTrigger
-            key={card.botId}
-            side="right"
-            label={tooltip}
-            render={
-              <button
-                type="button"
-                aria-label={gt`Open ${{ name: card.name }}`}
-                data-bot-status={card.status}
-                className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg p-1.5 text-start outline-hidden ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
-                onClick={() => props.onOpen(card)}
-              />
+        }
+        render={
+          <button
+            type="button"
+            aria-label={
+              card.activeCount > 0
+                ? gt`Open ${{ name: card.name }}, ${{ status }}, ${{ count: card.activeCount }} active`
+                : gt`Open ${{ name: card.name }}, ${{ status }}`
             }
-          >
-            <span className="relative flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 font-semibold text-primary text-sm">
-              {card.initial}
+            aria-description={card.description || undefined}
+            aria-current={isOpen ? "page" : undefined}
+            data-bot-status={card.status}
+            data-sidebar-row={`bot:${card.botId}`}
+            data-sidebar-parent={props.parent}
+            className={cn(
+              "flex h-12 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-1.5 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset",
+              onBackdrop
+                ? "text-white hover:bg-white/10 focus-visible:ring-white"
+                : "text-sidebar-foreground ring-ring hover:bg-sidebar-row-hover",
+              isOpen && (onBackdrop ? "bg-white/10" : "bg-sidebar-row-active"),
+            )}
+            onClick={() => props.onOpen(card)}
+          />
+        }
+      >
+        <span
+          className={cn(
+            "relative flex size-8 shrink-0 items-center justify-center rounded-md font-semibold text-sm",
+            onBackdrop ? "bg-white/8 text-white" : "bg-primary/10 text-primary",
+          )}
+        >
+          {card.initial}
+          <span
+            aria-hidden="true"
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2",
+              onBackdrop ? "ring-black/70" : "ring-sidebar",
+              onBackdrop && card.status === "idle" ? "bg-white/70" : STATUS_DOT[card.status],
+            )}
+          />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium text-sm" data-testid="sidebar-bot-name">
+              {card.name}
+            </span>
+            <span className={cn("shrink-0 text-xs", secondary)}>{status}</span>
+            {card.activeCount > 0 ? (
               <span
-                aria-hidden="true"
                 className={cn(
-                  "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
-                  STATUS_DOT[card.status],
+                  "ml-auto shrink-0 rounded-full px-1.5 text-3xs tabular-nums",
+                  onBackdrop ? "bg-white/8 text-white" : "bg-muted text-sidebar-foreground",
                 )}
-              />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-medium text-sm" data-testid="sidebar-bot-name">
-                  {card.name}
-                </span>
-                <span className="shrink-0 text-muted-foreground text-xs">{status}</span>
-                {card.activeCount > 0 ? (
-                  <span
-                    className="ml-auto shrink-0 rounded-full bg-muted px-1.5 text-3xs text-muted-foreground tabular-nums"
-                    aria-label={gt`${{ count: card.activeCount }} active`}
-                  >
-                    {card.activeCount}
-                  </span>
-                ) : null}
+              >
+                {card.activeCount}
               </span>
-              {card.description.length > 0 ? (
-                <span className="truncate text-muted-foreground text-xs">{card.description}</span>
-              ) : null}
-            </span>
-          </SharedTooltipTrigger>
-        );
-      })}
-      {hidden > 0 ? (
-        <button
-          type="button"
-          className="cursor-pointer rounded-md px-1.5 py-0.5 text-start text-muted-foreground text-xs hover:bg-accent group-data-[collapsible=icon]:hidden"
-          onClick={props.onOpenAll}
+            ) : null}
+          </span>
+          {card.description.length > 0 ? (
+            <span className={cn("truncate text-xs", secondary)}>{card.description}</span>
+          ) : null}
+        </span>
+      </SharedTooltipTrigger>
+    </li>
+  );
+}
+
+/** Marks a row that stands for hidden bots, one of which waits on the person. */
+function hiddenAttention(
+  hidden: ReadonlyArray<SidebarBotCardModel>,
+  label: string,
+  onBackdrop: boolean,
+) {
+  if (!hidden.some((card) => card.status === "attention")) return undefined;
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      className={cn(
+        "size-2 shrink-0 rounded-full bg-warning",
+        onBackdrop && "ring-2 ring-black/70",
+      )}
+    />
+  );
+}
+
+export function SidebarBotCardView(props: {
+  readonly cards: ReadonlyArray<SidebarBotCardModel>;
+  readonly onOpen: (card: SidebarBotCardModel) => void;
+  readonly onOpenAll: () => void;
+  /** Leave out when this person may not create bots. */
+  readonly onNewBot?: (() => void) | undefined;
+  /** The room on screen; its bots stay listed while their group or the section is collapsed. */
+  readonly openRoomId?: string | null;
+  readonly buildReportUrl?: () => string;
+  readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
+  readonly loadError?: string | null;
+  readonly onBackdrop?: boolean;
+}) {
+  const gt = useGT();
+  const { cards, onOpen, openRoomId = null, onBackdrop = false } = props;
+  const { sections, ...actions } = useSidebarSections("bots");
+  const [groupDialog, setGroupDialog] = useState<SidebarLocalGroup | "new" | null>(null);
+  const collapsed = sections.collapsed.includes("bots");
+  const list = arrangeSidebarBots({ cards, sections, openRoomId });
+  const sectionRow = sidebarSectionRowId("bots");
+  const attentionLabel = gt`Needs you`;
+  const editedGroup = groupDialog === "new" ? null : groupDialog;
+  const groupNameByBot = new Map(
+    sections.botGroups
+      .filter((group) => group.id !== editedGroup?.id)
+      .flatMap((group) => group.members.map((key) => [key, group.name] as const)),
+  );
+  const row = (card: SidebarBotCardModel, parent: string, onArt: boolean, indented = false) => (
+    <SidebarBotRow
+      key={card.botId}
+      card={card}
+      parent={parent}
+      indented={indented}
+      isOpen={openRoomId !== null && card.roomId === openRoomId}
+      onBackdrop={onArt}
+      onOpen={onOpen}
+    />
+  );
+  return (
+    <div
+      ref={attachSidebarTree}
+      data-testid="sidebar-bot-card"
+      data-sidebar-art={onBackdrop ? list.first : undefined}
+      className={cn(
+        "relative z-10 mx-2 flex shrink-0 flex-col",
+        onBackdrop &&
+          "before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:-z-10 before:h-(--sidebar-art-rows) before:rounded-lg before:bg-black/65",
+      )}
+    >
+      <SidebarSectionBar
+        section="bots"
+        count={cards.length}
+        collapsed={collapsed}
+        indicator={
+          collapsed
+            ? hiddenAttention(
+                cards.filter((card) => !list.rest.includes(card)),
+                attentionLabel,
+                onBackdrop,
+              )
+            : undefined
+        }
+        onToggle={() => actions.toggleSection("bots")}
+        onBackdrop={onBackdrop}
+      >
+        <MenuItem disabled={props.onNewBot === undefined} onClick={props.onNewBot}>
+          <T>New bot</T>
+        </MenuItem>
+        <MenuItem disabled={cards.length === 0} onClick={() => setGroupDialog("new")}>
+          <T>New group…</T>
+        </MenuItem>
+        <MenuSeparator />
+        <SidebarSortMenu
+          value={sections.botSort}
+          options={[
+            { value: "status", label: <T>Status</T> },
+            { value: "name", label: <T>Name</T> },
+          ]}
+          onChange={actions.setBotSort}
+        />
+        <MenuCheckboxItem
+          checked={sections.botShowAll}
+          onCheckedChange={(checked) => actions.setBotShowAll(Boolean(checked))}
         >
           <T>
-            All bots (+<Var>{hidden}</Var>)
+            Show all <Var>{cards.length}</Var>
           </T>
-        </button>
+        </MenuCheckboxItem>
+      </SidebarSectionBar>
+      {list.first === "empty" ? (
+        <SidebarBotsEmpty
+          onNewBot={props.onNewBot}
+          buildReportUrl={props.buildReportUrl}
+          onUploadReport={props.onUploadReport}
+          loadError={props.loadError}
+          onBackdrop={onBackdrop}
+        />
+      ) : (
+        <ul aria-label={gt`Bots`} className="flex flex-col">
+          {list.groups.map(({ group, items, shown }, index) => {
+            const onArt = onBackdrop && index === 0;
+            const hidden = items.filter((card) => !shown.includes(card));
+            return [
+              <SidebarSectionGroupHeading
+                key={`group:${group.id}`}
+                section="bots"
+                group={group}
+                count={items.length}
+                indicator={hiddenAttention(hidden, attentionLabel, onArt)}
+                onToggle={() => actions.toggleGroup("bots", group.id)}
+                onEdit={() => setGroupDialog(group)}
+                onUngroup={() => actions.ungroup("bots", group.id)}
+                onBackdrop={onArt}
+              />,
+              ...shown.map((card) =>
+                row(card, sidebarSectionGroupRowId("bots", group.id), false, true),
+              ),
+            ];
+          })}
+          {list.rest.map((card, index) =>
+            row(card, sectionRow, onBackdrop && list.first === "bot" && index === 0),
+          )}
+          {list.hidden.length > 0 ? (
+            <li className="list-none group-data-[collapsible=icon]:hidden">
+              <button
+                type="button"
+                data-sidebar-row="bots:more"
+                data-sidebar-parent={sectionRow}
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-start text-sidebar-muted-foreground text-xs outline-hidden ring-ring hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset"
+                onClick={props.onOpenAll}
+              >
+                <span className="min-w-0 truncate">
+                  <T>
+                    All bots (+<Var>{list.hidden.length}</Var>)
+                  </T>
+                </span>
+                {hiddenAttention(list.hidden, attentionLabel, false)}
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      )}
+      {groupDialog !== null ? (
+        <SidebarGroupDialog
+          {...(editedGroup === null
+            ? {}
+            : {
+                group: {
+                  name: editedGroup.name,
+                  members: editedGroup.members.filter((key) =>
+                    cards.some((card) => card.botId === key),
+                  ),
+                },
+              })}
+          items={cards.map((card) => ({
+            key: card.botId,
+            label: card.name,
+            currentGroup: groupNameByBot.get(card.botId),
+          }))}
+          onSubmit={(draft) =>
+            editedGroup === null
+              ? actions.createGroup("bots", draft)
+              : actions.editGroup("bots", editedGroup.id, draft)
+          }
+          onClose={() => setGroupDialog(null)}
+        />
       ) : null}
     </div>
   );
@@ -285,6 +353,12 @@ function ConnectedSidebarBotCard({
 }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const [creating, setCreating] = useState(false);
+  const canCreate = useAtomValue(roomEnvironment.createBot.permissionAtom(environmentId));
+  const openRoomId = useLocation({
+    select: ({ pathname, search }) =>
+      pathname === "/rooms" && search.env === environmentId ? (search.room ?? null) : null,
+  });
   const botsQuery = useEnvironmentQuery(roomEnvironment.bots({ environmentId, input: {} }));
   const listQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
@@ -324,29 +398,36 @@ function ConnectedSidebarBotCard({
     });
   };
   return (
-    <SidebarBotCardView
-      cards={cards}
-      loadError={loadError}
-      onBackdrop={onBackdrop}
-      buildReportUrl={() =>
-        buildGithubDiagnosticsIssueUrl({
-          source: "sidebar-bot-card",
-          error: loadError,
-          serverVersion,
-          serverPlatform,
-        })
-      }
-      onUploadReport={() =>
-        reportGithubIssueViaServer({
-          source: "sidebar-bot-card",
-          error: loadError,
-          serverVersion,
-          serverPlatform,
-        })
-      }
-      onOpen={(card) => go(card.roomId)}
-      onOpenAll={() => go(null)}
-    />
+    <>
+      <SidebarBotCardView
+        cards={cards}
+        loadError={loadError}
+        onBackdrop={onBackdrop}
+        buildReportUrl={() =>
+          buildGithubDiagnosticsIssueUrl({
+            source: "sidebar-bot-card",
+            error: loadError,
+            serverVersion,
+            serverPlatform,
+          })
+        }
+        onUploadReport={() =>
+          reportGithubIssueViaServer({
+            source: "sidebar-bot-card",
+            error: loadError,
+            serverVersion,
+            serverPlatform,
+          })
+        }
+        onOpen={(card) => go(card.roomId)}
+        onOpenAll={() => go(null)}
+        onNewBot={canCreate ? () => setCreating(true) : undefined}
+        openRoomId={openRoomId}
+      />
+      {creating ? (
+        <CreateBotDialog environmentId={environmentId} onClose={() => setCreating(false)} />
+      ) : null}
+    </>
   );
 }
 
@@ -365,6 +446,7 @@ export const SidebarBotCard = memo(function SidebarBotCard() {
     : null;
   return (
     <ConnectedSidebarBotCard
+      key={primaryEnvironment.environmentId}
       environmentId={primaryEnvironment.environmentId}
       serverVersion={serverInfo?.serverVersion ?? null}
       serverPlatform={serverPlatform}

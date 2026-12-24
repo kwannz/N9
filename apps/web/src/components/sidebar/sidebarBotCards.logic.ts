@@ -1,7 +1,7 @@
 // 职责：侧栏 Bot 卡片的纯逻辑：从已在线上的 Bot 列表、房间摘要与外壳快照推导每个 Bot 的状态、活跃任务数与跳转房间。
 // 边界：只读 contracts / client-runtime 已有形状，不发 RPC、不读文件；渲染与导航在 SidebarBotCard.tsx。
-// 不变量：快照选择器输出是按线程 id 排序的字符串签名，等价状态得到相同签名（Object.is 去重渲染）；
-// 卡片顺序 attention > working > idle，同级保持服务端 Bot 顺序；只计未归档房间。
+// 不变量：快照选择器输出是按线程 id 排序的字符串签名，等价状态得到相同签名；卡片按 attention > working > idle
+// 排列，同级保持服务端顺序，只计未归档房间；arrangeSidebarBots 的 first 总是标题下实际画出的第一行，天空图按它裁切。
 import {
   RoomMemberId,
   type OrchestrationV2ShellSnapshot,
@@ -9,6 +9,13 @@ import {
   type RoomSummary,
 } from "@n9tools/contracts";
 import { roomMemberThreadIds, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
+
+import {
+  arrangeByGroup,
+  sortBots,
+  type ArrangedGroup,
+  type SidebarSections,
+} from "./sidebarSections.logic";
 
 export type SidebarBotStatus = "attention" | "working" | "idle";
 
@@ -146,4 +153,38 @@ export function sidebarBotCards(input: {
       STATUS_RANK[left.card.status] - STATUS_RANK[right.card.status] || left.order - right.order,
   );
   return cards.map(({ card }) => card);
+}
+
+/** The sidebar shows this many ungrouped bots; the rest are one click away on the N9 Bots page. */
+const SIDEBAR_BOT_LIMIT = 3;
+
+export interface SidebarBotList {
+  /** What is drawn first under the header; "header" while the section is collapsed. */
+  readonly first: "header" | "empty" | "group" | "bot";
+  readonly groups: ReadonlyArray<ArrangedGroup<SidebarBotCardModel>>;
+  readonly rest: ReadonlyArray<SidebarBotCardModel>;
+  /** Ungrouped bots past the limit, behind the "All bots" row. */
+  readonly hidden: ReadonlyArray<SidebarBotCardModel>;
+}
+
+/** The Bots section as drawn. A group whose bots are all gone keeps its place in storage only. */
+export function arrangeSidebarBots(input: {
+  readonly cards: ReadonlyArray<SidebarBotCardModel>;
+  readonly sections: SidebarSections;
+  readonly openRoomId: string | null;
+}): SidebarBotList {
+  const { cards, sections, openRoomId } = input;
+  const sorted = sortBots(cards, sections.botSort);
+  const isOpen = (card: SidebarBotCardModel) => openRoomId !== null && card.roomId === openRoomId;
+  if (sections.collapsed.includes("bots"))
+    return { first: "header", groups: [], rest: sorted.filter(isOpen), hidden: [] };
+  const arranged = arrangeByGroup(sorted, sections.botGroups, (card) => [card.botId], isOpen);
+  const groups = arranged.groups.filter(({ items }) => items.length > 0);
+  const rest = sections.botShowAll ? arranged.rest : arranged.rest.slice(0, SIDEBAR_BOT_LIMIT);
+  return {
+    first: cards.length === 0 ? "empty" : groups.length > 0 ? "group" : "bot",
+    groups,
+    rest,
+    hidden: arranged.rest.slice(rest.length),
+  };
 }
