@@ -9,7 +9,6 @@ import {
   GITHUB_REPOSITORY_URL,
   HAS_MOBILE_APPS,
   IOS_APP_STORE_URL,
-  BERSERK_TERMS_URL,
   NPM_PACKAGE_URL,
   SITE,
 } from "../lib/site";
@@ -57,7 +56,6 @@ ${links.join("\n")}
 - [Security policy](${absoluteUrl("/security-policy")})
 - [Privacy policy](${absoluteUrl("/privacy-policy")})
 - [Terms of service](${absoluteUrl("/terms-of-service")})
-- [Berserk terms](${BERSERK_TERMS_URL})
 `;
 };
 

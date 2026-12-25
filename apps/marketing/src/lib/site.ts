@@ -67,4 +67,3 @@ export const HAS_MOBILE_APPS = Boolean(IOS_APP_STORE_URL || ANDROID_PLAY_STORE_U
 export const BERSERK_URL = BERSERK_GATEWAY_ORIGIN;
 /** Berserk's host as copy shows it ("top up at <host>"). */
 export const BERSERK_HOST = new URL(BERSERK_GATEWAY_ORIGIN).host;
-export const BERSERK_TERMS_URL = `${BERSERK_URL}/legal/terms.html`;
