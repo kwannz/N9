@@ -243,6 +243,9 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "n9-citation",
       "n9-context",
       THREAD_LINK_PROTOCOL,
+      // App links; the renderer still drops any that name no thread or prompt.
+      "n9",
+      "n9code",
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,
     ],
