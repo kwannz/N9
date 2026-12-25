@@ -77,7 +77,7 @@ After fixing a permanent error, restart the host (`n9 service restart` or restar
 
 ## Report a problem
 
-Open an issue on [GitHub](https://github.com/pingdotgg/n9code/issues) with:
+Open an issue on [GitHub](https://github.com/kwannz/N9/issues) with:
 
 - **Copy diagnostics** from the environment's **Details**
 - Output of `n9 connect status` on the host

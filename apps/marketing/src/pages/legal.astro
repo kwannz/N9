@@ -1,6 +1,5 @@
 ---
 import Layout from "../layouts/Layout.astro";
-import { BERSERK_TERMS_URL } from "../lib/site";
 
 const documents = [
   {
@@ -21,12 +20,6 @@ const documents = [
     description: "Our security practices, responsible disclosure process, and shared responsibilities.",
     href: "/security-policy",
   },
-  {
-    number: "04",
-    title: "Berserk Terms of Service",
-    description: "The terms for Berserk, the prepaid model gateway you can sign in to inside N9.",
-    href: BERSERK_TERMS_URL,
-  },
 ] as const;
 ---
 
@@ -44,11 +37,7 @@ const documents = [
 
     <nav class="document-list" aria-label="Legal documents">
       {documents.map((document) => (
-        <a
-          href={document.href}
-          class="document-card"
-          {...(document.href.startsWith("https://") ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-        >
+        <a href={document.href} class="document-card">
           <span class="document-number">{document.number}</span>
           <span class="document-copy">
             <strong>{document.title}</strong>

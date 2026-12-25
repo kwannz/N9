@@ -1,5 +1,6 @@
 import * as Alchemy from "alchemy";
 import * as Axiom from "@alchemy.run/axiom";
+import { N9_REPOSITORY_URL } from "@n9tools/shared/cliRelease";
 import * as Output from "alchemy/Output";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
@@ -7,8 +8,7 @@ import * as Option from "effect/Option";
 
 import { relayResourceNameForStage } from "./deploymentConfig.ts";
 
-const RUNBOOK_URL =
-  "https://github.com/pingdotgg/n9code/blob/main/docs/operations/05_relay-observability.md#alerts";
+const RUNBOOK_URL = `${N9_REPOSITORY_URL}/blob/main/docs/operations/05_relay-observability.md#alerts`;
 
 const LINK_ROUTE = `"/v1/client/environment-links"`;
 const TUNNEL_ROUTES = `"/v1/environments/:environmentId/tunnel", "/v1/environments/:environmentId/tunnel/recovery"`;

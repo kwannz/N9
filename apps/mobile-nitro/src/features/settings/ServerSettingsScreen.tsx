@@ -934,6 +934,7 @@ function MaintenanceSections(props: {
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
+      | "automaticProviderUpdates"
       | "continueThreadsAfterServerUpdate"
       | "keepAwakeWhileAgentsWork"
       | "productAnalyticsEnabled",
@@ -968,6 +969,15 @@ function MaintenanceSections(props: {
           m(
             msg(
               "Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.",
+            ),
+          ),
+        )}
+        {props.toggle(
+          "automaticProviderUpdates",
+          m(msg("Update providers automatically")),
+          m(
+            msg(
+              "Install new provider versions when no thread is running or waiting for you. Needs provider update checks.",
             ),
           ),
         )}

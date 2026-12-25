@@ -3,7 +3,7 @@
 // 不变量：宿主错误带脚本行号；未 await 的 rejection 显式上报；每次运行 dispose 干净；
 //          微任务风暴与嵌套 session 都不能绕过看门狗与调用上限。
 import * as fc from "fast-check";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { runWorkflow, startWorkflow, type DynamicWorkflowRunResult } from "./runtime.ts";
 import { MAX_JOB_STEPS_PER_BATCH, MAX_WORKFLOW_CALLS_PER_RUN } from "./limits.ts";
 import type { JournalEntry } from "./journal.ts";
@@ -1173,80 +1173,39 @@ it("lets the host event loop run while the guest floods microtasks", async () =>
 });
 
 it("does not give a nested workflow() a fresh watchdog window", async () => {
-  const limitMs = 100;
-  // 单轮循环目标只占窗口的 75%：共享看门狗时两轮合计必然超时，而若实现真的给
-  // 内层新窗口，两轮各自都能在窗口内跑完，最终断言会失败。
-  const targetMs = Math.floor(limitMs * 0.75);
-  const spinScript = (iterations: number): string =>
-    script(
-      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index\nreturn sum`,
-    );
-  const completes = async (iterations: number, budgetMs: number): Promise<boolean> => {
-    const result = await runWorkflow({
-      script: spinScript(iterations),
-      agentPort: textPort().port,
-      idleExecutionLimitMs: budgetMs,
-    });
-    return result.status === "completed";
-  };
-  // 用看门狗本身当标尺，不读墙钟：一次成功即可信（停顿只会让本可完成的运行超时），
-  // 连续两次失败才认定超窗，避免一次 CI 调度停顿把容量压低。
-  const exceedsWindow = async (iterations: number, budgetMs: number): Promise<boolean> => {
-    if (await completes(iterations, budgetMs)) return false;
-    return !(await completes(iterations, budgetMs));
-  };
-  const fitsWindow = async (iterations: number, budgetMs: number): Promise<boolean> =>
-    !(await exceedsWindow(iterations, budgetMs));
-  const calibrate = async (budgetMs: number): Promise<number> => {
-    let low = 1_000;
-    let high = low * 2;
-    for (let step = 0; step < 20 && (await fitsWindow(high, budgetMs)); step += 1) {
-      low = high;
-      high *= 2;
-    }
-    // 把区间收敛到 12.5% 以内：粗倍增的下限可能只有半窗，二轮合计仍装得进 100ms。
-    while (high - low > Math.max(1, low >> 3)) {
-      const mid = Math.floor((low + high) / 2);
-      if (await fitsWindow(mid, budgetMs)) low = mid;
-      else high = mid;
-    }
-    return low;
-  };
-  const runNested = (iterations: number): Promise<DynamicWorkflowRunResult> =>
-    runWorkflow({
-      script: script(
-        `let sum = 0
-for (let index = 0; index < ${iterations}; index += 1) sum += index
-await workflow("inner", {})
-return "unreachable"`,
-      ),
-      agentPort: textPort().port,
-      idleExecutionLimitMs: limitMs,
-      loadWorkflow: {
-        async load() {
-          return { script: spinScript(iterations) };
+  // 虚拟时钟：看门狗每查一次时间走 1ms，窗口只由访客执行量决定，与机器快慢无关。
+  let now = 0;
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 1));
+  try {
+    const limitMs = 60;
+    const spin = (iterations: number): string =>
+      `let sum = 0\nfor (let index = 0; index < ${iterations}; index += 1) sum += index`;
+    const run = (body: string, inner = "return 0") =>
+      runWorkflow({
+        script: script(body),
+        agentPort: textPort().port,
+        idleExecutionLimitMs: limitMs,
+        loadWorkflow: {
+          async load() {
+            return { script: script(inner) };
+          },
         },
-      },
-    });
+      });
+    // 倍增到“单独跑得完、两倍就跑不完”的执行量。
+    let iterations = 20_000;
+    while ((await run(spin(iterations * 2))).status === "completed") iterations *= 2;
+    expect((await run(spin(iterations))).status).toBe("completed");
 
-  let iterations = await calibrate(targetMs);
-  let result: DynamicWorkflowRunResult | undefined;
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    // 两次采样之间机器可能变快：若单轮 2N 还没超窗，先抬高 N 重新标定。
-    if (!(await exceedsWindow(iterations * 2, limitMs))) {
-      iterations = Math.floor(iterations * 1.5);
-      continue;
-    }
-    result = await runNested(iterations);
-    if (result.status !== "completed") break;
-    // 嵌套却完成了：若此刻 2N 仍超窗，说明内层拿到了新窗口，保留结果让断言失败。
-    if (await exceedsWindow(iterations * 2, limitMs)) break;
-    iterations = Math.floor(iterations * 1.5);
+    const result = await run(
+      `${spin(iterations)}\nawait workflow("inner", {})\nreturn "unreachable"`,
+      spin(iterations),
+    );
+    // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
+    expect(result.status).toBe("failed");
+    expect(result.error?.message).toMatch(/interrupt/u);
+  } finally {
+    clock.mockRestore();
   }
-  expect(result, "nested run never executed").toBeDefined();
-  // 外层先烧掉大半个窗口，嵌套会话不能靠“新会话”重置看门狗而跑满两倍时长。
-  expect(result?.status).toBe("failed");
-  expect(result?.error?.message).toMatch(/interrupt/u);
 });
 
 it("caps workflow() calls per run", async () => {

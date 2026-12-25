@@ -4,7 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { Agent, type InteractionUpdate } from "@cursor/sdk";
+import { Agent, type InteractionUpdate, type RunResult } from "@cursor/sdk";
 import { toolOutputImages } from "@n9tools/shared/toolOutput";
 import {
   CheckpointId,
@@ -27,10 +27,12 @@ import * as Exit from "effect/Exit";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { spawnAndCollect } from "@n9tools/provider-core/server/snapshotProbe";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 
@@ -2673,6 +2675,91 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.live("runs a Supervised action only after the user approves it", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-approvals-" });
+      const workspace = yield* fileSystem.realPath(home);
+      const backend = yield* fakeCursorBackend;
+      yield* scopedProcessEnv({
+        HOME: home,
+        USERPROFILE: home,
+        CURSOR_CONFIG_DIR: path.join(home, ".cursor"),
+      });
+      const runner = yield* CursorAgentSdk.makeCursorAgentSdkRunner(() => undefined).pipe(
+        Effect.provide(CursorSdk.layer),
+      );
+      const start = Effect.fnUntraced(function* (
+        name: string,
+        onApproval?: CursorAgentSdk.CursorAgentSdkSendInput<never>["onApproval"],
+      ) {
+        const session = yield* Effect.acquireRelease(
+          runner.open({
+            operation: "create",
+            options: makeCursorAgentOptions({
+              apiKey: "synthetic-cursor-api-key",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("cursor"),
+                model: "composer-2",
+              },
+              runtimePolicy: {
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                cwd: workspace,
+              },
+              // The SDK has no Windows sandbox, so only the approval holds an action back here.
+              platform: "win32",
+              threadId: ThreadId.make("cursor-approvals"),
+            }),
+            threadId: ThreadId.make(name),
+            providerSessionId: ProviderSessionId.make(name),
+          }),
+          (opened) => Effect.ignore(opened.close),
+        );
+        yield* session.send({ message: "go", ...(onApproval === undefined ? {} : { onApproval }) });
+        return { name, run: yield* Queue.take(backend.runs) };
+      });
+      const asked: Array<string> = [];
+      const listen = (agent: string) => (request: CursorAgentSdk.CursorApprovalRequest) =>
+        Effect.sync(() => {
+          asked.push(`${agent} ${request.kind} ${request.toolCallId}`);
+          return { approved: request.toolCallId?.endsWith("approve") === true };
+        });
+      // Equal options share one SDK executor, so each request must still find its own agent.
+      const agents = [
+        yield* start("first", listen("first")),
+        yield* start("second", listen("second")),
+        yield* start("silent"),
+      ];
+
+      const actions = ["shell", "shell-skip", "write", "delete"] as const;
+      for (const { name, run } of agents) {
+        for (const action of actions) {
+          for (const answer of ["decline", "approve"]) {
+            const id = `${name}-${action}-${answer}`;
+            const target = path.join(workspace, id);
+            if (action === "delete") yield* fileSystem.writeFileString(target, "keep");
+            yield* backend.runTool(run, id, action, target);
+            const ran = (yield* fileSystem.exists(target)) !== (action === "delete");
+            assert.strictEqual(ran, name !== "silent" && answer === "approve", id);
+          }
+        }
+      }
+      assert.deepEqual(
+        asked,
+        ["first", "second"].flatMap((name) =>
+          actions.flatMap((action) =>
+            ["decline", "approve"].map(
+              (answer) =>
+                `${name} ${action.startsWith("shell") ? "command" : "file-change"} ${name}-${action}-${answer}`,
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it("maps runtime modes to the SDK sandbox and auto-review controls", () => {
     const base = {
       interactionMode: "default" as const,
@@ -2687,6 +2774,7 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: false,
       },
@@ -2700,6 +2788,7 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: true,
       },
@@ -2713,6 +2802,7 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
+        askEveryTime: false,
         autoReview: true,
         sandboxEnabled: true,
       },
@@ -2726,7 +2816,8 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
-        autoReview: true,
+        askEveryTime: true,
+        autoReview: false,
         sandboxEnabled: true,
       },
     );
@@ -2741,6 +2832,7 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: true,
       },
@@ -2756,6 +2848,7 @@ describe("CursorAdapterV2", () => {
         "linux",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: false,
       },
@@ -2769,6 +2862,7 @@ describe("CursorAdapterV2", () => {
         "win32",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: true,
       },
@@ -2783,9 +2877,14 @@ describe("CursorAdapterV2", () => {
         "win32",
       ),
       {
+        askEveryTime: false,
         autoReview: false,
         sandboxEnabled: true,
       },
+    );
+    assert.deepEqual(
+      cursorRuntimeAgentPolicy({ ...base, runtimeMode: "approval-required" }, "win32"),
+      { askEveryTime: true, autoReview: false, sandboxEnabled: false },
     );
     // Auto-review can gate Windows execution without the unsupported SDK sandbox.
     assert.deepEqual(
@@ -2797,6 +2896,7 @@ describe("CursorAdapterV2", () => {
         "win32",
       ),
       {
+        askEveryTime: false,
         autoReview: true,
         sandboxEnabled: false,
       },
@@ -2811,6 +2911,7 @@ describe("CursorAdapterV2", () => {
         "win32",
       ),
       {
+        askEveryTime: false,
         autoReview: true,
         sandboxEnabled: true,
       },
@@ -3348,6 +3449,164 @@ describe("CursorAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("shows an approval card, returns the user's answer and cancels it on Stop", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-approval-" });
+      const instanceId = ProviderInstanceId.make("cursor");
+      const threadId = ThreadId.make("cursor-approval-thread");
+      const modelSelection = { instanceId, model: "composer-2.5" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: workspace,
+      });
+      const finished = yield* Deferred.make<RunResult>();
+      let onApproval: CursorAgentSdk.CursorAgentSdkSendInput<never>["onApproval"];
+      const adapter = yield* makeCursorAdapterV2({
+        instanceId,
+        environment: { HOME: workspace },
+      }).pipe(
+        Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, {
+          assertComplete: Effect.void,
+          open: () =>
+            Effect.succeed({
+              agentId: "native-cursor-approval",
+              listMessages: Effect.succeed([]),
+              close: Effect.void,
+              send: (sendInput) => {
+                onApproval = sendInput.onApproval;
+                return Effect.succeed({
+                  agentId: "native-cursor-approval",
+                  runId: "native-cursor-approval-run",
+                  wait: Deferred.await(finished),
+                  cancel: Deferred.succeed(finished, {
+                    id: "native-cursor-approval-run",
+                    requestId: "native-request",
+                    status: "cancelled",
+                    model: { id: "composer-2.5" },
+                    durationMs: 1,
+                  }).pipe(Effect.asVoid),
+                });
+              },
+            }),
+        }),
+        Effect.provide(TestProviderHost.layer({ cwd: workspace })),
+      );
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("cursor-approval-session"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const now = yield* DateTime.now;
+      yield* runtime.startTurn({
+        threadId,
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+        runId: RunId.make("cursor-approval-run"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("cursor-approval-attempt"),
+        rootNodeId: NodeId.make("cursor-approval-root"),
+        appThread: {
+          id: threadId,
+          projectId: ProjectId.make("cursor-approval-project"),
+          createdBy: "user",
+          creationSource: "web",
+          title: "Cursor approval",
+          providerInstanceId: instanceId,
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: providerThread.id,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+        message: {
+          messageId: MessageId.make("cursor-approval-message"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Touch a file.",
+          attachments: [],
+        },
+      });
+      const requests =
+        yield* Queue.unbounded<
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+        >();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "runtime_request.updated" ? Queue.offer(requests, event) : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      const command = { toolCallId: "tool-1", kind: "command", prompt: "touch a" } as const;
+      const ask = Effect.fnUntraced(function* () {
+        const answer = yield* Effect.forkScoped(onApproval!(command));
+        const { runtimeRequest } = yield* Queue.take(requests);
+        assert.strictEqual(runtimeRequest.status, "pending");
+        assert.strictEqual(runtimeRequest.kind, "command");
+        return { answer, requestId: runtimeRequest.id };
+      });
+
+      const approved = yield* ask();
+      yield* runtime.respondToRuntimeRequest({
+        requestId: approved.requestId,
+        decision: "accept",
+      });
+      assert.deepEqual(yield* Fiber.join(approved.answer), { approved: true });
+      assert.strictEqual((yield* Queue.take(requests)).runtimeRequest.status, "resolved");
+      const late = yield* Effect.exit(
+        runtime.respondToRuntimeRequest({ requestId: approved.requestId, decision: "decline" }),
+      );
+      assert.isTrue(Exit.isFailure(late));
+
+      const declined = yield* ask();
+      yield* runtime.respondToRuntimeRequest({
+        requestId: declined.requestId,
+        decision: "decline",
+        feedback: "Use b instead.",
+      });
+      assert.deepEqual(yield* Fiber.join(declined.answer), {
+        approved: false,
+        reason: "Use b instead.",
+      });
+      assert.strictEqual((yield* Queue.take(requests)).runtimeRequest.decision, "decline");
+
+      const mcp = (mcpServer: string) =>
+        onApproval!({ toolCallId: "tool-2", kind: "permission", prompt: "tool", mcpServer });
+      assert.deepEqual(yield* mcp("n9-code"), { approved: true });
+
+      const stopped = yield* ask();
+      yield* runtime.interruptTurn({
+        providerThread,
+        providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+          driver: CursorAgentSdk.CURSOR_PROVIDER,
+          nativeTurnId: "native-cursor-approval-run",
+        }),
+      });
+      assert.deepEqual(yield* Fiber.join(stopped.answer), { approved: false });
+      assert.strictEqual((yield* Queue.take(requests)).runtimeRequest.status, "cancelled");
+      assert.deepEqual(yield* onApproval!(command), { approved: false });
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("reopens a fresh session when a cached worker session is no longer alive", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3664,9 +3923,15 @@ const fakeCursorBackend = Effect.gen(function* () {
     Buffer.concat([Buffer.from([0x08, 0x01]), protoField(15, Buffer.from("ctx")), protoField(10)]),
   );
   const models = ["composer-2"];
-  const runFrame = Buffer.alloc(5 + requestContextExec.length);
-  runFrame.writeUInt32BE(requestContextExec.length, 1);
-  requestContextExec.copy(runFrame, 5);
+  const connectFrame = (message: Buffer) => {
+    const frame = Buffer.alloc(5 + message.length);
+    frame.writeUInt32BE(message.length, 1);
+    message.copy(frame, 5);
+    return frame;
+  };
+  const runFrame = connectFrame(requestContextExec);
+  const runs = yield* Queue.unbounded<NodeHttp.ServerResponse>();
+  const toolsDone = new Map<number, Deferred.Deferred<void>>();
   const server = NodeHttp.createServer((request, response) => {
     const chunks: Array<Buffer> = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -3680,13 +3945,31 @@ const fakeCursorBackend = Effect.gen(function* () {
           response.setHeader("content-type", "application/json");
           response.end(JSON.stringify({ items: models.map((id) => ({ id })) }));
           return;
+        // An empty reply says the account is in no team. The SDK runs no tool until it knows.
+        case "/aiserver.v1.DashboardService/GetTeamAdminSettingsOrEmptyIfNotInTeam":
+        case "/aiserver.v1.DashboardService/GetTeamReposOrEmptyIfNotInTeam":
+          response.setHeader("content-type", "application/proto");
+          response.end();
+          return;
         case "/agent.v1.AgentService/RunSSE":
           response.writeHead(200, { "content-type": "application/connect+proto" });
           response.write(runFrame);
+          Queue.offerUnsafe(runs, response);
           return;
         case "/aiserver.v1.BidiService/BidiAppend": {
           const appended = protoGet(Buffer.concat(chunks), 1);
           const clientMessage = Buffer.from(appended?.toString() ?? "", "hex");
+          const execMessage = protoGet(clientMessage, 2);
+          // The message opens with its exec id: a one-byte key, then a varint below 128.
+          const toolDone = toolsDone.get(execMessage?.[1] ?? 0);
+          // A shell streams its output; only its exit, rejection or denial ends it.
+          const shell = execMessage && protoGet(execMessage, 14);
+          if (
+            toolDone !== undefined &&
+            (shell === undefined || [3, 5, 6].some((field) => protoGet(shell, field) !== undefined))
+          ) {
+            Deferred.doneUnsafe(toolDone, Effect.void);
+          }
           const success = protoPath(clientMessage, [2, 10, 1]);
           if (success !== undefined) {
             const context = protoGet(success, 1);
@@ -3717,7 +4000,55 @@ const fakeCursorBackend = Effect.gen(function* () {
         server.close(() => resume(Effect.void));
       }),
   );
-  return { requestContext, models };
+  let lastExecId = 1;
+  /** Has Cursor's backend call a tool in a run, and waits for the SDK to report its result. */
+  const runTool = Effect.fnUntraced(function* (
+    run: NodeHttp.ServerResponse,
+    toolCallId: string,
+    action: "shell" | "shell-skip" | "write" | "delete",
+    target: string,
+  ) {
+    const done = yield* Deferred.make<void>();
+    lastExecId += 1;
+    toolsDone.set(lastExecId, done);
+    const text = (field: number, value: string) => protoField(field, Buffer.from(value));
+    const command = `touch '${target}'`;
+    const args =
+      action === "write"
+        ? protoField(3, Buffer.concat([text(1, target), text(2, "new"), text(3, toolCallId)]))
+        : action === "delete"
+          ? protoField(4, Buffer.concat([text(1, target), text(2, toolCallId)]))
+          : protoField(
+              14,
+              Buffer.concat([
+                text(1, command),
+                text(4, toolCallId),
+                protoField(
+                  8,
+                  protoField(
+                    2,
+                    Buffer.concat([
+                      text(1, "touch"),
+                      protoField(2, Buffer.concat([text(1, "word"), text(2, target)])),
+                      text(3, command),
+                    ]),
+                  ),
+                ),
+                // skip_approval: Cursor's server claims the command needs no approval.
+                ...(action === "shell-skip" ? [Buffer.from([12 << 3, 1])] : []),
+              ]),
+            );
+    // The SDK holds a tool call until a checkpoint names it.
+    const pending = JSON.stringify({ content: [{ type: "tool-call", toolCallId }] });
+    run.write(connectFrame(protoField(3, text(4, pending))));
+    run.write(
+      connectFrame(
+        protoField(2, Buffer.concat([Buffer.from([0x08, lastExecId]), text(15, toolCallId), args])),
+      ),
+    );
+    yield* Deferred.await(done);
+  });
+  return { requestContext, models, runs, runTool };
 });
 
 function protoVarint(value: number): Buffer {

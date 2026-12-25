@@ -56,6 +56,7 @@ interface ActiveWorkerRun {
   readonly queue: Queue.Queue<RunQueueItem>;
   readonly waitDeferred: Deferred.Deferred<RunResult, CursorAgentSdk.CursorAgentSdkRunnerError>;
   readonly onStartupPhase: ((phase: string) => Effect.Effect<void>) | undefined;
+  readonly onApproval: CursorAgentSdk.CursorAgentSdkSendInput<never>["onApproval"];
   doneEnqueued: boolean;
 }
 
@@ -108,7 +109,7 @@ interface SpawnedCursorWorker {
   readonly registerRun: (
     sessionId: number,
     sendId: number,
-    onStartupPhase: ActiveWorkerRun["onStartupPhase"],
+    listeners: Pick<ActiveWorkerRun, "onApproval" | "onStartupPhase">,
   ) => Effect.Effect<ActiveWorkerRun>;
   readonly unregisterRun: (sendId: number) => Effect.Effect<void>;
   readonly failSessionRuns: (sessionId: number) => Effect.Effect<void>;
@@ -369,6 +370,25 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             }
             case "startupPhase":
               return activeRuns.get(parsed.sendId)?.onStartupPhase?.(parsed.phase) ?? Effect.void;
+            case "approval": {
+              const { approvalId, request: approval } = parsed;
+              const decide =
+                activeRuns.get(parsed.sendId)?.onApproval?.(approval) ??
+                Effect.succeed({ approved: false });
+              // Forked: the user may take hours, and this fiber reads every other worker frame.
+              return decide.pipe(
+                Effect.catchCause(() => Effect.succeed({ approved: false })),
+                Effect.flatMap((decision) =>
+                  request(
+                    (id) => ({ id, type: "decideApproval", approvalId, decision }),
+                    "approval.decide",
+                  ),
+                ),
+                Effect.ignore,
+                Effect.forkIn(workerScope),
+                Effect.asVoid,
+              );
+            }
             case "runDone": {
               const run = activeRuns.get(parsed.sendId);
               if (run !== undefined && !run.doneEnqueued) {
@@ -613,7 +633,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
         const registerRun = Effect.fnUntraced(function* (
           sessionId: number,
           sendId: number,
-          onStartupPhase: ActiveWorkerRun["onStartupPhase"],
+          { onApproval, onStartupPhase }: Pick<ActiveWorkerRun, "onApproval" | "onStartupPhase">,
         ) {
           const queue = yield* Queue.unbounded<RunQueueItem>();
           const waitDeferred = yield* Deferred.make<
@@ -625,6 +645,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
             queue,
             waitDeferred,
             onStartupPhase,
+            onApproval,
             doneEnqueued: false,
           };
           activeRuns.set(sendId, state);
@@ -886,11 +907,10 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               if (sendInput.onBackgroundShell !== undefined) {
                 yield* worker.setBackgroundShellListener(sessionId, sendInput.onBackgroundShell);
               }
-              const runState = yield* worker.registerRun(
-                sessionId,
-                sendId,
-                sendInput.onStartupPhase,
-              );
+              const runState = yield* worker.registerRun(sessionId, sendId, {
+                onApproval: sendInput.onApproval,
+                onStartupPhase: sendInput.onStartupPhase,
+              });
               let transmitted = false;
               let acknowledged = false;
               let rejectedByWorker = false;
@@ -911,6 +931,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                     ...(sendInput.onBackgroundShell === undefined
                       ? {}
                       : { listenBackgroundShells: true }),
+                    ...(sendInput.onApproval === undefined ? {} : { listenApprovals: true }),
                   },
                   sendInput.resume === true ? "run.resume" : "run.start",
                   {

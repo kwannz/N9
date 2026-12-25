@@ -26,6 +26,8 @@ const readline = require("node:readline");
 const rawWrite = process.stdout.write.bind(process.stdout);
 const send = (msg) => rawWrite(JSON.stringify(msg) + "\\n");
 const mode = process.env.FAKE_WORKER_MODE || "ok";
+let sendId;
+const decisions = [];
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on("line", (line) => {
@@ -63,6 +65,15 @@ rl.on("line", (line) => {
       process.exit(17);
       return;
     }
+    if (mode === "approval") {
+      // Before the reply: an unanswered approval must not hold back the worker's other frames.
+      sendId = req.id;
+      for (const [index, prompt] of ["yes", "no", "throw"].entries()) {
+        send({ type: "approval", sendId: req.id, approvalId: index + 1, request: { kind: "command", prompt } });
+      }
+      send({ type: "response", id: req.id, ok: true, result: { runId: "run-approval", agentId: "agent-worker-1" } });
+      return;
+    }
     // Emit an early delta before the send response to verify parent buffering/ordering.
     send({ type: "startupPhase", sendId: req.id, phase: "plugins" });
     send({ type: "delta", sendId: req.id, update: { type: "text-delta", text: "early-" } });
@@ -90,6 +101,14 @@ rl.on("line", (line) => {
     if (mode === "background-shell" && req.listenBackgroundShells) {
       send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-1", pid: 4101, command: "sleep 60" } });
       send({ type: "backgroundShell", sessionId: req.sessionId, event: { type: "started", id: "sh-2", pid: 4102, command: "tail -f" } });
+    }
+    return;
+  }
+  if (req.type === "decideApproval") {
+    decisions[req.approvalId - 1] = req.decision.approved;
+    send({ type: "response", id: req.id, ok: true, result: null });
+    if (decisions.filter((decision) => decision !== undefined).length === 3) {
+      send({ type: "runDone", sendId, ok: true, result: { id: "run-approval", requestId: "req-1", status: "finished", result: JSON.stringify(decisions), model: { id: "default" }, durationMs: 1 } });
     }
     return;
   }
@@ -432,6 +451,38 @@ describe("CursorAgentSdkProcessRunner", () => {
           yield* session.close;
         }),
       ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("answers each approval the worker asks for and denies one whose listener fails", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const scriptPath = yield* writeFakeWorker;
+        const runner = yield* CursorAgentSdkProcessRunner.makeCursorAgentSdkProcessRunner({
+          resolveLaunch: Effect.succeed({
+            command: yield* HostProcess.ExecutablePath,
+            args: [scriptPath],
+            env: { FAKE_WORKER_MODE: "approval" },
+          }),
+          protocolLoggerFor: () => undefined,
+        });
+        const session = yield* runner.open(openInput);
+        const started = yield* Deferred.make<void>();
+        const run = yield* session.send({
+          message: "hi",
+          onApproval: ({ prompt }) =>
+            Deferred.await(started).pipe(
+              Effect.andThen(
+                prompt === "throw"
+                  ? Effect.die("boom")
+                  : Effect.succeed({ approved: prompt === "yes" }),
+              ),
+            ),
+        });
+        yield* Deferred.succeed(started, undefined);
+        assert.strictEqual((yield* run.wait).result, "[true,false,false]");
+        yield* session.close;
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.live("forwards cancel and runs textGenerate in a disposable child process", () =>

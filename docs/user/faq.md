@@ -39,7 +39,7 @@ Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 u
 
 ## How do I use N9 on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.n9tools.n9code) app and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+This build is not on the App Store or Google Play: build the iOS or Android app from source ([Mobile app](./install.md#mobile-app)) and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Remote access](./remote-access.md).
 
 ## Why does N9 Connect keep disconnecting?
 
@@ -55,7 +55,7 @@ N9 intentionally does not include an automatic multi-account switcher to avoid r
 
 ## What if I don't have a subscription?
 
-[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://test-platform.berserkapi.com/purchase). N9 sets up a Berserk N9 Harness provider and uses Berserk for new threads. [NOEXP](./noexp.md) is an alternative you can sign in to next to it.
+[Sign in to Berserk](./berserk.md) in **Settings → Providers** and top up on [Berserk's purchase page](https://platform.berserkapi.com/purchase). N9 sets up a Berserk N9 Harness provider and uses Berserk for new threads. [NOEXP](./noexp.md) is an alternative you can sign in to next to it.
 
 ## Can I use an API key or OpenRouter instead of a subscription?
 
@@ -81,7 +81,7 @@ Yes—on-device speech on iOS, Android, and macOS 26+ desktop, or via a paired e
 
 ## Does it work on Windows, Mac, and Linux?
 
-Yes, all three (desktop app and CLI). Note: there is no standalone `n9` binary for Intel Macs (use the desktop app there), and Windows users can also run agents inside WSL. See [Install](./install.md).
+Yes, all three (desktop app and CLI). Note: there are no Intel Mac builds (run a server from source there), and Windows users can also run agents inside WSL. See [Install](./install.md).
 
 ## Why is my provider not showing up?
 

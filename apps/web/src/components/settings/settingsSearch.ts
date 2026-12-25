@@ -1046,6 +1046,13 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "automatic-provider-updates",
+    title: msg("Update providers automatically"),
+    to: "/settings/maintenance",
+    searchTerms: [msg("auto update install new version cli codex claude cursor opencode idle")],
+    scope: "environment-defaults",
+  },
+  {
     id: "install-agents-on-first-run",
     title: msg("Install agents on first run"),
     to: "/settings/maintenance",

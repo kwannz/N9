@@ -1,5 +1,8 @@
 import { TRIAGE_PROMPT_FILE_NAME } from "@n9tools/contracts";
 
+/** What clients tell the user to run on the server's machine when triage cannot start in the app. */
+export const TRIAGE_CLI_COMMAND = "n9 triage";
+
 const PLAYBOOK_LINK_START = `[${TRIAGE_PROMPT_FILE_NAME}](`;
 
 /** A draft is a triage draft while its message still links the playbook file. */

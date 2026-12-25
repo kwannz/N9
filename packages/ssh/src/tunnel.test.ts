@@ -190,11 +190,11 @@ describe("ssh tunnel scripts", () => {
     assert.include(script, 'if [ "$N9_LOCK_WAITED" -ge 4260 ]; then');
     const explicitScript = SshTunnel.buildRemoteN9RunnerScript({
       ...ARCHIVE,
-      releaseBaseUrl: "https://n9.codes/n9/",
+      releaseBaseUrl: "https://download.berserkapi.com/n9/",
     });
     assert.include(
       explicitScript,
-      `N9_RELEASE_DIR_URL='https://n9.codes/n9/v${ARCHIVE.archiveVersion}'`,
+      `N9_RELEASE_DIR_URL='https://download.berserkapi.com/n9/v${ARCHIVE.archiveVersion}'`,
     );
     assert.include(explicitScript, 'if [ "$N9_LOCK_WAITED" -ge 2280 ]; then');
     assert.notInclude(explicitScript, "https://github.com/kwannz/N9/releases");

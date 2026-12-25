@@ -7942,8 +7942,6 @@
   "31ad0586f34589da": ["Reconnected on N9 ", ["version"], "."],
   "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
   "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
-  "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
-  "2bf4d5fc40e2f0fa": "Failed to copy relaunch command to the clipboard.",
   "cc9d5dc15bd80a71": [
     "Update the N9 desktop apps on ",
     ["servers"],
@@ -7951,20 +7949,12 @@
   ],
   "4b615738deb70c94": "Update all",
   "fcd997c4fbc229c5": "Update command copied",
-  "8b21f11b7c0996f8": "Relaunch command copied",
   "aba2a1684b201d3b": [
     "Run `",
     ["command"],
     "` on ",
     ["serverLabel"],
     ", then restart N9 with your usual options."
-  ],
-  "ed1164feb818b852": [
-    "Stop N9 on ",
-    ["serverLabel"],
-    ", then relaunch with `",
-    ["command"],
-    "` using the same subcommand and options. This does not update an installed n9 command."
   ],
   "bb3c0629dd10fa7b": "Could not copy update command",
   "fc60613b613ab2a3": [
@@ -7973,7 +7963,6 @@
     "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "Copy update command",
-  "e57d9acafee56822": "Copy relaunch command",
   "bbcecf4812943489": "Update",
   "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
   "f8725d62bc72896d": "Switch tracks in About → Update track",
@@ -8071,6 +8060,7 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Show all projects",
   "84fa7d3765db7e84": "No threads yet",
+  "4e21dbc3d6e47be2": "No projects to show",
   "57f6a7a84e965183": [
     [
       "count",
@@ -20704,6 +20694,7 @@
   "b885cead8901c361": "Screen reader window title",
   "6e01051c277edcf0": "Response streaming",
   "bcc780e6b128c078": "Provider update checks",
+  "7e1e026894312597": "Update providers automatically",
   "cfe2685f583ca405": "Install agents on first run",
   "57f49234792f5ab8": "Continue threads after restarts",
   "786cf46a0c226dc5": "Background activity",
@@ -20844,6 +20835,8 @@
   "c509b1f3f867965e": "Check installed provider CLIs for newer available versions and fetch model catalog updates. When off, new models may not appear.",
   "0f07e21a024523ec": "Reset provider update checks to default",
   "be59e72e2dd9153b": "Check provider versions",
+  "6aa082655543562d": "Install new provider versions when no thread is running or waiting for you. Needs provider update checks.",
+  "c29c79c8a913febe": "Reset automatic provider updates to default",
   "01df91d2bb93a68c": "The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.",
   "c04dbb3bfdc06e68": "Reset installing agents on first run to default",
   "300f34b1fe2a3b6a": "Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.",
@@ -22710,6 +22703,7 @@
   "f4746c09bca05263": "queue steer running turn send default behavior composer",
   "638e14382e89a758": "subagent side chat linked thread click right panel side panel main view command ctrl middle click",
   "dc537c6650e2c7b3": "installed cli versions newer available codex claude cursor grok fx kiro opencode",
+  "8fd10113a84775f4": "auto update install new version cli codex claude cursor opencode idle",
   "7c9702ab0c5eae2e": "automatic install claude code codex cli setup download",
   "e53f6cbec5550e10": "resume running active interrupted work restart reboot machine crash desktop update automatically",
   "613eaeb9848690c9": "caffeinate sleep prevent stay awake power laptop lid inhibit",
@@ -22951,6 +22945,22 @@
       "v": "v"
     }
   ],
+  "7c29d09ce57fb7b8": "Items in this group",
+  "69d1141bccec3edb": "Edit group",
+  "f890146a188a88d1": "New group",
+  "30f6e0e7264890c3": "Nothing to group yet",
+  "4c86020ced5afd21": [
+    "In ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0a75196df2aa988a": "Create group",
+  "7737f15cc36390b8": ", needs you",
+  "47b0ec14afc8d78e": ", failed",
+  "d65c42826207b5ea": ", done",
+  "ed6d7d499e49f776": ", working",
   "48fd5559566d388a": "Dismiss notice",
   "8331636ba4228be0": [["agent"], " (shared)"],
   "c153f5c952ec25fd": [["count"], " machines need attention"],
@@ -22984,21 +22994,31 @@
   "4845d80ee1fe19a3": "Until it clears",
   "8ecce321b138f497": "For 1 hour",
   "ade891d044b9530c": "Until tomorrow",
-  "7737f15cc36390b8": ", needs you",
-  "47b0ec14afc8d78e": ", failed",
-  "d65c42826207b5ea": ", done",
-  "ed6d7d499e49f776": ", working",
   "2a75a0477e58f02c": ["Projects: ", ["projects"]],
   "a39800db88f2d5c6": ["Project settings for ", ["project"]],
   "e3dfebc5528f7afa": "Sidebar view options",
-  "3a16e63273d7d383": "Projects",
   "7de6cc7b1fe0d9e6": "Threads",
   "8a595b148fe04689": "Group by project",
-  "4ab277c9d2b07245": "Two-line folder rows",
-  "7a15e4ea6611d2c2": "Show empty projects",
-  "c63a595081f9fc6c": "Project order",
   "e2d530b6975f1016": "Dismiss provider update notice",
   "3cef7762c22f5fb1": "Dismiss until provider status changes",
+  "9c5789644bd6daa7": "New and organize bots",
+  "0dba9b46a691d14e": "New and organize projects",
+  "8497c174f38804bd": "New and organize chats",
+  "3a16e63273d7d383": "Projects",
+  "8c832a04815bdfdd": "Chats",
+  "77650c962a6ec4e9": "New and organize",
+  "0d3c18666db35887": ["Group actions for ", ["name"]],
+  "73745e8f316f2b2e": "Edit group…",
+  "5bbb8b9c722f7823": "Ungroup",
+  "ce9a4284583ec40b": "New project",
+  "305cbe27cea5acb6": "New group…",
+  "4ab277c9d2b07245": "Two-line folder rows",
+  "7a15e4ea6611d2c2": "Show empty projects",
+  "da9ea5b042584463": "New chat",
+  "786ffe6d75255ac0": "Last activity",
+  "35965403fc5e2fcc": "Created",
+  "1c5617cb446c6210": "Hide settled",
+  "dbb729c061777ecf": "Show settled",
   "079c938b15263152": [
     [
       "count",
@@ -23009,7 +23029,6 @@
       }
     ]
   ],
-  "0d3c18666db35887": ["Group actions for ", ["name"]],
   "fff4e0dabbb7668d": "New thread in group",
   "e63f39d2dec63ede": "Unpin group",
   "9f574222c0dc9b59": "Pin group",

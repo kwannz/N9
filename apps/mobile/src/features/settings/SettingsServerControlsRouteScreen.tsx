@@ -599,6 +599,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                   <View className="border-t border-border-subtle">
                     <SettingsSwitchRow
+                      icon="arrow.down.circle"
+                      label={gt`Update providers automatically`}
+                      subtitle={managedSubtitle(
+                        "automaticProviderUpdates",
+                        projectSelected
+                          ? gt`Environment-wide setting. Select All projects to change it.`
+                          : gt`Install new provider versions when no thread is running or waiting for you. Needs provider update checks.`,
+                      )}
+                      value={uniform("automaticProviderUpdates")}
+                      disabled={disabledFor("automaticProviderUpdates")}
+                      onValueChange={(value) => write({ automaticProviderUpdates: value })}
+                    />
+                  </View>
+                  <View className="border-t border-border-subtle">
+                    <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
                       subtitle={managedSubtitle(

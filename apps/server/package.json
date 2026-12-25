@@ -1,6 +1,6 @@
 {
   "name": "n9",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "bin": {
     "n9": "./dist/bin.mjs"
   },

@@ -5,20 +5,20 @@ import {
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import type { AuthClientPresentationMetadata, EnvironmentId } from "@n9tools/contracts";
+import { CLI_INSTALL_GUIDE_URL } from "@n9tools/shared/cliRelease";
+import { TRIAGE_CLI_COMMAND } from "@n9tools/shared/triagePrompt";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 
 import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
-import { n9Platform } from "../../platform/native.ts";
+import { n9Platform, openUrl } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
 import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { copyText, showAlert } from "../../ui/uikit.ts";
-
-const CLI_COMMAND = "npx n9 triage";
 
 function nitroClientMetadata(): AuthClientPresentationMetadata {
   const build = n9Platform().getAppBuild();
@@ -48,14 +48,16 @@ function showTriageFailure(message: string): void {
   void showAlert(
     mNow(msg("Could not start triage")),
     mNow(
-      msg`${{ message }} Run ${{ command: CLI_COMMAND }} in a terminal on that machine instead.`,
+      msg`${{ message }} Run ${{ command: TRIAGE_CLI_COMMAND }} in a terminal on that machine instead.`,
     ),
     [
       { title: mNow(msg("Copy command")), style: "default" },
+      { title: mNow(msg`How to install ${{ command: "n9" }}`), style: "default" },
       { title: mNow(msg("OK")), style: "cancel" },
     ],
   ).then((index) => {
-    if (index === 0) copyText(CLI_COMMAND);
+    if (index === 0) copyText(TRIAGE_CLI_COMMAND);
+    if (index === 1) openUrl(CLI_INSTALL_GUIDE_URL);
   });
 }
 

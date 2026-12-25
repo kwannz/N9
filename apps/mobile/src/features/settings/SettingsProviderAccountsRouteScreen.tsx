@@ -116,6 +116,9 @@ function EnvironmentProviders({
   );
   return (
     <>
+      {GATEWAY_ACCOUNT_IDS.map((gateway) => (
+        <GatewayAccountSection key={gateway} environment={environment} gateway={gateway} />
+      ))}
       <LocalAgentsDetected environment={environment} />
       <ProviderInstanceSwitches environment={environment} providers={providers} />
       {accounts.map((provider, index) => (
@@ -140,9 +143,6 @@ function EnvironmentProviders({
         />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
-      {GATEWAY_ACCOUNT_IDS.map((gateway) => (
-        <GatewayAccountSection key={gateway} environment={environment} gateway={gateway} />
-      ))}
     </>
   );
 }

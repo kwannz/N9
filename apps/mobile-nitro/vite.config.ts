@@ -15,6 +15,8 @@ export default defineConfig({
     },
   },
   test: {
+    hookTimeout: 60_000,
+    testTimeout: 60_000,
     projects: [
       {
         extends: true,

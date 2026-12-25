@@ -1,7 +1,7 @@
 # Install N9
 
-> This is a personal build. The hosted installers, package-manager taps, and store listings
-> below install the official app, not this checkout. Build from source instead.
+> This is a personal build. The package-manager commands below install the official app, not
+> this checkout. Use the install script or GitHub Releases instead.
 
 N9 runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install N9 on the machine where your agents will run first.
 
@@ -15,15 +15,15 @@ Install the `n9` command to `~/.local/bin`:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://n9.codes/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://n9.codes/install.ps1 | iex
+irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 ```
 
-Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx n9@latest` (requires Node.js; always runs the latest stable release).
+Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version.
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |
@@ -39,17 +39,17 @@ If `n9` reports a server is already running, connect with `n9 pair` or pass a se
 
 ### Intel Macs
 
-There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/n9code/blob/main/docs/operations/00_development.md#first-checkout)):
+N9's [releases](https://github.com/kwannz/N9/releases) have no Intel Mac builds: the standalone `n9` binary and the desktop app are both Apple silicon only. On an Intel Mac, build and run a server from source with `vp` ([development runbook](https://github.com/kwannz/N9/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
-git clone https://github.com/pingdotgg/n9code
-cd n9code && vp i && vp run build:desktop
+git clone https://github.com/kwannz/N9
+cd N9 && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/pingdotgg/n9code/releases) or install via a package manager:
+Download from [GitHub Releases](https://github.com/kwannz/N9/releases) or install via a package manager:
 
 | Platform                | Command                                                          |
 | ----------------------- | ---------------------------------------------------------------- |
@@ -76,9 +76,8 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.n9tools.n9code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+This build is not published on the App Store or Google Play, and its releases carry no mobile installers. Build the app from source and install it on your own device with the [mobile build guide](https://github.com/kwannz/N9/blob/main/apps/mobile/README.md). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/n9code/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
 ## Providers

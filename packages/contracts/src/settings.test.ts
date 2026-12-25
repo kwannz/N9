@@ -41,7 +41,7 @@ const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 const encodeClaudeSettings = Schema.encodeSync(ClaudeSettings);
 
 describe("dynamic workflow permission settings", () => {
-  it("defaults the keyword on and the scale suggestion to medium", () => {
+  it("defaults the keyword on and the scale suggestion to large", () => {
     const settings = decodeServerSettings({});
     expect(settings.dynamicWorkflowKeywordEnabled).toBe(true);
     expect(settings.dynamicWorkflowScaleSuggestion).toBe("large");

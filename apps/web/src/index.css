@@ -2966,6 +2966,41 @@ code {
   }
 }
 
+/* 有 Bots 分区时，天空图只垫在标题与其下第一行后面，并以该行底边为中心在 18px 内淡出，后面的行都落在纯色底上。
+   高度与 SidebarBotCard.tsx 里各行的固定高度一一对应：标题 2rem，分组标题 2rem，Bot 行 3rem，空态 4rem。 */
+:is([data-sidebar-art="header"], :has(+ [data-sidebar-art="header"])) {
+  --sidebar-art-rows: 2rem;
+}
+:is([data-sidebar-art="group"], :has(+ [data-sidebar-art="group"])) {
+  --sidebar-art-rows: 4rem;
+}
+:is([data-sidebar-art="bot"], :has(+ [data-sidebar-art="bot"])) {
+  --sidebar-art-rows: 5rem;
+}
+:is([data-sidebar-art="empty"], :has(+ [data-sidebar-art="empty"])) {
+  --sidebar-art-rows: 6rem;
+}
+[data-collapsible="icon"] :is([data-sidebar-art], :has(+ [data-sidebar-art])) {
+  --sidebar-art-rows: 0rem;
+}
+[data-collapsible="icon"] :is([data-sidebar-art="bot"], :has(+ [data-sidebar-art="bot"])) {
+  --sidebar-art-rows: 3rem;
+}
+:has(+ [data-sidebar-art]) > .sidebar-stage-backdrop {
+  --sidebar-art-cut: calc(var(--workspace-topbar-height) + var(--sidebar-art-rows));
+  --sidebar-art-mask: linear-gradient(
+    to bottom,
+    black calc(var(--sidebar-art-cut) - 9px),
+    transparent calc(var(--sidebar-art-cut) + 9px)
+  );
+  -webkit-mask-image: var(--sidebar-art-mask);
+  mask-image: var(--sidebar-art-mask);
+
+  &::after {
+    display: none;
+  }
+}
+
 /* 每景 12 秒，末尾 3 秒交叠。底层晨曦始终不透明，避免循环接缝。 */
 .n9-sidebar-sky {
   --sky-offset: 0s;

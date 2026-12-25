@@ -40,7 +40,6 @@ In the desktop app, change **Settings → About → Update track** to switch con
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Background service / desktop server | Click **Update server** in **Settings → Environments** (desktop hosts relaunch automatically).        |
 | Installed `n9` CLI                  | Run `n9 update <version>` on the host (then `n9 service restart` if you declined the restart prompt). |
-| `npx` server                        | Stop the server and relaunch with `npx n9@<version>` and your usual flags.                            |
 | Package manager (Nix, AUR)          | Update via your package manager.                                                                      |
 
 Each server checks npm/Homebrew/pnpm using its own local registry and proxy settings.
@@ -49,10 +48,16 @@ Each server checks npm/Homebrew/pnpm using its own local registry and proxy sett
 
 Open **Settings → Providers** and click **Update now** on individual providers or **Update all** across connected environments. Running chats keep using their current CLI until they end; new sessions and model catalogs refresh automatically. (Provider update checks in **Settings → Maintenance** must be enabled to fetch model catalog updates.)
 
+To skip the clicking, turn on **Settings → Maintenance → Update providers automatically** for an environment. It is off by default.
+
+- N9 installs an update only while no thread on that machine is queued, running, or waiting for you. A thread you start during an install may wait for it to finish.
+- Versions marked incompatible, and providers without one-click updates, are left alone.
+- A failed update shows on the provider and is tried again after a day. **Update now** works at any time.
+
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
+- Update the mobile app by rebuilding it from source and reinstalling it ([Mobile app](./install.md#mobile-app)).
 
 ## Troubleshooting
 

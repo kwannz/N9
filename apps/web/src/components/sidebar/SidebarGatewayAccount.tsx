@@ -1,9 +1,10 @@
-// 职责：主侧栏底部的 Berserk 账号行与弹出面板：登录入口、余额数字、充值、用量、设置与退出。
+// 职责：主侧栏底部的 Berserk 账号行与弹出面板：登录入口、余额数字、充值、用量、设置与退出；账号退出后提示 N9 建的 API Key 仍有效。
 // 边界：只读 `gatewayStatus` 与触发 `gatewayLogout`；网关调用全在服务端。
 // 不变量：余额只显示一个数字（formatGatewayBalance），不显示币种、花费或配额条。
 import {
   formatGatewayBalance,
   GATEWAY_ACCOUNTS,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   REQUIRED_GATEWAY_ACCOUNT,
   type EnvironmentId,
@@ -11,9 +12,10 @@ import {
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { ChartNoAxesColumnIcon, ExternalLinkIcon, LogOutIcon, RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/utils";
+import { ensureLocalApi } from "../../localApi";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,6 +24,7 @@ import { GatewayAccountIcon, useGatewayAccount } from "../settings/GatewayAccoun
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebarMobile } from "../ui/sidebar";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 
 const gateway = REQUIRED_GATEWAY_ACCOUNT;
 
@@ -38,7 +41,32 @@ function SidebarGatewayAccountRow({ environmentId }: { readonly environmentId: E
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [open, setOpen] = useState(false);
+  const keyNotice = useRef<string | null>(null);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- withdraws the sign-out toast once the account is signed in again
+  useEffect(() => {
+    if (!active || keyNotice.current === null) return;
+    toastManager.close(keyNotice.current);
+    keyNotice.current = null;
+  }, [active]);
   const { label } = GATEWAY_ACCOUNTS[gateway];
+  const notifyKeyLeftBehind = (keysUrl: string) => {
+    const id = toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: gt`${{ label }} account`,
+        description: gt`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`,
+        timeout: 0,
+        actionProps: {
+          children: gt`Open API keys`,
+          onClick: () => {
+            toastManager.close(id);
+            void ensureLocalApi().shell.openExternal(keysUrl);
+          },
+        },
+      }),
+    );
+    keyNotice.current = id;
+  };
   if (!canManage) return null;
   if (!active) {
     return (
@@ -93,6 +121,7 @@ function SidebarGatewayAccountRow({ environmentId }: { readonly environmentId: E
             <SidebarGatewayAccountPanel
               environmentId={environmentId}
               onClose={() => setOpen(false)}
+              onKeyLeftBehind={notifyKeyLeftBehind}
             />
           </PopoverPopup>
         </Popover>
@@ -104,9 +133,11 @@ function SidebarGatewayAccountRow({ environmentId }: { readonly environmentId: E
 function SidebarGatewayAccountPanel({
   environmentId,
   onClose,
+  onKeyLeftBehind,
 }: {
   readonly environmentId: EnvironmentId;
   readonly onClose: () => void;
+  readonly onKeyLeftBehind: (keysUrl: string) => void;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
@@ -123,9 +154,12 @@ function SidebarGatewayAccountPanel({
   };
   const signOut = async () => {
     setSigningOut(true);
-    await logout({ environmentId, input: { gateway } });
+    // A pasted key is the user's own; only an account sign-in left a key N9 created.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(gateway, account.origin);
+    const result = await logout({ environmentId, input: { gateway } });
     setSigningOut(false);
     onClose();
+    if (result._tag === "Success" && keysUrl !== null) onKeyLeftBehind(keysUrl);
   };
 
   return (

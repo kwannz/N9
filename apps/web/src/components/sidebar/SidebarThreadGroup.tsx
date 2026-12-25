@@ -79,11 +79,6 @@ function hasVisiblePullRequest(thread: Thread) {
   );
 }
 
-/** The group of a heading's row id. Undefined for a thread row. */
-export const outlineGroupId = (rowId: string) => /^group:[a-z]+:(.+)$/.exec(rowId)?.[1];
-/** The section a heading's row id lists in. */
-export const outlineSection = (rowId: string) => /^group:([a-z]+):/.exec(rowId)?.[1];
-
 // Snoozed and Settled hold threads set aside, so their groups start collapsed.
 const startsCollapsed = (section: SidebarSection) => section === "snoozed" || section === "settled";
 
@@ -197,6 +192,10 @@ export function SidebarThreadGroup(props: {
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
   onEdit: (action: "rename" | "dissolve") => void;
+  /** Edits the name and the members together, in place of Rename. */
+  onEditMembers?: (() => void) | undefined;
+  /** The tree row of the sidebar section the heading sits in. */
+  navigationParent?: string | undefined;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -281,7 +280,7 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          section === "active" || section === "pinned" ? props.navigationParent : `shelf:${section}`
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
@@ -474,9 +473,12 @@ export function SidebarThreadGroup(props: {
             </MenuSub>
           )}
           <MenuSeparator />
-          <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
+          <MenuItem
+            disabled={!props.canEdit}
+            onClick={props.onEditMembers ?? (() => props.onEdit("rename"))}
+          >
             <PencilIcon />
-            <T>Rename group</T>
+            {props.onEditMembers ? <T>Edit group…</T> : <T>Rename group</T>}
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />

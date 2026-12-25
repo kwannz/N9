@@ -14,12 +14,16 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 });
 
 describe("resolveTriageCommand", () => {
-  it("prefers n9 on PATH, then the desktop launcher", async () => {
+  it("names n9 on PATH, then the desktop launcher, and nothing without one", async () => {
     const onPath = { ...notOnPath("/home/me/.n9/bin/n9"), onPath: true };
     await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe("n9 triage");
     await expect(
       resolveTriageCommand(desktopWith(async () => notOnPath("/home/me/.n9/bin/n9"))),
     ).resolves.toBe("/home/me/.n9/bin/n9 triage");
+    await expect(
+      resolveTriageCommand(desktopWith(async () => notOnPath(null))),
+    ).resolves.toBeNull();
+    await expect(resolveTriageCommand(undefined)).resolves.toBeNull();
   });
 });
 

@@ -723,9 +723,9 @@ it.effect("checks nativeThreadRef ownership through the partial expression index
       ))
         .map((row) => row.detail)
         .join("\n");
-      assert.include(
+      assert.match(
         plan,
-        "SEARCH orchestration_v2_projection_provider_threads USING INDEX orchestration_v2_projection_provider_threads_native_ref_idx",
+        /SEARCH orchestration_v2_projection_provider_threads USING (COVERING )?INDEX orchestration_v2_projection_provider_threads_native_ref_idx/,
       );
       assert.notInclude(plan, "SCAN");
       const malformedOnly = yield* sink.write({

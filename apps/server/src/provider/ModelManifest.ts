@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
+import { N9_REPOSITORY_RAW_URL } from "@n9tools/shared/cliRelease";
 import { ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
@@ -25,8 +26,7 @@ import {
 } from "./providerCompatibility.ts";
 import * as ModelCatalog from "@n9tools/provider-core/server/ModelCatalog";
 
-const MODEL_MANIFEST_URL =
-  "https://raw.githubusercontent.com/pingdotgg/n9code/main/apps/server/src/provider/model-manifest.json";
+const MODEL_MANIFEST_URL = `${N9_REPOSITORY_RAW_URL}/apps/server/src/provider/model-manifest.json`;
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 

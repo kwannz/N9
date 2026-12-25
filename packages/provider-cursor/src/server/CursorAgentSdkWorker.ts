@@ -81,6 +81,14 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     { readonly sessionId: number; readonly run: CursorAgentSdk.CursorAgentSdkRun }
   >();
   const backgroundShellStops = new Map<string, () => void>();
+  const approvals = new Map<
+    number,
+    {
+      readonly sessionId: number;
+      readonly decision: Deferred.Deferred<CursorAgentSdk.CursorApprovalDecision>;
+    }
+  >();
+  let lastApprovalId = 0;
   const startingSendIds = new Set<number>();
   const pendingCancelledSendIds = new Set<number>();
   const sessionIdByOptions = new WeakMap<object, number>();
@@ -108,6 +116,11 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
     const shellPrefix = `${sessionId}:`;
     for (const key of backgroundShellStops.keys()) {
       if (key.startsWith(shellPrefix)) backgroundShellStops.delete(key);
+    }
+    for (const approval of approvals.values()) {
+      if (approval.sessionId === sessionId) {
+        yield* Deferred.succeed(approval.decision, { approved: false });
+      }
     }
     if (openingSessionIds.has(sessionId)) {
       pendingClosedSessionIds.add(sessionId);
@@ -232,6 +245,22 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
                   writeMessage({ type: "startupPhase", sendId: req.id, phase });
                 }
               }),
+            ...(req.listenApprovals === true
+              ? {
+                  onApproval: Effect.fn("CursorAgentSdkWorker.onApproval")(function* (
+                    request: CursorAgentSdk.CursorApprovalRequest,
+                  ) {
+                    if (!sessions.has(req.sessionId)) return { approved: false };
+                    const approvalId = ++lastApprovalId;
+                    const decision = yield* Deferred.make<CursorAgentSdk.CursorApprovalDecision>();
+                    approvals.set(approvalId, { sessionId: req.sessionId, decision });
+                    writeMessage({ type: "approval", sendId: req.id, approvalId, request });
+                    return yield* Deferred.await(decision).pipe(
+                      Effect.ensuring(Effect.sync(() => approvals.delete(approvalId))),
+                    );
+                  }),
+                }
+              : {}),
             ...(req.listenBackgroundShells === true
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
@@ -325,6 +354,13 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
           Effect.asVoid,
           Effect.forkIn(workerScope),
         );
+        return;
+      }
+
+      case "decideApproval": {
+        const approval = approvals.get(req.approvalId);
+        if (approval !== undefined) yield* Deferred.succeed(approval.decision, req.decision);
+        writeMessage({ type: "response", id: req.id, ok: true, result: null });
         return;
       }
 

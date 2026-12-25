@@ -1,7 +1,7 @@
 # Installs the N9 CLI from N9's Cloudflare R2 mirror (with GitHub Releases fallback) or an
 # explicit trusted HTTPS update feed on Windows. Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://n9.codes/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 #
 # Environment (each N9_ name also accepts its N9CODE_ spelling):
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview
@@ -60,7 +60,7 @@ function Test-TrustedFeedUrl([string] $candidate) {
   if ($parsed.UserInfo -ne "" -or $parsed.Fragment -ne "") { return $false }
   $scheme = $parsed.Scheme.ToLowerInvariant()
   $hostName = $parsed.Host.ToLowerInvariant()
-  if ($scheme -eq "https" -and $parsed.IsDefaultPort -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes" -or $hostName -eq "download.berserkapi.com")) { return $true }
+  if ($scheme -eq "https" -and $parsed.IsDefaultPort -and $hostName -eq "download.berserkapi.com") { return $true }
   if (($scheme -eq "http" -or $scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1" -or $hostName -eq "[::1]")) { return $true }
   return $false
 }
@@ -375,7 +375,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
         if ($status -eq 404) {
           return @{
             Ok = $false
-            Error = "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+            Error = "N9 $version has no release archive for win32-$arch; see $githubFeed for the versions that do"
             Exception = $null
           }
         }

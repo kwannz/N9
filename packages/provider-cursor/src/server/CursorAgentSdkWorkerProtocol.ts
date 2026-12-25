@@ -11,6 +11,8 @@ import type { OrchestrationV2ProviderSession, ThreadId } from "@n9tools/contract
 
 import type {
   CursorAgentSdkOpenInput,
+  CursorApprovalDecision,
+  CursorApprovalRequest,
   CursorAgentSdkProtocolLogEvent,
   CursorAgentSdkTextGenerateInput,
   CursorContextUsage,
@@ -85,6 +87,13 @@ export type CursorWorkerRequest =
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
+      readonly listenApprovals?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly type: "decideApproval";
+      readonly approvalId: number;
+      readonly decision: CursorApprovalDecision;
     }
   | {
       readonly id: number;
@@ -177,6 +186,12 @@ export type CursorWorkerMessage =
       readonly type: "startupPhase";
       readonly sendId: number;
       readonly phase: string;
+    }
+  | {
+      readonly type: "approval";
+      readonly sendId: number;
+      readonly approvalId: number;
+      readonly request: CursorApprovalRequest;
     }
   | {
       readonly type: "runDone";

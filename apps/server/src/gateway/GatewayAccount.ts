@@ -7,6 +7,7 @@ import {
   DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   DEFAULT_TEXT_GENERATION_MODEL,
   GATEWAY_ACCOUNT_IDS,
+  berserkSiteOrigin,
   GATEWAY_ACCOUNTS,
   GATEWAY_API_KEY_GROUP_ID,
   type GatewayAccountId,
@@ -282,7 +283,10 @@ interface KeyReading {
 /** 一次登录打交道的网关：哪个账号、哪个地址。 */
 interface Target {
   readonly gateway: GatewayAccountId;
+  /** Where model requests go: the address the user chose. */
   readonly origin: string;
+  /** Where the sign-in API and pages live; differs from `origin` only for Berserk's API-only host. */
+  readonly site: string;
   readonly label: string;
 }
 
@@ -384,9 +388,11 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     readonly origin?: string;
   }): Target => {
     const gateway = input.gateway ?? DEFAULT_GATEWAY;
+    const origin = input.origin ?? defaultOrigin(gateway);
     return {
       gateway,
-      origin: input.origin ?? defaultOrigin(gateway),
+      origin,
+      site: berserkSiteOrigin(origin),
       label: GATEWAY_ACCOUNTS[gateway].label,
     };
   };
@@ -403,6 +409,8 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         readonly body?: unknown;
         /** Returned as is when the gateway has no such route (HTTP 404/405). */
         readonly missing?: A;
+        /** Failure reason when the gateway has no such route (HTTP 404/405). */
+        readonly missingReason?: GatewayLoginFailureReason;
         /** Failure reason per controlplane `data.reason`, ahead of `rejected`. */
         readonly reasons?: Readonly<Record<string, GatewayLoginFailureReason>>;
         /** Returned instead of failing when the controlplane answers with this `data.reason`. */
@@ -416,7 +424,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         init.body === undefined ? undefined : yield* encodeJson(init.body).pipe(Effect.orDie);
       const response = yield* Effect.tryPromise({
         try: (signal) =>
-          fetchFn(`${target.origin}${path}`, {
+          fetchFn(`${target.site}${path}`, {
             method: init.method ?? "GET",
             redirect: "error",
             signal,
@@ -447,6 +455,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
           ? envelope.value.message
           : `${target.label} answered HTTP ${response.status}.`;
       if (!response.ok || (envelope._tag === "Some" && (envelope.value.code ?? 0) !== 0)) {
+        if ((response.status === 404 || response.status === 405) && init.missingReason) {
+          return yield* fail(init.missingReason, message);
+        }
         const userError =
           response.status >= 400 && response.status < 500 && response.status !== 429;
         const data = envelope._tag === "Some" ? decodeErrorData(envelope.value.data) : undefined;
@@ -870,22 +881,18 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     input: GatewayDeviceStartInput,
   ) {
     const target = targetOf(input);
-    const code = yield* call(
-      target,
-      DeviceCode,
-      "/api/v1/auth/device/code",
-      {
-        method: "POST",
-        body: { client_id: "n9", client_name: `N9 · ${NodeOS.hostname()}`.slice(0, 64) },
-      },
-      "unsupported",
-    );
+    const code = yield* call(target, DeviceCode, "/api/v1/auth/device/code", {
+      method: "POST",
+      body: { client_id: "n9", client_name: `N9 · ${NodeOS.hostname()}`.slice(0, 64) },
+      // Only a gateway without the route lacks browser sign-in; a refusal is not a reason to ask for a password.
+      missingReason: "unsupported",
+    });
     const verificationUrl = code.verification_uri_complete ?? code.verification_uri;
     // Clients open this URL as is, so it must stay on the gateway the user chose.
-    if (!sameOrigin(verificationUrl, target.origin)) {
+    if (!sameOrigin(verificationUrl, target.site)) {
       return yield* fail(
         "gateway_error",
-        `${target.label} sent a sign-in page outside ${target.origin}.`,
+        `${target.label} sent a sign-in page outside ${target.site}.`,
       );
     }
     return {
@@ -943,7 +950,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     input: GatewayRegisterOptionsInput,
   ) {
     const target = targetOf(input);
-    const registerUrl = `${target.origin}/register`;
+    const registerUrl = `${target.site}/register`;
     if (isControlplane(target.gateway)) {
       const settings = yield* call(target, PublicSettings, "/api/v1/settings/public", {
         missing: { registration_enabled: true },

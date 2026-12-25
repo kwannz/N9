@@ -70,9 +70,16 @@ export function installSidebarTree(root: HTMLElement) {
     ownsFocus = focusable !== null && root.contains(focusable);
   };
   const onFocus = (event: FocusEvent) => {
-    ownsFocus = root.contains(event.target as Node);
-    if (!ownsFocus || !(event.target instanceof HTMLElement)) return;
-    const row = ownerRow(event.target);
+    if (!(event.target instanceof HTMLElement)) {
+      ownsFocus = false;
+      return;
+    }
+    // A row's menu renders outside the list, and its action can remove the row it returns to.
+    const trigger = event.target.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+    const element = (trigger && document.getElementById(trigger)) || event.target;
+    ownsFocus = root.contains(element);
+    if (!ownsFocus) return;
+    const row = ownerRow(element);
     if (!row) return;
     focusedId = row.dataset.sidebarRow;
     focusedParent = row.dataset.sidebarParent;

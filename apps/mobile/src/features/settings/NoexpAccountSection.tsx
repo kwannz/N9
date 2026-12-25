@@ -7,12 +7,14 @@ import { pollGatewayDeviceLogin } from "@n9tools/client-runtime/gateway-device-l
 import { gatewayAccountIcons } from "@n9tools/client-runtime/provider-clients";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import {
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
   gatewayKeysUrl,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayOrigin,
   gatewayInstancePrefix,
@@ -248,7 +250,11 @@ export function GatewayAccountSection({
         });
         return result._tag === "Success"
           ? { ok: true, value: result.value }
-          : { ok: false, failure: squashAtomCommandFailure(result) };
+          : {
+              ok: false,
+              failure: squashAtomCommandFailure(result),
+              connectionLost: isAtomCommandOutcomeUnknown(result),
+            };
       },
       retryable: (failure) => isNoexpLoginError(failure) && failure.reason === "network_error",
     });
@@ -353,7 +359,7 @@ export function GatewayAccountSection({
   const canSubmitKey = !pending && originValid && apiKey.trim().length > 0;
 
   return (
-    <View className="gap-3 border-t border-border-subtle p-4">
+    <View className="gap-3 border-b border-separator p-4">
       <View className="flex-row items-center gap-2">
         <GatewayAccountIcon gateway={gateway} />
         <Text textRole="body" className="text-foreground">
@@ -507,6 +513,18 @@ export function GatewayAccountSection({
                 disabled={!canSubmit}
                 onPress={() => void signIn()}
               />
+              {recoveryCodes ? (
+                <Button
+                  label={gt`Forgot password?`}
+                  size="compact"
+                  tone="text"
+                  onPress={() =>
+                    void tryOpenExternalUrl(
+                      gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? trimmedOrigin),
+                    )
+                  }
+                />
+              ) : null}
             </>
           ) : null}
           {accountOnly ? null : (

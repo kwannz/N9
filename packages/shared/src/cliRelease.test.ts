@@ -84,7 +84,7 @@ describe("cliRelease", () => {
       ),
     );
     for (const other of [
-      "https://n9.codes/n9",
+      "https://download.berserkapi.com/n9",
       "http://localhost:4141",
       "https://mirror.example/a/b/releases?token=x",
       "https://github.com/kwannz/N9/releases/download/v0.3.0",
@@ -107,8 +107,8 @@ describe("cliRelease", () => {
   });
 
   it("validates trusted HTTPS feeds and only permits explicit loopback test hosts", () => {
-    expect(isTrustedReleaseFeedUrl("https://n9.codes/n9")).toBe(true);
-    expect(isTrustedReleaseFeedUrl("https://releases.n9.codes/n9/")).toBe(true);
+    expect(isTrustedReleaseFeedUrl("https://n9.codes/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://releases.n9.codes/n9/")).toBe(false);
     expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com")).toBe(true);
     expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com/")).toBe(true);
     expect(isTrustedReleaseFeedUrl("http://download.berserkapi.com")).toBe(false);
@@ -129,27 +129,35 @@ describe("cliRelease", () => {
         "https://download.berserkapi.com",
       ),
     ).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://n9.codes.evil.example/n9")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://n9.codes@evil.example/n9")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("http://n9.codes/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com.evil.example/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com@evil.example/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("http://download.berserkapi.com/n9")).toBe(false);
     expect(isTrustedReleaseFeedUrl("https://evil.example/n9")).toBe(false);
     expect(isTrustedReleaseFeedUrl("file:///var/n9")).toBe(false);
     expect(isTrustedReleaseFeedUrl("http://127.0.0.1:4311/n9")).toBe(true);
     expect(isTrustedReleaseFeedUrl("http://localhost:4311/n9")).toBe(true);
     expect(isTrustedReleaseFeedUrl("http://[::1]:4311/n9")).toBe(true);
     expect(isTrustedReleaseFeedUrl("http://127.0.0.2:4311/n9")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://user:pass@n9.codes/n9")).toBe(false);
-    expect(isTrustedReleaseFeedUrl("https://n9.codes/n9#frag")).toBe(false);
-    expect(resolveTrustedReleaseFeedUrl("https://n9.codes/n9/")).toBe("https://n9.codes/n9");
-    expect(latestReleaseManifestUrl("https://n9.codes/n9")).toBe(
-      "https://n9.codes/n9/latest-release.json",
+    expect(isTrustedReleaseFeedUrl("https://user:pass@download.berserkapi.com/n9")).toBe(false);
+    expect(isTrustedReleaseFeedUrl("https://download.berserkapi.com/n9#frag")).toBe(false);
+    expect(resolveTrustedReleaseFeedUrl("https://download.berserkapi.com/n9/")).toBe(
+      "https://download.berserkapi.com/n9",
     );
-    expect(isSameReleaseFeedOrigin("https://n9.codes/n9/v1/file", "https://n9.codes/n9")).toBe(
-      true,
+    expect(latestReleaseManifestUrl("https://download.berserkapi.com/n9")).toBe(
+      "https://download.berserkapi.com/n9/latest-release.json",
     );
-    expect(isSameReleaseFeedOrigin("https://evil.example/n9/v1/file", "https://n9.codes/n9")).toBe(
-      false,
-    );
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://download.berserkapi.com/n9/v1/file",
+        "https://download.berserkapi.com/n9",
+      ),
+    ).toBe(true);
+    expect(
+      isSameReleaseFeedOrigin(
+        "https://evil.example/n9/v1/file",
+        "https://download.berserkapi.com/n9",
+      ),
+    ).toBe(false);
     expect(isSameReleaseFeedOrigin("http://127.0.0.1:4311/v1/file", "http://127.0.0.1:4312")).toBe(
       false,
     );
@@ -163,8 +171,8 @@ describe("cliRelease", () => {
       DEFAULT_MIRROR_RELEASE_FEED_URL,
       DEFAULT_RELEASE_FEED_URL,
     ]);
-    expect(resolveTrustedReleaseFeedCandidates("https://n9.codes/n9/")).toEqual([
-      "https://n9.codes/n9",
+    expect(resolveTrustedReleaseFeedCandidates("https://download.berserkapi.com/n9/")).toEqual([
+      "https://download.berserkapi.com/n9",
     ]);
     expect(resolveTrustedReleaseFeedCandidates("http://evil.example/n9")).toBeUndefined();
     expect(CLI_RELEASE_BASE_URL_ALIAS_ENV).toBe("N9_RELEASE_BASE_URL");
@@ -177,20 +185,20 @@ describe("cliRelease", () => {
     expect(
       resolveReleaseBaseUrlEnv({
         [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "   ",
-        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+        [CLI_RELEASE_BASE_URL_ENV]: " https://download.berserkapi.com/n9 ",
       }),
     ).toBeUndefined();
     expect(
       resolveReleaseBaseUrlEnv({
         [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "",
-        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+        [CLI_RELEASE_BASE_URL_ENV]: " https://download.berserkapi.com/n9 ",
       }),
     ).toBeUndefined();
     expect(
       resolveReleaseBaseUrlEnv({
-        [CLI_RELEASE_BASE_URL_ENV]: " https://n9.codes/n9 ",
+        [CLI_RELEASE_BASE_URL_ENV]: " https://download.berserkapi.com/n9 ",
       }),
-    ).toBe("https://n9.codes/n9");
+    ).toBe("https://download.berserkapi.com/n9");
     expect(
       resolveReleaseBaseUrlEnv({
         [CLI_RELEASE_BASE_URL_ALIAS_ENV]: "",
@@ -208,7 +216,7 @@ describe("cliRelease", () => {
   it("enforces readN9Env precedence and fail-closed candidate resolution", () => {
     const trustedArb = fc.constantFrom(
       "https://download.berserkapi.com",
-      "https://n9.codes/n9/",
+      "https://download.berserkapi.com/n9/",
       "https://github.com/kwannz/N9/releases/",
       "http://127.0.0.1:4311/n9",
     );
@@ -322,15 +330,15 @@ describe("cliRelease", () => {
       `${feed}/download/v0.3.0/n9-0.3.0-linux-x64.tar.gz`,
     );
     expect(releaseDownloadPageUrl("0.3.0")).toBe(`${feed}/tag/v0.3.0`);
-    expect(releaseDownloadPageUrl("1.2.3", "https://n9.codes/n9")).toBe(
-      "https://n9.codes/n9/v1.2.3/",
+    expect(releaseDownloadPageUrl("1.2.3", "https://download.berserkapi.com/n9")).toBe(
+      "https://download.berserkapi.com/n9/v1.2.3/",
     );
-    expect(cliReleaseAssetUrl("1.2.3", "SHA256SUMS", "https://n9.codes/n9")).toBe(
-      "https://n9.codes/n9/v1.2.3/SHA256SUMS",
+    expect(cliReleaseAssetUrl("1.2.3", "SHA256SUMS", "https://download.berserkapi.com/n9")).toBe(
+      "https://download.berserkapi.com/n9/v1.2.3/SHA256SUMS",
     );
     expect(cliReleaseVersionBaseUrl("0.3.0")).toBe(`${feed}/download/v0.3.0`);
-    expect(cliReleaseVersionBaseUrl("1.2.3", "https://n9.codes/n9/")).toBe(
-      "https://n9.codes/n9/v1.2.3",
+    expect(cliReleaseVersionBaseUrl("1.2.3", "https://download.berserkapi.com/n9/")).toBe(
+      "https://download.berserkapi.com/n9/v1.2.3",
     );
     expect(CLI_RELEASES_PAGE_URL).toBe(feed);
     expect(cliReleaseIndexPageUrl(2)).toBe(
@@ -355,7 +363,7 @@ describe("cliRelease", () => {
     expect(
       isSameReleaseFeedOrigin(
         "https://release-assets.githubusercontent.com/a",
-        "https://n9.codes/n9",
+        "https://download.berserkapi.com/n9",
       ),
     ).toBe(false);
   });
@@ -533,11 +541,17 @@ describe("cliRelease properties", () => {
     fc.assert(
       fc.property(path, (suffix) => {
         const expectedPath = suffix.replace(/\/+$/u, "");
-        expect(resolveTrustedReleaseFeedUrl(`https://n9.codes/${suffix}`)).toBe(
-          expectedPath === "" ? "https://n9.codes" : `https://n9.codes/${expectedPath}`,
+        expect(resolveTrustedReleaseFeedUrl(`https://download.berserkapi.com/${suffix}`)).toBe(
+          expectedPath === ""
+            ? "https://download.berserkapi.com"
+            : `https://download.berserkapi.com/${expectedPath}`,
         );
-        expect(resolveTrustedReleaseFeedUrl(`http://n9.codes/${suffix}`)).toBeUndefined();
+        expect(
+          resolveTrustedReleaseFeedUrl(`http://download.berserkapi.com/${suffix}`),
+        ).toBeUndefined();
         expect(resolveTrustedReleaseFeedUrl(`https://evil.example/${suffix}`)).toBeUndefined();
+        expect(resolveTrustedReleaseFeedUrl(`https://n9.codes/${suffix}`)).toBeUndefined();
+        expect(resolveTrustedReleaseFeedUrl(`https://releases.n9.codes/${suffix}`)).toBeUndefined();
       }),
       { numRuns: 100 },
     );

@@ -1,4 +1,4 @@
-// 职责：设置首行的 Berserk 账号行与账号页：余额数字、充值、用量、刷新与退出。
+// 职责：设置首行的 Berserk 账号行与账号页：余额数字、充值、用量、刷新与退出（退出后提示 N9 创建的密钥仍有效）。
 // 边界：只读 gatewayStatus、调用 gatewayLogout；网关调用全在服务端。
 // 不变量：余额只显示一个数字（formatGatewayBalance），不显示币种、花费或配额条。
 import { useAtomValue } from "@effect/atom-react";
@@ -10,6 +10,7 @@ import {
 import {
   formatGatewayBalance,
   GATEWAY_ACCOUNTS,
+  gatewayKeysUrl,
   gatewayTopUpUrl,
   type GatewayAccountStatus,
   REQUIRED_GATEWAY_ACCOUNT,
@@ -91,6 +92,8 @@ export function SettingsBerserkAccountRouteScreen() {
   const insets = useSafeAreaInsets();
   const environment = useGatewayEnvironment();
   const label = GATEWAY_ACCOUNTS[GATEWAY].label;
+  // Kept here: signing out unmounts the panel that knew the account's address.
+  const [keyLeftBehind, setKeyLeftBehind] = useState<string | null>(null);
   return (
     <SettingsScreen title={gt`${{ label }} account`}>
       <ScreenScrollView
@@ -101,12 +104,25 @@ export function SettingsBerserkAccountRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {environment ? (
-          <GatewayAccountPanel key={environment.environmentId} environment={environment} />
+          <GatewayAccountPanel
+            key={environment.environmentId}
+            environment={environment}
+            onSignedOut={setKeyLeftBehind}
+          />
         ) : (
           <SettingsSection>
             <Text textRole="footnote" className="p-4 text-foreground-muted">
-              {gt`You're not signed in to ${{ label }}.`}
+              {keyLeftBehind === null
+                ? gt`You're not signed in to ${{ label }}.`
+                : gt`Signed out. The API key N9 created on ${{ label }} still works until you delete it in the console.`}
             </Text>
+            {keyLeftBehind === null ? null : (
+              <ListActionRow
+                icon="globe"
+                label={gt`Open API keys`}
+                onPress={() => void tryOpenExternalUrl(keyLeftBehind)}
+              />
+            )}
             <SettingsRow
               icon="gearshape"
               label={gt`Account settings`}
@@ -119,7 +135,11 @@ export function SettingsBerserkAccountRouteScreen() {
   );
 }
 
-function GatewayAccountPanel(props: { readonly environment: SettingsTarget }) {
+function GatewayAccountPanel(props: {
+  readonly environment: SettingsTarget;
+  /** The key page to clean up on; null after a pasted key, which N9 did not create. */
+  readonly onSignedOut: (keysUrl: string | null) => void;
+}) {
   const gt = useGT();
   const info = GATEWAY_ACCOUNTS[GATEWAY];
   const label = info.label;
@@ -135,9 +155,15 @@ function GatewayAccountPanel(props: { readonly environment: SettingsTarget }) {
   async function signOut() {
     setPending(true);
     setError(null);
+    // Signing out leaves the key N9 created for an account (it has an email) valid on the gateway.
+    const keysUrl = account?.email === undefined ? null : gatewayKeysUrl(GATEWAY, account.origin);
     const result = await logout({ environmentId, input: { gateway: GATEWAY } });
     setPending(false);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success") {
+      props.onSignedOut(keysUrl);
+      return;
+    }
+    if (isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
     setError(
       failure instanceof Error

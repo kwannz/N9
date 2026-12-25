@@ -6,7 +6,13 @@ import * as fc from "fast-check";
 
 import * as Schema from "effect/Schema";
 
-import { BERSERK_GATEWAY_ORIGIN } from "./berserkOrigin.ts";
+import {
+  BERSERK_API_ORIGIN,
+  BERSERK_GATEWAY_ORIGIN,
+  BERSERK_RETIRED_ORIGINS,
+  berserkSiteOrigin,
+  withCurrentBerserkOrigin,
+} from "./berserkOrigin.ts";
 import {
   formatGatewayBalance,
   GATEWAY_SECOND_FACTOR_PATTERN,
@@ -16,6 +22,7 @@ import {
   gatewayOfInstanceId,
   gatewayQuotaFraction,
   gatewayKeysUrl,
+  gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayLoginInput,
   isGatewayKeyQuotaExceeded,
@@ -38,7 +45,7 @@ const defaultUrl = (gateway: (typeof GATEWAY_ACCOUNT_IDS)[number]) =>
 
 describe("gatewayTopUpUrl", () => {
   it("witness: follows the origin the user signed in with", () => {
-    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://test-platform.berserkapi.com");
+    expect(BERSERK_GATEWAY_ORIGIN).toBe("https://platform.berserkapi.com");
     expect(gatewayTopUpUrl("berserk", "https://custom-berserk.test")).toBe(
       "https://custom-berserk.test/purchase",
     );
@@ -82,6 +89,88 @@ describe("gatewayTopUpUrl", () => {
         const url = gatewayTopUpUrl(gateway, origin);
         expect(url).toBe(defaultUrl(gateway));
         expect(/^https?:\/\//u.test(url)).toBe(true);
+      }),
+    );
+  });
+});
+
+describe("withCurrentBerserkOrigin", () => {
+  const retiredArb = fc.constantFrom(...BERSERK_RETIRED_ORIGINS);
+  const pathArb = fc.constantFrom("", "/", "/v1", "/v1/chat/completions", "/purchase?from=n9");
+
+  it("witness: a saved retired address moves to the current one and keeps its path", () => {
+    expect(BERSERK_RETIRED_ORIGINS).not.toContain(BERSERK_GATEWAY_ORIGIN);
+    expect(withCurrentBerserkOrigin("https://test-platform.berserkapi.com/v1")).toBe(
+      "https://platform.berserkapi.com/v1",
+    );
+    expect(withCurrentBerserkOrigin(" HTTPS://35-220-233-163.SSLIP.IO ")).toBe(
+      "https://platform.berserkapi.com",
+    );
+    expect(gatewayTopUpUrl("berserk", "https://test-platform.berserkapi.com")).toBe(
+      "https://platform.berserkapi.com/purchase",
+    );
+    expect(gatewayKeysUrl("berserk", "https://35-220-233-163.sslip.io/")).toBe(
+      "https://platform.berserkapi.com/console/keys",
+    );
+  });
+
+  it("∀ retired address and path: lands on the current origin, and a second pass changes nothing", () => {
+    fc.assert(
+      fc.property(retiredArb, pathArb, (retired, path) => {
+        const moved = withCurrentBerserkOrigin(`${retired}${path}`);
+        expect(moved).toBe(`${BERSERK_GATEWAY_ORIGIN}${path}`);
+        expect(withCurrentBerserkOrigin(moved)).toBe(moved);
+      }),
+    );
+  });
+
+  it("∀ other address, look-alike hosts included: returned untouched", () => {
+    const lookAlikeArb = fc
+      .tuple(retiredArb, fc.constantFrom(".evil.test", ":8443", "x", "-old.example", "@evil.test"))
+      .map(([retired, suffix]) => `${retired}${suffix}/v1`);
+    fc.assert(
+      fc.property(fc.oneof(lookAlikeArb, validOriginArb, fc.string()), (url) => {
+        fc.pre(
+          !BERSERK_RETIRED_ORIGINS.some((retired) => {
+            const lower = url.trim().toLowerCase();
+            return lower === retired || lower.startsWith(`${retired}/`);
+          }),
+        );
+        expect(withCurrentBerserkOrigin(url)).toBe(url);
+      }),
+    );
+  });
+});
+
+describe("berserkSiteOrigin", () => {
+  it("witness: the API-only host has its pages on the gateway origin; model requests keep it", () => {
+    expect(berserkSiteOrigin(BERSERK_API_ORIGIN)).toBe(BERSERK_GATEWAY_ORIGIN);
+    expect(berserkSiteOrigin("https://API.berserkapi.com")).toBe(BERSERK_GATEWAY_ORIGIN);
+    expect(withCurrentBerserkOrigin(`${BERSERK_API_ORIGIN}/v1`)).toBe(`${BERSERK_API_ORIGIN}/v1`);
+    expect(gatewayTopUpUrl("berserk", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/purchase`,
+    );
+    expect(gatewayKeysUrl("berserk", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/console/keys`,
+    );
+    expect(gatewaySiteUrl("berserk", "/forgot-password", BERSERK_API_ORIGIN)).toBe(
+      `${BERSERK_GATEWAY_ORIGIN}/forgot-password`,
+    );
+    expect(gatewaySiteUrl("berserk", "/register", "https://custom-berserk.test")).toBe(
+      "https://custom-berserk.test/register",
+    );
+    expect(gatewaySiteUrl("noexp", "/register")).toBe("https://ai.noexp.net/register");
+  });
+
+  it("∀ origin: only the API-only host and retired addresses move, and the result is stable", () => {
+    const knownArb = fc.constantFrom(BERSERK_API_ORIGIN, ...BERSERK_RETIRED_ORIGINS);
+    fc.assert(
+      fc.property(fc.oneof(knownArb, validOriginArb), (origin) => {
+        const site = berserkSiteOrigin(origin);
+        const moves =
+          origin === BERSERK_API_ORIGIN || BERSERK_RETIRED_ORIGINS.includes(origin.toLowerCase());
+        expect(site).toBe(moves ? BERSERK_GATEWAY_ORIGIN : origin);
+        expect(berserkSiteOrigin(site)).toBe(site);
       }),
     );
   });
@@ -185,8 +274,12 @@ describe("isGatewayPaymentRequired", () => {
 describe("isGatewayKeyQuotaExceeded", () => {
   // rust/dataplane proxy.rs `payment_required` bodies, as each provider surfaces them.
   const QUOTA_MESSAGE = "API Key 配额不足（充值无法解除，请在控制台调整该 Key 配额或换用其他 Key）";
+  // The dataplane's wording since it started naming the remaining quota (seen on the live stack).
+  const QUOTA_MESSAGE_NOW =
+    "该 API Key 的额度不足：剩余 ¥0.0000000001，本次需预留 ¥0.000262。充值无法解除，请传入较小的 max_tokens，或在控制台新建 Key";
   const quotaErrors = [
     `402 ${QUOTA_MESSAGE}`,
+    `402 ${QUOTA_MESSAGE_NOW}`,
     `API Error: 402 {"error":{"message":"${QUOTA_MESSAGE}","type":"insufficient_quota","code":"api_key_quota_exceeded","quota":"1","quota_used":"1","required":"0.04","unit":"CNY"}}`,
     'unexpected status 402 Payment Required: {"error":{"code":"api_key_quota_exceeded"}}',
   ];

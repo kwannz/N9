@@ -1,6 +1,9 @@
 import type { DesktopBridge, DesktopUpdateState } from "@n9tools/contracts";
 
-const FALLBACK_TRIAGE_COMMAND = "npx n9 triage";
+const TRIAGE_COMMAND = "n9 triage";
+// Spelled out because bundledDev.test.ts bundles this file alone, where @n9tools/shared does not resolve.
+const CLI_INSTALL_GUIDE_URL =
+  "https://github.com/kwannz/N9/blob/main/docs/user/install.md#command-line";
 const LAST_FAILURE_KEY = "n9code:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;
@@ -21,18 +24,18 @@ function launcherCommand(launcherPath: string) {
     : `'${launcherPath.replaceAll("'", `'"'"'`)}'`;
 }
 
-/** Desktop can run its bundled launcher without Node; everything else falls back to npx. */
+/** The desktop app's bundled launcher runs without an install; null when there is none to name. */
 export async function resolveTriageCommand(bridge: DesktopBridge | undefined) {
   try {
     const state = await bridge?.cliCommand.getState();
     // Windows reports onPath from its PATH entry alone; only an existing launcher proves it runs.
     if (state?.launcherPath) {
-      return state.onPath ? "n9 triage" : `${launcherCommand(state.launcherPath)} triage`;
+      return state.onPath ? TRIAGE_COMMAND : `${launcherCommand(state.launcherPath)} triage`;
     }
   } catch (error) {
     console.warn("Could not read the desktop CLI state.", error);
   }
-  return FALLBACK_TRIAGE_COMMAND;
+  return null;
 }
 
 /** The update button only appears when the desktop updater has a newer build to offer. */
@@ -294,7 +297,7 @@ export function showBootError(error: unknown) {
   const updateNote = element("p", { id: "boot-error-update-note", hidden: true });
   if (bridge) mountUpdateButton(bridge, update, updateNote, announce);
 
-  const command = element("code", { textContent: FALLBACK_TRIAGE_COMMAND });
+  const command = element("code", { textContent: TRIAGE_COMMAND });
   const copyCommand = element("button", {
     className: "boot-error-icon",
     type: "button",
@@ -323,7 +326,21 @@ export function showBootError(error: unknown) {
       },
     ),
   );
-  void resolveTriageCommand(bridge).then((value) => (command.textContent = value));
+  const installHint = element("p", {}, [
+    "No n9 command there? ",
+    element("a", {
+      href: CLI_INSTALL_GUIDE_URL,
+      target: "_blank",
+      rel: "noreferrer noopener",
+      textContent: "Install it first",
+    }),
+    ".",
+  ]);
+  void resolveTriageCommand(bridge).then((value) => {
+    if (value === null) return;
+    command.textContent = value;
+    installHint.hidden = true;
+  });
 
   let report = "(no error message)";
   try {
@@ -356,6 +373,7 @@ export function showBootError(error: unknown) {
           "Run this on the computer that runs N9. Your agent can check the local logs and help you file a bug report.",
       }),
       element("div", { id: "boot-error-command" }, [command, copyCommand]),
+      installHint,
     ]),
     element("div", {}, [
       details,

@@ -54,13 +54,13 @@ export const CursorProviderCapabilitiesV2 = {
     supportsBackgroundWait: true,
   },
   approvals: {
-    supportsCommandApproval: false,
+    supportsCommandApproval: true,
     supportsFileReadApproval: false,
-    supportsFileChangeApproval: false,
+    supportsFileChangeApproval: true,
     supportsApplyPatchApproval: false,
     approvalsHaveNativeRequestIds: false,
-    approvalCallbacksAreLiveOnly: false,
-    approvalsCanOriginateFromSubagents: false,
+    approvalCallbacksAreLiveOnly: true,
+    approvalsCanOriginateFromSubagents: true,
   },
   planning: {
     emitsPlanUpdated: true,

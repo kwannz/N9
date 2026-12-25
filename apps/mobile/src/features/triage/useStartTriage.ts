@@ -5,12 +5,15 @@ import {
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@n9tools/contracts";
+import { CLI_INSTALL_GUIDE_URL } from "@n9tools/shared/cliRelease";
+import { TRIAGE_CLI_COMMAND } from "@n9tools/shared/triagePrompt";
 import { useNavigation } from "@react-navigation/native";
 import * as Clipboard from "expo-clipboard";
 import { useGT } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -20,8 +23,6 @@ import {
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { usePrepareTriage } from "./usePrepareTriage";
-
-const CLI_COMMAND = "npx n9 triage";
 
 /**
  * In-app `n9 triage`, as on web: the server writes the session files and
@@ -37,14 +38,21 @@ export function useStartTriage() {
   const fail = (message: string) =>
     Dialog.alert(
       gt`Could not start triage`,
-      gt`${{ message }} Run ${{ command: CLI_COMMAND }} in a terminal on that machine instead.`,
+      gt`${{ message }} Run ${{ command: TRIAGE_CLI_COMMAND }} in a terminal on that machine instead.`,
       [
         {
           text: gt`Copy command`,
           onPress: () =>
-            void Clipboard.setStringAsync(CLI_COMMAND).catch(() =>
-              Dialog.alert(gt`Could not copy`, gt`Type ${{ command: CLI_COMMAND }} instead.`),
+            void Clipboard.setStringAsync(TRIAGE_CLI_COMMAND).catch(() =>
+              Dialog.alert(
+                gt`Could not copy`,
+                gt`Type ${{ command: TRIAGE_CLI_COMMAND }} instead.`,
+              ),
             ),
+        },
+        {
+          text: gt`How to install ${{ command: "n9" }}`,
+          onPress: () => void tryOpenExternalUrl(CLI_INSTALL_GUIDE_URL),
         },
         { text: gt`OK`, style: "cancel" },
       ],

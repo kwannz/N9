@@ -7,8 +7,14 @@ import * as Schema from "effect/Schema";
 import { readN9Env } from "./n9Env.ts";
 import { compareSemverVersions } from "./semver.ts";
 
-const RELEASE_FEED_REPOSITORY = "kwannz/N9";
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
+/** The GitHub repository this build's source, issues, docs and releases live in. */
+export const RELEASE_FEED_REPOSITORY = "kwannz/N9";
+export const N9_REPOSITORY_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}`;
+/** Files on that repository's main branch, as raw text. */
+export const N9_REPOSITORY_RAW_URL = `https://raw.githubusercontent.com/${RELEASE_FEED_REPOSITORY}/main`;
+export const CLI_RELEASES_PAGE_URL = `${N9_REPOSITORY_URL}/releases`;
+/** Where the user guide says how to get the `n9` command. */
+export const CLI_INSTALL_GUIDE_URL = `${N9_REPOSITORY_URL}/blob/main/docs/user/install.md#command-line`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
 export const CLI_RELEASE_BASE_URL_ALIAS_ENV = "N9_RELEASE_BASE_URL";
@@ -22,11 +28,7 @@ export const DEFAULT_RELEASE_FEED_CANDIDATES = [
   DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
 ] as const;
-const TRUSTED_RELEASE_FEED_HOSTS = [
-  "n9.codes",
-  "releases.n9.codes",
-  "download.berserkapi.com",
-] as const;
+const TRUSTED_RELEASE_FEED_HOSTS = ["download.berserkapi.com"] as const;
 // github.com hosts every repository, so only these repositories' release feeds are trusted.
 const TRUSTED_GITHUB_RELEASE_REPOSITORIES = [RELEASE_FEED_REPOSITORY] as const;
 // Where github.com/<owner>/<repo>/releases/download redirects asset downloads.
@@ -64,6 +66,13 @@ export function cliArchiveTarCommand(
 
 export function cliArchiveFileName(version: string, platformKey: CliArchivePlatformKey): string {
   return `n9-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
+}
+
+/** The install script's one-liner for exactly `version`: PowerShell on Windows, sh elsewhere. */
+export function cliInstallVersionCommand(version: string, windows = false): string {
+  return windows
+    ? `$env:N9_VERSION='${version}'; irm ${N9_REPOSITORY_RAW_URL}/scripts/install.ps1 | iex`
+    : `curl -fsSL ${N9_REPOSITORY_RAW_URL}/scripts/install.sh | N9_VERSION=${version} sh`;
 }
 
 const CLI_RELEASE_DEFAULT_BASE_URL = DEFAULT_RELEASE_FEED_URL;

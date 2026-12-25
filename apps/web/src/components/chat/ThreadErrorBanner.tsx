@@ -259,7 +259,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               <T>Copy error details</T>
             </Button>
           )}
-          {!workspaceLimit && !chatGptLimit ? (
+          {!workspaceLimit && !chatGptLimit && keyQuotaUrl === null && paymentUrl === null ? (
             <Button
               variant="outline"
               size="sm"

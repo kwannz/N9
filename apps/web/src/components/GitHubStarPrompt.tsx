@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
 } from "@n9tools/contracts";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
+import { N9_REPOSITORY_URL, RELEASE_FEED_REPOSITORY } from "@n9tools/shared/cliRelease";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -36,7 +37,6 @@ import { toastManager } from "./ui/toast";
 // Separate keys so a count written by another tab can never undo a dismissal.
 const SENT_KEY = "n9code:github-star-prompt:sent";
 const DISMISSED_KEY = "n9code:github-star-prompt:dismissed";
-const REPOSITORY = "pingdotgg/n9code";
 const PROMPTS_BEFORE_ASKING = 5;
 const IDLE_MS = 30_000;
 // User-driven actions (send, navigate, type, scroll) start with one of these; touch fires pointerdown.
@@ -168,7 +168,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
   const openInBrowser = () => {
     close();
     void readLocalApi()
-      ?.shell.openExternal(`https://github.com/${REPOSITORY}`)
+      ?.shell.openExternal(N9_REPOSITORY_URL)
       .catch(() => undefined);
   };
   const starInPlace = async () => {
@@ -260,7 +260,7 @@ const starInput = (environmentId: EnvironmentId) => ({
   input: {
     provider: SourceControlProviderKind.make("github"),
     host: "github.com",
-    repository: REPOSITORY,
+    repository: RELEASE_FEED_REPOSITORY,
   },
 });
 

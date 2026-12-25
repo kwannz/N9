@@ -672,6 +672,7 @@ const testLayer = (control: HarnessControl) => {
         ServerSettings.layerTest({
           workflowsEnabled: control.fixture.workflowsEnabled ?? true,
           dynamicWorkflowKeywordEnabled: control.fixture.keywordEnabled ?? true,
+          dynamicWorkflowScaleSuggestion: "medium",
           backgroundCompactionEnabled: control.fixture.backgroundCompaction !== undefined,
           providerInstances,
         }),
@@ -993,7 +994,7 @@ describe("provider turn start workflow context", () => {
           );
           const text = entries?.[0]?.text ?? "";
           assert.include(text, "The person allowed dynamic workflows for this task.");
-          assert.include(text, "about 50 agents");
+          assert.include(text, "about 10 agents");
         }),
     ),
   );

@@ -560,7 +560,7 @@ export type N9ConnectTroubleshootingSection = (typeof N9_CONNECT_TROUBLESHOOTING
 
 /** Clients, the CLI, and server logs link here as "More info". */
 export function n9ConnectTroubleshootingUrl(section: N9ConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/n9code/blob/main/docs/user/n9-connect-troubleshooting.md#${section}`;
+  return `https://github.com/kwannz/N9/blob/main/docs/user/n9-connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {

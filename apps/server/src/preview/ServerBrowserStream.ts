@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_HOST_SETUP_FALLBACK_COMMAND,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@n9tools/contracts";
@@ -340,7 +341,7 @@ const closeReason = (setup: PreviewStreamHostSetup) => {
   const reason = encodeHostSetup(setup);
   return Buffer.byteLength(reason) <= 123
     ? reason
-    : encodeHostSetup({ need: setup.need, command: "sudo npx n9 browser setup" });
+    : encodeHostSetup({ need: setup.need, command: PREVIEW_STREAM_HOST_SETUP_FALLBACK_COMMAND });
 };
 
 // The request span already covers this download route.
