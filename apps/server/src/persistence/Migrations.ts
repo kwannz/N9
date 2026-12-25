@@ -16,6 +16,7 @@ import {
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
 import {
+  checkForkMigrations,
   hasPendingForkMigrations,
   preloadForkMigrations,
   preloadMigration,
@@ -555,7 +556,7 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   filename: string,
   options?: { readonly writerWorker: boolean },
 ) {
-  yield* checkMigrations().pipe(
+  yield* Effect.andThen(checkMigrations(), checkForkMigrations()).pipe(
     Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })),
   );
 });
@@ -565,8 +566,8 @@ const latestMigrationId = BUILD_MIGRATION_HEAD;
 // Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation and fork ledger.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const { latest, preview } = yield* checkMigrations();
-  if (preview || latest < BUILD_MIGRATION_HEAD) return true;
-  return yield* hasPendingForkMigrations();
+  const pendingFork = yield* hasPendingForkMigrations();
+  return preview || latest < BUILD_MIGRATION_HEAD || pendingFork;
 });
 
 const run = Migrator.make({});
