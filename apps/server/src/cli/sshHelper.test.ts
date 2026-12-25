@@ -12,24 +12,25 @@ import * as NodePty from "node-pty";
 import { vi } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { keepsRunningServer, probe, serverHasRunningWork } from "./sshHelper.ts";
+import { keptServerVersion, probe, serverHasRunningWork } from "./sshHelper.ts";
 
 const runtime = (fields: Record<string, unknown>) =>
   JSON.stringify({ version: 1, pid: 42, port: 3773, ...fields });
 
 it("keeps a same-or-newer server and replaces an older or unidentified one", () => {
-  assert.isTrue(keepsRunningServer(runtime({ serverVersion: "0.1.6" }), 42, "0.1.6"));
-  assert.isTrue(
-    keepsRunningServer(runtime({ serverVersion: "0.1.7-nightly.20261102.4080" }), 42, "0.1.6"),
+  assert.strictEqual(keptServerVersion(runtime({ serverVersion: "0.1.6" }), 42, "0.1.6"), "same");
+  assert.strictEqual(
+    keptServerVersion(runtime({ serverVersion: "0.1.7-nightly.20261102.4080" }), 42, "0.1.6"),
+    "newer",
   );
-  assert.isFalse(
-    keepsRunningServer(runtime({ serverVersion: "0.1.7-nightly.20261102.4080" }), 42, "0.1.7"),
+  assert.isNull(
+    keptServerVersion(runtime({ serverVersion: "0.1.7-nightly.20261102.4080" }), 42, "0.1.7"),
   );
-  assert.isFalse(keepsRunningServer(runtime({ serverVersion: "0.1.5" }), 42, "0.1.6"));
-  assert.isFalse(keepsRunningServer(runtime({ serverVersion: "0.1.6" }), 7, "0.1.6"));
-  assert.isFalse(keepsRunningServer(runtime({}), 42, "0.1.6"));
-  assert.isFalse(keepsRunningServer(runtime({ serverVersion: "latest" }), 42, "0.1.6"));
-  assert.isFalse(keepsRunningServer("", 42, "0.1.6"));
+  assert.isNull(keptServerVersion(runtime({ serverVersion: "0.1.5" }), 42, "0.1.6"));
+  assert.isNull(keptServerVersion(runtime({ serverVersion: "0.1.6" }), 7, "0.1.6"));
+  assert.isNull(keptServerVersion(runtime({}), 42, "0.1.6"));
+  assert.isNull(keptServerVersion(runtime({ serverVersion: "latest" }), 42, "0.1.6"));
+  assert.isNull(keptServerVersion("", 42, "0.1.6"));
 });
 
 it("treats a response cut off mid-body as not ready", async () => {

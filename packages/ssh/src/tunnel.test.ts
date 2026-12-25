@@ -1789,7 +1789,9 @@ const canBind = (port) =>
     try {
       const runtime = JSON.parse(fs.readFileSync(a, "utf8"));
       const order = runtime.serverVersion.localeCompare(version, "en", { numeric: true });
-      if (String(runtime.pid) === b && order >= 0) return;
+      if (String(runtime.pid) === b && order >= 0) {
+        return process.stdout.write(order === 0 ? "same" : "newer");
+      }
     } catch {}
   } else if (helper === "server-idle") {
     // Holds the helper's exit code; a missing file is an idle server.
@@ -1916,7 +1918,7 @@ const canBind = (port) =>
     "a reconnect from an older client keeps a newer managed server running",
     () =>
       Effect.gen(function* () {
-        const { connect, readServerVersion } = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+        const { home, connect, readServerVersion } = yield* prepareLaunch(["0.1.5", "0.1.6"]);
         const newerPid = yield* connect("0.1.6");
         assert.equal(yield* readServerVersion, "0.1.6");
 
@@ -1927,6 +1929,14 @@ const canBind = (port) =>
         );
         assert.equal(pidAfterOlderClient, newerPid);
         assert.equal(yield* readServerVersion, "0.1.6");
+
+        // Clients up to 0.5.3 leave their own runner here even when they keep the server.
+        const fs = yield* FileSystem.FileSystem;
+        const runnerFile = `${home}/.n9/ssh-launch/test-state/run-n9.sh`;
+        yield* fs.writeFileString(runnerFile, "#!/bin/sh\necho 0.1.5\n");
+        assert.equal(yield* connect("0.1.6"), newerPid);
+        const recorded = yield* runScript(home, [runnerFile, "--version"]);
+        assert.equal(recorded.stdout, "0.1.6\n", "pairing and quitting would use the 0.1.5 CLI");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 

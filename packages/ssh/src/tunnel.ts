@@ -1001,9 +1001,10 @@ wait_for_new_server() {
   server_migrating && wait_ready "@@N9_MIGRATION_GRACE_MS@@"
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
+KEPT_VERSION=""
 keeps_running_server() {
   [ "$N9_ARCHIVE_MODE" = "1" ] &&
-    "$RUNNER_NEXT" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
+    KEPT_VERSION="$("$RUNNER_NEXT" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" 2>/dev/null)"
 }
 # Replacing a server ends its turns and terminal commands, so an update waits
 # for a later connect unless the server is known to be idle. The new version's
@@ -1222,7 +1223,7 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
 elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
   # Reconnect owns the local tunnel, not the lifetime of an already running
   # server. A changed runner is the update path and replaces an older server.
-  if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server && ! update_must_wait; then
+  if [ "$RUNNER_CHANGED" -eq 1 ] && ! keeps_running_server && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! update_must_wait; then
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""
@@ -1260,7 +1261,9 @@ else
   REMOTE_PORT=""
   REMOTE_MANAGED=""
 fi
-if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$KEPT_MANAGED_SERVER" -eq 0 ]; then
+# Clients up to 0.5.3 record their own runner even beside a newer server, so a
+# server of this version gets this runner back.
+if [ "$RUNNER_CHANGED" -eq 1 ] && { [ "$KEPT_MANAGED_SERVER" -eq 0 ] || [ "$KEPT_VERSION" = "same" ]; }; then
   install_runner "$RUNNER_NEXT"
 fi
 # The server may answer long before it publishes its runtime record, or never

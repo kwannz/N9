@@ -153,17 +153,18 @@ const decodeRunningServer = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, serverVersion: Schema.String })),
 );
 
-/** True when the runtime file names `pid` and a server version at or above `ownVersion`. */
-export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
+/** "same" or "newer" when the runtime file names `pid` and such a version, else null. */
+export const keptServerVersion = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
-    onNone: () => false,
-    onSome: (runtime) =>
-      runtime.pid === pid &&
-      isExactServiceVersion(runtime.serverVersion) &&
-      compareExactServiceVersions(runtime.serverVersion, ownVersion) >= 0,
+    onNone: () => null,
+    onSome: (runtime) => {
+      if (runtime.pid !== pid || !isExactServiceVersion(runtime.serverVersion)) return null;
+      const order = compareExactServiceVersions(runtime.serverVersion, ownVersion);
+      return order < 0 ? null : order === 0 ? "same" : "newer";
+    },
   });
 
-/** Exits 0 when the managed server `pid` runs this version or a newer one, else 1. */
+/** Prints "same" or "newer" when the managed server `pid` runs such a version, or exits 1. */
 const keepServer = Command.make("keep-server", {
   runtimeFile: Argument.String("runtime-file"),
   pid: Argument.Int("pid"),
@@ -173,7 +174,9 @@ const keepServer = Command.make("keep-server", {
       const runtimeJson = NodeFS.existsSync(runtimeFile)
         ? NodeFS.readFileSync(runtimeFile, "utf8")
         : "";
-      if (!keepsRunningServer(runtimeJson, pid, packageJson.version)) process.exitCode = 1;
+      const kept = keptServerVersion(runtimeJson, pid, packageJson.version);
+      if (kept === null) process.exitCode = 1;
+      else process.stdout.write(kept);
     }),
   ),
 );
