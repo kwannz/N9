@@ -39,7 +39,7 @@ If `n9` reports a server is already running, connect with `n9 pair` or pass a se
 
 ### Intel Macs
 
-There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/kwannz/N9/blob/main/docs/operations/00_development.md#first-checkout)):
+N9's [releases](https://github.com/kwannz/N9/releases) have no Intel Mac builds: the standalone `n9` binary and the desktop app are both Apple silicon only. On an Intel Mac, build and run a server from source with `vp` ([development runbook](https://github.com/kwannz/N9/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
 git clone https://github.com/kwannz/N9

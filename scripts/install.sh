@@ -459,7 +459,7 @@ download() {
 case "$(uname -s)" in
   Darwin) platform="darwin" ;;
   Linux) platform="linux" ;;
-  *) fail "unsupported operating system $(uname -s); use the desktop app or npm" ;;
+  *) fail "unsupported operating system $(uname -s); n9 release archives support darwin-arm64, linux-x64, and win32-x64" ;;
 esac
 case "$(uname -m)" in
   arm64 | aarch64) arch="arm64" ;;
@@ -469,7 +469,7 @@ esac
 case "${platform}-${arch}" in
   darwin-arm64 | linux-x64) ;;
   darwin-x64)
-    fail "there is no n9 CLI for Intel Macs. Install the desktop app from https://n9.codes/download, or run a server from source docs."
+    fail "there is no n9 CLI or desktop app for Intel Macs; the Mac builds at ${github_feed} are for Apple silicon only. Run a server from source instead: https://github.com/${repo}/blob/main/docs/user/install.md#intel-macs"
     ;;
   *)
     fail "unsupported architecture $(uname -m); n9 release archives support darwin-arm64, linux-x64, and win32-x64"
@@ -572,7 +572,7 @@ else
     dl_status=0
     fetch "${candidate_url}/SHA256SUMS" "${staging}/SHA256SUMS" || dl_status=$?
     if [ "$dl_status" -eq 44 ]; then
-      dl_error="N9 ${version} has no release archive for ${platform}-${arch}; releases before the self-contained CLI can only be installed with \`npm install -g n9@${version}\`"
+      dl_error="N9 ${version} has no release archive for ${platform}-${arch}; see ${github_feed} for the versions that do"
       return 44
     elif [ "$dl_status" -ne 0 ]; then
       dl_error="could not download the release checksums"

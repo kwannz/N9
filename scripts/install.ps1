@@ -375,7 +375,7 @@ if ((Test-Path $marker) -and ((Get-Content $marker -Raw).Trim() -eq $version)) {
         if ($status -eq 404) {
           return @{
             Ok = $false
-            Error = "N9 $version has no release archive for win32-$arch; releases before the self-contained CLI can only be installed with 'npm install -g n9@$version'"
+            Error = "N9 $version has no release archive for win32-$arch; see $githubFeed for the versions that do"
             Exception = $null
           }
         }
