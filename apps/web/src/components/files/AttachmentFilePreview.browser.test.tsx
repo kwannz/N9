@@ -640,6 +640,13 @@ it.each(["archive"] as const)("reauthorizes and retries a failed %s attachment",
 it("toggles a Mermaid attachment between diagram and source through the lazy preview", async () => {
   const text = "flowchart LR\nA --> B";
   const file = new Blob([text], { type: "text/vnd.mermaid" });
+  // The preview loads these one after another, which can outlast waitFor on a cold CI browser.
+  const [pele] = await Promise.all([
+    import("pele/lazy"),
+    import("./MermaidFilePreview"),
+    import("./MermaidViewer"),
+  ]);
+  await pele.load(pele.detectType(text));
   await using screen = await render(
     <AttachmentFilePreview
       name="diagram.mmd"
