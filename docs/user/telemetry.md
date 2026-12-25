@@ -25,6 +25,10 @@ or anything you type.
 Events go to the analytics project of whoever built your copy of N9, configured when the app is
 built. A build made without an analytics project sends nothing, even with the setting on.
 
+Settings hides the switch for a server that cannot send: one built without an analytics project, or
+one with `DO_NOT_TRACK=1` or `N9CODE_TELEMETRY_ENABLED=false` in its environment. An older server
+that does not report this always shows the switch.
+
 ## Turning it off for everyone
 
 These always win over the setting:

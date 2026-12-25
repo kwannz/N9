@@ -15,6 +15,7 @@ import { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.l
 import { filterReadyVersionControlSystems } from "./SourceControlSettings";
 import {
   filterAvailableSettingsSearchItems,
+  environmentMayShareUsageData,
   getProductAnalyticsSearchAvailability,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
@@ -303,9 +304,25 @@ describe("searchSettings", () => {
       targetId: "browser-profiles",
     });
 
-    // Multi-environment telemetry search boundary reports eligible environments when current scope lacks productAnalytics.
+    // Multi-environment telemetry search boundary reports eligible environments when current scope cannot send.
     const envWithTelemetry = EnvironmentId.make("env-telemetry");
     const envWithoutTelemetry = EnvironmentId.make("env-plain");
+    // An older server may be sending without saying so, so its opt-out stays reachable.
+    const olderServer = { serverConfig: { environment: { capabilities: {} } } };
+    expect(environmentMayShareUsageData(olderServer)).toBe(true);
+    expect(
+      getProductAnalyticsSearchAvailability(
+        [
+          {
+            ...olderServer,
+            environmentId: envWithTelemetry,
+            connection: { phase: "connected" as const },
+          },
+        ],
+        { kind: "environment", environmentIds: [envWithTelemetry] },
+      ),
+    ).toEqual({ eligibleEnvironmentIds: [envWithTelemetry], isTargetAvailable: true });
+    expect(environmentMayShareUsageData({ serverConfig: null })).toBe(false);
     const telemetryTarget = getSettingsSearchTargetScope("share-usage-data");
     expect(telemetryTarget).toMatchObject({
       scope: "environment-defaults",
@@ -320,7 +337,7 @@ describe("searchSettings", () => {
       {
         environmentId: envWithoutTelemetry,
         connection: { phase: "connected" as const },
-        serverConfig: { environment: { capabilities: {} } },
+        serverConfig: { environment: { capabilities: { productAnalytics: false } } },
       },
     ];
     expect(

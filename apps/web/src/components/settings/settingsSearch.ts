@@ -1881,16 +1881,30 @@ export function getSettingsSearchTargetScope(targetId: string) {
     : null;
 }
 
+interface ProductAnalyticsServerConfig {
+  readonly environment: {
+    readonly capabilities: {
+      readonly productAnalytics?: boolean | undefined;
+    };
+  };
+}
+
 interface ProductAnalyticsSearchEnvironment {
   readonly environmentId: EnvironmentId;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
-  readonly serverConfig: {
-    readonly environment: {
-      readonly capabilities: {
-        readonly productAnalytics?: boolean | undefined;
-      };
-    };
-  } | null;
+  readonly serverConfig: ProductAnalyticsServerConfig | null;
+}
+
+/** Older servers do not say whether they send usage data, so only an explicit `false` hides the opt-out. */
+export function environmentMayShareUsageData(environment: {
+  readonly serverConfig: ProductAnalyticsServerConfig | null | undefined;
+}): boolean {
+  const serverConfig = environment.serverConfig;
+  return (
+    serverConfig !== null &&
+    serverConfig !== undefined &&
+    serverConfig.environment.capabilities.productAnalytics !== false
+  );
 }
 
 export function getProductAnalyticsSearchAvailability(
@@ -1900,8 +1914,7 @@ export function getProductAnalyticsSearchAvailability(
   const eligibleEnvironmentIds = environments
     .filter(
       (environment) =>
-        environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.productAnalytics === true,
+        environment.connection.phase === "connected" && environmentMayShareUsageData(environment),
     )
     .map((environment) => environment.environmentId);
   const eligible = new Set(eligibleEnvironmentIds);

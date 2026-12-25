@@ -253,7 +253,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   /** Honors the `agentFeedback` setting; older servers drop it, so hide its switch where absent. */
   agentFeedback: Schema.optionalKey(Schema.Boolean),
-  /** Server has a product analytics ingest target configured and telemetry allowed by env. */
+  /** Whether this server can send product analytics. Older servers leave it out and may be sending, so only `false` hides the opt-out. */
   productAnalytics: Schema.optionalKey(Schema.Boolean),
   /** Honors `enableAgentComputerUse` and serves `computerUse.*`; older servers drop the setting, which then decodes as on. */
   computerUse: Schema.optionalKey(Schema.Boolean),

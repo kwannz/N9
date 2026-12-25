@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { firstManagedDenial } from "~/state/managedPolicy";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsRow } from "./settingsLayout";
-import { useSearchableSetting } from "./settingsSearch";
+import { environmentMayShareUsageData, useSearchableSetting } from "./settingsSearch";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -13,10 +13,7 @@ export function ShareUsageDataSettingsRow() {
   const updateSettings = useUpdateScopedSettings();
   const { connectedEnvironments } = useSettingsScope();
   const gt = useGT();
-  const hasProductAnalytics = connectedEnvironments.some(
-    (environment) => environment.serverConfig?.environment.capabilities.productAnalytics === true,
-  );
-  if (!hasProductAnalytics) return null;
+  if (!connectedEnvironments.some(environmentMayShareUsageData)) return null;
   const telemetryDenial = firstManagedDenial(
     connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy),
     (policy) =>

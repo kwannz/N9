@@ -173,7 +173,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }),
   );
   it.effect.each([
-    { label: "unconfigured", env: {}, advertised: undefined },
+    { label: "unconfigured", env: {}, advertised: false },
     {
       label: "disabled by env",
       env: {
@@ -181,7 +181,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         N9CODE_TELEMETRY_KEY: "phc_test",
         N9CODE_TELEMETRY_ENABLED: "false",
       },
-      advertised: undefined,
+      advertised: false,
     },
     {
       label: "configured and enabled",
@@ -192,7 +192,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       advertised: true,
     },
   ])(
-    "advertises productAnalytics capability only when telemetry is $label",
+    "reports explicitly whether product analytics can send when telemetry is $label",
     ({ env, advertised }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;

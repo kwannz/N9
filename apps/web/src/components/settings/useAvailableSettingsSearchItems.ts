@@ -15,6 +15,7 @@ import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
 import {
+  environmentMayShareUsageData,
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
@@ -57,8 +58,7 @@ export function useAvailableSettingsSearchItems() {
   const hasProductAnalyticsEnvironment =
     environments.some(
       (environment) =>
-        environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.productAnalytics === true,
+        environment.connection.phase === "connected" && environmentMayShareUsageData(environment),
     ) === true;
   const hasTextGeneratorsEnvironment =
     environments.some(
