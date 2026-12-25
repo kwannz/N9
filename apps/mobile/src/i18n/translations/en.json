@@ -13514,7 +13514,6 @@
   "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
   "f1f93588e6aae8ba": "Thread list options",
   "f20742a5962c17a2": "Grouped as Settings → General says.",
-  "f2114d3e53c54952": "Start a task without a project",
   "f216710c95f602cd": "Resume workflow",
   "f21cba54359bc29e": "The file could not be rendered.",
   "f227a6d8647db46b": "Hover in the preview browser",
@@ -14331,5 +14330,12 @@
     "This removes the Accessibility and Screen Recording permissions of N9 Computer Use on ",
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
-  ]
+  ],
+  "3b51692bbcf23048": [["environment"], " is not connected"],
+  "3f5220624f5539ef": "The environment for this thread was removed. Choose another one.",
+  "bd948c634a4858ae": [
+    ["environment"],
+    " is turned off. Turn it on in Settings or choose another environment."
+  ],
+  "ae2c1e09f2e9ee3a": "Choose environment"
 }

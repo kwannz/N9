@@ -152,6 +152,8 @@ type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
+  /** `selectedEnvironmentId`, but null while it is only the default. */
+  readonly chosenEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
   readonly workspaceMode: WorkspaceMode;
@@ -276,10 +278,12 @@ export function NewTaskFlowProvider(
   const flowKey = props.flowKey ?? INACTIVE_FLOW_KEY;
   const storedFlowState = useAtomValue(newTaskFlowStateAtom(flowKey));
   const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
-  // A draft route opened from a list row, a deep link, or restored state binds
-  // its draft here until the flow's first write stores the binding; after that
-  // its stamp still tells whether the draft's project is gone.
-  const routeDraft = useComposerDraft(props.routeDraftId ?? null);
+  // A draft route binds its draft here until the flow's first write stores the binding. Any bound
+  // draft keeps being checked: once its project is gone, the first listed project, on whichever
+  // machine, would take its place.
+  const checkedDraftId =
+    props.routeDraftId ?? (draftsLoaded ? (storedFlowState.draftKey ?? undefined) : undefined);
+  const routeDraft = useComposerDraft(checkedDraftId ?? null);
   // Readiness of the environment the route's draft is stamped to; another
   // environment's projects loading first says nothing about it.
   const stampedEnvironmentId = routeDraft.project?.environmentId ?? null;
@@ -303,7 +307,7 @@ export function NewTaskFlowProvider(
   ): RouteDraftResolution =>
     resolveRouteDraft({
       flow,
-      routeDraftId: props.routeDraftId,
+      routeDraftId: checkedDraftId,
       draftsLoaded: loaded,
       stamp,
       projects,
@@ -325,9 +329,7 @@ export function NewTaskFlowProvider(
     const resolution = resolveRoute(
       stored,
       appAtomRegistry.get(composerDraftsLoadedAtom),
-      props.routeDraftId === undefined
-        ? undefined
-        : getComposerDraftSnapshot(props.routeDraftId).project,
+      checkedDraftId === undefined ? undefined : getComposerDraftSnapshot(checkedDraftId).project,
     );
     return resolution.kind === "open" ? resolution.flow : stored;
   };
@@ -346,12 +348,12 @@ export function NewTaskFlowProvider(
             project.environmentId === draftStamp.environmentId &&
             project.id === draftStamp.projectId,
         );
-  const selectedEnvironmentId =
+  const chosenEnvironmentId =
     stampedProject?.environmentId ??
-    (selectedEnvironmentIdOverride !== null &&
-    projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
+    (projects.some((project) => project.environmentId === selectedEnvironmentIdOverride)
       ? selectedEnvironmentIdOverride
-      : (projects[0]?.environmentId ?? null));
+      : null);
+  const selectedEnvironmentId = chosenEnvironmentId ?? projects[0]?.environmentId ?? null;
   const projectsForEnvironment = pipe(
     projects,
     Arr.filter((project) => project.environmentId === selectedEnvironmentId),
@@ -986,6 +988,7 @@ export function NewTaskFlowProvider(
     activeNewTask,
     projectScopes,
     selectedEnvironmentId,
+    chosenEnvironmentId,
     selectedProjectKey,
     selectedModelKey,
     workspaceMode,
@@ -1024,9 +1027,9 @@ export function NewTaskFlowProvider(
     setProject,
     getSelectedProjectKey: () => readFlow().projectKey,
     unopenableRouteDraft:
-      props.routeDraftId !== undefined &&
+      checkedDraftId !== undefined &&
       (routeDraftResolution.kind === "missing" || routeDraftResolution.kind === "pickProject")
-        ? { draftId: props.routeDraftId, kind: routeDraftResolution.kind }
+        ? { draftId: checkedDraftId, kind: routeDraftResolution.kind }
         : null,
     selectEnvironment,
     switchEnvironment,

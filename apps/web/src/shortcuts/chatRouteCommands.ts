@@ -55,7 +55,11 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   const scratch = createScratchProjectActions({
     environments: () =>
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-        ([environmentId, presentation]) => ({ ...presentation, environmentId }),
+        ([environmentId, presentation]) => ({
+          ...presentation,
+          environmentId,
+          label: presentation.entry.target.label,
+        }),
       ),
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
     registry: appAtomRegistry,

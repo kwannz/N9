@@ -174,7 +174,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, chosenEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -241,10 +241,17 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       ? resolveNewTaskScratchOption({
           environments: connectedEnvironments,
           serverConfigs,
-          selectedEnvironmentId,
+          chosenEnvironmentId,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
+  const scratchEnvironmentLabel = connectedEnvironments.find(
+    (environment) => environment.environmentId === scratchOption?.environmentId,
+  )?.environmentLabel;
+  const scratchSubtitle =
+    canStartScratch || scratchEnvironmentLabel === undefined
+      ? gt`Start a task without a project`
+      : gt`${{ environment: scratchEnvironmentLabel }} is not connected`;
   const pendingScratchRef = useRef<AbortController | null>(null);
   const cancelPendingScratch = useCallback(() => {
     pendingScratchRef.current?.abort();
@@ -401,7 +408,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 <NavigationRow
                   className="bg-grouped-card"
                   title={gt`No project`}
-                  subtitle={gt`Start a task without a project`}
+                  subtitle={scratchSubtitle}
                   disabled={!canStartScratch}
                   onPress={() => void startScratch()}
                   leading={
@@ -439,7 +446,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       <T>No project</T>
                     </Text>
                     <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
-                      <T>Start a task without a project</T>
+                      {scratchSubtitle}
                     </Text>
                   </View>
                   <SymbolView
@@ -545,7 +552,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 const hasMultipleProjects = scope.projects.length > 1;
                 const selectionTarget = getProjectScopeSelectionTarget(
                   scope,
-                  selectedEnvironmentId,
+                  chosenEnvironmentId,
                   connectedEnvironmentIds,
                 );
                 if (Platform.OS === "android") {

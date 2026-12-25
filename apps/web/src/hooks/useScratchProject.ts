@@ -35,6 +35,7 @@ function reportScratchFailure(title: string, error: unknown) {
 
 type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverConfig"> & {
   readonly environmentId: EnvironmentId;
+  readonly label: string;
 };
 
 export function createScratchProjectActions(input: {
@@ -43,19 +44,19 @@ export function createScratchProjectActions(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
+  const findEnvironment = (environmentId: EnvironmentId | null) =>
+    [...input.environments()].find((entry) => entry.environmentId === environmentId);
   const scratchWorkspaceRootFor = (environmentId: EnvironmentId | null): string | null => {
-    let environment: ScratchEnvironment | undefined;
-    for (const entry of input.environments()) {
-      if (entry.environmentId === environmentId) environment = entry;
-    }
+    const environment = findEnvironment(environmentId);
     return availableScratchWorkspaceRoot(environment?.connection.phase, environment?.serverConfig);
   };
 
-  // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
-  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+  // Work started from an environment stays there, even when it cannot take it right now:
+  // `openScratchProject` then names it in an error. The primary is only the default without one.
+  const scratchEnvironmentId = (current: EnvironmentId | null): EnvironmentId | null => {
+    if (current !== null) return current;
     const primary = input.primaryEnvironmentId();
     if (primary !== null && scratchWorkspaceRootFor(primary) !== null) return primary;
-    if (fallback !== null && scratchWorkspaceRootFor(fallback) !== null) return fallback;
     const offering = [...input.environments()].filter(
       (entry) => scratchWorkspaceRootFor(entry.environmentId) !== null,
     );
@@ -66,6 +67,24 @@ export function createScratchProjectActions(input: {
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
   ): Promise<EnvironmentProject | null> => {
+    if (scratchWorkspaceRootFor(environmentId) === null) {
+      const environment = findEnvironment(environmentId);
+      const name = environment?.label ?? environmentId;
+      const connected =
+        environment?.connection.phase === "connected" && environment.serverConfig !== null;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: failureTitle,
+          description: connected
+            ? m(msg`${{ environment: name }} does not offer threads without a project.`)
+            : m(
+                msg`${{ environment: name }} is not connected. Reconnect it or choose another machine.`,
+              ),
+        }),
+      );
+      return null;
+    }
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,

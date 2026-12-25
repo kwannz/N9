@@ -298,10 +298,12 @@ export function NewTaskDraftScreen(props: {
   // A route naming a draft that is gone, or whose project is gone, also
   // returns to the picker; a draft that survives goes along with it.
   const unopenableRouteDraftKind =
-    props.draftId !== undefined && flow.unopenableRouteDraft?.draftId === props.draftId
+    flow.unopenableRouteDraft !== null &&
+    (props.draftId === undefined || flow.unopenableRouteDraft.draftId === props.draftId)
       ? flow.unopenableRouteDraft.kind
       : null;
-  const pickerDraftId = unopenableRouteDraftKind === "pickProject" ? props.draftId : undefined;
+  const pickerDraftId =
+    unopenableRouteDraftKind === "pickProject" ? flow.unopenableRouteDraft?.draftId : undefined;
   const isProjectPickerReturnActive =
     (isReturningToProjectPicker && !requestedInitialProjectAvailable) ||
     unopenableRouteDraftKind !== null;
