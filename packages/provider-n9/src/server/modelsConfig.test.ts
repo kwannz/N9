@@ -391,6 +391,51 @@ describe("N9 Harness models config", () => {
     }),
   );
 
+  it.effect("writes the real window and output cap for deepseek-v4.1-flash only", () =>
+    Effect.sync(() => {
+      const target = "deepseek-v4.1-flash";
+      // 已登录用户存的是纯字符串 id，画像修复必须直接对它生效。
+      const [model] = modelsOf(makeSettings({ customModels: [target] }));
+      assert.equal(model?.contextWindow, 1_048_576);
+      assert.equal(model?.maxTokens, 32_768);
+
+      const others = [
+        "deepseek-flash",
+        "deepseek-v4-pro",
+        "deepseek-v4.1-flash-lite",
+        "claude-opus",
+        "gpt-6.3-astra",
+        "gemini-flash",
+        "vendor/unknown-model",
+      ];
+      fc.assert(
+        fc.property(
+          fc.shuffledSubarray([target, ...others], { minLength: 1 }),
+          fc.option(fc.integer({ min: 1, max: 2_000_000 }), { nil: undefined }),
+          (slugs, contextWindow) => {
+            const models = modelsOf(
+              withCustomModels(
+                makeSettings({}),
+                slugs.map((slug) => (contextWindow === undefined ? slug : { slug, contextWindow })),
+              ),
+            );
+            assert.deepEqual(
+              models.map(({ id }) => id),
+              slugs,
+            );
+            for (const entry of models) {
+              if (entry.id === target) assert.equal(entry.maxTokens, 32_768);
+              else assert.notProperty(entry, "maxTokens");
+              if (contextWindow !== undefined) assert.equal(entry.contextWindow, contextWindow);
+              else if (entry.id === target) assert.equal(entry.contextWindow, 1_048_576);
+              else if (entry.id.startsWith("deepseek")) assert.equal(entry.contextWindow, 128_000);
+            }
+          },
+        ),
+      );
+    }),
+  );
+
   it.effect("prefers an explicit contextWindow on the custom model entry", () =>
     Effect.sync(() => {
       const settings = withCustomModels(makeSettings({}), [

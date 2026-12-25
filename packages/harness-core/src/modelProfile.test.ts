@@ -60,6 +60,23 @@ describe("model profile defaults", () => {
     expect(defaultProfileForModel("some-local-model").mechanisms).toEqual(CONSERVATIVE_MECHANISMS);
   });
 
+  it("widens only the exact deepseek-v4.1-flash id", () => {
+    const generic = defaultProfileForModel("deepseek-v4-pro").mechanisms;
+    expect(generic).toMatchObject({ contextWindow: 128_000, maxOutputTokens: 8_192 });
+    expect(defaultProfileForModel(" DeepSeek-V4.1-Flash ").mechanisms).toEqual({
+      ...generic,
+      contextWindow: 1_048_576,
+      maxOutputTokens: 32_768,
+    });
+    fc.assert(
+      fc.property(fc.string({ maxLength: 12 }), fc.string({ maxLength: 12 }), (before, after) => {
+        const model = `${before}deepseek-v4.1-flash${after}`;
+        fc.pre(model.trim().toLowerCase() !== "deepseek-v4.1-flash");
+        expect(defaultProfileForModel(model).mechanisms.contextWindow).toBeLessThan(1_048_576);
+      }),
+    );
+  });
+
   it("never assigns an admission tier before a probe run", () => {
     for (const entry of DEFAULT_MODEL_PROFILES) {
       const profile = defaultProfileForModel(`prefix-${entry.matches[0]}-suffix`);

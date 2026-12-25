@@ -3,7 +3,7 @@
 // 不变量：models.json 除 provider.apiKey 外任何字段不含密钥；不安全密钥拒绝写入；
 // POSIX 下文件权限恒为 0600/目录 0700，Windows 跳过不支持的 POSIX chmod。
 import { isSecretReference } from "@n9tools/contracts";
-import { DEFAULT_MODEL_PROFILES } from "@n9tools/harness-core/modelProfile";
+import { defaultProfileEntryForModel } from "@n9tools/harness-core/modelProfile";
 import { modelVision } from "@n9tools/provider-core/server/modelVision";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { normalizeCustomModelSlug, readCustomModelEntries } from "@n9tools/shared/model";
@@ -43,6 +43,8 @@ export interface N9HarnessModelsConfigModel {
   readonly name?: string;
   /** Pi 的压缩阈值按它计算；不写时 Pi 回落到 128000。 */
   readonly contextWindow?: number;
+  /** 单次请求的输出上限（含推理 tokens）；不写时 Pi 回落到 16384。 */
+  readonly maxTokens?: number;
   /** 显式声明模型支持推理链，否则 Pi 默认置为 false 并关闭 thinking。 */
   readonly reasoning?: boolean;
   /** 不写时 Pi 只当文本模型，并把工具返回的图片换成一句说明。 */
@@ -99,20 +101,19 @@ function explicitReasoningFlag(entry: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function defaultProfileEntry(slug: string) {
-  const normalized = slug.toLowerCase();
-  return DEFAULT_MODEL_PROFILES.find((candidate) =>
-    candidate.matches.some((match) => normalized.includes(match)),
-  );
-}
-
 /** 已知模型族的默认窗口；未知模型不写，保持 Pi 的 128000。 */
 function profileContextWindow(slug: string): number | undefined {
-  return defaultProfileEntry(slug)?.mechanisms.contextWindow;
+  return defaultProfileEntryForModel(slug)?.mechanisms.contextWindow;
+}
+
+/** 只有画像明确要求声明时才写；其余模型保持 Pi 的 16384。 */
+function profileMaxTokens(slug: string): number | undefined {
+  const profile = defaultProfileEntryForModel(slug);
+  return profile?.declareMaxOutputTokens ? profile.mechanisms.maxOutputTokens : undefined;
 }
 
 function profileSupportsReasoning(slug: string): boolean {
-  const profile = defaultProfileEntry(slug);
+  const profile = defaultProfileEntryForModel(slug);
   return profile !== undefined && profile.mechanisms.reasoning !== "none";
 }
 
@@ -141,11 +142,13 @@ export function buildN9HarnessModelsConfig(settings: N9HarnessSettings): N9Harne
   const explicitReasoning = explicitModelFieldMap(settings, explicitReasoningFlag);
   const models = readCustomModelEntries(settings.customModels).map((entry) => {
     const contextWindow = explicitWindows.get(entry.slug) ?? profileContextWindow(entry.slug);
+    const maxTokens = profileMaxTokens(entry.slug);
     const reasoning = explicitReasoning.get(entry.slug) ?? profileSupportsReasoning(entry.slug);
     return {
       id: entry.slug,
       ...(entry.name !== entry.slug ? { name: entry.name } : {}),
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(maxTokens === undefined ? {} : { maxTokens }),
       ...(reasoning ? { reasoning: true } : {}),
       ...(modelVision(entry.slug)?.images === true ? { input: ["text", "image"] as const } : {}),
     };
