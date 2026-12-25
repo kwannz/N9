@@ -19606,7 +19606,7 @@
   "9445febcf106dd58": "This provider instance is no longer available on this device.",
   "414fa5c5df73621c": "No providers configured.",
   "9310c94d4a58fd6b": ["Found on ", ["environment"]],
-  "9dcb0815e0651796": "Cursor account",
+  "dafdcff7a36c60ef": "Grok Build account",
   "5c1087e4c251fd0e": "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
   "8692642720160391": ["Reset ", ["provider"], " provider settings to default"],
   "5f4280344b1853ea": "Refresh provider status",
