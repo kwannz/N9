@@ -32,6 +32,7 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@n9tools/contracts";
+import { N9_REPOSITORY_URL } from "@n9tools/shared/cliRelease";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -103,7 +104,7 @@ const workflowReasonsAtom = Atom.family((_environmentId: EnvironmentId) =>
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
-const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/n9code/blob/main/docs/user/workflows.md";
+const WORKFLOWS_GUIDE_URL = `${N9_REPOSITORY_URL}/blob/main/docs/user/workflows.md`;
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&

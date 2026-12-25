@@ -7,8 +7,12 @@ import * as Schema from "effect/Schema";
 import { readN9Env } from "./n9Env.ts";
 import { compareSemverVersions } from "./semver.ts";
 
-const RELEASE_FEED_REPOSITORY = "kwannz/N9";
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}/releases`;
+/** The GitHub repository this build's source, issues, docs and releases live in. */
+export const RELEASE_FEED_REPOSITORY = "kwannz/N9";
+export const N9_REPOSITORY_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}`;
+/** Files on that repository's main branch, as raw text. */
+export const N9_REPOSITORY_RAW_URL = `https://raw.githubusercontent.com/${RELEASE_FEED_REPOSITORY}/main`;
+export const CLI_RELEASES_PAGE_URL = `${N9_REPOSITORY_URL}/releases`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
 export const CLI_RELEASE_BASE_URL_ALIAS_ENV = "N9_RELEASE_BASE_URL";

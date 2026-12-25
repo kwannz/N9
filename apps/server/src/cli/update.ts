@@ -11,6 +11,7 @@ import {
   latestReleaseManifestUrl,
   newestCliReleaseVersion,
   parseLatestReleaseMetadata,
+  RELEASE_FEED_REPOSITORY,
   resolveConfiguredReleaseFeedUrl,
   resolveReleaseBaseUrlEnv,
   resolveServerReleaseFeedCandidates,
@@ -172,7 +173,7 @@ export const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(funct
       reason:
         githubToken === undefined
           ? `No published preview release was found. If it's behind auth, run \`${command}\`.`
-          : "No preview release was found. Make sure your GitHub token has access to pingdotgg/n9code.",
+          : `No preview release was found. Make sure your GitHub token has access to ${RELEASE_FEED_REPOSITORY}.`,
     });
   }
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
