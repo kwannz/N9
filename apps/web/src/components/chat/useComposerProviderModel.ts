@@ -36,7 +36,6 @@ export function useComposerProviderModel(
     readonly threadModelSelection: ModelSelection | null | undefined;
     readonly projectModelSelection: ModelSelection | null | undefined;
     readonly promptInjectionState: ReturnType<typeof getComposerPromptInjectionState>;
-    readonly threadStarted: boolean;
   },
 ) {
   const {
@@ -68,6 +67,7 @@ export function useComposerProviderModel(
     ],
     lockedProvider,
     lockedInstanceId,
+    threadStarted,
   });
   const selectedInstanceId =
     selection.selectedProviderEntry?.instanceId ?? NO_PROVIDER_MODEL_SELECTION.instanceId;

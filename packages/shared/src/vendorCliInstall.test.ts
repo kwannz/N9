@@ -30,6 +30,9 @@ describe("vendor CLI install commands", () => {
     expect(vendorCliInstallCommand("antigravity", "windows")).toContain(
       "antigravity.google/cli/install.ps1",
     );
+    expect(vendorCliBinary("pi")).toBe("pi");
+    // The prefix is what puts `pi` in ~/.local/bin, the folder every provider's PATH ends with.
+    expect(vendorCliInstallCommand("pi", "linux")).toContain('--prefix "$HOME/.local"');
   });
 });
 

@@ -6191,7 +6191,7 @@
     ]
   ],
   "84a51776fda6da9b": "智能體正在操作這些瀏覽器，關閉它們可能會中斷當前操作。",
-  "88d8ce135f11e28b": "發送前請先在提供方設置中安裝 Antigravity。",
+  "4e3e6a4fca4e0e98": ["發送前請先在提供方設置中安裝 ", ["provider"], "。"],
   "53bacacd1fa6358a": "發送前請先在提供方設置中登錄 Antigravity。",
   "47fd65cf7c3ce204": "發送前請先選擇 Antigravity 模型。",
   "ceedf38fa845ab44": "發送前請先在提供方設置中刷新 Antigravity 模型。",

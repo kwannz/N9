@@ -123,7 +123,13 @@ function ProviderSetupActions({
 }) {
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
-  const authQuery = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
+  // The server answers this with an error for an agent that signs in on its own, such as Pi, and
+  // an error here turns off installing.
+  const canAuthenticate = provider.setup?.canAuthenticate !== false;
+  const authQuery = useEnvironmentQuery(
+    canAuthenticate ? serverEnvironment.providerAuthState(target) : null,
+    useMessages(),
+  );
   const installQuery = useEnvironmentQuery(
     serverEnvironment.providerInstallState(target),
     useMessages(),
@@ -288,11 +294,12 @@ function ProviderSetupActions({
                   !usesCustomBinary &&
                   (managedRuntime ||
                     !installed ||
-                    // The vendor scripts (Claude Code, and Codex outside ChatGPT account mode)
-                    // stop at an installed CLI, so they cannot reinstall it.
+                    // The vendor installs (Claude Code, Pi, and Codex outside ChatGPT account
+                    // mode) stop at an installed CLI, so they cannot reinstall it.
                     (installation?.installedVersion &&
                       provider.driver !== "claudeAgent" &&
-                      provider.driver !== "codex")) ? (
+                      provider.driver !== "codex" &&
+                      provider.driver !== "pi")) ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -340,13 +347,15 @@ function ProviderSetupActions({
         }
       />
 
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={provider}
-        readOnly={false}
-      />
+      {canAuthenticate ? (
+        <ProviderAuthenticationSection
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          instanceId={instanceId}
+          provider={provider}
+          readOnly={false}
+        />
+      ) : null}
 
       {error || queryError ? (
         <div className="grid gap-2 px-3 py-3 sm:px-4">
