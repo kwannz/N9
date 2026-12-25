@@ -5,6 +5,7 @@ import {
 import { useAuth } from "@clerk/react";
 import { Link } from "@tanstack/react-router";
 import {
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_WORKFLOW_SKIPPED_RUNS_KEPT,
   type DynamicWorkflowScaleSuggestion,
   MAX_WORKFLOW_SKIPPED_RUNS_KEPT,
@@ -251,10 +252,12 @@ function ProcessModeDefaultRow() {
       settingKeys={["processModeDefault"]}
       description={gt`Start new threads with process mode on. Process mode lets a message route into a built-in process.`}
       resetAction={
-        mixed || settings.processModeDefault !== true ? (
+        mixed || settings.processModeDefault !== DEFAULT_SERVER_SETTINGS.processModeDefault ? (
           <SettingResetButton
             ariaLabel={gt`Reset default process mode to default`}
-            onClick={() => updateSettings({ processModeDefault: true })}
+            onClick={() =>
+              updateSettings({ processModeDefault: DEFAULT_SERVER_SETTINGS.processModeDefault })
+            }
           />
         ) : null
       }

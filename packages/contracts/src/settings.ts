@@ -1632,8 +1632,8 @@ export const ServerSettings = Schema.Struct({
   dynamicWorkflowScaleSuggestion: DynamicWorkflowScaleSuggestion.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_DYNAMIC_WORKFLOW_SCALE_SUGGESTION)),
   ),
-  /** 流程模式默认对所有线程开启；线程上可改路由或关闭（反向状态）。 */
-  processModeDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** 流程模式默认关闭；可在设置中改默认值，或在单个线程上开启。 */
+  processModeDefault: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** 按线程覆盖流程模式；缺省跟 processModeDefault，显式 false 长期关闭该线程的路由。 */
   processModeByThread: Schema.Record(ThreadId, Schema.Boolean).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
