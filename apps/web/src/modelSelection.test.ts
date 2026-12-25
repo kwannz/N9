@@ -73,6 +73,29 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
+  it("offers a custom model the server found in the agent's own configuration once", () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const snapshot = provider({ instanceId: "claudeAgent", models: ["claude-opus-4-6"] });
+    const discovered = { slug: "glm-5", name: "glm-5", isCustom: true, capabilities: null };
+    const providers = [{ ...snapshot, models: [...snapshot.models, discovered] }];
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    const slugs = (settings: UnifiedSettings) =>
+      getAppModelOptionsForInstance(settings, entry).map((option) => option.slug);
+    const settings: UnifiedSettings = settingsWithProviderInstances();
+    expect(slugs(settings)).toEqual(["claude-opus-4-6", "glm-5"]);
+    expect(resolveAppModelSelectionForInstance(instanceId, settings, providers, "glm-5")).toBe(
+      "glm-5",
+    );
+    expect(
+      slugs({
+        ...settings,
+        providerInstances: {
+          [instanceId]: { driver: snapshot.driver, config: { customModels: ["glm-5"] } },
+        },
+      } as UnifiedSettings),
+    ).toEqual(["claude-opus-4-6", "glm-5"]);
+  });
+
   it("falls back when the selected model is hidden", () => {
     const providers = [
       provider({

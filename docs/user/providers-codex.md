@@ -52,6 +52,7 @@ N9 can also run its own Codex runtime on a ChatGPT account connection. Open **Se
 - **App access approvals**: Respond to external app access requests directly in chat (one-time, session, or permanent depending on the tool).
 - **MCP OAuth sign-in**: Click **Sign in** on the thread notice, approve in your browser, and paste the final redirect URL into **Finish sign-in** (requires provider management permission).
 - **Daybreak**: Models with cyber access programs show a **Cyber Access** option (`Standard` or `Daybreak`, initialized from `daybreak = true` in `config.toml`).
+- **Custom API in `config.toml`**: When `model_provider` or `openai_base_url` sends Codex to another API, the `model` set there appears first in the model lists, including the ones for Bots and rooms. Add other models of that API with **Add custom model**.
 - **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
 - **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 

@@ -24,6 +24,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 - Existing threads can only switch between Claude instances sharing the same config directory.
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
+- With a custom endpoint, the `model` in Claude's `settings.json` and the models its `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_*_MODEL` variables name appear in the model lists, including the ones for Bots and rooms.
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
 ## Compact long conversations

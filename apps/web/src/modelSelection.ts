@@ -13,6 +13,7 @@ import {
   type CustomModelDefinition,
   createModelSelection,
   normalizeCustomModelSlug,
+  providerModelMatchesModelName,
   readCustomModelEntries,
   resolveSelectableModel,
 } from "@n9tools/shared/model";
@@ -193,6 +194,22 @@ function normalizeCustomModelEntries(
   return normalizedModels;
 }
 
+/**
+ * Custom models the server found in the agent's own configuration, such as the model a local CLI
+ * sends to another API. Settings do not list them, so only the snapshot can offer them.
+ */
+function discoveredCustomModels(
+  options: ReadonlyArray<AppModelOption>,
+  snapshotModels: ReadonlyArray<ServerProvider["models"][number]>,
+  driverKind: ProviderDriverKind,
+): AppModelOption[] {
+  return snapshotModels.flatMap((model) =>
+    model.isCustom && !options.some((option) => providerModelMatchesModelName(model, option.slug))
+      ? [toAppModelOption(model, driverKind)]
+      : [],
+  );
+}
+
 function getAppModelOptions(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
@@ -228,6 +245,7 @@ function getAppModelOptions(
     });
   }
 
+  options.push(...discoveredCustomModels(options, rawModels, provider));
   const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(withN9HarnessAliases(options, provider, rawModels), preferences),
@@ -271,6 +289,7 @@ export function getAppModelOptionsForInstance(
     });
   }
 
+  options.push(...discoveredCustomModels(options, entry.models, entry.driverKind));
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(

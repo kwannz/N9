@@ -74,6 +74,7 @@ type CodexRateLimitsProbe =
   | { readonly failure: string };
 
 const CodexRoutingConfig = Schema.Struct({
+  model: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
   openai_base_url: Schema.optionalKey(Schema.NullOr(Schema.String)),
   model_providers: Schema.optionalKey(
@@ -129,6 +130,16 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * The model Codex's own config names for a route that is not OpenAI's. `model/list` only knows
+ * OpenAI's catalog, so this is the one model N9 can be sure that route serves.
+ */
+export function codexConfiguredRouteModel(config: unknown): string | undefined {
+  const decoded = decodeCodexRoutingConfig(config);
+  if (Option.isNone(decoded) || routesToNativeOpenai(config)) return undefined;
+  return decoded.value.model?.trim() || undefined;
+}
+
 // A stored login does not mean this provider's traffic spends that login's quota.
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
@@ -161,6 +172,8 @@ export interface CodexAppServerProviderSnapshot {
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
+  /** Set when Codex's config sends requests to another API under this model name. */
+  readonly configuredModel?: string | undefined;
   readonly serviceTier?: string | undefined;
   /** Undefined when `config/read` failed, so N9 cannot know Codex's default program. */
   readonly daybreakEnabled?: boolean | undefined;
@@ -479,6 +492,30 @@ function appendCustomCodexModels(
 ): ReadonlyArray<ServerProviderModel> {
   const fallbackCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
   return providerModelsFromSettings(models, customModels, fallbackCapabilities);
+}
+
+/** Codex starts on its configured model, so that one leads the list and is the default. */
+export function withConfiguredCodexModel(
+  models: ReadonlyArray<ServerProviderModel>,
+  configuredModel: string | undefined,
+): ReadonlyArray<ServerProviderModel> {
+  if (configuredModel === undefined) return models;
+  const listed = models.find((model) => model.slug === configuredModel);
+  const configured: ServerProviderModel = {
+    ...(listed ?? {
+      slug: configuredModel,
+      name: configuredModel,
+      isCustom: true,
+      capabilities: null,
+    }),
+    isDefault: true,
+  };
+  return [
+    configured,
+    ...models.flatMap(({ isDefault: _isDefault, ...model }) =>
+      model.slug === configuredModel ? [] : [model],
+    ),
+  ];
 }
 
 function parseCodexSkillsListResponse(
@@ -824,6 +861,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   return {
     account: accountResponse,
     endpoint: config ? codexCustomEndpoint(config) : undefined,
+    configuredModel: config ? codexConfiguredRouteModel(config) : undefined,
     nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     version,
@@ -1334,6 +1372,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     models: pipe(
       appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
       applyPreferredCodexDefaultModel,
+      (models) => withConfiguredCodexModel(models, snapshot.configuredModel),
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),

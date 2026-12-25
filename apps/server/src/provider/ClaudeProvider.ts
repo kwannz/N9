@@ -57,6 +57,7 @@ import {
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
+  readClaudeUserSettings,
 } from "./Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2Support.ts";
 import type { ProviderWorkspaceSnapshot } from "@n9tools/provider-core/server/driver";
@@ -127,6 +128,16 @@ function resolveClaudeEndpointBaseUrl(input: {
     firstNonEmptyString(input.environmentBaseUrl)
   );
 }
+
+/** Claude Code's `model` setting; its `ANTHROPIC_MODEL` variable wins, so this source goes last. */
+const readClaudeSettingsModel = Effect.fn("readClaudeSettingsModel")(function* (
+  claudeSettings: ClaudeSettings,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<ClaudeEnvSource, never, FileSystem.FileSystem | Path.Path> {
+  const model = (yield* readClaudeUserSettings(claudeSettings, cwd, environment))?.model;
+  return typeof model === "string" ? { ANTHROPIC_MODEL: model } : undefined;
+});
 
 /** On a custom endpoint, the models its env vars name count as custom models after the user's own. */
 function claudeEndpointCustomModels(
@@ -207,6 +218,14 @@ const resolvePendingClaudeEndpoint = Effect.fn("resolvePendingClaudeEndpoint")(f
       environmentBaseUrl: resolvedEnvironment.ANTHROPIC_BASE_URL,
     }),
     settingsEnv: readSettingsEnv,
+    settingsModel: yield* readClaudeSettingsModel(
+      claudeSettings,
+      undefined,
+      resolvedEnvironment,
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    ),
   };
 });
 
@@ -903,7 +922,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       environmentBaseUrl: resolvedEnvironment.ANTHROPIC_BASE_URL,
     });
   const earlyBaseUrl = resolveBaseUrl(undefined);
-  const endpointEnvironments = [claudeSettingsEnv, resolvedEnvironment];
+  const endpointEnvironments = [
+    claudeSettingsEnv,
+    resolvedEnvironment,
+    yield* readClaudeSettingsModel(claudeSettings, cwd, resolvedEnvironment),
+  ];
   const allModels = claudeEndpointModels(
     modelCatalog,
     modelCatalog.models.map((entry) => entry.model),
@@ -1155,11 +1178,11 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   ): Effect.fn.Return<ServerProviderDraft> {
     const checkedAt = yield* nowIso;
     const resolvedEnvironment = environment ?? process.env;
-    const { baseUrl, settingsEnv } = yield* resolvePendingClaudeEndpoint(
+    const { baseUrl, settingsEnv, settingsModel } = yield* resolvePendingClaudeEndpoint(
       claudeSettings,
       resolvedEnvironment,
     );
-    const endpointEnvironments = [settingsEnv, resolvedEnvironment];
+    const endpointEnvironments = [settingsEnv, resolvedEnvironment, settingsModel];
     const models = claudeEndpointModels(
       modelCatalog,
       modelCatalog.models.map((entry) => entry.model),

@@ -17,11 +17,13 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
+  codexConfiguredRouteModel,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
   probeCodexCliVersion,
+  withConfiguredCodexModel,
 } from "./CodexProvider.ts";
 
 const defaultCodexSettings = Schema.decodeSync(CodexSettings)({});
@@ -425,6 +427,53 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   );
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
+});
+
+it("reads the configured model only for a route that is not OpenAI's", () => {
+  const model = "deepseek-v4";
+  const cases = [
+    [
+      "custom provider",
+      {
+        model,
+        model_provider: "hub",
+        model_providers: { hub: { base_url: "https://hub.test/v1" } },
+      },
+      model,
+    ],
+    ["built-in local provider", { model, model_provider: "ollama" }, model],
+    ["openai proxy", { model, openai_base_url: "http://127.0.0.1:8317/v1" }, model],
+    ["OpenAI itself", { model: "gpt-5.6" }, undefined],
+    ["no model", { model_provider: "ollama" }, undefined],
+    ["blank model", { model: " ", model_provider: "ollama" }, undefined],
+    ["unreadable config", null, undefined],
+  ] as const;
+  for (const [name, config, expected] of cases) {
+    assert.strictEqual(codexConfiguredRouteModel(config), expected, name);
+  }
+});
+
+it("puts Codex's configured model first and makes it the only default", () => {
+  const listed = [
+    { slug: "gpt-5.6", name: "GPT", isCustom: false, isDefault: true, capabilities: null },
+    { slug: "gpt-5.5", name: "GPT mini", isCustom: false, capabilities: null },
+  ];
+  const summary = (configured: string | undefined) =>
+    withConfiguredCodexModel(listed, configured).map((model) => [
+      model.slug,
+      model.isCustom,
+      model.isDefault === true,
+    ]);
+  assert.deepStrictEqual(summary("deepseek-v4"), [
+    ["deepseek-v4", true, true],
+    ["gpt-5.6", false, false],
+    ["gpt-5.5", false, false],
+  ]);
+  assert.deepStrictEqual(summary("gpt-5.5"), [
+    ["gpt-5.5", false, true],
+    ["gpt-5.6", false, false],
+  ]);
+  assert.deepStrictEqual(withConfiguredCodexModel(listed, undefined), listed);
 });
 
 it.effect("keeps cleaned ambient Codex overrides out of probe and helper children", () =>
