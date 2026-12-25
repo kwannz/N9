@@ -8,6 +8,7 @@ import {
 import type { PiSettings } from "../settings.ts";
 import { causeErrorTag } from "@n9tools/shared/observability";
 import { resolveSpawnCommand } from "@n9tools/shared/shell";
+import { piTerminalCommand } from "@n9tools/shared/vendorCliInstall";
 import {
   brokenVersionDetail,
   noCompatibilityPolicy,
@@ -629,7 +630,7 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   const discovery = discoveryExit.value.value;
   const models = piModelsFromSettings(piSettings.customModels, discovery.models);
   const message = !discovery.authenticated
-    ? "Pi has no usable models. Run `pi` in a terminal and use /login, or configure an API key in ~/.pi/agent."
+    ? `Pi has no usable models. Run \`${piTerminalCommand(environment)}\` in a terminal and use /login, or configure an API key in ~/.pi/agent.`
     : discovery.unavailableActiveModel === undefined
       ? undefined
       : yield* describeUnavailablePiModel(

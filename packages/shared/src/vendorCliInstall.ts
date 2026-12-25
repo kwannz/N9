@@ -13,6 +13,15 @@ export const MANAGED_CLI_DIRECTORY_ENV = "N9CODE_MANAGED_CLI_DIR";
 /** The desktop app resource holding Pi, and the script in it that starts Pi. */
 export const BUNDLED_PI_ARCHIVE = "pi.asar";
 export const BUNDLED_PI_ENTRY = "n9-pi.mjs";
+/** Set on the server's environment only while the app it runs from includes Pi. */
+export const BUNDLED_PI_ENTRY_ENV = "N9CODE_BUNDLED_PI_ENTRY";
+
+/** What a person types to run Pi: the bundled launcher's folder is not on their own PATH. */
+export function piTerminalCommand(env: NodeJS.ProcessEnv): string {
+  const directory = env[MANAGED_CLI_DIRECTORY_ENV];
+  if (!env[BUNDLED_PI_ENTRY_ENV] || !directory) return "pi";
+  return directory.includes("\\") ? `${directory}\\pi.cmd` : `${directory}/pi`;
+}
 
 /**
  * The vendors' own install scripts for the CLIs N9 can set up on first run. The server runs

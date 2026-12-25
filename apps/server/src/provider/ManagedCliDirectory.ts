@@ -5,6 +5,7 @@ import * as HostProcess from "@n9tools/shared/HostProcess";
 import {
   BUNDLED_PI_ARCHIVE,
   BUNDLED_PI_ENTRY,
+  BUNDLED_PI_ENTRY_ENV,
   MANAGED_CLI_DIRECTORY_ENV,
 } from "@n9tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
@@ -14,7 +15,6 @@ import * as Path from "effect/Path";
 import * as NodePath from "node:path";
 
 export const BUNDLED_PI_EXECUTABLE_ENV = "N9CODE_BUNDLED_PI_EXECUTABLE";
-export const BUNDLED_PI_ENTRY_ENV = "N9CODE_BUNDLED_PI_ENTRY";
 
 export const managedCliDirectory = (path: Path.Path, baseDir: string) =>
   path.join(baseDir, "tools", "bin");
@@ -92,14 +92,15 @@ export const prepare = Effect.fn("ManagedCliDirectory.prepare")(function* (input
 
   const launcher = path.join(directory, platform === "win32" ? "pi.cmd" : "pi");
   yield* Effect.gen(function* () {
-    const archive = input.resourcesPath && path.join(input.resourcesPath, BUNDLED_PI_ARCHIVE);
-    if (!archive || !(yield* fs.exists(archive))) {
+    const entry =
+      input.resourcesPath && path.join(input.resourcesPath, BUNDLED_PI_ARCHIVE, BUNDLED_PI_ENTRY);
+    // Not the archive itself: Electron's fs.access reports ENOENT for an asar's root.
+    if (!entry || !(yield* fs.exists(entry))) {
       delete environment[BUNDLED_PI_EXECUTABLE_ENV];
       delete environment[BUNDLED_PI_ENTRY_ENV];
       yield* fs.remove(launcher, { force: true });
       return;
     }
-    const entry = path.join(archive, BUNDLED_PI_ENTRY);
     environment[BUNDLED_PI_EXECUTABLE_ENV] = executable;
     environment[BUNDLED_PI_ENTRY_ENV] = entry;
     const content = renderBundledPiLauncher({

@@ -251,11 +251,13 @@ describe("PiProvider", () => {
   it.effect("reports a known unauthenticated inventory when Pi returns no usable models", () =>
     Effect.gen(function* () {
       const spawner = yield* piDiscoverySpawner({ models: [] });
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      );
+      const snapshot = yield* checkPiProviderStatus(settings, {
+        N9CODE_MANAGED_CLI_DIR: "/n9/tools/bin",
+        N9CODE_BUNDLED_PI_ENTRY: "/app/pi.asar/n9-pi.mjs",
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
       assert.equal(snapshot.status, "warning");
       assert.equal(snapshot.auth.status, "unauthenticated");
+      assert.include(snapshot.message ?? "", "`/n9/tools/bin/pi`");
       assert.deepEqual(
         snapshot.models.map((model) => model.slug),
         ["default"],
