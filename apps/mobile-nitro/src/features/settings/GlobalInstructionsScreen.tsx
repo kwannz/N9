@@ -79,13 +79,13 @@ function ManagedInstructions(props: { readonly target: SettingsTarget }) {
       <InstructionsEditor
         environmentId={environmentId}
         file={data.agents}
-        readers={m(msg("Read by Codex and N9 Harness in every project on this machine."))}
+        readers={m(msg("Read by Codex in every project on this machine."))}
         onReload={refresh}
       />
       <InstructionsEditor
         environmentId={environmentId}
         file={data.claude}
-        readers={m(msg("Read by Claude Code and N9 Harness in every project on this machine."))}
+        readers={m(msg("Read by Claude Code in every project on this machine."))}
         onReload={refresh}
       />
     </>

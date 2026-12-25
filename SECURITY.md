@@ -141,14 +141,6 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   the setting and the value still applies, or when the value leaks (see 6).
   Choosing a host does not make it trusted: what a configured endpoint can do
   to the server or its clients stays in scope.
-- A user-configured N9 Harness endpoint runs agent turns on the Pi runtime. The
-  endpoint sees the prompts, tool definitions, and tool results it is sent, and
-  its responses steer an agent with the user's authority; that is the chosen
-  trade. It is a finding when the instance key reaches a different origin than
-  the one it was saved for, the client settings snapshot or logs, another
-  instance's directory, or a subprocess environment, or when a managed policy
-  locks `baseUrl` and the instance still sends the key to the locked-away
-  address.
 - A room bot's message is model output, not an instruction channel. It enters
   another member's context only inside a random-tag data envelope that names the
   author; the server never parses bot output for @mentions, and a bot thread
@@ -156,18 +148,6 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   is a path that delivers room text outside that envelope, wakes a member after
   the room stopped or its epoch changed, or lets a lower-mode author start a
   higher-mode target.
-- N9 Harness permissions. The N9-injected Pi extension evaluates every tool
-  call before it runs. The thread's runtime mode, capped by managed policy, is a
-  hard ceiling: rules, hook verdicts, and classifier verdicts can add approvals
-  but never remove one. Below Full access, automatic writes must resolve inside
-  the workspace and outside `.git/`, permission and hook files, and N9's home
-  directory, with symlinks resolved first. Force-pushing a shared branch,
-  deploying, deleting data, and sending external messages ask in every mode,
-  Full access included. A project's `.pi/permissions.json` may only add ask or
-  deny rules; its allow entries are ignored. `auto` is not offered and runs as
-  Supervised. The boundary is the injected extension, so a finding is a call
-  that runs without passing that evaluation or one auto-approved outside the
-  paths above.
 - A custom frontend explicitly selected in the native desktop menu is trusted
   app code, including future edits, until the user clears or replaces it.
   Loading a frontend without that choice, or accepting a different server

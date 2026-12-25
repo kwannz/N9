@@ -13,10 +13,8 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [test-signal](test-signal/)                               | Whether a cheap model running the test-signal check flags low-signal tests.                               |
 | [workflow-authoring](workflow-authoring/)                 | Whether a model writes a working workflow file from the `n9-workflows` skill alone.                       |
 | [process-routing](process-routing/)                       | Whether a model routes a task to the right process value, including direct for trivial work.              |
-| [harness-conformance](harness-conformance/)               | Pass rates for the admission probes C1/C2/C5 on one model per vendor family.                              |
-| [harness-prompt](harness-prompt/)                         | Whether path-gated rules stay dormant until a matching read, and whether reminders are followed.          |
 | [room-context](room-context/)                             | Whether a bot keeps its persona and resumes stored unfinished work after a clear, without inventing work. |
-| [dynamic-workflow-authoring](dynamic-workflow-authoring/) | Whether a model writes a runnable dynamic workflow from the authoring guide alone (probe C11).            |
+| [dynamic-workflow-authoring](dynamic-workflow-authoring/) | Whether a model writes a runnable dynamic workflow from the authoring guide alone.                        |
 | [deep-research](deep-research/)                           | Whether `/deep-research` verifies claims, cites captured sources, and files unclear claims as unverified. |
 | [adversarial-review](adversarial-review/)                 | Whether a reviewer finds known defects and stays quiet on clean controls.                                 |
 

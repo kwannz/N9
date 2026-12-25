@@ -42,7 +42,7 @@ export const en = {
     readPost: "Read {handle}'s post on X",
     harnessTitle: "Your sub, or Berserk",
     harnessBody:
-      "Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. No subscription? Sign in to Berserk inside N9 and it sets up Claude Code, Codex, and N9 Harness for you.",
+      "Plug in Claude Code, Codex, Antigravity, OpenCode, Grok Build, or Muse Code with the credentials you already have. No subscription? Sign in to Berserk inside N9 and it sets up Claude Code and Codex for you.",
     googleSignIn: "Google sign-in",
     harnessPoints: [
       "Your plan, or prepaid Berserk credit.",
@@ -155,7 +155,7 @@ export const en = {
         items: [
           {
             q: "What is Berserk?",
-            a: `The recommended way to get models in N9: a prepaid model gateway at ${BERSERK_HOST}. Sign in under Settings → Providers and N9 sets up Claude Code, Codex, and N9 Harness for each group on your account and uses Berserk for new threads. Top-ups and billing are handled by Berserk.`,
+            a: `The recommended way to get models in N9: a prepaid model gateway at ${BERSERK_HOST}. Sign in under Settings → Providers and N9 sets up Claude Code and Codex for each group on your account and uses Berserk for new threads. Top-ups and billing are handled by Berserk.`,
           },
           {
             q: "Can I use my Claude Code or Codex subscription?",

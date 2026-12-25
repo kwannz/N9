@@ -59,15 +59,13 @@ describe("dynamic workflow permission settings", () => {
   });
 });
 
-describe("harness switch defaults", () => {
-  const switches = [
-    "n9HarnessEnabled",
-    "workflowsEnabled",
-    "dynamicWorkflowKeywordEnabled",
-  ] as const;
+describe("workflow switch defaults", () => {
+  const switches = ["workflowsEnabled", "dynamicWorkflowKeywordEnabled"] as const;
 
-  it("turns every harness switch on when the stored settings omit it", () => {
-    const settings = decodeServerSettings({});
+  it("turns every switch on when the stored settings omit it", () => {
+    // Settings saved before N9 Harness was removed still hold its switch.
+    const settings = decodeServerSettings({ n9HarnessEnabled: true });
+    expect(settings).not.toHaveProperty("n9HarnessEnabled");
     for (const key of switches) {
       expect(settings[key]).toBe(true);
       expect(DEFAULT_SERVER_SETTINGS[key]).toBe(true);

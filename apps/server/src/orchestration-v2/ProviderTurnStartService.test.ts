@@ -1,4 +1,4 @@
-// 职责：P77 发起许可、续跑链与 P76 C11 准入、P53 Ultracode 降级提示的服务级测试。
+// 职责：P77 发起许可、续跑链、P53 Ultracode 降级提示的服务级测试。
 // 边界：真实调用 ProviderTurnStartServiceV2.start，只把周边服务换成内存替身，不改被测逻辑。
 // 核心不变量：只有人亲手输入的消息能置位许可；准入未通过的 n9 线程拿不到许可提醒；
 //             降级提示只出现在人发起的 Ultracode 回合。
@@ -58,9 +58,6 @@ import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
   ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
 } from "../dynamicWorkflows/permissionReminder.ts";
-import { writeDynamicWorkflowAdmission } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
-import { dynamicWorkflowEndpointIdentityFromConfig } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
-import { dynamicWorkflowAdmissionCachePath } from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import type { PreparedBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -96,29 +93,21 @@ const providerSessionId = ProviderSessionId.make("provider-session:turn-start");
 const projectId = ProjectId.make("project:turn-start");
 const scopeId = CheckpointScopeId.make("checkpoint-scope:turn-start");
 const codexInstanceId = ProviderInstanceId.make("codex");
-const n9InstanceId = ProviderInstanceId.make("n9-instance");
 const opencodeInstanceId = ProviderInstanceId.make("opencode");
 
 type OptionSelections = NonNullable<ModelSelection["options"]>;
 
 const driverFor = (instanceId: ProviderInstanceId): ProviderDriverKind =>
-  instanceId === n9InstanceId
-    ? ProviderDriverKind.make("n9")
-    : instanceId === opencodeInstanceId
-      ? ProviderDriverKind.make("opencode")
-      : ProviderDriverKind.make("codex");
+  instanceId === opencodeInstanceId
+    ? ProviderDriverKind.make("opencode")
+    : ProviderDriverKind.make("codex");
 
 const modelSelection = (
   instanceId: ProviderInstanceId,
   options: OptionSelections | undefined,
 ): ModelSelection => ({
   instanceId,
-  model:
-    instanceId === n9InstanceId
-      ? "deepseek-flash"
-      : instanceId === opencodeInstanceId
-        ? "default"
-        : "gpt-5.4",
+  model: instanceId === opencodeInstanceId ? "default" : "gpt-5.4",
   ...(options === undefined ? {} : { options }),
 });
 
@@ -333,7 +322,7 @@ interface StartFixture {
   readonly ultracode?: boolean | undefined;
   /** 旧式线程只持有 `effort: "ultracode"`；显式 `ultracode` 选项优先（P74-L02）。 */
   readonly options?: OptionSelections | undefined;
-  readonly driver?: "codex" | "n9" | "opencode" | undefined;
+  readonly driver?: "codex" | "opencode" | undefined;
   /** 当前 run 的触发消息；宿主手动重试时它可能没有人工身份或正文。 */
   readonly trigger: {
     readonly text: string;
@@ -461,12 +450,7 @@ const makeProjection = (
   readonly projection: OrchestrationV2ThreadProjection;
   readonly chainTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
 } => {
-  const instanceId =
-    fixture.driver === "n9"
-      ? n9InstanceId
-      : fixture.driver === "opencode"
-        ? opencodeInstanceId
-        : codexInstanceId;
+  const instanceId = fixture.driver === "opencode" ? opencodeInstanceId : codexInstanceId;
   const options =
     fixture.options ??
     (fixture.ultracode === true ? [{ id: "ultracode", value: true }] : undefined);
@@ -652,19 +636,6 @@ interface HarnessControl {
 
 const testLayer = (control: HarnessControl) => {
   const { projection, chainTurnItems } = makeProjection(control.fixture);
-  const providerInstances =
-    control.fixture.driver === "n9"
-      ? {
-          [n9InstanceId]: {
-            driver: ProviderDriverKind.make("n9"),
-            enabled: true,
-            config: {
-              baseUrl: "https://api.deepseek.com/v1",
-              customModels: ["deepseek-flash"],
-            },
-          },
-        }
-      : {};
   return ProviderTurnStartService.layer.pipe(
     Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "n9-turn-start-" })),
     Layer.provide(
@@ -674,7 +645,7 @@ const testLayer = (control: HarnessControl) => {
           dynamicWorkflowKeywordEnabled: control.fixture.keywordEnabled ?? true,
           dynamicWorkflowScaleSuggestion: "medium",
           backgroundCompactionEnabled: control.fixture.backgroundCompaction !== undefined,
-          providerInstances,
+          providerInstances: {},
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadRecords: (_threadId, fields, filter) => {
@@ -792,12 +763,7 @@ const layerSecureRandom = Layer.succeed(
 );
 
 const fakeSession = (fixture: StartFixture): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
-  const instanceId =
-    fixture.driver === "n9"
-      ? n9InstanceId
-      : fixture.driver === "opencode"
-        ? opencodeInstanceId
-        : codexInstanceId;
+  const instanceId = fixture.driver === "opencode" ? opencodeInstanceId : codexInstanceId;
   return {
     instanceId,
     driver: driverFor(instanceId),
@@ -862,11 +828,6 @@ const runStart = (
       yield* body({ captured });
     }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
   });
-
-/** 每次 start 之前清空捕获，方便同一个替身里连续断言多条路径。 */
-const resetCaptured = (
-  captured: Ref.Ref<ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>>,
-) => Ref.set(captured, []);
 
 const latestContext = (
   captured: Ref.Ref<ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>>,
@@ -1348,81 +1309,6 @@ describe("provider turn start workflow context", () => {
             Effect.map(latestContext(captured), (entries) => assert.isUndefined(entries)),
         );
       }),
-  );
-
-  it.effect("keeps the permission reminder behind the n9 C11 admission", () =>
-    Effect.gen(function* () {
-      const captured = yield* Ref.make<
-        ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
-      >([]);
-      const started = yield* Ref.make(false);
-      yield* Effect.gen(function* () {
-        const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
-        const config = yield* ServerConfig.ServerConfig;
-        const instanceConfig = {
-          baseUrl: "https://api.deepseek.com/v1",
-          customModels: ["deepseek-flash"],
-        };
-        const endpoint = dynamicWorkflowEndpointIdentityFromConfig({
-          config: instanceConfig,
-          model: "deepseek-flash",
-        });
-        const filePath = yield* dynamicWorkflowAdmissionCachePath({
-          providerStatusCacheDir: config.providerStatusCacheDir,
-          instanceId: n9InstanceId,
-        });
-        // 缓存缺失：没有结论，不许注入许可提醒。
-        yield* resetCaptured(captured);
-        yield* service.start({ threadId, runId });
-        assert.isUndefined((yield* Ref.get(captured)).at(-1)?.workflowAppContext);
-        // C11 结论为 fail：仍然没有。
-        yield* writeDynamicWorkflowAdmission({
-          filePath,
-          instanceId: n9InstanceId,
-          model: "deepseek-flash",
-          entry: {
-            endpoint: endpoint ?? "",
-            verdict: "fail",
-            reason: "script failed",
-            checkedAt: DateTime.formatIso(now),
-          },
-        });
-        yield* resetCaptured(captured);
-        yield* Ref.set(started, false);
-        yield* service.start({ threadId, runId });
-        assert.isUndefined((yield* Ref.get(captured)).at(-1)?.workflowAppContext);
-        // 显式 pass：准入通过，许可提醒才出现。
-        yield* writeDynamicWorkflowAdmission({
-          filePath,
-          instanceId: n9InstanceId,
-          model: "deepseek-flash",
-          entry: {
-            endpoint: endpoint ?? "",
-            verdict: "pass",
-            reason: "",
-            checkedAt: DateTime.formatIso(now),
-          },
-        });
-        yield* resetCaptured(captured);
-        yield* Ref.set(started, false);
-        yield* service.start({ threadId, runId });
-        assert.deepEqual(
-          (yield* Ref.get(captured)).at(-1)?.workflowAppContext?.map((entry) => entry.key),
-          [DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY],
-        );
-      }).pipe(
-        Effect.provide(
-          testLayer({
-            fixture: {
-              driver: "n9",
-              trigger: { text: "ultracode: audit" },
-            },
-            started,
-            captured,
-          }),
-        ),
-      );
-    }),
   );
 });
 

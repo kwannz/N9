@@ -6,7 +6,6 @@ import {
   ChatAttachmentId,
   EnvironmentId,
   NodeId,
-  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -42,7 +41,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as fc from "fast-check";
 
 import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
 import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
@@ -1559,91 +1557,6 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("applies flavor injection without changing Pi defaults", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const adapter = yield* makePiAdapterV2({
-        instanceId: PI_INSTANCE_ID,
-        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-        environment: { N9_BASE: "1" },
-        injection: {
-          mapSettings: (settings) => ({ ...settings, launchArgs: "--verbose" }),
-          extensions: ["/tmp/harness/pi-harness-extension.ts"],
-          environment: { N9_FLAVOR: "1" },
-          agentDir: "/tmp/harness/agent",
-          capabilities: { planning: { emitsPlanUpdated: true } },
-        },
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
-      assert.isTrue((yield* adapter.getCapabilities()).planning.emitsPlanUpdated);
-      assert.equal(adapter.driver, PI_PROVIDER);
-      const runtime = yield* adapter.openSession({
-        threadId: THREAD_ID,
-        providerSessionId: SESSION_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      // 未注入 driver 时退回 Pi 自身，既有 PiDriver 行为不变。
-      assert.equal(runtime.driver, PI_PROVIDER);
-      assert.equal(runtime.providerSession.driver, PI_PROVIDER);
-      const spawn = fake.lastSpawn();
-      const extensions = spawn.args.flatMap((arg, index) =>
-        arg === "--extension" ? [spawn.args[index + 1]] : [],
-      );
-      assert.equal(extensions.length, 2);
-      assert.isTrue(extensions.some((path) => path?.endsWith("pi-n9-mcp-extension.ts")));
-      assert.include(extensions, "/tmp/harness/pi-harness-extension.ts");
-      assert.include(spawn.args, "--verbose");
-      assert.equal(spawn.env.N9_BASE, "1");
-      assert.equal(spawn.env.N9_FLAVOR, "1");
-      assert.equal(spawn.env.PI_CODING_AGENT_DIR, "/tmp/harness/agent");
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("∀ injected driver kind: adapter, session, thread refs and events keep it", () =>
-    Effect.gen(function* () {
-      const kindArbitrary = fc
-        .oneof(fc.constant("pi"), fc.constant("n9"), fc.stringMatching(/^[a-z][a-z0-9-]{1,20}$/))
-        .map((kind) => ProviderDriverKind.make(kind));
-      const kinds = fc.sample(kindArbitrary, { numRuns: 8, seed: 0x1d7a_3b41 });
-      for (const kind of kinds) {
-        const fake = yield* makeFakePi;
-        const adapter = yield* makePiAdapterV2({
-          instanceId: PI_INSTANCE_ID,
-          settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-          environment: {},
-          injection: { driver: kind },
-        }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
-        assert.equal(adapter.driver, kind);
-
-        const runtime = yield* adapter.openSession({
-          threadId: THREAD_ID,
-          providerSessionId: SESSION_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        assert.equal(runtime.driver, kind);
-        assert.equal(runtime.providerSession.driver, kind);
-
-        const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-        yield* runtime.events.pipe(
-          Stream.runForEach((event) => Queue.offer(emitted, event)),
-          Effect.forkScoped,
-        );
-        const providerThread = yield* runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        assert.equal(providerThread.driver, kind);
-        assert.equal(providerThread.nativeThreadRef?.driver, kind);
-
-        const eventDrivers = [...(yield* Queue.takeAll(emitted))].map((event) => event.driver);
-        assert.isNotEmpty(eventDrivers);
-        assert.deepEqual(new Set(eventDrivers), new Set([kind]));
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
   it.effect(
     "resumes a persisted session at spawn without replacing it or clearing model selection",
     () =>
@@ -2617,105 +2530,6 @@ describe("PiAdapterV2", () => {
         assert.equal(nested.node.parentNodeId, caller.node.id);
         assert.equal(nested.item.parentItemId, caller.item.id);
       }
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
-  );
-
-  it.effect("projects todo_write calls to a todo_list plan when the flavor emits todo lists", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const adapter = yield* makePiAdapterV2({
-        instanceId: PI_INSTANCE_ID,
-        settings: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
-        environment: {},
-        injection: { capabilities: { planning: { emitsTodoList: true } } },
-      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
-      const runtime = yield* adapter.openSession({
-        threadId: THREAD_ID,
-        providerSessionId: SESSION_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      const emitted = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      yield* runtime.events.pipe(
-        Stream.runForEach((event) => Queue.offer(emitted, event)),
-        Effect.forkScoped,
-      );
-      const takeEvent = (predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
-        Effect.gen(function* () {
-          while (true) {
-            const event = yield* Queue.take(emitted);
-            if (predicate(event)) return event;
-          }
-        });
-      const providerThread = yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* startTurn(runtime, providerThread);
-      yield* fake.takeRequest("prompt");
-      yield* fake.emit({ type: "agent_start" });
-
-      const takeTodoProjection = Effect.fnUntraced(function* () {
-        const plan = yield* takeEvent(
-          (event) => event.type === "plan.updated" && event.plan.status !== "superseded",
-        );
-        const item = yield* takeEvent(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "todo_list",
-        );
-        const tool = yield* takeEvent(
-          (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
-        );
-        if (
-          plan.type !== "plan.updated" ||
-          plan.plan.kind !== "todo_list" ||
-          item.type !== "turn_item.updated" ||
-          item.turnItem.type !== "todo_list" ||
-          tool.type !== "turn_item.updated"
-        )
-          return yield* Effect.die("Expected a todo_list projection and its tool item");
-        return { plan: plan.plan, item: item.turnItem, tool: tool.turnItem };
-      });
-
-      yield* fake.emit({
-        type: "tool_execution_start",
-        toolCallId: "call_todo_1",
-        toolName: "todo_write",
-        args: {
-          todos: [
-            { content: "Read the adapter", status: "completed" },
-            { content: "Write the test", status: "in_progress" },
-            { content: "Run checks", status: "pending" },
-          ],
-        },
-      });
-      const first = yield* takeTodoProjection();
-      assert.equal(first.plan.status, "active");
-      assert.deepEqual(first.plan.steps, [
-        { id: "todo-0", text: "Read the adapter", status: "completed" },
-        { id: "todo-1", text: "Write the test", status: "running" },
-        { id: "todo-2", text: "Run checks", status: "pending" },
-      ]);
-      assert.equal(first.item.planId, first.plan.id);
-      assert.deepEqual(first.item.steps, first.plan.steps);
-      assert.equal(first.tool.nativeItemRef?.nativeId, "call_todo_1");
-
-      // A later call replaces the list: the earlier plan is superseded, the new one completes.
-      yield* fake.emit({
-        type: "tool_execution_start",
-        toolCallId: "call_todo_2",
-        toolName: "todo_write",
-        args: { todos: [{ content: "Run checks", status: "completed" }] },
-      });
-      const superseded = yield* takeEvent((event) => event.type === "plan.updated");
-      assert.isTrue(
-        superseded.type === "plan.updated" &&
-          superseded.plan.id === first.plan.id &&
-          superseded.plan.status === "superseded",
-      );
-      const second = yield* takeTodoProjection();
-      assert.notEqual(second.plan.id, first.plan.id);
-      assert.equal(second.plan.status, "completed");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

@@ -1,7 +1,6 @@
-// 职责：守住托管提供者限制的两个边界：maxRuntimeMode 不毁掉无法 pin 的 baseUrl；
-// allow-list 排除的驱动在有效设置里确实不可运行。
+// 职责：守住托管提供者 allow-list：排除的驱动在有效设置里确实不可运行。
 // 边界：纯设置计算，不启动 provider、不读写文件。
-// 不变量：锁定字段在无 pin 值时保留已存值；allowedDrivers 之外的实例解析为 disabled。
+// 不变量：allowedDrivers 之外的实例解析为 disabled。
 
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -12,7 +11,6 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type ProviderInstanceConfig,
-  type RuntimeMode,
   type ServerSettings,
 } from "@n9tools/contracts";
 
@@ -40,59 +38,18 @@ const settingsWith = (
   providerInstances: instances as ServerSettings["providerInstances"],
 });
 
-const providersFrom = (input: {
-  allowedDrivers?: ReadonlyArray<ProviderDriverKind>;
-  maxRuntimeMode?: RuntimeMode;
-}) => {
+const providersFrom = (input: { allowedDrivers?: ReadonlyArray<ProviderDriverKind> }) => {
   const made = makeManagedProviders(
     (input.allowedDrivers === undefined
       ? {}
       : { allowedDrivers: input.allowedDrivers }) as ManagedProviderLimits,
-    input.maxRuntimeMode,
+    undefined,
     "darwin",
   );
   assert.equal(made._tag, "Valid");
   if (made._tag !== "Valid") throw new Error(made.reason);
   return made.providers;
 };
-
-describe("maxRuntimeMode and unpinnable fields", () => {
-  it.effect("keeps an N9 instance's saved baseUrl instead of deleting it", () =>
-    Effect.sync(() => {
-      const settings = settingsWith({
-        [N9_INSTANCE]: { driver: N9, enabled: true, config: n9Config },
-      });
-      const providers = providersFrom({ maxRuntimeMode: "auto-accept-edits" });
-      const effective = providers.applyLimits(settings);
-      const instance = effective.providerInstances[N9_INSTANCE]!;
-      assert.equal((instance.config as { baseUrl?: string }).baseUrl, "https://api.example.com/v1");
-      assert.isTrue(resolveProviderInstanceEnabled(instance));
-      // It is still the administrator's field: clients see it locked and cannot move it.
-      assert.include(providers.lockedInstanceFields["n9"] ?? [], "config.baseUrl");
-
-      const changed = {
-        ...effective,
-        providerInstances: {
-          ...effective.providerInstances,
-          [N9_INSTANCE]: {
-            ...instance,
-            config: { ...(instance.config as object), baseUrl: "https://elsewhere.example.com" },
-          },
-        },
-      };
-      assert.equal(providers.vetWrite(settings, changed)._tag, "Locked");
-
-      const echoed = providers.vetWrite(settings, effective);
-      assert.equal(echoed._tag, "Allowed");
-      if (echoed._tag === "Allowed") {
-        assert.equal(
-          (echoed.settings.providerInstances[N9_INSTANCE]!.config as { baseUrl?: string }).baseUrl,
-          "https://api.example.com/v1",
-        );
-      }
-    }),
-  );
-});
 
 describe("allowedDrivers", () => {
   it.effect("marks instances of excluded drivers disabled in the effective settings", () =>

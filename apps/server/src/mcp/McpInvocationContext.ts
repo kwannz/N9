@@ -171,9 +171,9 @@ export interface McpInvocationScope {
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
   /**
-   * True when this thread may use N9's dynamic workflow tool: Labs → Workflows is on, the driver is
-   * known, and an N9 Harness model passed probe C11. Every driver follows the same rule, Claude
-   * included (D14 覆写). `/mcp` computes it per request; unset means unavailable.
+   * True when this thread may use N9's dynamic workflow tool: Labs → Workflows is on and the driver
+   * is known. Every driver follows the same rule, Claude included (D14 覆写). `/mcp` computes it per
+   * request; unset means unavailable.
    */
   readonly dynamicWorkflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */

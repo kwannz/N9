@@ -1,4 +1,4 @@
-// 职责：登记已知模型能否读图、图片多大不会被模型侧缩小、能否只看差异；computer use 与 N9 Harness 共用这一份事实。
+// 职责：登记已知模型能否读图、图片多大不会被模型侧缩小、能否只看差异，供 computer use 判断。
 // 边界：纯函数，只看模型 id；驱动是否转发工具图片由 apps/server 的 computerUse/modelProfile.ts 判断。
 // 不变量：每条都注明出处；没有出处的模型返回 undefined，调用方走保守默认值，不猜测。
 

@@ -1,6 +1,6 @@
-// 职责：守住扩展重载后的审批兜底：权限扩展本轮未加载时，基础扩展必须重新接管审批。
+// 职责：守住基础扩展的审批与预制压缩交接。
 // 边界：用假的 ExtensionApi 回放工厂执行顺序，不启动 Pi、不连 MCP。
-// 不变量：上一代 runner 留下的“权限扩展已激活”标记不得让新一代码基础扩展跳过审批。
+// 不变量：非只读工具在 full-access 之外必须先得到批准；预制压缩只用于同一会话与模型。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -12,14 +12,8 @@ vi.mock("@earendil-works/pi-coding-agent", () => ({
   stripFrontmatter: (text: string) => ({ body: text, frontmatter: {} }),
 }));
 
-import {
-  PI_N9_PREPARED_COMPACTION_COMMAND,
-  N9_PERMISSIONS_ACTIVE_GLOBAL,
-  N9_PREPARED_COMPACTION_USED_GLOBAL,
-} from "./constants.ts";
+import { PI_N9_PREPARED_COMPACTION_COMMAND } from "./constants.ts";
 import n9McpExtension from "./index.ts";
-
-const signal = globalThis as Record<string, unknown>;
 
 type ExtensionApi = Parameters<typeof n9McpExtension>[0];
 type Handler = (event: never, ctx: never) => unknown;
@@ -81,13 +75,9 @@ beforeEach(() => {
   delete process.env.N9_MCP_URL;
   delete process.env.N9_MCP_BEARER_TOKEN;
   process.env.N9_PI_RUNTIME_MODE = "approval-required";
-  delete signal[N9_PERMISSIONS_ACTIVE_GLOBAL];
-  delete signal[N9_PREPARED_COMPACTION_USED_GLOBAL];
 });
 
 afterEach(() => {
-  delete signal[N9_PERMISSIONS_ACTIVE_GLOBAL];
-  delete signal[N9_PREPARED_COMPACTION_USED_GLOBAL];
   for (const [name, value] of [
     ["N9_MCP_URL", savedEnv.url],
     ["N9_MCP_BEARER_TOKEN", savedEnv.token],
@@ -99,74 +89,47 @@ afterEach(() => {
 });
 
 describe("prepared compaction hand-off", () => {
-  const prepared = {
-    sessionFile: "/tmp/n9-session.jsonl",
-    model: "n9-harness/deepseek-flash",
-    leafId: "e2",
-    summary: "## Goal\nkeep it short",
-    firstKeptEntryId: "e0",
-    tokensBefore: 100,
-    estimatedTokensAfter: 10,
-  };
-  const event = {
-    branchEntries: [{ id: "e0", type: "message" }, { id: "e1" }, { id: "e2" }],
-    preparation: { tokensBefore: 120, settings: { reserveTokens: 10 } },
-  };
-  const ctx = {
-    model: { provider: "n9-harness", id: "deepseek-flash", contextWindow: 1_000 },
-    sessionManager: { getSessionFile: () => prepared.sessionFile },
-  };
-  const encoded = Buffer.from(JSON.stringify(prepared), "utf8").toString("base64");
-
-  it("marks the emit as used only when the prepared copy fits", async () => {
+  it("hands over the prepared copy only while the session still runs its model", async () => {
+    const prepared = {
+      sessionFile: "/tmp/n9-session.jsonl",
+      model: "deepseek/deepseek-flash",
+      leafId: "e2",
+      summary: "## Goal\nkeep it short",
+      firstKeptEntryId: "e0",
+      tokensBefore: 100,
+      estimatedTokensAfter: 10,
+    };
+    const event = {
+      branchEntries: [{ id: "e0", type: "message" }, { id: "e1" }, { id: "e2" }],
+      preparation: { tokensBefore: 120, settings: { reserveTokens: 10 } },
+    };
+    const ctx = {
+      model: { provider: "deepseek", id: "deepseek-flash", contextWindow: 1_000 },
+      sessionManager: { getSessionFile: () => prepared.sessionFile },
+    };
     const { api, handlers, commands } = makeApi();
     await n9McpExtension(api);
-    await commands.get(PI_N9_PREPARED_COMPACTION_COMMAND)!(encoded);
-
-    const result = await handlers.get("session_before_compact")!(event as never, ctx as never);
-    expect(result).toMatchObject({ compaction: { summary: prepared.summary } });
-    expect(signal[N9_PREPARED_COMPACTION_USED_GLOBAL]).toBe(true);
-  });
-
-  it("clears the mark on every emit that cannot use the prepared copy", async () => {
-    const { api, handlers, commands } = makeApi();
-    await n9McpExtension(api);
-    await commands.get(PI_N9_PREPARED_COMPACTION_COMMAND)!(encoded);
-    signal[N9_PREPARED_COMPACTION_USED_GLOBAL] = true;
+    await commands.get(PI_N9_PREPARED_COMPACTION_COMMAND)!(
+      Buffer.from(JSON.stringify(prepared), "utf8").toString("base64"),
+    );
+    const beforeCompact = handlers.get("session_before_compact")!;
 
     const otherModel = { ...ctx, model: { ...ctx.model, id: "deepseek-v4-pro" } };
-    expect(
-      await handlers.get("session_before_compact")!(event as never, otherModel as never),
-    ).toBeUndefined();
-    expect(signal[N9_PREPARED_COMPACTION_USED_GLOBAL]).toBe(false);
+    expect(await beforeCompact(event as never, otherModel as never)).toBeUndefined();
+    expect(await beforeCompact(event as never, ctx as never)).toMatchObject({
+      compaction: { summary: prepared.summary },
+    });
   });
 });
 
-describe("base extension approval fallback across reloads", () => {
-  it("skips its own prompt only after this runner's permissions extension registered", async () => {
+describe("base extension approvals", () => {
+  it("asks before a shell command and blocks a declined one", async () => {
     const { api, handlers } = makeApi();
     await n9McpExtension(api);
-    // The harness permissions extension registers after this factory and sets the marker.
-    signal[N9_PERMISSIONS_ACTIVE_GLOBAL] = true;
-
-    const confirmCalls: Array<ConfirmCall> = [];
-    expect(
-      await dispatchToolCall(handlers, "bash", { command: "git status" }, confirmCalls),
-    ).toBeUndefined();
-    expect(confirmCalls).toHaveLength(0);
-  });
-
-  it("approves again when a reload cannot load the permissions extension", async () => {
-    const first = makeApi();
-    await n9McpExtension(first.api);
-    signal[N9_PERMISSIONS_ACTIVE_GLOBAL] = true;
-    // Pi isolates the failing extensions bundle and rebuilds the runner from the rest.
-    const reloaded = makeApi();
-    await n9McpExtension(reloaded.api);
 
     const confirmCalls: Array<ConfirmCall> = [];
     const result = await dispatchToolCall(
-      reloaded.handlers,
+      handlers,
       "bash",
       { command: "git status" },
       confirmCalls,

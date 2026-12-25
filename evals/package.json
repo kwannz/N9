@@ -14,8 +14,6 @@
     "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
     "process-phases": "node --env-file-if-exists=../.env process-phases/run.ts",
     "process-routing": "node --env-file-if-exists=../.env process-routing/run.ts",
-    "harness-conformance": "node --env-file-if-exists=../.env harness-conformance/run.ts",
-    "harness-prompt": "node --env-file-if-exists=../.env harness-prompt/run.ts",
     "dynamic-workflow-authoring": "node --env-file-if-exists=../.env dynamic-workflow-authoring/run.ts",
     "deep-research": "node --env-file-if-exists=../.env deep-research/run.ts",
     "room-context": "node --env-file-if-exists=../.env room-context/run.ts",

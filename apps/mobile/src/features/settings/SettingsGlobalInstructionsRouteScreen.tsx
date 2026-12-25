@@ -101,13 +101,13 @@ function EnvironmentInstructions({
           <InstructionsEditor
             environment={environment}
             file={query.data.agents}
-            readers={gt`Read by Codex and N9 Harness in every project on this machine.`}
+            readers={gt`Read by Codex in every project on this machine.`}
             onReload={() => query.refresh()}
           />
           <InstructionsEditor
             environment={environment}
             file={query.data.claude}
-            readers={gt`Read by Claude Code and N9 Harness in every project on this machine.`}
+            readers={gt`Read by Claude Code in every project on this machine.`}
             onReload={() => query.refresh()}
           />
         </>

@@ -107,7 +107,7 @@ function GlobalInstructionsEditors({ environmentId }: { readonly environmentId: 
     <SettingsPageContainer>
       <InstructionsEditor
         id="global-agents-md"
-        readers={gt`Read by Codex and N9 Harness in every project on this machine.`}
+        readers={gt`Read by Codex in every project on this machine.`}
         environmentId={environmentId}
         file={query.data.agents}
         canEdit={canEdit}
@@ -115,7 +115,7 @@ function GlobalInstructionsEditors({ environmentId }: { readonly environmentId: 
       />
       <InstructionsEditor
         id="global-claude-md"
-        readers={gt`Read by Claude Code and N9 Harness in every project on this machine.`}
+        readers={gt`Read by Claude Code in every project on this machine.`}
         environmentId={environmentId}
         file={query.data.claude}
         canEdit={canEdit}

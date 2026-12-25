@@ -38,7 +38,6 @@ const LAZY_SOURCES = [
   "packages/provider-acp/src/server/adapter.ts",
   "packages/provider-opencode/src/server/v2/adapter.ts",
   "packages/provider-opencode/src/server/v2/OpenCode2Client.ts",
-  "packages/provider-n9/src/extension/harnessExtensions.generated.ts",
   ...PROVIDER_PACKAGES.map((name) => `packages/provider-${name}/src/server/adapter.ts`),
   ...["cursor", "muse", "opencode", "pi", "acp-registry"].map(
     (name) => `packages/provider-${name}/src/server/textGeneration.ts`,
@@ -87,7 +86,7 @@ it.live(
           name,
         );
       }
-      for (const name of [...PROVIDER_PACKAGES, "n9"]) {
+      for (const name of PROVIDER_PACKAGES) {
         assert.isTrue(
           loaded.some((url) => url.endsWith(`/packages/provider-${name}/src/server/driver.ts`)),
           name,

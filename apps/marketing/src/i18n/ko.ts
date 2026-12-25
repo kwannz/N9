@@ -41,7 +41,7 @@ export const ko: Messages = {
     readPost: "X에서 {handle}님의 게시물 읽기",
     harnessTitle: "쓰던 구독, 또는 Berserk",
     harnessBody:
-      "이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 구독이 없다면 N9 안에서 Berserk에 로그인하세요. Claude Code, Codex, N9 Harness를 알아서 설정합니다.",
+      "이미 쓰고 있는 계정으로 Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 연결하세요. 구독이 없다면 N9 안에서 Berserk에 로그인하세요. Claude Code, Codex를 알아서 설정합니다.",
     googleSignIn: "Google 로그인",
     harnessPoints: [
       "쓰던 요금제, 또는 선불 Berserk 크레딧.",
@@ -154,7 +154,7 @@ export const ko: Messages = {
         items: [
           {
             q: "Berserk가 무엇인가요?",
-            a: `N9에서 모델을 쓰는 권장 방법으로, ${BERSERK_HOST}의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex, N9 Harness를 설정하고 새 스레드에 Berserk를 사용합니다. 충전과 결제는 Berserk가 처리합니다.`,
+            a: `N9에서 모델을 쓰는 권장 방법으로, ${BERSERK_HOST}의 선불 모델 게이트웨이입니다. Settings → Providers에서 로그인하면 N9가 계정의 그룹마다 Claude Code, Codex를 설정하고 새 스레드에 Berserk를 사용합니다. 충전과 결제는 Berserk가 처리합니다.`,
           },
           {
             q: "Claude Code나 Codex 구독을 쓸 수 있나요?",

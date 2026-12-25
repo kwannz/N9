@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type { OrchestrationV2PlanStep } from "@n9tools/contracts";
 import * as fc from "fast-check";
 
-import { hasTodoList, todoListPlanStatus, todoListSteps } from "./todoList.ts";
+import { todoListPlanStatus, todoListSteps } from "./todoList.ts";
 
 const todoArbitrary = fc.record({
   content: fc.oneof(
@@ -68,29 +68,6 @@ describe("todoListSteps", () => {
         },
       ),
     );
-  });
-
-  it("∀ input: hasTodoList is false only when there is no list, which yields no steps", () => {
-    fc.assert(
-      fc.property(
-        fc.oneof(
-          fc.anything(),
-          fc.record({ todos: fc.oneof(fc.string(), fc.integer(), fc.constant(null)) }),
-          fc.array(todoArbitrary, { maxLength: 4 }).map((todos) => ({ todos })),
-          fc.array(todoArbitrary, { maxLength: 4 }).map((todos) => ({
-            type: "record",
-            value: { todos },
-          })),
-        ),
-        (input) => {
-          if (!hasTodoList(input)) assert.deepStrictEqual(todoListSteps(input), []);
-          if (todoListSteps(input).length > 0) assert.isTrue(hasTodoList(input));
-        },
-      ),
-    );
-    // An explicitly emptied list is still a list (it clears the plan), unlike missing todos.
-    assert.isTrue(hasTodoList({ todos: [] }));
-    assert.isFalse(hasTodoList({}));
   });
 
   it("∀ steps: the plan completes iff every step completed", () => {

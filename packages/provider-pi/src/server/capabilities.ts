@@ -99,30 +99,3 @@ export const PiProviderCapabilitiesV2 = {
     nativeRequestIds: "strong",
   },
 } satisfies OrchestrationV2ProviderCapabilities;
-
-/** Per-section capability overrides a Pi flavor (N9 Harness) may declare. */
-export type PiAdapterCapabilityOverrides = {
-  readonly [K in keyof OrchestrationV2ProviderCapabilities]?: Partial<
-    OrchestrationV2ProviderCapabilities[K]
-  >;
-};
-
-export function mergePiCapabilities(
-  overrides: PiAdapterCapabilityOverrides | undefined,
-): OrchestrationV2ProviderCapabilities {
-  if (overrides === undefined) return PiProviderCapabilitiesV2;
-  return {
-    sessions: { ...PiProviderCapabilitiesV2.sessions, ...overrides.sessions },
-    threads: { ...PiProviderCapabilitiesV2.threads, ...overrides.threads },
-    turns: { ...PiProviderCapabilitiesV2.turns, ...overrides.turns },
-    streaming: { ...PiProviderCapabilitiesV2.streaming, ...overrides.streaming },
-    tools: { ...PiProviderCapabilitiesV2.tools, ...overrides.tools },
-    approvals: { ...PiProviderCapabilitiesV2.approvals, ...overrides.approvals },
-    planning: { ...PiProviderCapabilitiesV2.planning, ...overrides.planning },
-    subagents: { ...PiProviderCapabilitiesV2.subagents, ...overrides.subagents },
-    context: { ...PiProviderCapabilitiesV2.context, ...overrides.context },
-    checkpointing: { ...PiProviderCapabilitiesV2.checkpointing, ...overrides.checkpointing },
-    identity: { ...PiProviderCapabilitiesV2.identity, ...overrides.identity },
-    runtimePolicy: { ...PiProviderCapabilitiesV2.runtimePolicy, ...overrides.runtimePolicy },
-  };
-}

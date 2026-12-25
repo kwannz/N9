@@ -41,7 +41,7 @@ export const de: Messages = {
     readPost: "Beitrag von {handle} auf X lesen",
     harnessTitle: "Dein Abo oder Berserk",
     harnessBody:
-      "Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Kein Abo? Melde dich in N9 bei Berserk an, und N9 richtet Claude Code, Codex und N9 Harness für dich ein.",
+      "Verbinde Claude Code, Codex, Antigravity, OpenCode, Grok Build oder Muse Code mit den Zugangsdaten, die du schon hast. Kein Abo? Melde dich in N9 bei Berserk an, und N9 richtet Claude Code und Codex für dich ein.",
     googleSignIn: "Google-Anmeldung",
     harnessPoints: [
       "Dein Abo oder Prepaid-Guthaben bei Berserk.",
@@ -157,7 +157,7 @@ export const de: Messages = {
         items: [
           {
             q: "Was ist Berserk?",
-            a: `Der empfohlene Weg zu Modellen in N9: ein Prepaid-Modell-Gateway auf ${BERSERK_HOST}. Melde dich in Settings → Providers an, und N9 richtet für jede Gruppe deines Kontos Claude Code, Codex und N9 Harness ein und nutzt Berserk für neue Threads. Aufladungen und Abrechnung laufen über Berserk.`,
+            a: `Der empfohlene Weg zu Modellen in N9: ein Prepaid-Modell-Gateway auf ${BERSERK_HOST}. Melde dich in Settings → Providers an, und N9 richtet für jede Gruppe deines Kontos Claude Code und Codex ein und nutzt Berserk für neue Threads. Aufladungen und Abrechnung laufen über Berserk.`,
           },
           {
             q: "Kann ich mein Claude-Code- oder Codex-Abo nutzen?",

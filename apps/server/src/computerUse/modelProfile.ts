@@ -57,9 +57,6 @@ const DRIVERS: Readonly<Record<string, DriverRule>> = {
   pi: { images: "filters", textBudgetBytes: DEFAULT_TEXT_BUDGET },
   // McpToolExposure.ts: Antigravity moves inline results past about 10 KB to a file.
   antigravity: { images: "forwards", textBudgetBytes: 8_000 },
-  // provider-n9 modelsConfig.ts declares image input for the models modelVision.ts knows; Pi
-  // replaces images with a note for every other one.
-  n9: { images: "forwards", textBudgetBytes: DEFAULT_TEXT_BUDGET },
   // Meta's docs: "Only include images in user-role messages".
   muse: { images: "drops", textBudgetBytes: DEFAULT_TEXT_BUDGET },
 };
