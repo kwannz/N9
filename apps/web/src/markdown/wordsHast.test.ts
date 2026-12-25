@@ -81,6 +81,10 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">kept text and <a>bad</a></p>',
   ],
   [
+    "[draft](n9://new?prompt=Fix%20it) and [thread](n9://threads/env-1/thread-1)",
+    '<p dir="ltr"><a href="n9://new?prompt=Fix%20it">draft</a> and <a href="n9://threads/env-1/thread-1">thread</a></p>',
+  ],
+  [
     "Changed **`a.ts`**: and *[b.ts](/b.ts)*, done",
     '<p dir="ltr">Changed <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><strong><code data-inline-code="" dir="ltr">a.ts</code></strong>:</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><em><a href="/b.ts">b.ts</a></em>,</span> done</p>',
   ],
