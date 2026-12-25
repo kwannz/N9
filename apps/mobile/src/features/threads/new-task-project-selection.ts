@@ -41,12 +41,17 @@ function selectOpenProjectScopeMember(
       rank(left) - rank(right) ||
       Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
   );
-  return open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ?? open[0];
+  // A chosen environment keeps its work while unreachable: the task waits for it to reconnect.
+  return (
+    open.find((project) => project.environmentId === preferredEnvironmentId) ??
+    open.find((project) => connectedEnvironmentIds.has(project.environmentId)) ??
+    open[0]
+  );
 }
 
 /**
- * Picker scopes have an open copy; prefer a connected one, then the selected environment, with a
- * repository root ahead of a sub-folder.
+ * Picker scopes have an open copy; take the chosen environment's, else prefer a connected one, with
+ * a repository root ahead of a sub-folder.
  */
 export function getProjectScopeSelectionTarget(
   scope: HomeProjectScope,
@@ -86,10 +91,13 @@ export function resolveNewTaskScratchOption(input: {
     readonly connectionState: EnvironmentConnectionPhase;
   }>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  /** Null while the task is on no environment; a chosen one is never swapped for another. */
+  readonly chosenEnvironmentId: EnvironmentId | null;
 }) {
   const offering = input.environments.filter(
     (environment) =>
+      (input.chosenEnvironmentId === null ||
+        environment.environmentId === input.chosenEnvironmentId) &&
       (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null,
   );
   const ready = offering.filter(
@@ -99,10 +107,7 @@ export function resolveNewTaskScratchOption(input: {
         input.serverConfigs.get(environment.environmentId),
       ) !== null,
   );
-  const candidates = ready.length > 0 ? ready : offering;
-  const environment =
-    candidates.find((candidate) => candidate.environmentId === input.selectedEnvironmentId) ??
-    candidates[0];
+  const environment = ready[0] ?? offering[0];
   return environment ? { environmentId: environment.environmentId, ready: ready.length > 0 } : null;
 }
 

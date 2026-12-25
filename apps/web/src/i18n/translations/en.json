@@ -24322,5 +24322,11 @@
   "f82b9e072b524b3a": "Could not reset computer use access",
   "3e61f2e6c2d4cbca": "Computer use access was reset",
   "88ffe12a25b4d1a9": "Resetting access…",
-  "e1d53e5a79790814": "Reset access"
+  "e1d53e5a79790814": "Reset access",
+  "200202734fc102ce": [["environment"], " does not offer threads without a project."],
+  "5f4a68425534ae06": [
+    ["environment"],
+    " is not connected. Reconnect it or choose another machine."
+  ],
+  "0442b0be13f4904f": "This app has no connection to that machine. Add it in Settings or choose another machine."
 }

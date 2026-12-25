@@ -1,3 +1,4 @@
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 import { EnvironmentId, ProjectId } from "@n9tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -61,7 +62,7 @@ function makeScope(projects: ReadonlyArray<EnvironmentProject>): HomeProjectScop
 }
 
 describe("getProjectScopeSelectionTarget", () => {
-  it("prefers a connected copy of a project that spans environments", () => {
+  it("stays on the chosen machine, else prefers a connected copy", () => {
     const mac = makeProject("n9code", "mac");
     const server = makeProject("n9code", "server");
     const target = (connected: ReadonlyArray<string>, preferred: string | null = null) =>
@@ -71,7 +72,8 @@ describe("getProjectScopeSelectionTarget", () => {
         new Set(connected.map((id) => EnvironmentId.make(id))),
       );
     expect(target(["server"])).toBe(server);
-    expect(target(["server"], "mac")).toBe(server);
+    // A chosen machine keeps the task even while it is unreachable.
+    expect(target(["server"], "mac")).toBe(mac);
     expect(target(["mac", "server"], "server")).toBe(server);
     expect(target(["mac", "server"])).toBe(mac);
     // With nothing connected, the usual order still applies.
@@ -222,19 +224,24 @@ describe("resolveNewTaskScratchOption", () => {
   const environmentId = EnvironmentId.make("environment");
   const otherId = EnvironmentId.make("other");
 
-  it("keeps the selected environment when every offering environment is connected", () => {
-    expect(
+  it("never moves to another environment while the chosen one is unreachable", () => {
+    const option = (
+      connectionState: EnvironmentConnectionPhase,
+      chosenEnvironmentId: EnvironmentId | null,
+    ) =>
       resolveNewTaskScratchOption({
         environments: [
           { environmentId: otherId, connectionState: "connected" },
-          { environmentId, connectionState: "connected" },
+          { environmentId, connectionState },
         ],
         serverConfigs: new Map([
           [environmentId, { scratchWorkspaceRoot: "/scratch" }],
           [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
         ]),
-        selectedEnvironmentId: environmentId,
-      }),
-    ).toEqual({ environmentId, ready: true });
+        chosenEnvironmentId,
+      });
+    expect(option("connected", environmentId)).toEqual({ environmentId, ready: true });
+    expect(option("offline", environmentId)).toEqual({ environmentId, ready: false });
+    expect(option("offline", null)).toEqual({ environmentId: otherId, ready: true });
   });
 });

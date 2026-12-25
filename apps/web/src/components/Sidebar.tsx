@@ -3582,6 +3582,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
+        routeEnvironmentId: newThreadContext.routeThreadRef?.environmentId ?? null,
         handleNewThread: startThread,
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
@@ -4284,7 +4285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ...new Set(chats.map((thread) => thread.environmentId)),
                               ]}
                               currentEnvironmentId={
-                                newThreadContext.activeThread?.environmentId ??
+                                newThreadContext.routeThreadRef?.environmentId ??
                                 newThreadContext.activeDraftThread?.environmentId ??
                                 null
                               }

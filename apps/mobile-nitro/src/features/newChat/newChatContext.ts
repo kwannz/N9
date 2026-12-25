@@ -14,7 +14,12 @@ import { useMemo } from "react";
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
-import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import {
+  defaultWorkspaceMode,
+  type NewChatDraft,
+  projectSettingsOf,
+  resolveNewChatTarget,
+} from "../../state/newChat.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
@@ -107,11 +112,7 @@ export function useNewChatContext(draft: NewChatDraft) {
     const entry = targetById.get(id);
     return entry !== undefined ? [entry] : [];
   });
-  const target =
-    (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
-    defaultTargets.find((entry) => entry.connected) ??
-    defaultTargets[0] ??
-    null;
+  const target = resolveNewChatTarget(draft.environmentId, defaultTargets);
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const environmentAllProjects = allProjects.filter(
@@ -184,6 +185,13 @@ export function useNewChatContext(draft: NewChatDraft) {
   );
 
   return {
+    /** The draft names an environment that was removed or turned off. */
+    environmentGone: catalog.isReady && draft.environmentId !== null && target === null,
+    /** Its name, while the app still has it. */
+    goneEnvironmentLabel:
+      draft.environmentId === null
+        ? null
+        : (catalog.entries.get(draft.environmentId)?.target.label ?? null),
     targets,
     allProjects,
     target,

@@ -12,6 +12,7 @@ import * as projectsState from "../state/projects";
 import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
+import * as scratchProject from "../hooks/useScratchProject";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { selectProjectGroupingSettings } from "@n9tools/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
@@ -74,6 +75,41 @@ describe("new thread commands", () => {
         projectId: scenario.count === 1 ? "active" : "idle",
       });
     }
+  });
+
+  it("never starts elsewhere while the thread on screen is not loaded", async () => {
+    using _projects = vi.spyOn(entities, "readProjects").mockReturnValue([project("active")]);
+    using _ready = vi
+      .spyOn(projectsState, "defaultProjectFallbackReadyAtom")
+      .mockReturnValue(Atom.make(true));
+    using openPicker = vi.spyOn(commandPalette, "openCommandPalette").mockImplementation(() => {});
+    const handleNewThread = vi.fn(async () => {});
+    using _handler = vi
+      .spyOn(newThread, "createNewThreadHandler")
+      .mockReturnValue(handleNewThread as never);
+    const startScratchThread = vi.fn(async () => {});
+    using _scratch = vi.spyOn(scratchProject, "createScratchProjectActions").mockReturnValue({
+      scratchEnvironmentId: (current: EnvironmentId | null) => current ?? "local",
+      startScratchThread,
+    } as never);
+    using register = vi.spyOn(dispatcher, "registerCommands").mockReturnValue(() => {});
+    const router = {
+      state: { matches: [{ params: { environmentId: "remote", threadId: "unloaded" } }] },
+    } as unknown as AnyRouter;
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const commands = register.mock.calls[0]![0];
+    const event = {
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    commands["chat.newWithoutProject"]!(event);
+    expect(startScratchThread).toHaveBeenCalledExactlyOnceWith("remote");
+
+    commands["chat.newLocal"]!(event);
+    await vi.waitFor(() => expect(openPicker).toHaveBeenCalledWith({ open: "new-thread-in" }));
+    expect(handleNewThread).not.toHaveBeenCalled();
   });
 
   it("starts in the project the sidebar is filtered to without opening the picker", () => {
