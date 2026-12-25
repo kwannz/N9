@@ -129,6 +129,11 @@ describe("SidebarVersionControl", () => {
     await expect
       .element(screen.getByTestId("sidebar-new-version-tag"))
       .toHaveTextContent("↗ v0.3.6");
+    // Both sit on the sidebar artwork, so neither may let it show through.
+    for (const tag of ["sidebar-version-tag", "sidebar-new-version-tag"]) {
+      const { backgroundColor } = getComputedStyle(screen.getByTestId(tag).element());
+      expect(backgroundColor, tag).not.toMatch(/\/|rgba|transparent/);
+    }
 
     await userEvent.click(screen.getByTestId("sidebar-version-tag"));
     await expect

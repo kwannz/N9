@@ -672,7 +672,7 @@ function useSidebarThreads(input: {
   const projectRows =
     projectFolders === null ? null : sidebarProjectRows(projectFolders, sections, isRouteRow);
   const listedActiveThreads =
-    projectRows === null ? activeThreads : [...projectRowThreads(projectRows), ...shownChats];
+    projectRows === null ? activeThreads : [...shownChats, ...projectRowThreads(projectRows)];
   const orderedThreads = [
     ...pinnedThreads,
     ...listedActiveThreads,
@@ -2400,7 +2400,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         settledCount ===
         0
     ) {
-      // The Projects and Chats headers show even when nothing is listed.
+      // The Chats and Projects headers show even when nothing is listed.
       return projectFolders === null ? [] : [{ kind: "marker", marker: "active-placeholder" }];
     }
     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
@@ -4124,7 +4124,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       />,
                     ];
                     for (const item of sidebarListItems) {
-                      // The Projects and Chats sections draw active rows in their own place below.
+                      // The Chats and Projects sections draw active rows in their own place below.
                       if (
                         projectRows !== null &&
                         item.kind !== "marker" &&
@@ -4145,6 +4145,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const projectsRow = sidebarSectionRowId("projects");
                         const chatsRow = sidebarSectionRowId("chats");
                         const projectsCollapsed = sections.collapsed.includes("projects");
+                        items.push(
+                          <SidebarSectionBar
+                            key={chatsRow}
+                            as="li"
+                            section="chats"
+                            count={chats.length}
+                            collapsed={sections.collapsed.includes("chats")}
+                            indicator={<SidebarHiddenThreadsDot threads={hiddenChats} />}
+                            onToggle={() => sectionActions.toggleSection("chats")}
+                          >
+                            <SidebarChatsMenu
+                              environmentIds={[
+                                ...new Set(chats.map((thread) => thread.environmentId)),
+                              ]}
+                              currentEnvironmentId={
+                                newThreadContext.activeThread?.environmentId ??
+                                newThreadContext.activeDraftThread?.environmentId ??
+                                null
+                              }
+                              sort={sections.chatSort}
+                              settledExpanded={settledShelfExpanded}
+                              onSort={sectionActions.setChatSort}
+                              onToggleSettled={toggleSettledShelf}
+                              onNewGroup={() => openChatGroupDialog(null)}
+                            />
+                          </SidebarSectionBar>,
+                        );
+                        for (const thread of shownChats) {
+                          const key = threadShellKey(thread);
+                          const outline = outlines.get(key);
+                          if (outline?.members[0] === thread)
+                            items.push(renderGroupHeading(outline, chatsRow));
+                          if (!outline?.collapsed || key === routeRowThreadKey)
+                            items.push(renderThreadRow(thread, "active", chatsRow));
+                        }
                         items.push(
                           <SidebarSectionBar
                             key={projectsRow}
@@ -4258,41 +4293,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
-                        }
-                        items.push(
-                          <SidebarSectionBar
-                            key={chatsRow}
-                            as="li"
-                            section="chats"
-                            count={chats.length}
-                            collapsed={sections.collapsed.includes("chats")}
-                            indicator={<SidebarHiddenThreadsDot threads={hiddenChats} />}
-                            onToggle={() => sectionActions.toggleSection("chats")}
-                          >
-                            <SidebarChatsMenu
-                              environmentIds={[
-                                ...new Set(chats.map((thread) => thread.environmentId)),
-                              ]}
-                              currentEnvironmentId={
-                                newThreadContext.activeThread?.environmentId ??
-                                newThreadContext.activeDraftThread?.environmentId ??
-                                null
-                              }
-                              sort={sections.chatSort}
-                              settledExpanded={settledShelfExpanded}
-                              onSort={sectionActions.setChatSort}
-                              onToggleSettled={toggleSettledShelf}
-                              onNewGroup={() => openChatGroupDialog(null)}
-                            />
-                          </SidebarSectionBar>,
-                        );
-                        for (const thread of shownChats) {
-                          const key = threadShellKey(thread);
-                          const outline = outlines.get(key);
-                          if (outline?.members[0] === thread)
-                            items.push(renderGroupHeading(outline, chatsRow));
-                          if (!outline?.collapsed || key === routeRowThreadKey)
-                            items.push(renderThreadRow(thread, "active", chatsRow));
                         }
                         continue;
                       }
