@@ -667,6 +667,14 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
 }
 
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
+const providerStreamFailureCode = (error: unknown): string | undefined => {
+  if (!isRunExecutionIngestError(error) || !isProviderEventStreamError(error.cause)) {
+    return undefined;
+  }
+  return error.cause.releaseDetail === undefined
+    ? "provider_stream_closed"
+    : "provider_session_released";
+};
 
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
   "RunExecutionIngestError",
@@ -2685,6 +2693,8 @@ export const layer: Layer.Layer<
                               knownProviderFailureMessage(squashed) ??
                               userFacingDatabaseErrorMessage(squashed),
                             class: "unknown",
+                            // The banner and issue reports show the code as the diagnosis.
+                            code: providerStreamFailureCode(squashed),
                           }),
                           latestItemOrdinal + 1,
                         ),

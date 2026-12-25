@@ -220,7 +220,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const spawnFailed = (cause: unknown) =>
     new PiRpcError({
       operation: "spawn",
-      detail: `could not start \`${options.command}\`. Install Pi with \`npm install -g --ignore-scripts @earendil-works/pi-coding-agent\` and make sure it is on the server's PATH, or set the instance's binary path`,
+      detail: `could not start \`${options.command}\`. Install Pi in N9 under Settings → Providers, or with \`npm install -g --ignore-scripts @earendil-works/pi-coding-agent\` and make sure it is on the server's PATH, or set the instance's binary path`,
       cause,
     });
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {

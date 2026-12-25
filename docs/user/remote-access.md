@@ -68,6 +68,8 @@ In the desktop app, open **Settings → Environments → Add environment → SSH
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
+- After you update the desktop app, it also updates the N9 server on each SSH host the next time it connects. If threads, background tasks or terminal commands are still running there, or N9 cannot check, the older server keeps running and N9 tells you the update is waiting. Once that work finishes, it updates the next time the app opens its SSH connection, for example after you restart the app. To update sooner, choose **Update now** in the notice or in **Settings → Environments**; this interrupts the work on that host.
+- Quitting the desktop app stops the servers it started over SSH unless work is still running there. Switching an environment off or removing it always stops its server.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `n9 auth session revoke <id>`.
 - If you open the N9 app on the host itself while a server started over SSH uses the host's default N9 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer N9 version is left running, and the app explains how to stop it.
 
@@ -101,6 +103,8 @@ Link two N9 machines so agents on one can launch, message, delegate to, and mana
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+- **Commands**: An agent can run a single command on a linked machine and read its output. This needs **Full access** in the thread and on the link, and both machines on a version that supports it. A command has at most 45 seconds, takes no input, and everything it started ends with it.
+- **Where a conversation runs**: Linking a machine does not move the conversation. The thread and its files stay where they were until you [move the thread](#continue-a-thread-on-another-machine). Tell the agent you want to work on the other machine and it offers the move in a card. While you have more than one machine, the thread's header names the one it runs on.
 
 ### Read a linked machine's threads
 

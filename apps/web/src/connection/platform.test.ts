@@ -24,6 +24,8 @@ import {
   secondaryRegistrationsToRetainAfterTopologyRead,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import { appAtomRegistry } from "../rpc/atomRegistry.ts";
+import { forgetSshServerUpdate, waitingSshServerUpdatesAtom } from "../state/sshServerUpdates.ts";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",
@@ -279,6 +281,34 @@ describe("desktop SSH pairing", () => {
       expect(prepared.bearerToken).toBe("saved-token");
       expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
+    }),
+  );
+
+  it.effect("tracks a host whose update waits until it updates or disconnects", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment-ssh");
+      const waiting = () => appAtomRegistry.get(waitingSshServerUpdatesAtom).get(environmentId);
+      const connect = (serverUpdateWaiting?: "busy") => {
+        const bridge = makeBridge([]);
+        vi.spyOn(bridge, "ensureSshEnvironment").mockResolvedValue({
+          ...SSH_BOOTSTRAP,
+          ...(serverUpdateWaiting === undefined ? {} : { serverUpdateWaiting }),
+        });
+        return prepareDesktopSshEnvironment(bridge, {
+          target: TARGET,
+          expectedEnvironmentId: environmentId,
+          bearerToken: "saved-token",
+        });
+      };
+
+      yield* connect("busy");
+      expect(waiting()?.work).toBe("busy");
+      yield* connect();
+      expect(waiting()).toBeUndefined();
+
+      yield* connect("busy");
+      forgetSshServerUpdate(TARGET);
+      expect(waiting()).toBeUndefined();
     }),
   );
 

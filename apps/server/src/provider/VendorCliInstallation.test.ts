@@ -137,6 +137,44 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.live(
+    "runs Pi's real command with npm and finds the CLI, or names npm when it is missing",
+    () =>
+      Effect.gen(function* () {
+        const { fs, home, env } = yield* makeHarness("");
+        const service = yield* VendorCliInstallation.make().pipe(
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+        const install = Effect.gen(function* () {
+          const started = yield* service.start({ driver: "pi", env });
+          return yield* service.changes("pi").pipe(
+            Stream.filter(
+              (state) => state.operationId === started.operationId && isTerminal(state),
+            ),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+        });
+        const withoutNpm = yield* install;
+        assert.strictEqual(withoutNpm.phase, "failed");
+        assert.include(withoutNpm.message ?? "", "npm");
+
+        // Like npm, puts the package's bin in `<prefix>/bin`.
+        const npm = `#!/bin/sh
+while [ "$1" != "--prefix" ]; do shift; done
+mkdir -p "$2/bin"
+printf '#!/bin/sh\\necho 1.11.0\\n' > "$2/bin/pi"
+chmod +x "$2/bin/pi"
+`;
+        yield* fs.writeFileString(`${home}/tools/npm`, npm, { mode: 0o755 });
+        assert.deepInclude(yield* install, {
+          phase: "succeeded",
+          executablePath: `${home}/.local/bin/pi`,
+          installedVersion: "1.11.0",
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.live("cancel stops the script and the processes it started", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

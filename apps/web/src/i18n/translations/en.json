@@ -6687,7 +6687,7 @@
     ]
   ],
   "84a51776fda6da9b": "The agent is actively controlling these browsers. Closing them may interrupt the current browser actions.",
-  "88d8ce135f11e28b": "Install Antigravity in provider settings before sending.",
+  "4e3e6a4fca4e0e98": ["Install ", ["provider"], " in provider settings before sending."],
   "53bacacd1fa6358a": "Sign in to Antigravity in provider settings before sending.",
   "47fd65cf7c3ce204": "Choose an Antigravity model before sending.",
   "ceedf38fa845ab44": "Refresh Antigravity models in provider settings before sending.",
@@ -9414,6 +9414,7 @@
   "636ff2633ab8e813": "Use bundled frontend",
   "e1ee7933d7e81c9e": "Error report",
   "dc51ec5b41e61ba0": "Home",
+  "a75e835d1c24f46c": "Couldn’t start a new thread",
   "a1c2e064ead9e88d": "Couldn’t start a new thread",
   "c9f0735ef91f895b": "The project is still available. Try opening the draft again.",
   "b3036052b23a9f21": "Could not open the link",
@@ -24247,6 +24248,58 @@
   "3e61f2e6c2d4cbca": "Computer use access was reset",
   "88ffe12a25b4d1a9": "Resetting access…",
   "e1d53e5a79790814": "Reset access",
+  "200202734fc102ce": [["environment"], " does not offer threads without a project."],
+  "5f4a68425534ae06": [
+    ["environment"],
+    " is not connected. Reconnect it or choose another machine."
+  ],
+  "0442b0be13f4904f": "This app has no connection to that machine. Add it in Settings or choose another machine.",
+  "f95d848d6edec4ef": "Update now",
+  "a771f8d3d248d80d": [
+    "Update N9 on ",
+    ["label"],
+    " now? Threads and terminal commands running there will be interrupted."
+  ],
+  "202cffb4db76f003": ["Could not update N9 on ", ["label"]],
+  "d1e6c18296e7c155": ["N9 update waiting on ", ["label"]],
+  "526711b0e70e3caa": "Threads or terminal commands are still running there, so the older version keeps running. It updates the next time you connect after they finish.",
+  "aa5528183693e4e3": "N9 could not check whether work is still running there, so the older version keeps running. If this notice keeps coming back, update it now.",
+  "045832306c700df7": "Update waiting",
   "e0c1bb14dd2d4ded": "Read by Codex in every project on this machine.",
-  "46b305c567c66432": "Read by Claude Code in every project on this machine."
+  "46b305c567c66432": "Read by Claude Code in every project on this machine.",
+  "5722555e9e3b5aea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command on a linked machine"],
+        "other": ["Ran ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "aaceb486d8b211c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command on a linked machine"],
+        "other": ["Tried to run ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "280792193ed1db89": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a command on a linked machine",
+        "declined": "Declined to run a command on a linked machine",
+        "failed": "Failed to run a command on a linked machine",
+        "inProgress": "Running a command on a linked machine",
+        "other": "Running a command on a linked machine",
+        "stopped": "Stopped running a command on a linked machine"
+      }
+    ]
+  ],
+  "5460814064ad10b2": "Run a command on a linked machine"
 }

@@ -185,11 +185,7 @@ export function SidebarVersionControlView({
           />
         }
       >
-        <Badge
-          data-testid="sidebar-version-tag"
-          size="sm"
-          variant={status.hasUpdate ? "info" : "secondary"}
-        >
+        <Badge data-testid="sidebar-version-tag" size="sm" variant="secondary">
           {currentLabel}
         </Badge>
         {status.hasUpdate && availableLabel ? (

@@ -283,6 +283,7 @@ vi.mock("../uiStateStore", () => ({
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import { subscribeOpenDraftReveal } from "../lib/openDraftReveal";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
 describe.each([
@@ -326,9 +327,53 @@ describe.each([
       startFromOrigin: false,
     });
   });
+
+  it("keeps a draft for a project just added over SSH on that host", async () => {
+    testState.reset(draft);
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { environmentPicked: true },
+    );
+
+    // Load balancing leaves only a "manual" draft where it is.
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      opened?.draftId,
+      expect.objectContaining({ environmentSelection: "manual", loadBalancedEnvironmentId: null }),
+    );
+  });
 });
 
 describe("useNewThreadHandler", () => {
+  it.each([
+    ["mapped to the project", "draft-open"],
+    ["not mapped to the project", null],
+  ])("answers a repeat request when the open empty draft is %s", async (_, storedDraftId) => {
+    testState.reset(
+      storedDraftId === null
+        ? null
+        : {
+            draftId: storedDraftId,
+            environmentId: "environment-ssh",
+            promotedTo: null,
+            threadId: "thread-open",
+          },
+    );
+    testState.openEmptyDraft("draft-open");
+    const onReveal = vi.fn();
+    using stack = new DisposableStack();
+    stack.defer(subscribeOpenDraftReveal("draft-open" as never, onReveal));
+
+    await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+    expect(onReveal).toHaveBeenCalledOnce();
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

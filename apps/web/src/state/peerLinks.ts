@@ -71,6 +71,17 @@ export function useLinkedEnvironments(
   });
 }
 
+/**
+ * The name of the machine `environmentId`'s threads run on, while this client has other machines
+ * or that one links to some; null when there is only one place to run.
+ */
+export function useThreadMachineName(environmentId: EnvironmentId): string | null {
+  const identities = useEnvironmentIdentities();
+  const linked = useLinkedEnvironments(environmentId);
+  if (identities.length <= 1 && linked.size === 0) return null;
+  return identities.find((identity) => identity.environmentId === environmentId)?.label ?? null;
+}
+
 export function usePeerLinkHosts() {
   const { environments } = useEnvironments();
   const supported = environments.filter(

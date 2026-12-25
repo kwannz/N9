@@ -499,8 +499,10 @@ export function planHandoffTurnMessage(input: {
 const START_GAVE_UP_MESSAGE =
   "N9 could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
-const startFailureMessage = (error: Error): string => {
+const startFailureMessage = (error: Error): string | undefined => {
   const nestedCause = "cause" in error ? error.cause : undefined;
+  // Its message is only an internal session id; makeProviderFailure says what failed and what to do.
+  if (isProviderAdapterOpenSessionError(nestedCause)) return undefined;
   return (
     knownProviderFailureMessage(error) ??
     (nestedCause instanceof Error

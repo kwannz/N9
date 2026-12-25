@@ -62,6 +62,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@n9tools/provider-core/server/adapterDriver";
 import {
+  knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@n9tools/provider-core/server/failure";
@@ -3064,7 +3065,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                   ? null
                   : makeProviderFailure({
                       cause,
-                      message: "Pi process exited unexpectedly.",
+                      message:
+                        knownProviderFailureMessage(cause) ?? "Pi process exited unexpectedly.",
                       class: "transport_error",
                     });
                 yield* finalizeTurn(state, false);

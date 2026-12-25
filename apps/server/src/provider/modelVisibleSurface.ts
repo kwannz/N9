@@ -97,6 +97,7 @@ import {
   gateExhaustedNotice,
 } from "../orchestration-v2/turnEndGateText.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import { ProcessRunner } from "../processRunner.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -296,6 +297,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(ProviderRegistry)({}),
+  Layer.mock(ProcessRunner)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(GitManager)({}),

@@ -64,7 +64,8 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
   },
   ProviderAdapterOpenSessionError: {
     summary: "The provider session could not be opened",
-    guidance: "Check that the provider is installed and signed in, then retry the turn.",
+    guidance:
+      "Check that the provider is installed and signed in, then retry the turn. If it keeps failing, check the server logs.",
   },
   ProviderAdapterResumeThreadError: {
     summary: "The provider conversation could not be resumed",
@@ -104,7 +105,44 @@ const CODEX_PERMISSION_PROFILE_REJECTION =
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  startup_unanswered: "the provider started but did not answer N9 in time",
 };
+
+// N9's own transport errors. Their messages and causes can quote provider output, so only
+// what each one means is shown.
+const TRANSPORT_FAILURE_REASONS: Partial<Record<string, string>> = {
+  AcpInputStreamEndedError: "the provider closed its connection to N9",
+  AcpProtocolParseError: "the provider sent a message N9 could not read",
+  AcpTransportError: "N9 lost its connection to the provider process",
+  CodexAppServerInputStreamEndedError: "the provider closed its connection to N9",
+  CodexAppServerProtocolParseError: "the provider sent a message N9 could not read",
+  CodexAppServerTransportError: "N9 lost its connection to the provider process",
+  ProviderModuleLoadError: "N9 could not load its support for this provider",
+};
+
+/** Names a missing or blocked program or file without its path. */
+function platformFailureReason(error: object): string | undefined {
+  const { module, _tag } = ((error as Record<string, unknown>).reason ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const program = module === "ChildProcess";
+  if (!program && module !== "FileSystem") return undefined;
+  if (_tag === "NotFound") {
+    return program
+      ? "its program was not found on the server"
+      : "a file or folder it needs was not found on the server";
+  }
+  if (_tag === "PermissionDenied") {
+    return program
+      ? "N9 was denied permission to run its program"
+      : "N9 was denied access to a file or folder it needs";
+  }
+  return undefined;
+}
+
+// describePiStdoutClosure in provider-pi; every other Pi RPC detail can quote Pi.
+const PI_EXIT_DETAIL = /^pi process (?:exited with code -?\d{1,10}|closed stdout)$/u;
 
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
@@ -187,11 +225,34 @@ function curatedCauseMessages(cause: unknown): {
           }
           break;
         }
-        case "PiRpcError":
-          // Only the spawn failure carries fixed, actionable text; Pi's runtime errors stay hidden.
-          if ((cause as Record<string, unknown>).operation === "spawn") {
+        case "PiRpcError": {
+          // Only spawn failures and exits carry fixed, actionable text; Pi's runtime errors stay hidden.
+          const { operation, detail } = cause as Record<string, unknown>;
+          if (operation === "spawn") {
             return { known: stringField(cause, "message"), category: categoryMessage() };
           }
+          if (typeof detail === "string" && PI_EXIT_DETAIL.test(detail)) {
+            const exit = detail.replace(/^pi/u, "Pi");
+            const stage = category === undefined ? exit : `${category.summary}: ${exit}`;
+            return {
+              known: `${stage}. Run \`pi\` in a terminal on the server to see why, then retry the turn.`,
+              category: categoryMessage(),
+            };
+          }
+          break;
+        }
+        case "ProviderAdapterEventStreamError": {
+          const { releaseDetail } = cause as Record<string, unknown>;
+          if (typeof releaseDetail === "string") {
+            return {
+              known: `N9 closed the provider session before this turn finished: ${releaseDetail} Send the message again to continue.`,
+              category: categoryMessage(),
+            };
+          }
+          break;
+        }
+        case "PlatformError":
+          if (category !== undefined) reason ??= platformFailureReason(cause);
           break;
         case "CommandExecutionError": {
           // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
@@ -249,6 +310,12 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof tag === "string" && Object.hasOwn(PROVIDER_FAILURE_CATEGORIES, tag)) {
         category = PROVIDER_FAILURE_CATEGORIES[tag];
         reason = undefined;
+      } else if (
+        category !== undefined &&
+        typeof tag === "string" &&
+        Object.hasOwn(TRANSPORT_FAILURE_REASONS, tag)
+      ) {
+        reason ??= TRANSPORT_FAILURE_REASONS[tag];
       }
       cause = (cause as Record<string, unknown>).cause;
     } catch {

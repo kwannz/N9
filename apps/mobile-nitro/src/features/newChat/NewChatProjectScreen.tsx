@@ -44,8 +44,8 @@ import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
 /**
- * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on a connected environment,
- * the draft's environment first, a repository root ahead of a sub-folder.
+ * apps/mobile's getProjectScopeSelectionTarget: the group's open copy on the draft's environment,
+ * connected or not, else on a connected one, a repository root ahead of a sub-folder.
  */
 function selectionTarget(
   scope: HomeProjectScope,
@@ -62,7 +62,10 @@ function selectionTarget(
         Number(isRepositoryRootProject(right)) - Number(isRepositoryRootProject(left)),
     );
   return (
-    open.find((project) => connected.has(project.environmentId)) ?? open[0] ?? scope.representative
+    open.find((project) => project.environmentId === preferredEnvironmentId) ??
+    open.find((project) => connected.has(project.environmentId)) ??
+    open[0] ??
+    scope.representative
   );
 }
 
@@ -252,7 +255,11 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
             <PickerRow
               leading={<Icon name="text.bubble" size={18} color={theme.iconMuted} />}
               title={m(msg("No project"))}
-              subtitle={m(msg("Start a task without a project"))}
+              subtitle={
+                context.scratchReady || context.target === null
+                  ? m(msg("Start a task without a project"))
+                  : m(msg`${{ environment: context.target.label }} is not connected`)
+              }
               disabled={!context.scratchReady}
               onPress={() => void startScratch()}
             />
@@ -296,7 +303,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         ) : (
           <GroupedSection key="projects">
             {visible.map((scope) => {
-              const project = selectionTarget(scope, environmentId, connected);
+              const project = selectionTarget(scope, props.draft.environmentId, connected);
               return (
                 <PickerRow
                   key={scope.key}

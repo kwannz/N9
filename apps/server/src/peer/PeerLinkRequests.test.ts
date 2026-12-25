@@ -661,6 +661,10 @@ it.live("the agent asks without waiting, and the user links the box after its tu
       });
       expect(messages[0]!.text).toContain(box.environmentId);
       expect(messages[0]!.text).toContain("auto");
+      // Linking moved nothing, and a command there would be refused over this link.
+      expect(messages[0]!.text).toContain("still on this machine, not on Box");
+      expect(messages[0]!.text).toContain("n9_thread_handoff");
+      expect(messages[0]!.text).not.toContain("n9_terminal_run");
       expect(items).toHaveLength(1);
       expect(items[0]).toMatchObject({ type: "notification", summary: "Linked Box" });
 

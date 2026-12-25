@@ -220,11 +220,19 @@ export async function installLocalUpdate(
   }
 }
 
-export function SidebarUpdatePill() {
-  return <SidebarUpdateControl />;
-}
+type SidebarUpdatePlacement = "header" | "footer";
 
-function SidebarUpdateControl() {
+export function SidebarUpdatePill({
+  placement = "footer",
+  onBackdrop = false,
+}: {
+  readonly placement?: SidebarUpdatePlacement;
+  /** Artwork sits behind the header, so the bare icon needs the same white as its neighbours. */
+  readonly onBackdrop?: boolean;
+}) {
+  const inHeader = placement === "header";
+  const Slot = inHeader ? "div" : SidebarMenuItem;
+  const popupSide = inHeader ? "bottom" : "top";
   const state = useDesktopUpdateState();
   const gt = useGT();
   const messages = useMessages();
@@ -491,12 +499,19 @@ function SidebarUpdateControl() {
             ? { status: "downloading", percent: state.downloadPercent }
             : { status: "waiting" };
       control = (
-        <SidebarMenuItem className="@container/sidebar-update ml-auto flex min-w-8 flex-1">
+        <Slot
+          className={cn(
+            "@container/sidebar-update flex",
+            // The header has room for the icon alone; its popover holds the label and actions.
+            inHeader ? "w-8 shrink-0 [-webkit-app-region:no-drag]" : "ml-auto min-w-8 flex-1",
+          )}
+        >
           <SidebarUpdateCapsule
             run={run}
             current={everything.machines}
             local={local}
             icon={statusIcon}
+            popupSide={popupSide}
             {...(run.localVersion === null && action === "install" && window.desktopBridge
               ? {
                   onRestart: async () => {
@@ -514,7 +529,7 @@ function SidebarUpdateControl() {
                 }
               : {})}
           />
-        </SidebarMenuItem>
+        </Slot>
       );
     } else {
       const updateButton = (
@@ -525,18 +540,24 @@ function SidebarUpdateControl() {
           }
           aria-disabled={isInteractionDisabled || undefined}
           className={cn(
-            "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+            "inline-flex items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
+            inHeader ? "size-7 [-webkit-app-region:no-drag]" : "size-8",
             isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
             showUpdateIconState
               ? cn(
                   "bg-sidebar-control-surface text-sidebar-foreground",
                   !isInteractionDisabled && "hover:bg-sidebar-row-hover",
                 )
-              : cn(
-                  "text-(--sidebar-icon-color)",
-                  !isInteractionDisabled &&
-                    "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                ),
+              : onBackdrop
+                ? cn(
+                    "text-white/90",
+                    !isInteractionDisabled && "hover:bg-white/10 hover:text-white",
+                  )
+                : cn(
+                    "text-(--sidebar-icon-color)",
+                    !isInteractionDisabled &&
+                      "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+                  ),
             disabled && !showUpdateIconState && "opacity-60",
             iconStatus === "downloaded" && "text-primary ring-1 ring-primary/40 ring-inset",
             iconStatus === "failed" && "text-destructive ring-1 ring-destructive/40 ring-inset",
@@ -570,7 +591,7 @@ function SidebarUpdateControl() {
       );
 
       control = (
-        <SidebarMenuItem className="ml-auto shrink-0">
+        <Slot className={cn("shrink-0", inHeader ? "flex" : "ml-auto")}>
           <Popover
             handle={releaseNotesPopoverHandle}
             open={(releaseNotesOpen && showReleaseNotesPopover) || isAnnouncing}
@@ -611,7 +632,7 @@ function SidebarUpdateControl() {
               {!showReleaseNotesPopover ? (
                 <TooltipPopup
                   align="center"
-                  side="top"
+                  side={popupSide}
                   variant={showUpdateDetails ? "glass" : "default"}
                 >
                   {idleTooltip?.detail ? (
@@ -639,7 +660,7 @@ function SidebarUpdateControl() {
                   }
                 }}
                 ref={releaseNotesPopupRef}
-                side="top"
+                side={popupSide}
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
@@ -662,7 +683,7 @@ function SidebarUpdateControl() {
               </PopoverPopup>
             ) : null}
           </Popover>
-        </SidebarMenuItem>
+        </Slot>
       );
     }
   }

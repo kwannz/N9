@@ -1360,6 +1360,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
   const { canPinProjectGroup: canPinProject, setProjectGroupPinned } = useProjectPin();
+  const startThread = async (...request: Parameters<typeof handleNewThread>) => {
+    const result = await settlePromise(() => handleNewThread(...request));
+    if (result._tag !== "Failure") return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Couldn’t start a new thread`,
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+      }),
+    );
+  };
   const startThreadInProjectFolder = useStableCallback((group: SidebarProjectSnapshot) => {
     if (isMobile) setOpenMobile(false);
     const [entry] = buildSidebarProjectPickerEntries({
@@ -1370,7 +1382,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }),
     });
     const target = entry?.targetProject ?? group;
-    void handleNewThread(scopeProjectRef(target.environmentId, target.id));
+    void startThread(scopeProjectRef(target.environmentId, target.id));
   });
   const handleProjectFolderContextMenu = useStableCallback(
     (
@@ -3554,7 +3566,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
     if (scopedProjectRef) {
       if (isMobile) setOpenMobile(false);
-      void handleNewThread(scopedProjectRef);
+      void startThread(scopedProjectRef);
       return;
     }
     if (
@@ -3570,7 +3582,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeDraftThread: newThreadContext.activeDraftThread,
         activeThread: newThreadContext.activeThread ?? undefined,
         defaultProjectRef: newThreadContext.defaultProjectRef,
-        handleNewThread,
+        routeEnvironmentId: newThreadContext.routeThreadRef?.environmentId ?? null,
+        handleNewThread: startThread,
       }).then((started) => {
         if (!started) openCommandPalette({ open: "new-thread-in" });
       });
@@ -4077,7 +4090,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           onNewThread={(projectRef) => {
                             if (isMobile) setOpenMobile(false);
-                            void handleNewThread(projectRef, { group: outline.group });
+                            void startThread(projectRef, { group: outline.group });
                           }}
                           onEdit={(kind) => {
                             const members = groupThreads();
@@ -4272,7 +4285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 ...new Set(chats.map((thread) => thread.environmentId)),
                               ]}
                               currentEnvironmentId={
-                                newThreadContext.activeThread?.environmentId ??
+                                newThreadContext.routeThreadRef?.environmentId ??
                                 newThreadContext.activeDraftThread?.environmentId ??
                                 null
                               }

@@ -70,6 +70,7 @@ import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 
 const layerTestDatabase = SqlitePersistence.layerMemory;
@@ -1145,11 +1146,20 @@ it.effect("ProviderSessionManagerV2 releases sessions when their provider instan
       yield* eventSink.write({
         events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
       });
-      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
       assert.isTrue(yield* manager.isLive(providerSessionId));
+      const subscription = yield* runtime.subscribeEvents!();
 
       yield* Deferred.succeed(retired, undefined);
 
+      // A turn still running on the session is told why N9 ended it.
+      const failure = yield* subscription.events.pipe(Stream.runDrain, Effect.flip);
+      assert.include(makeProviderFailure({ cause: failure }).message, "was reconfigured");
       assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
       assert.isFalse(yield* manager.isLive(providerSessionId));
       assert.equal((yield* Ref.get(state)).closeCount, 1);

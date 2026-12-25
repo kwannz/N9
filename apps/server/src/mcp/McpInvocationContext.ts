@@ -273,6 +273,17 @@ export const linkedCallersOnly = (): boolean => {
   return scope?.client?.linked === true;
 };
 
+/**
+ * `McpSchema.EnabledWhen` for a tool an agent here only uses on a linked machine: its thread and
+ * the link that forwards the call are offered it, no other outside client is. It stays while a
+ * policy turns links off, since a call to a hidden tool hears "not found" and not the policy.
+ */
+export const linkedMachineOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.thread !== undefined || scope.client?.linked === true;
+};
+
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while a policy turns them off. */
 export const hiddenWhileLinksOff = (): boolean => {
   const fiber = Fiber.getCurrent();

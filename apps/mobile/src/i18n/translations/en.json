@@ -13507,7 +13507,6 @@
   "f1f4ea2642795cc4": [["organization"], " manages N9 updates."],
   "f1f93588e6aae8ba": "Thread list options",
   "f20742a5962c17a2": "Grouped as Settings → General says.",
-  "f2114d3e53c54952": "Start a task without a project",
   "f216710c95f602cd": "Resume workflow",
   "f21cba54359bc29e": "The file could not be rendered.",
   "f227a6d8647db46b": "Hover in the preview browser",
@@ -14325,6 +14324,48 @@
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
   ],
+  "3b51692bbcf23048": [["environment"], " is not connected"],
+  "3f5220624f5539ef": "The environment for this thread was removed. Choose another one.",
+  "bd948c634a4858ae": [
+    ["environment"],
+    " is turned off. Turn it on in Settings or choose another environment."
+  ],
+  "ae2c1e09f2e9ee3a": "Choose environment",
   "e0c1bb14dd2d4ded": "Read by Codex in every project on this machine.",
-  "46b305c567c66432": "Read by Claude Code in every project on this machine."
+  "46b305c567c66432": "Read by Claude Code in every project on this machine.",
+  "5722555e9e3b5aea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command on a linked machine"],
+        "other": ["Ran ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "aaceb486d8b211c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command on a linked machine"],
+        "other": ["Tried to run ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "280792193ed1db89": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a command on a linked machine",
+        "declined": "Declined to run a command on a linked machine",
+        "failed": "Failed to run a command on a linked machine",
+        "inProgress": "Running a command on a linked machine",
+        "other": "Running a command on a linked machine",
+        "stopped": "Stopped running a command on a linked machine"
+      }
+    ]
+  ],
+  "5460814064ad10b2": "Run a command on a linked machine"
 }

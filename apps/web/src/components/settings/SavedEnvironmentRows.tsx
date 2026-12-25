@@ -20,7 +20,7 @@ import {
 } from "@n9tools/contracts";
 import {
   connectionRoutes,
-  hasSavedBearerRoute,
+  canRetryUnsupported,
   connectionErrorText,
   connectionStatusText,
   environmentMcpUrl,
@@ -74,10 +74,12 @@ import { useManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
 import { serverEnvironment } from "~/state/server";
+import { waitingSshServerUpdatesAtom } from "~/state/sshServerUpdates";
 import {
   OutdatedServerUpdateAction,
   ServerUpdateAction,
   ServerUpdateProgress,
+  SshServerUpdateAction,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
 import { useN9ConnectAuthPrompt } from "../clerk/useN9ConnectAuthPrompt";
@@ -177,7 +179,7 @@ export function SavedBackendListRow({
   const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
-  const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
+  const blocked = unsupported && !canRetryUnsupported(environment.entry);
   const enabled = environment.entry.enabled && !unsupported;
   const isConnected = environment.connection.phase === "connected";
   const isRemoving = removingEnvironmentId === environmentId;
@@ -206,6 +208,9 @@ export function SavedBackendListRow({
   const serverUpdateState = useAtomValue(serverEnvironment.updateStateAtom(environmentId));
   const resumingServerUpdate =
     serverUpdateState.status === "running" && serverUpdateState.stage === "resuming";
+  const sshUpdateWaiting = useAtomValue(waitingSshServerUpdatesAtom, (waiting) =>
+    waiting.has(environmentId),
+  );
   const status = savedBackendStatus(environment, messages);
   const serverVersion = environment.serverConfig?.environment.serverVersion ?? null;
   // Discovery empties its map on every refresh, so hold the last descriptor
@@ -251,12 +256,14 @@ export function SavedBackendListRow({
     // The headline below names the failure in full.
     diagnosis ? null : resumingServerUpdate ? gt`Restarting` : status.text,
     enabled && versionMismatch ? serverVersion : null,
+    sshUpdateWaiting ? gt`Update waiting` : null,
   ]
     .filter((value): value is string => value !== null)
     .join(" · ");
 
   const showUpdateAction =
     enabled &&
+    !sshUpdateWaiting &&
     isConnected &&
     versionMismatch !== null &&
     (serverUpdateState.status === "idle" || serverUpdateState.status === "failed");
@@ -414,6 +421,9 @@ export function SavedBackendListRow({
           switchedOn={environment.entry.enabled}
           label={serverUpdateState.status === "failed" ? gt`Retry update` : gt`Update`}
         />
+      ) : null}
+      {sshUpdateWaiting ? (
+        <SshServerUpdateAction environmentId={environmentId} label={environment.label} />
       ) : null}
       {showUpdateAction ? (
         <ServerUpdateAction

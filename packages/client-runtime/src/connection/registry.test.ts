@@ -1829,6 +1829,29 @@ describe("EnvironmentRegistry", () => {
     }),
   );
 
+  it.effect("an unsupported SSH host can be switched off and on to replace its server", () =>
+    Effect.gen(function* () {
+      const environmentId = SSH_CONNECTION.environmentId;
+      const harness = yield* makeHarness([SSH_CONNECTION], [SSH_PROFILE]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* registry.setCompatibility(
+          environmentId,
+          new ConnectionBlockedError({ reason: "unsupported", detail: "Update the server." }),
+        );
+        yield* registry.setEnabled(environmentId, false);
+        expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([SSH_TARGET]);
+        yield* registry.setEnabled(environmentId, true);
+        yield* awaitConnectionState(
+          registry,
+          environmentId,
+          (state) => state.phase === "connected",
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
   it.effect("removes all owned SSH state only on explicit removal", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(

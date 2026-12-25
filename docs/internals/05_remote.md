@@ -39,6 +39,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+- **Commands need full access on both sides.** `n9_terminal_run` has no mode of its own once a
+  process starts, so the sending side checks its thread and the receiving side checks the link and
+  `N9-Mode-Limit` again before it spawns. The receiving side serves it to linked callers only.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
@@ -73,6 +76,17 @@ through `/api/preview/tunnel` on the environment's own origin:
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.
 - [SSH cleanup](../../packages/ssh/src/tunnel.ts) stops a remote server only if the launcher started
   it; a server discovered already running must survive client disconnect.
+- SSH launches replace an older server only once it is known to be idle, and a quit stops one only
+  then, because a downloaded app update installs on quit. The new version's `__ssh-helper` reads the
+  old server's database and process table, so servers too old to be asked still get an answer, and
+  no answer counts as busy. Change its query only in ways older databases accept. While an update
+  waits, the launch record keeps the running server's own runner: that difference is what makes the
+  next connect try again, and pairing needs that version because a newer CLI refuses a database a
+  running server owns when it has migrations to add.
+- An SSH replacement has no trial or rollback. If the new version does not start, the old one stays
+  down and the next connect tries the new one again. Starting the old one instead would need the
+  [database rollback](./07_server-updates.md#commit-boundary-and-database-rollback) that only
+  background services have.
 - Remote servers outlive client releases. Clients negotiate features via advertised capabilities
   rather than assuming version parity. Process replacement uses the
   [update protocol](./07_server-updates.md).

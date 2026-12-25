@@ -1720,6 +1720,23 @@ const N9_TOOL_SENTENCES: ReadonlyMap<string, N9ToolSentence> = new Map<string, N
     },
   ],
   [
+    "Run\nRunning\nRan\na command on a linked machine",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Running a command on a linked machine",
+            completed: "Ran a command on a linked machine",
+            failed: "Failed to run a command on a linked machine",
+            declined: "Declined to run a command on a linked machine",
+            stopped: "Stopped running a command on a linked machine",
+            other: "Running a command on a linked machine",
+          },
+        )}`,
+    },
+  ],
+  [
     "Ask to link\nAsking to link\nAsked to link\nan environment",
     {
       detail: ({ status }: { status: string }) =>

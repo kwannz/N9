@@ -6,6 +6,7 @@ import { useState } from "react";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import type { EnvironmentPresentation } from "~/state/environments";
 import { environmentUpdateStatesAtom } from "~/state/server";
+import { waitingSshServerUpdatesAtom } from "~/state/sshServerUpdates";
 import {
   buildVersionMismatchDismissalKey,
   dismissServerUpdateFailure,
@@ -19,6 +20,7 @@ import {
 import {
   ServerUpdateAction,
   ServerUpdateProgress,
+  SshServerUpdateAction,
   ServerUpdatesAction,
 } from "../ServerUpdateAction";
 import { InlineButton } from "../ui/button";
@@ -31,6 +33,7 @@ export function useAutoBalanceUpdateBanner(
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const m = useMessages();
+  const sshUpdatesWaiting = useAtomValue(waitingSshServerUpdatesAtom);
   const updateStates = useAtomValue(
     environmentUpdateStatesAtom(
       environmentIdsKey(environments.map(({ environmentId }) => environmentId)),
@@ -127,6 +130,11 @@ export function useAutoBalanceUpdateBanner(
                 <div className="font-medium">{machine.serverLabel}</div>
                 {machine.state.status !== "idle" ? (
                   <ServerUpdateProgress state={machine.state} />
+                ) : sshUpdatesWaiting.has(machine.environmentId) ? (
+                  <SshServerUpdateAction
+                    environmentId={machine.environmentId}
+                    label={machine.serverLabel}
+                  />
                 ) : !machine.remoteUpdate ? (
                   <>
                     <div className="text-muted-foreground">
