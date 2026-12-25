@@ -9,7 +9,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -19,7 +21,11 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
-import { FORK_MIGRATIONS_TABLE, hasPendingForkMigrations } from "./ForkMigrations.ts";
+import {
+  FORK_MIGRATIONS_TABLE,
+  forkMigrationManifest,
+  hasPendingForkMigrations,
+} from "./ForkMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -135,18 +141,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
-  it.effect.each([
-    { table: "effect_sql_migrations", id: BUILD_MIGRATION_HEAD + 1, name: "FutureLayout" },
-    { table: FORK_MIGRATIONS_TABLE, id: 999, name: "F999_FutureLayout" },
-  ])("rejects a newer $table before changing the journal mode or statistics", (newer) =>
+  it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       yield* migrateTo();
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO ${sql(newer.table)} (migration_id, name)
-          VALUES (${newer.id}, ${newer.name})`;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+          VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
         yield* sql`ANALYZE`;
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
@@ -155,7 +158,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
         Effect.provide(SqlitePersistence.layerCliConfig),
         Effect.flip,
       );
-      assert.include(failure.message, newer.name);
+      assert.include(failure.message, "FutureLayout");
       assert.deepEqual(yield* fs.readFile(dbPath), before);
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
@@ -189,6 +192,48 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       assert.deepEqual(yield* fs.readFile(dbPath), main);
       assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
+  );
+
+  it.effect(
+    "refuses a future fork migration committed only in the WAL without checkpointing it",
+    () =>
+      Effect.gen(function* () {
+        const { dbPath } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* migrateTo();
+        const futureForkId = forkMigrationManifest.at(-1)![0] + 1;
+        const futureForkName = `F${String(futureForkId).padStart(3, "0")}_FutureForkInWal`;
+        const { main, wal } = yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`PRAGMA journal_mode = WAL`;
+          const main = yield* fs.readFile(dbPath);
+          yield* sql`INSERT INTO fork_sql_migrations (migration_id, name)
+          VALUES (${futureForkId}, ${futureForkName})`;
+          return { main, wal: yield* fs.readFile(`${dbPath}-wal`) };
+        }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+        yield* fs.writeFile(dbPath, main);
+        yield* fs.writeFile(`${dbPath}-wal`, wal);
+
+        const startedBefore = workerData.length;
+        const exit = yield* Effect.void.pipe(
+          Effect.provide(SqlitePersistence.layerCliConfig),
+          Effect.exit,
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          assert.instanceOf(error, Error);
+          if (error instanceof Error) {
+            assert.include(error.message, futureForkName);
+            assert.include(error.message, "N9CODE_HOME");
+          }
+        }
+        expect(workerData.slice(startedBefore)).not.toContainEqual(
+          expect.objectContaining({ filename: dbPath, readOnly: false }),
+        );
+        assert.deepEqual(yield* fs.readFile(dbPath), main);
+        assert.deepEqual(yield* fs.readFile(`${dbPath}-wal`), wal);
+      }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
   it.effect("runs pending fork migrations when the main ledger is current", () =>

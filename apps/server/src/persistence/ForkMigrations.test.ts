@@ -4,6 +4,7 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@n9tools/shared/databaseMigrationLog";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
@@ -16,7 +17,9 @@ import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBot
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
+  checkForkMigrations,
   forkMigrationManifest,
+  forkMigrations,
   hasPendingForkMigrations,
   runForkMigrations,
   type ForkMigration,
@@ -92,7 +95,7 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("property: any renamed, removed or unknown newer ledger row fails closed", () =>
+  it.effect("property: any renamed or removed non-terminal ledger row fails closed", () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
@@ -101,7 +104,7 @@ describe("fork migrations", () => {
         fc.array(
           fc.record({
             index: fc.integer({ min: 0, max: baselineRows.length - 2 }),
-            mutation: fc.constantFrom("rename" as const, "delete" as const, "newer" as const),
+            mutation: fc.constantFrom("rename" as const, "delete" as const),
           }),
           { minLength: 1, maxLength: 3 },
         ),
@@ -110,22 +113,15 @@ describe("fork migrations", () => {
       for (const sample of samples) {
         const renamed = new Map<number, string>();
         const removed = new Set<number>();
-        const newer = new Map<number, string>();
         for (const operation of sample) {
           const [id, name] = baselineRows[operation.index]!;
-          if (operation.mutation === "newer") {
-            const newerId = baselineRows.length + id;
-            newer.set(newerId, `F${String(newerId).padStart(3, "0")}_Newer`);
-          } else if (operation.mutation === "rename") renamed.set(id, `${name}_moved`);
+          if (operation.mutation === "rename") renamed.set(id, `${name}_moved`);
           else removed.add(id);
         }
         yield* sql`DELETE FROM fork_sql_migrations`;
         for (const [id, name] of baselineRows) {
           if (removed.has(id)) continue;
           yield* sql`INSERT INTO fork_sql_migrations (migration_id, name) VALUES (${id}, ${renamed.get(id) ?? name})`;
-        }
-        for (const [id, name] of newer) {
-          yield* sql`INSERT INTO fork_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
         }
         const outcome = yield* hasPendingForkMigrations().pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(outcome), JSON.stringify(sample));
@@ -147,6 +143,104 @@ describe("fork migrations", () => {
       const run = yield* runForkMigrations().pipe(Effect.exit);
       assert.isTrue(Exit.isFailure(run));
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("fails fast when the fork ledger is ahead of the running manifest (F015 vs F010)", () =>
+    Effect.gen(function* () {
+      yield* runMigrations();
+      const before = yield* forkHistory;
+      assert.strictEqual(before.at(-1)?.[0], 15);
+      assert.strictEqual(before.at(-1)?.[1], "F015_RoomPosts");
+
+      const manifestUpToF010 = forkMigrations.slice(0, 10);
+      assert.strictEqual(manifestUpToF010.at(-1)?.[0], "F010_RoomTimelineSourceMessageId");
+
+      for (const check of [
+        hasPendingForkMigrations(manifestUpToF010),
+        runForkMigrations(manifestUpToF010),
+        checkForkMigrations(manifestUpToF010),
+      ]) {
+        const exit = yield* Effect.exit(check);
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          assert.instanceOf(error, Error);
+          if (error instanceof Error) {
+            assert.isTrue(error.message.startsWith("分支迁移账本"), error.message);
+            assert.include(error.message, "F015");
+            assert.include(error.message, "F015_RoomPosts");
+            assert.include(error.message, "F010");
+            assert.include(error.message, "F010_RoomTimelineSourceMessageId");
+            assert.include(error.message, "N9CODE_HOME");
+          }
+        }
+      }
+      assert.deepStrictEqual(yield* forkHistory, before);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "allows empty ledger, normal upgrades, equal watermarks, and rejects future default head",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 159 });
+        // Empty database without fork_sql_migrations table.
+        yield* checkForkMigrations();
+        assert.isTrue(yield* hasPendingForkMigrations());
+
+        // Existing fork_sql_migrations table with zero rows.
+        yield* sql`
+          CREATE TABLE fork_sql_migrations (
+            migration_id INTEGER PRIMARY KEY NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+            name VARCHAR(255) NOT NULL
+          )
+        `;
+        yield* checkForkMigrations();
+        assert.isTrue(yield* hasPendingForkMigrations());
+
+        // Seed F001..F010, then verify real upgrade to F015 (maxRecorded < maxEntryId).
+        const manifestF010 = forkMigrations.slice(0, 10);
+        const manifestF015 = forkMigrations.slice(0, 15);
+        yield* runForkMigrations(manifestF010);
+        assert.isFalse(yield* hasPendingForkMigrations(manifestF010));
+        yield* checkForkMigrations(manifestF015);
+        assert.isTrue(yield* hasPendingForkMigrations(manifestF015));
+        const upgraded = yield* runForkMigrations(manifestF015);
+        assert.deepStrictEqual(
+          upgraded.map(([, name]) => name),
+          manifestF015.slice(10).map(([name]) => name),
+        );
+
+        // Equal watermark (maxRecorded === maxEntryId).
+        yield* checkForkMigrations(manifestF015);
+        assert.isFalse(yield* hasPendingForkMigrations(manifestF015));
+        assert.deepStrictEqual(yield* runForkMigrations(manifestF015), []);
+
+        // Complete upgrade to head, then verify a future entry beyond default head fails fast.
+        yield* runMigrations();
+        const [headId, headName] = forkMigrationManifest.at(-1)!;
+        const futureId = headId + 1;
+        const futureCode = `F${String(futureId).padStart(3, "0")}`;
+        const futureName = `${futureCode}_FutureMigration`;
+        yield* sql`
+          INSERT INTO fork_sql_migrations (migration_id, name)
+          VALUES (${futureId}, ${futureName})
+        `;
+        const exit = yield* Effect.exit(runForkMigrations());
+        assert.isTrue(Exit.isFailure(exit));
+        if (Exit.isFailure(exit)) {
+          const error = Cause.squash(exit.cause);
+          assert.instanceOf(error, Error);
+          if (error instanceof Error) {
+            assert.isTrue(error.message.startsWith("分支迁移账本"), error.message);
+            assert.include(error.message, futureName);
+            assert.include(error.message, headName);
+            assert.include(error.message, "N9CODE_HOME");
+          }
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("reports a custom fork ledger as settled after its highest entry is recorded", () =>

@@ -276,8 +276,8 @@ describe("SidebarUpdatePill live state", () => {
       await using _screen = await render(pill());
       await expect.element(card()).not.toBeInTheDocument();
       push(manual);
-      await expect.element(card()).toMatchTextContent("0.0.50-nightly.2");
-      await expect.element(card()).toMatchTextContent("Berserk works with a key");
+      await expect.element(card().getByText("0.0.50-nightly.2", { exact: true })).toBeVisible();
+      await expect.element(card().getByText("works with a key")).toBeVisible();
       // A click elsewhere in the app is not an answer.
       await userEvent.click(document.body);
       await expect.element(card()).toBeVisible();
@@ -295,7 +295,7 @@ describe("SidebarUpdatePill live state", () => {
       mocks.hasUpdates = true;
       // The feed may carry no notes; the version alone is still worth announcing.
       push({ ...manual, availableVersion: "0.0.50-nightly.3", releaseNotes: [] });
-      await expect.element(card()).toMatchTextContent("0.0.50-nightly.3");
+      await expect.element(card().getByText("0.0.50-nightly.3", { exact: true })).toBeVisible();
       await userEvent.click(card().getByRole("button", { name: "Open download page" }));
       expect(downloadUpdate).toHaveBeenCalledOnce();
       await expect.element(card()).not.toBeInTheDocument();

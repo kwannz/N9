@@ -1,6 +1,6 @@
 // 职责：锁定“旧构建遇到不兼容数据库”时的退出码契约，桌面端靠它停止重启循环。
 // 边界：直接对内存 SQLite 跑真实迁移检查，不启动服务器；上游账本与分支账本都要覆盖。
-// 不变量：两个账本都以 MigrationError BadState 拒绝；可重试的失败不得使用该退出码。
+// 不变量：分支账本以 defect 报错且只能靠文案识别，改动 ForkMigrations.ts 的文案必须让这里失败。
 import { assert, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@n9tools/contracts";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
@@ -23,17 +23,17 @@ it.effect.each([
     change: "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (9999, 'FromTheFuture')",
   },
   {
-    history: "a newer fork migration",
-    change:
-      "INSERT INTO fork_sql_migrations (migration_id, name) VALUES (999, 'F999_FromTheFuture')",
-  },
-  {
     history: "a renamed fork migration",
     change: "UPDATE fork_sql_migrations SET name = 'F005_Renamed' WHERE migration_id = 5",
   },
   {
     history: "a missing fork migration",
     change: "DELETE FROM fork_sql_migrations WHERE migration_id = 5",
+  },
+  {
+    history: "a newer fork migration",
+    change:
+      "INSERT INTO fork_sql_migrations (migration_id, name) VALUES (999, 'F999_FromTheFuture')",
   },
 ])("refuses $history with the incompatible database exit code", ({ change }) =>
   Effect.gen(function* () {
