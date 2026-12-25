@@ -66,7 +66,7 @@ describe("thread links", () => {
   });
 
   it("rejects other links and an empty id", () => {
-    expect(parseThreadLinkHref("https://n9.codes")).toBeNull();
+    expect(parseThreadLinkHref("https://berserkapi.com")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v1/")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v1/ ")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v2/env-1")).toBeNull();
@@ -301,8 +301,8 @@ describe("hosted thread links", () => {
       "https://n9.berserkapi.com/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E",
     );
     expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
-    expect(hostedThreadLink(thread, "https://preview.n9.codes/")).toMatch(
-      /^https:\/\/preview\.n9\.codes\/threads\//,
+    expect(hostedThreadLink(thread, "https://preview.example.com/")).toMatch(
+      /^https:\/\/preview\.example\.com\/threads\//,
     );
     // Without a hosted app, and from desktop's own origin, links are the app link N9 routes.
     for (const origin of [undefined, "n9code://app", "null"]) {

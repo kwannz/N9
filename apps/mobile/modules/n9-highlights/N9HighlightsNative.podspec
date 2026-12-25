@@ -7,9 +7,9 @@ Pod::Spec.new do |s|
   s.version = package['version']
   s.summary = 'Native @pierre/highlights syntax highlighter for N9 mobile.'
   s.description = 'Runs the @pierre/highlights lexers, compiled from WebAssembly to C with wasm2c.'
-  s.homepage = 'https://n9tools.com'
+  s.homepage = 'https://platform.berserkapi.com/n9/'
   s.license = { :type => 'UNLICENSED' }
-  s.author = { 'N9' => 'hello@n9tools.com' }
+  s.author = { 'N9' => 'https://github.com/kwannz/N9' }
   s.platforms = { :ios => min_ios_version_supported }
   s.source = { :path => '.' }
   s.source_files = 'cpp/**/*.{c,cpp,h,hpp,inc}', 'Vendor/**/*.{c,h,inc}'

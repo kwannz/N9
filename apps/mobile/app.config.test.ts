@@ -6,7 +6,10 @@ import assetLinks from "../web/public/.well-known/assetlinks.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    N9CODE_EAS_PROJECT_ID: process.env.N9CODE_EAS_PROJECT_ID,
+  }),
 }));
 
 afterEach(() => {
@@ -55,3 +58,15 @@ it.each([
     expect(config.scheme).toEqual([scheme, scheme.replace(/^n9/, "n9code")]);
   },
 );
+
+// Whoever owns the Expo project can push code into installed apps.
+it("takes updates only from an Expo project the builder names", async () => {
+  vi.stubEnv("N9CODE_EAS_PROJECT_ID", undefined);
+  const unowned = await loadConfig("production");
+  expect(unowned.updates).toMatchObject({ enabled: false });
+  expect(JSON.stringify(unowned)).not.toMatch(/u\.expo\.dev|projectId|pingdotgg/);
+
+  vi.stubEnv("N9CODE_EAS_PROJECT_ID", "my-project");
+  const owned = await loadConfig("production");
+  expect(owned.updates).toMatchObject({ enabled: true, url: "https://u.expo.dev/my-project" });
+});

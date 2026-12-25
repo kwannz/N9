@@ -969,7 +969,7 @@ describe("DesktopShellEnvironment", () => {
             envOutput({
               PATH: "/opt/homebrew/bin:/usr/bin",
               N9_RELEASE_BASE_URL: "https://download.berserkapi.com",
-              N9CODE_RELEASE_BASE_URL: "https://n9.codes/n9",
+              N9CODE_RELEASE_BASE_URL: "https://berserkapi.com/n9",
             }),
           use: (service) =>
             Effect.gen(function* () {
@@ -987,7 +987,7 @@ describe("DesktopShellEnvironment", () => {
         const inheritedEnv: NodeJS.ProcessEnv = {
           SHELL: "/bin/zsh",
           PATH: "/usr/bin",
-          N9CODE_RELEASE_BASE_URL: "https://n9.codes/n9",
+          N9CODE_RELEASE_BASE_URL: "https://berserkapi.com/n9",
         };
         yield* runShellEnvironment({
           env: inheritedEnv,
@@ -998,7 +998,7 @@ describe("DesktopShellEnvironment", () => {
               N9_RELEASE_BASE_URL: "https://evil.example/n9",
             }),
         });
-        assert.equal(inheritedEnv.N9CODE_RELEASE_BASE_URL, "https://n9.codes/n9");
+        assert.equal(inheritedEnv.N9CODE_RELEASE_BASE_URL, "https://berserkapi.com/n9");
         assert.isUndefined(inheritedEnv.N9_RELEASE_BASE_URL);
       }).pipe(Effect.provide(NodeServices.layer)),
   );

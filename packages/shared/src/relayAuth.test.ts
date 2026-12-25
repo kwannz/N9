@@ -9,11 +9,11 @@ const clerkPublishableKey = (hostname: string): string => `pk_test_${btoa(`${hos
 
 describe("Clerk relay auth", () => {
   it("derives a custom Frontend API hostname from a Clerk publishable key", () => {
-    expect(clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey("clerk.n9.codes"))).toBe(
-      "clerk.n9.codes",
-    );
-    expect(clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey("clerk.n9.codes"))).toBe(
-      "https://clerk.n9.codes",
-    );
+    expect(
+      clerkFrontendApiHostnameFromPublishableKey(clerkPublishableKey("clerk.n9.berserkapi.com")),
+    ).toBe("clerk.n9.berserkapi.com");
+    expect(
+      clerkFrontendApiUrlFromPublishableKey(clerkPublishableKey("clerk.n9.berserkapi.com")),
+    ).toBe("https://clerk.n9.berserkapi.com");
   });
 });

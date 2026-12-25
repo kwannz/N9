@@ -96,8 +96,9 @@ import React, {
 import { parseAssistantCitationHref } from "@n9tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@n9tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@n9tools/shared/threadLinks";
+import { promptLinkAppPath } from "@n9tools/shared/promptLinks";
 import { parseWorkflowRunHref } from "@n9tools/shared/workflowRunLinks";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -481,10 +482,37 @@ function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
+  if (promptLinkAppPath(href) !== null) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
+}
+
+/** An `n9://` prompt link opens its draft right here; it runs nothing until the user sends it. */
+function MarkdownPromptLink({
+  appPath,
+  className,
+  children,
+}: {
+  readonly appPath: string;
+  readonly className: string | undefined;
+  readonly children: ReactNode;
+}) {
+  const router = useRouter();
+  return (
+    <a
+      className={className}
+      href={appPath}
+      onClick={(event) => {
+        event.preventDefault();
+        // router.navigate would reserialize the prompt query.
+        router.history.push(appPath);
+      }}
+    >
+      <MarkdownLinkContext value>{children}</MarkdownLinkContext>
+    </a>
+  );
 }
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
@@ -1566,6 +1594,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       ) : (
         <span>{label ?? gt`Thread`}</span>
+      );
+    }
+    const promptPath = href ? promptLinkAppPath(href) : null;
+    if (promptPath !== null) {
+      return (
+        <MarkdownPromptLink appPath={promptPath} className={props.className}>
+          {children}
+        </MarkdownPromptLink>
       );
     }
     const contextReference = href ? parseComposerContextHref(href) : null;

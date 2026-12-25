@@ -7,9 +7,9 @@ Pod::Spec.new do |s|
   s.version = package['version']
   s.summary = 'Native terminal surface for N9 mobile.'
   s.description = 'Native terminal surface bridge used by the N9 React Native app.'
-  s.homepage = 'https://n9tools.com'
+  s.homepage = 'https://platform.berserkapi.com/n9/'
   s.license = { :type => 'UNLICENSED' }
-  s.author = { 'N9' => 'hello@n9tools.com' }
+  s.author = { 'N9' => 'https://github.com/kwannz/N9' }
   s.platforms = { :ios => '16.1' }
   s.source = { :path => '.' }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
