@@ -5,6 +5,7 @@
 import {
   type ModelSelection,
   type ProviderInstanceEnvironment,
+  ProviderSetupError,
   type ServerProvider,
   type ServerProviderModel,
   TextGenerationError,
@@ -237,6 +238,13 @@ function endpointOrigin(baseUrl: string): string | undefined {
   return new URL(trimmed).origin;
 }
 
+const LABS_DISABLED_DETAIL =
+  "N9 Harness is disabled in Settings → Labs. Turn it on there, or choose another provider, then retry.";
+
+// 只有 ProviderSetupError 的 detail 会原样给用户；普通 Error 会被失败信息收敛层隐藏。
+const labsDisabledError = (instanceId: ProviderInstance["instanceId"]) =>
+  new ProviderSetupError({ instanceId, operation: "session", detail: LABS_DISABLED_DETAIL });
+
 /**
  * Wraps a session so every prompt/provider action re-reads the Labs switch. A turn or
  * compaction asked for while N9 Harness is off must fail before the provider gets a request.
@@ -245,8 +253,7 @@ export function withN9HarnessLabsGate(
   session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
   labsEnabled: Effect.Effect<boolean>,
 ): ProviderAdapter.ProviderAdapterV2SessionRuntime {
-  const disabledMessage = "N9 Harness is disabled in Settings → Labs.";
-  const disabledCause = () => new Error(disabledMessage);
+  const disabledCause = () => labsDisabledError(session.instanceId);
   const disabled = (
     input: Pick<
       ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -263,7 +270,7 @@ export function withN9HarnessLabsGate(
   const protocolDisabled = () =>
     new ProviderAdapter.ProviderAdapterProtocolError({
       driver: DRIVER_KIND,
-      detail: disabledMessage,
+      detail: LABS_DISABLED_DETAIL,
       cause: disabledCause(),
     });
   const resumeTurn = session.resumeTurn;
@@ -624,7 +631,7 @@ export const N9HarnessDriver: ProviderDriver<N9HarnessSettings, N9HarnessDriverE
             return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
               driver: DRIVER_KIND,
               providerSessionId: input.providerSessionId,
-              cause: new Error("N9 Harness is disabled in Settings → Labs."),
+              cause: labsDisabledError(instanceId),
             });
           }
           const opened = yield* piAdapter.openSession(input);

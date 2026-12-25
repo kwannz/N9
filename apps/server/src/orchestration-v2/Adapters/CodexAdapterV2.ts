@@ -2418,7 +2418,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     const error = new ProviderAdapter.ProviderAdapterEventStreamError({
                       driver: CODEX_PROVIDER,
                       providerSessionId: input.providerSessionId,
-                      cause: `Codex app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}.`,
+                      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CODEX_PROVIDER,
+                        detail: `Codex app-server did not answer initialize within ${CODEX_INITIALIZE_TIMEOUT}`,
+                        reason: "startup_unanswered",
+                      }),
                     });
                     return Ref.set(initializeTimeout, error).pipe(
                       Effect.andThen(Queue.fail(events, error)),
