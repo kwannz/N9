@@ -1,7 +1,7 @@
 # Install N9
 
-> This is a personal build. The package-manager taps and store listings below install the
-> official app, not this checkout. Use the install script or GitHub Releases instead.
+> This is a personal build. The package-manager commands below install the official app, not
+> this checkout. Use the install script or GitHub Releases instead.
 
 N9 runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install N9 on the machine where your agents will run first.
 
@@ -76,9 +76,8 @@ Select a WSL distro in **Settings → Sharing & access** to run agents and proje
 
 ## Mobile app
 
-Install from the [App Store](https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.n9tools.n9code) (QR codes are also in **Settings → About → Mobile app**). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
+This build is not published on the App Store or Google Play, and its releases carry no mobile installers. Build the app from source and install it on your own device with the [mobile build guide](https://github.com/kwannz/N9/blob/main/apps/mobile/README.md). The mobile app connects to a server on another machine via [remote access](./remote-access.md).
 
-- Store builds work with both Stable and Nightly servers. Optional Android beta APKs are under [Android beta releases](https://github.com/pingdotgg/n9code/releases?q=android-beta-).
 - If the mobile app crashes on launch, open **Settings → Diagnostics** on the next launch to copy recent startup crash reports.
 
 ## Providers

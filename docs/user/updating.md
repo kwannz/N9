@@ -57,7 +57,7 @@ To skip the clicking, turn on **Settings → Maintenance → Update providers au
 ## Mobile updates
 
 - Update connected environments and providers from **Settings → Environments** on mobile.
-- Update the mobile app via the App Store or Google Play (background over-the-air updates apply on next app switch and preserve drafts/queued messages).
+- Update the mobile app by rebuilding it from source and reinstalling it ([Mobile app](./install.md#mobile-app)).
 
 ## Troubleshooting
 

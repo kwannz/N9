@@ -39,7 +39,7 @@ Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 u
 
 ## How do I use N9 on my phone?
 
-Install the [iOS](https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824) or [Android](https://play.google.com/store/apps/details?id=com.n9tools.n9code) app and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Mobile app](./install.md#mobile-app) and [Remote access](./remote-access.md).
+This build is not on the App Store or Google Play: build the iOS or Android app from source ([Mobile app](./install.md#mobile-app)) and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Remote access](./remote-access.md).
 
 ## Why does N9 Connect keep disconnecting?
 

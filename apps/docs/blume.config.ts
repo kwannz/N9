@@ -49,14 +49,6 @@ export default defineConfig({
       { label: "GitHub", href: "https://github.com/kwannz/N9" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
       { label: "Download", href: "https://n9.codes/download" },
-      {
-        label: "iOS app",
-        href: "https://apps.apple.com/us/app/n9-code-remote-claude-more/id6787819824",
-      },
-      {
-        label: "Android app",
-        href: "https://play.google.com/store/apps/details?id=com.n9tools.n9code",
-      },
       { label: "Terms", href: "https://n9.codes/terms-of-service" },
       { label: "Privacy", href: "https://n9.codes/privacy-policy" },
       { label: "Security", href: "https://n9.codes/security-policy" },
