@@ -19,8 +19,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import { McpSchema, McpServer } from "effect/ai";
+import type * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -34,7 +36,7 @@ import {
 } from "../../../peer/PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../../../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../../../processRunner.ts";
-import { MAX_OUTPUT_BYTES } from "../../../terminal/LinkedCommands.ts";
+import * as LinkedCommands from "../../../terminal/LinkedCommands.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import {
@@ -197,13 +199,68 @@ it.live("runs a command on the linked machine and returns bounded output", () =>
       const long = yield* onBox("printf a; yes é | tr -d '\\n' | head -c 40000; printf END");
       expect(long.structuredContent).toMatchObject({ exitCode: 0, truncated: true });
       const { stdout } = long.structuredContent as { readonly stdout: string };
-      expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(MAX_OUTPUT_BYTES);
+      expect(Buffer.byteLength(stdout)).toBeLessThanOrEqual(LinkedCommands.MAX_OUTPUT_BYTES);
       expect(stdout).toMatch(/^é+END$/u);
 
       const nowhere = yield* onBox("pwd", { cwd: "missing-folder" });
       expect(failureOf(nowhere)).toMatchObject({ code: "invalid_request" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("a command ended by a signal ran: its output comes back with the shell's exit code", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { onBox, spawns } = yield* setUp("full-access");
+      const endings = [
+        ["KILL", 137],
+        ["SEGV", 139],
+        ["TERM", 143],
+      ] as const;
+      for (const [signal, exitCode] of endings) {
+        const ended = yield* onBox(`echo out; echo err >&2; kill -${signal} $$`);
+        expect(ended.structuredContent, signal).toEqual({
+          exitCode,
+          stdout: "out\n",
+          stderr: "err\n",
+          truncated: false,
+          timedOut: false,
+        });
+      }
+      expect(yield* Ref.get(spawns.pids)).toHaveLength(endings.length);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("hands a Windows machine the command line unescaped", () =>
+  Effect.gen(function* () {
+    const spawned: Array<ChildProcess.StandardCommand> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      spawned.push(command as ChildProcess.StandardCommand);
+      return Effect.fail(
+        PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+      );
+    });
+    const command = 'git commit -m "a b" && dir "C:\\Program Files"';
+    const error = yield* Effect.gen(function* () {
+      const commands = yield* LinkedCommands.LinkedCommands;
+      return yield* commands.run({ command, timeoutMs: 1_000 }).pipe(Effect.flip);
+    }).pipe(
+      Effect.provide(
+        LinkedCommands.layer.pipe(
+          Layer.provide(ProcessRunner.layer),
+          Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
+          Layer.provide(NodeServices.layer),
+          Layer.provide(Layer.succeed(HostProcess.HomeDirectory, process.cwd())),
+          Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    );
+    // Arguments would be quoted by Node as \", which cmd.exe does not understand.
+    expect(spawned).toMatchObject([{ command, args: [], options: { shell: true } }]);
+    expect(error._tag).toBe("ProcessSpawnError");
+  }),
 );
 
 const groupIsGone = (pid: number) => {

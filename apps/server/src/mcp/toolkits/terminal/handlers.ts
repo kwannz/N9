@@ -29,7 +29,10 @@ export const layer = McpToolAccess.toLayer(TerminalToolkit, {
               ? error
               : new OrchestratorMcpFailure({
                   code: "orchestration_error",
-                  message: "That machine could not start the command.",
+                  message:
+                    error._tag === "ProcessSpawnError"
+                      ? "That machine could not start the command."
+                      : "The command started on that machine, but its result was lost. Check what it did before running it again.",
                 }),
           ),
         );

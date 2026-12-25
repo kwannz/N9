@@ -1,3 +1,5 @@
+import * as NodeOS from "node:os";
+
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -22,6 +24,11 @@ import {
 export interface ProcessRunInput {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
+  /**
+   * Run unescaped by the system shell instead of `command` and `args`, which then only name the
+   * process in errors and traces. A signal that ends the shell gives code 128 plus its number.
+   */
+  readonly shellLine?: string | undefined;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
@@ -157,6 +164,7 @@ const FORCE_KILL_AFTER = "1 second";
 // SIGTERM grace plus the spawner's one-second wait after SIGKILL, with slack.
 const RELEASE_AFTER_TIMEOUT = "3 seconds";
 const DEFAULT_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+const SIGNAL_NUMBERS: Partial<Record<string, number>> = NodeOS.constants.signals;
 
 const collectText = Effect.fnUntraced(function* (input: {
   readonly command: string;
@@ -302,11 +310,14 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
   const outputMode = input.outputMode ?? "error";
   const truncatedMarker = input.truncatedMarker ?? "";
   const extendEnv = input.env !== undefined;
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.command,
-    input.args,
-    input.env === undefined ? {} : { env: input.env, extendEnv },
-  );
+  const spawnCommand =
+    input.shellLine === undefined
+      ? yield* resolveSpawnCommand(
+          input.command,
+          input.args,
+          input.env === undefined ? {} : { env: input.env, extendEnv },
+        )
+      : { command: input.shellLine, args: [], shell: true };
 
   const toSpawnError = (cause: unknown) =>
     new ProcessSpawnError({
@@ -314,7 +325,7 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       argumentCount: input.args.length,
       cwd: input.cwd,
       spawnCwd: input.spawnCwd,
-      resolvedCommand: spawnCommand.command,
+      resolvedCommand: input.shellLine === undefined ? spawnCommand.command : undefined,
       resolvedArgumentCount: spawnCommand.args.length,
       shell: spawnCommand.shell,
       cause,
@@ -399,7 +410,17 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
     { concurrency: "unbounded" },
   );
 
-  const exitCode = yield* child.exitCode.pipe(
+  const awaitExitCode =
+    input.shellLine === undefined
+      ? child.exitCode
+      : child.exitStatus.pipe(
+          Effect.map((status) =>
+            status._tag === "Exited"
+              ? status.code
+              : ChildProcessSpawner.ExitCode(128 + (SIGNAL_NUMBERS[status.signal] ?? 0)),
+          ),
+        );
+  const exitCode = yield* awaitExitCode.pipe(
     Effect.mapError(
       (cause) =>
         new ProcessReadError({

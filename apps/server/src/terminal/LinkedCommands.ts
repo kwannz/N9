@@ -28,7 +28,7 @@ export class LinkedCommandFolderError extends Schema.TaggedError<LinkedCommandFo
 }
 
 export interface LinkedCommandResult {
-  /** Null when the command was stopped before it ended. */
+  /** Null when it timed out; 128 plus the signal number when a signal ended it. */
   readonly exitCode: number | null;
   readonly stdout: string;
   readonly stderr: string;
@@ -95,10 +95,10 @@ const make = Effect.gen(function* () {
     const stdout = outputTail();
     const stderr = outputTail();
     const result = yield* processes.run({
-      ...(onWindows
-        ? { command: "cmd.exe", args: ["/d", "/s", "/c", input.command] }
-        : // Nobody can answer a prompt, so a command that reads stdin ends instead of waiting.
-          { command: "/bin/sh", args: ["-c", `exec </dev/null\n${input.command}`] }),
+      command: "shell",
+      args: [],
+      // Nobody can answer a prompt, so a command that reads stdin ends instead of waiting.
+      shellLine: onWindows ? input.command : `exec </dev/null\n${input.command}`,
       cwd,
       env: unset,
       timeout: input.timeoutMs,
