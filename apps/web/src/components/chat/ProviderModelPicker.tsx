@@ -22,7 +22,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { ModelPickerContent, resolveModelPickerSelectedModel } from "./ModelPickerContent";
-import { retainedModelWhileProviderLocked } from "./ProviderModelPicker.logic";
+import { retainedModelWhileProviderLocked, titleWhenCutOff } from "./ProviderModelPicker.logic";
 import { ChatGptSharingControl } from "./ChatGptSharingControl";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ModelEsque, getDisplayModelName, getTriggerDisplayModelName } from "./providerIconUtils";
@@ -97,6 +97,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   onToggleModel?: (instanceId: ProviderInstanceId, model: string) => void;
   lockedProvider: ProviderDriverKind | null;
   lockedContinuationGroupKey?: string | null;
+  /** The provider holding this conversation, for a picker that switches a started thread's model. */
+  handoffFromInstanceId?: ProviderInstanceId | undefined;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   keybindings?: ResolvedKeybindingsConfig;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -321,6 +323,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         : {})}
       lockedProvider={props.lockedProvider}
       lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
+      handoffFromInstanceId={props.handoffFromInstanceId}
       instanceEntries={props.instanceEntries}
       {...(props.keybindings ? { keybindings: props.keybindings } : {})}
       modelOptionsByInstance={props.modelOptionsByInstance}
@@ -456,7 +459,14 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           ) : null}
           {props.triggerPrefix}
           {props.isComposerOwned ? (
-            <span {...triggerTextProps}>{triggerText}</span>
+            <span
+              {...triggerTextProps}
+              onPointerEnter={(event) =>
+                titleWhenCutOff(event.currentTarget, triggerTooltipContent)
+              }
+            >
+              {triggerText}
+            </span>
           ) : (
             <SharedTooltipTrigger
               render={<span {...triggerTextProps} />}

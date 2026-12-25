@@ -13,7 +13,10 @@ import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { usePrimarySettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { formatContextWindow } from "../settings/customModelEditor.logic";
+import { titleWhenCutOff } from "./ProviderModelPicker.logic";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -34,6 +37,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  /** Picking this model hands the open conversation to another provider session. */
+  needsContextHandoff: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   /** Explicit window for rows whose catalog already carries one; otherwise settings are read. */
@@ -42,15 +47,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const configuredContextWindow = usePrimarySettings((settings) =>
     customModelContextWindow(settings, props.instanceId, props.slug),
   );
   const contextWindow = props.contextWindow ?? configuredContextWindow;
-  const model = {
+  const contextWindowLabel =
+    contextWindow === null
+      ? null
+      : m(msg`${{ window: formatContextWindow(contextWindow) }} context window`);
+  const displayName = getDisplayModelName({
     slug: props.slug,
     name: props.name,
     subProvider: props.subProvider,
-  };
+  });
 
   const row = (
     <ComboboxItem
@@ -78,43 +88,48 @@ export const ModelListRow = memo(function ModelListRow(props: {
         indicatorBackground="var(--popover)"
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
-      <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
-          {getDisplayModelName(model)}
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
+      {/* The name keeps its line; details that do not fit beside it wrap below instead of cutting it. */}
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 text-left">
+        <div className="flex min-w-0 max-w-full items-center gap-2">
+          <div
+            className="min-w-0 truncate text-sm font-normal leading-snug"
+            onPointerEnter={(event) => titleWhenCutOff(event.currentTarget, displayName)}
+          >
+            {displayName}
+            {/* The logo is decorative, so name the provider for screen readers. */}
+            <span className="sr-only">, {props.providerDisplayName}</span>
+          </div>
+          {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+          {props.showNewBadge ? (
+            <span
+              className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
+              aria-label={gt`New model`}
+            >
+              {gt({ context: "badge on a newly added model" })`New`}
+            </span>
+          ) : null}
         </div>
-        {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
-          <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
+          <span className="max-w-full truncate text-xs text-muted-foreground/70">
             {props.subProvider}
           </span>
         ) : null}
-        {props.showNewBadge ? (
-          <span
-            className="shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground"
-            aria-label={gt`New model`}
+        {contextWindowLabel === null ? null : (
+          <SharedTooltipTrigger
+            render={
+              <span
+                data-model-context-window
+                className="text-3xs text-muted-foreground/75 tabular-nums"
+              />
+            }
+            label={contextWindowLabel}
           >
-            {gt({ context: "badge on a newly added model" })`New`}
-          </span>
-        ) : null}
-        {contextWindow === null || contextWindow === undefined ? null : (
-          <span
-            data-model-context-window
-            className="shrink-0 text-3xs text-muted-foreground/75 tabular-nums"
-          >
-            {m(msg`${{ window: formatContextWindow(contextWindow) }} context window`)}
-          </span>
+            <span aria-hidden="true">{formatContextWindowTokens(contextWindow, locale)}</span>
+            <span className="sr-only">{contextWindowLabel}</span>
+          </SharedTooltipTrigger>
         )}
-        {!props.isSelected && !props.unavailable ? (
-          <span data-model-handoff-hint className="shrink-0 text-3xs text-muted-foreground/65">
+        {props.needsContextHandoff && !props.isSelected && !props.unavailable ? (
+          <span data-model-handoff-hint className="text-3xs text-muted-foreground/65">
             <T>Context handoff</T>
           </span>
         ) : null}
