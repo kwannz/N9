@@ -30,6 +30,11 @@ it.effect.each([
     history: "a missing fork migration",
     change: "DELETE FROM fork_sql_migrations WHERE migration_id = 5",
   },
+  {
+    history: "a newer fork migration",
+    change:
+      "INSERT INTO fork_sql_migrations (migration_id, name) VALUES (999, 'F999_FromTheFuture')",
+  },
 ])("refuses $history with the incompatible database exit code", ({ change }) =>
   Effect.gen(function* () {
     yield* runMigrations();
