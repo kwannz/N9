@@ -58,6 +58,15 @@ const {
 // Transformed here, so a test that restarts the app does not spend its timeout on it.
 await import("../connection/storage.ts");
 
+/** Drafts save after a delay; on a virtual clock a stalled machine cannot outlast the wait for it. */
+const saveClock = () => {
+  vi.useFakeTimers();
+  return {
+    runSave: () => vi.advanceTimersByTimeAsync(1_000),
+    [Symbol.dispose]: () => void vi.useRealTimers(),
+  };
+};
+
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
@@ -107,11 +116,13 @@ it.effect("drops the drafts of a removed environment only", () =>
 );
 
 it("saves drafts outside the cache directory", async () => {
-  setComposerDraftText("env-2:durable", "keep me");
+  vi.resetModules();
+  using clock = saveClock();
+  const app = await import("./composerDrafts.ts");
+  app.setComposerDraftText("env-2:durable", "keep me");
+  await clock.runSave();
 
-  await vi.waitFor(() =>
-    expect(device.data.get("composer-drafts.json") ?? "").toContain("keep me"),
-  );
+  expect(device.data.get("composer-drafts.json") ?? "").toContain("keep me");
 });
 
 it("carries a file older builds cached over whole, whichever step the app is killed at", async () => {
@@ -260,10 +271,12 @@ it("saves a joined draft that names more records than one message can carry", as
     }),
   );
   vi.resetModules();
+  using clock = saveClock();
   const app = await import("./composerDrafts.ts");
   const typed = records(COMPOSER_CONTEXT_MAX_RECORDS / 2);
   app.restoreComposerDraft("env:full", "typed", typed);
-  await vi.waitFor(() => expect(device.data.get(DRAFTS_FILE)).toContain("precious\\n\\ntyped"));
+  await clock.runSave();
+  expect(device.data.get(DRAFTS_FILE)).toContain("precious\\n\\ntyped");
   expect(app.readComposerDraft("env:full").records).toEqual(typed);
 });
 
@@ -271,9 +284,11 @@ it("copies a drafts file it cannot decode aside before saving over it", async ()
   const unreadable = '{"version":2,"drafts":{"env:saved":"precious"}}';
   device.data.set(DRAFTS_FILE, unreadable);
   vi.resetModules();
+  using clock = saveClock();
   const app = await import("./composerDrafts.ts");
   app.setComposerDraftText("env:new", "typed");
-  await vi.waitFor(() => expect(device.data.get(DRAFTS_FILE)).toContain("typed"));
+  await clock.runSave();
+  expect(device.data.get(DRAFTS_FILE)).toContain("typed");
   expect(device.data.get("composer-drafts.unreadable.json")).toContain(unreadable);
 });
 
