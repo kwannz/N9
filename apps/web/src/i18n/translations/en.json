@@ -18214,6 +18214,8 @@
   "1b7ee6b3a7ea72bf": "Gateway address",
   "97f092115af2c273": ["Enter a gateway address like ", ["example"], ", without a path."],
   "fcabd0fb156ff30b": ["Enter a gateway address like ", ["example"], "."],
+  "97dcca36e3cc3021": "Download update",
+  "4abee348e58b2712": "Restart to update",
   "9f58ab461cde96c4": "Finish signing in or creating your account in the browser, then come back here. Check that the page shows this code:",
   "31ea96ab19c321bb": "Waiting for the browser…",
   "3b4e15535922d6cb": "Sign in or sign up in the browser",

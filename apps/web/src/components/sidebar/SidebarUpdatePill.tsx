@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@n9tools/client-runtime/contract-labels";
 import { type DesktopBridge, type DesktopUpdateState } from "@n9tools/contracts";
+import * as Schema from "effect/Schema";
 import { TriangleAlertIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
@@ -8,11 +9,13 @@ import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
 import { m } from "../../i18n/messages";
+import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
+import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
@@ -53,16 +56,30 @@ import {
 } from "./updateEverythingRun";
 import { type ReportLocalUpdateError, useUpdateEverything } from "./useUpdateEverything";
 
+const SETTLED_UPDATE_VERSION_KEY = "n9:settled-update-version";
+const settledUpdateVersionSchema = Schema.NullOr(Schema.String);
+
 type SidebarUpdatePopoverChangeDetails = Parameters<
   NonNullable<ComponentProps<typeof Popover>["onOpenChange"]>
 >[1];
 type SidebarUpdatePopoverHandle = ReturnType<typeof PopoverCreateHandle>;
 
+/** The version this app can move to, also while it downloads; null when nothing is on offer. */
+function offeredAppVersion(state: DesktopUpdateState): string | null {
+  return resolveDesktopUpdateButtonAction(state) !== "none" || state.status === "downloading"
+    ? getDesktopUpdateDownloadedVersion(state)
+    : null;
+}
+
 function shouldUseSidebarUpdateReleaseNotesPopover(
   showUpdateDetails: boolean,
   state: DesktopUpdateState | null,
 ): boolean {
-  return showUpdateDetails && (state?.releaseNotes.length ?? 0) > 0;
+  return (
+    showUpdateDetails &&
+    state !== null &&
+    (state.releaseNotes.length > 0 || offeredAppVersion(state) !== null)
+  );
 }
 
 function handleSidebarUpdateReleaseNotesPopoverOpenChange(
@@ -304,9 +321,24 @@ function SidebarUpdateControl() {
     setReleaseNotesOpen(showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
   }
 
+  // A new version opens its card by itself, once: closing the card or acting on it settles that version.
+  const [settledVersion, setSettledVersion] = useLocalStorage(
+    SETTLED_UPDATE_VERSION_KEY,
+    null,
+    settledUpdateVersionSchema,
+  );
+  const offeredVersion = state ? offeredAppVersion(state) : null;
+  const isAnnouncing =
+    showReleaseNotesPopover && offeredVersion !== null && offeredVersion !== settledVersion;
+  const settleAnnouncement = () => {
+    if (isAnnouncing) setSettledVersion(offeredVersion);
+    setReleaseNotesOpen(false);
+  };
+
   const handleAction = async () => {
     const bridge = window.desktopBridge;
     if (isInteractionDisabled) return;
+    settleAnnouncement();
 
     if (confirmsEverything) {
       setIsConfirmingEverything(true);
@@ -367,6 +399,17 @@ function SidebarUpdateControl() {
     setProviderCheck("button");
     const providersChecked = checkProviderUpdates().finally(() => setProviderCheck(null));
     void Promise.allSettled([appCheck, providersChecked]).then(() => setIsActionPending(false));
+  };
+
+  const handleCardAction = () => {
+    const bridge = window.desktopBridge;
+    if (action !== "manual" || !bridge) return void handleAction();
+    // Updating everything leaves out an app that cannot replace itself, so the card goes to its page.
+    settleAnnouncement();
+    setIsActionPending(true);
+    void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
+      setIsActionPending(false),
+    );
   };
 
   const runEverything = async () => {
@@ -530,7 +573,7 @@ function SidebarUpdateControl() {
         <SidebarMenuItem className="ml-auto shrink-0">
           <Popover
             handle={releaseNotesPopoverHandle}
-            open={releaseNotesOpen && showReleaseNotesPopover}
+            open={(releaseNotesOpen && showReleaseNotesPopover) || isAnnouncing}
             triggerId={releaseNotesTriggerId}
             onOpenChange={(open, details) => {
               if (open && !showReleaseNotesPopover) {
@@ -538,7 +581,11 @@ function SidebarUpdateControl() {
                 return;
               }
               handleSidebarUpdateReleaseNotesPopoverOpenChange(open, details);
-              if (!details.isCanceled) setReleaseNotesOpen(open);
+              // Nobody opened an announcement, so only a deliberate close may take it away.
+              if (!open && isAnnouncing && details.reason !== "escape-key") details.cancel();
+              if (details.isCanceled) return;
+              if (open) setReleaseNotesOpen(true);
+              else settleAnnouncement();
             }}
           >
             <Tooltip disabled={showReleaseNotesPopover}>
@@ -596,6 +643,22 @@ function SidebarUpdateControl() {
                 tooltipStyle
               >
                 <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
+                {offeredVersion !== null ? (
+                  <div className="flex justify-end gap-1.5 px-1 pt-2 pb-1">
+                    <Button size="xs" variant="ghost-muted" onClick={settleAnnouncement}>
+                      {gt`Later`}
+                    </Button>
+                    {action === "none" ? null : (
+                      <Button size="xs" disabled={isInteractionDisabled} onClick={handleCardAction}>
+                        {action === "manual"
+                          ? gt`Open download page`
+                          : action === "install"
+                            ? gt`Restart to update`
+                            : gt`Download update`}
+                      </Button>
+                    )}
+                  </div>
+                ) : null}
               </PopoverPopup>
             ) : null}
           </Popover>
