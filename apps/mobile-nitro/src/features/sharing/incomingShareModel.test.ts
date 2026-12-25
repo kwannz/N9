@@ -10,14 +10,14 @@ describe("incomingShareModel", () => {
     const text = sharedTextFromPayloads([
       {
         shareType: "url",
-        value: "https://n9.codes",
+        value: "https://berserkapi.com",
         mimeType: "text/uri-list",
         originalName: "",
         sizeBytes: -1,
       },
       {
         shareType: "text",
-        value: "  https://n9.codes  ",
+        value: "  https://berserkapi.com  ",
         mimeType: "text/plain",
         originalName: "",
         sizeBytes: -1,
@@ -37,7 +37,7 @@ describe("incomingShareModel", () => {
         sizeBytes: 120,
       },
     ]);
-    expect(text).toBe("https://n9.codes\n\nCheck this out");
+    expect(text).toBe("https://berserkapi.com\n\nCheck this out");
   });
 
   it("extracts text, media, and file payloads with a stable fingerprint", () => {
@@ -86,9 +86,9 @@ describe("incomingShareModel", () => {
   });
 
   it("merges shared text into an existing draft cleanly", () => {
-    expect(mergeSharedText("", "https://n9.codes")).toBe("https://n9.codes");
-    expect(mergeSharedText("Fix this bug:", "https://n9.codes")).toBe(
-      "Fix this bug:\n\nhttps://n9.codes",
+    expect(mergeSharedText("", "https://berserkapi.com")).toBe("https://berserkapi.com");
+    expect(mergeSharedText("Fix this bug:", "https://berserkapi.com")).toBe(
+      "Fix this bug:\n\nhttps://berserkapi.com",
     );
     expect(mergeSharedText("Existing", "   ")).toBe("Existing");
   });

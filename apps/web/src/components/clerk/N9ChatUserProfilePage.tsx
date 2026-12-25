@@ -105,12 +105,12 @@ export function N9ChatUserProfilePage() {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        n9.chat
+                        chat.berserkapi.com
                       </a>
                       , then select Refresh.
                     </T>
                   ) : (
-                    gt`You confirm the link on n9.chat.`
+                    gt`You confirm the link on chat.berserkapi.com.`
                   )}
                 </p>
               </div>

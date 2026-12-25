@@ -160,7 +160,7 @@ The `production` GitHub environment must define these Actions secrets:
 - `FCM_SERVICE_ACCOUNT` when Android push is enabled
 - `N9CHAT_LINK_SECRET`, optional, shared with N9 Chat's `N9CODE_LINK_SECRET`. Without it the
   N9 Chat account link is off. Local and preview stages can set `N9CHAT_URL` to point
-  at another N9 Chat deployment; production uses `https://n9.chat`.
+  at another N9 Chat deployment; production uses `https://chat.berserkapi.com`.
 
 The account-scoped repository credentials are consumed by Alchemy while provisioning relay stages; they
 are not bound into the relay Worker. The production deployment uses an Axiom personal access token,

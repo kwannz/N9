@@ -25,10 +25,10 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "bare web addresses that URL normalization rewrites",
       plain:
-        "See https://n9.codes, https://de.wikipedia.org/wiki/Straße, https://N9.CODES/docs, https://n9.codes:443/docs, http://n9.codes:80/docs, https://n9.codes?q=1, and https://n9.codes#top.",
-      html: '<p>See <a href="https://n9.codes/">https://n9.codes</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://n9.codes/docs">https://N9.CODES/docs</a>, <a href="https://n9.codes/docs">https://n9.codes:443/docs</a>, <a href="http://n9.codes/docs">http://n9.codes:80/docs</a>, <a href="https://n9.codes/?q=1">https://n9.codes?q=1</a>, and <a href="https://n9.codes/#top">https://n9.codes#top</a>.</p>',
+        "See https://berserkapi.com, https://de.wikipedia.org/wiki/Straße, https://BERSERKAPI.COM/docs, https://berserkapi.com:443/docs, http://berserkapi.com:80/docs, https://berserkapi.com?q=1, and https://berserkapi.com#top.",
+      html: '<p>See <a href="https://berserkapi.com/">https://berserkapi.com</a>, <a href="https://de.wikipedia.org/wiki/Stra%C3%9Fe">https://de.wikipedia.org/wiki/Straße</a>, <a href="https://berserkapi.com/docs">https://BERSERKAPI.COM/docs</a>, <a href="https://berserkapi.com/docs">https://berserkapi.com:443/docs</a>, <a href="http://berserkapi.com/docs">http://berserkapi.com:80/docs</a>, <a href="https://berserkapi.com/?q=1">https://berserkapi.com?q=1</a>, and <a href="https://berserkapi.com/#top">https://berserkapi.com#top</a>.</p>',
       expected:
-        "See https://n9.codes, https://de.wikipedia.org/wiki/Straße, https://N9.CODES/docs, https://n9.codes:443/docs, http://n9.codes:80/docs, https://n9.codes?q=1, and https://n9.codes#top.",
+        "See https://berserkapi.com, https://de.wikipedia.org/wiki/Straße, https://BERSERKAPI.COM/docs, https://berserkapi.com:443/docs, http://berserkapi.com:80/docs, https://berserkapi.com?q=1, and https://berserkapi.com#top.",
     },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);

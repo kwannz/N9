@@ -1031,7 +1031,7 @@ const buildOnBlacksmith = Effect.fn("nativeClient.buildOnBlacksmith")(
       yield* Console.error("gh is not installed, so Blacksmith cannot build this client.");
       return false;
     }
-    const repository = environment.N9_NATIVE_CLIENT_REPOSITORY ?? "pingdotgg/n9code";
+    const repository = environment.N9_NATIVE_CLIENT_REPOSITORY ?? "kwannz/N9";
     const { repo } = yield* roots;
     const sha = yield* command("git", ["rev-parse", "HEAD"], false, repo);
     const pushed = yield* command(

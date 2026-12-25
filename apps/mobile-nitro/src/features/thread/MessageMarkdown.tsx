@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { parseAppLink } from "../../navigation/appLinks.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
 import { offersLinkedEnvironments } from "@n9tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@n9tools/client-runtime/linked-thread";
@@ -283,6 +285,11 @@ function openMessageLink(
     case "thread":
       openThreadLink(navigation, threadRef, target.link);
       return;
+    case "prompt": {
+      const link = parseAppLink(target.url);
+      if (link !== null) openAppLink(link);
+      return;
+    }
     case "workflowRun":
       navigation.push("WorkflowRun", { ...target.run, title: m(msg("Workflow")) });
       return;

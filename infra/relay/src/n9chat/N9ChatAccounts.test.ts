@@ -109,11 +109,13 @@ describe("N9ChatAccounts", () => {
   );
 
   it.effect("asks N9 Chat for the link with the shared secret", () => {
-    const n9Chat = fakeN9Chat({ link: { email: "theo@n9.chat", plan: "premier", linkedAt: 1 } });
+    const n9Chat = fakeN9Chat({
+      link: { email: "theo@chat.berserkapi.com", plan: "premier", linkedAt: 1 },
+    });
     return Effect.gen(function* () {
       const accounts = yield* N9ChatAccounts.N9ChatAccounts;
       const link = yield* accounts.getLink({ userId: "user_1" });
-      expect(link).toEqual({ email: "theo@n9.chat", plan: "premier" });
+      expect(link).toEqual({ email: "theo@chat.berserkapi.com", plan: "premier" });
       expect(n9Chat.requests).toEqual([
         {
           url: "https://chat.example.test/api/n9code/link",

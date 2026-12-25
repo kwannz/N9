@@ -72,6 +72,13 @@ describe("messageLinkTarget", () => {
     ]);
   });
 
+  it("opens a prompt link in the app, and a plain thread link as its thread", () => {
+    for (const url of ["n9://new?prompt=Fix%20it", "n9://threads/env-1/thread-1?prompt=Hi"]) {
+      expect(messageLinkTarget(url)).toEqual({ kind: "prompt", url });
+    }
+    expect(messageLinkTarget("n9://threads/env-1/thread-1")).toMatchObject({ kind: "thread" });
+  });
+
   it("opens a localhost page as a web link when the preview tunnel is off", () => {
     expect(messageLinkTarget("http://localhost:3000/page", true)).toEqual({
       kind: "web",

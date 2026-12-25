@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary        = 'Native attributed composer editor for N9 mobile.'
   s.description    = 'UIKit-backed rich text composer with atomic skill and file tokens.'
   s.author         = 'N9'
-  s.homepage       = 'https://n9tools.com'
+  s.homepage       = 'https://platform.berserkapi.com/n9/'
   s.platforms      = {
     :ios => '16.4',
   }

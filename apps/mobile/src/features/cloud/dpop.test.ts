@@ -77,7 +77,7 @@ describe("mobile DPoP", () => {
     Effect.gen(function* () {
       secureStore.clear();
       const key = yield* loadOrCreateProofKey();
-      const url = "https://relay.n9.codes/v1/environments";
+      const url = "https://relay.n9.berserkapi.com/v1/environments";
       const proof = yield* DpopProof.createProof({
         method: "GET",
         url,

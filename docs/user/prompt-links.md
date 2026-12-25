@@ -1,6 +1,6 @@
 # Prompt links
 
-A prompt link opens N9 with a prefilled draft—useful for sharing prompts or adding one-click fixes in pull request comments.
+A prompt link opens N9 with a prefilled draft—useful for sharing prompts in chats and documents. GitHub does not make `n9://` links clickable in comments.
 
 Links **never** auto-send or change your permission mode, branch, or worktree. They only open a draft for you to review and send.
 
