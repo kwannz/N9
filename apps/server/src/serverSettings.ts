@@ -63,6 +63,7 @@ import {
   isModelSelectionProviderEnabled,
 } from "@n9tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
+import { migrateBerserkHarnessInstances } from "./gateway/berserkClaudeInstances.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
@@ -1127,6 +1128,24 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** False when any copy failed, so the caller keeps the settings that name the old secrets. */
+  const copySecrets = (
+    moves: ReadonlyArray<{ readonly from: string; readonly to: string }>,
+  ): Effect.Effect<boolean> =>
+    Effect.forEach(moves, (move) =>
+      secretStore.get(move.from).pipe(
+        Effect.flatMap((secret) =>
+          Option.isNone(secret) ? Effect.void : secretStore.set(move.to, secret.value),
+        ),
+        Effect.as(true),
+        Effect.catch(() =>
+          Effect.logWarning("failed to copy a settings secret to its new name", {
+            secretName: move.to,
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+    ).pipe(Effect.map((copied) => copied.every(Boolean)));
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1216,27 +1235,21 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const folded = settingsFileTrusted
+    const foldedProjects = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
+    const harness = settingsFileTrusted
+      ? migrateBerserkHarnessInstances(foldedProjects)
+      : { settings: foldedProjects, secretMoves: [] };
+    const harnessMoved =
+      harness.settings !== foldedProjects && (yield* copySecrets(harness.secretMoves));
+    const folded = harnessMoved ? harness.settings : foldedProjects;
     // Remove retired keys only after copying secrets and writing the new file; failures retry on next load.
-    const legacySecretsCopied = yield* Effect.forEach(
+    const legacySecretsCopied = yield* copySecrets(
       settingsFileTrusted
         ? migrateLegacySourceControlSettings(folded, legacySourceControl).secretMoves
         : [],
-      (move) =>
-        secretStore.get(move.from).pipe(
-          Effect.flatMap((secret) =>
-            Option.isNone(secret) ? Effect.void : secretStore.set(move.to, secret.value),
-          ),
-          Effect.as(true),
-          Effect.catch(() =>
-            Effect.logWarning("failed to copy a source control secret to its new name", {
-              secretName: move.to,
-            }).pipe(Effect.as(false)),
-          ),
-        ),
-    ).pipe(Effect.map((copied) => copied.every(Boolean)));
+    );
     const hasLegacySourceControl =
       settingsFileTrusted &&
       legacySecretsCopied &&
@@ -1253,8 +1266,28 @@ const make = Effect.gen(function* () {
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
-      for (const move of sourceControlMigration.secretMoves) {
+      for (const move of [
+        ...sourceControlMigration.secretMoves,
+        ...(harnessMoved ? harness.secretMoves : []),
+      ]) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
+      }
+      // N9 Harness kept each key a second time, in plain text, in its Pi model configuration.
+      if (harnessMoved) {
+        for (const instanceId of Object.keys(foldedProjects.providerInstances)) {
+          if (folded.providerInstances[ProviderInstanceId.make(instanceId)] !== undefined) continue;
+          yield* fs
+            .remove(
+              pathService.join(
+                pathService.dirname(settingsPath),
+                "n9-harness",
+                instanceId,
+                "models.json",
+              ),
+              { force: true },
+            )
+            .pipe(Effect.ignore);
+        }
       }
     }
     return { settings: migrated, parseFailure };

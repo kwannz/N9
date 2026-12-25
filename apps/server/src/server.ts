@@ -1113,7 +1113,7 @@ const layerMakeServer = Layer.unwrap(
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
     yield* ManagedCliDirectory.prepare({
       baseDir: config.baseDir,
-      resourcesPath: (process as { readonly resourcesPath?: string }).resourcesPath,
+      resourcesPath: yield* ManagedCliDirectory.bundledResourcesPath,
     });
 
     const layerHttpListening = Layer.effectDiscard(

@@ -8,7 +8,9 @@ Berserk is the recommended way to get models in N9 if you don't already have an 
 2. In N9, open **Settings → Providers** and choose **Sign in or sign up in the browser** on the **Berserk account** card: N9 opens Berserk's page, you sign in there and confirm the code N9 shows, and N9 finishes on its own. The same card is under **Settings → Providers** in the mobile app, and **Sign in to Berserk** in the bottom-left corner of the sidebar takes you there.
 3. Start a new thread: it already uses `deepseek-v4.1-flash` through Berserk.
 
-Berserk has a single model group, so N9 adds one **Berserk · DeepSeek** [N9 Harness](./providers-n9.md) instance with the gateway's models already listed. N9 Harness is turned on in Labs for you.
+Berserk has a single model group, so N9 adds one **Berserk · DeepSeek** [Claude Code](./providers-claude.md) instance with the gateway's models already listed. It sends requests to `https://api.berserkapi.com/anthropic`, uses `deepseek-v4.1-flash` for every model Claude Code picks on its own (including subagents), runs at **max** effort, and compacts at 786,432 tokens. To change effort or the compaction point, edit `CLAUDE_CODE_EFFORT_LEVEL` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the instance's environment variables; signing in again keeps your values. Claude Code comes with N9, so there is nothing else to install.
+
+If you used Berserk with N9 Harness before, N9 turns that instance into a Claude Code one the first time it starts, with the same key, name, and models. Older threads stay readable; pick the new instance to continue one.
 
 Signing in also makes a Berserk model the default for new threads, and for any role model you haven't picked yourself (such as the model used for [thread titles and commit messages](./text-generation.md)). Models you already chose are left alone.
 
@@ -19,7 +21,7 @@ While the Berserk website asks for a human check (captcha) at sign-in, password 
 1. On the Berserk website, create an API key.
 2. On the **Berserk account** card, switch to **API key**, paste the key, and sign in.
 
-N9 lists the models that key can use and adds a **Berserk · API key** provider: Claude Code when the key only offers Claude models, Codex when it offers GPT models, and N9 Harness in every case. A pasted key sits next to the groups from a password sign-in; pasting a different key later replaces the previous one. If Berserk rejects the key, nothing is changed.
+N9 lists the models that key can use and adds a **Berserk · API key** provider, set up the same way as a sign-in. A pasted key sits next to the groups from a password sign-in; pasting a different key later replaces the previous one. If Berserk rejects the key, nothing is changed.
 
 ## Your account in the sidebar
 

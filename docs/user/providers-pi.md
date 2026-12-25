@@ -4,12 +4,12 @@ Run your existing [Pi](https://pi.dev) (**0.84.3+**, Node.js **22.19+**) install
 
 ## Set up Pi
 
-1. On a computer running the N9 desktop app, skip this step: the app includes Pi and uses it when you have no `pi` of your own. Elsewhere, install Pi on the server machine (via Pi's installer or `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`).
+1. N9 includes Pi, in the desktop app and in the standalone `n9` download, and uses it when you have no `pi` of your own. A server started another way needs Pi installed (via Pi's installer or `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`).
 2. Run `pi` and `/login` in a terminal on the server (with the included Pi, run `~/.n9/tools/bin/pi`; over SSH for remote hosts, or set your model provider's API key in the Pi instance's environment variables).
 3. Open **Settings → Providers** and refresh **Pi**, which is on by default. Set **Binary path** if `pi` isn't on `PATH`.
 
 - In **Launch arguments**, `--provider` must be paired with `--model`. Flags that alter Pi's execution mode or session selection are rejected because N9 manages them.
-- N9 desktop updates bring newer versions of the included Pi. Update installer-managed Pi with `pi update`, or via your package manager (e.g. `nix profile upgrade pi`).
+- N9 updates bring newer versions of the included Pi. Update installer-managed Pi with `pi update`, or via your package manager (e.g. `nix profile upgrade pi`).
 
 ## Features and extensions
 

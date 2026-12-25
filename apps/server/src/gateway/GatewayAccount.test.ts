@@ -73,39 +73,37 @@ describe("buildGatewayInstances", () => {
 
           const keyByGroup = new Map(groups.map((group) => [group.groupId, group.apiKey]));
           for (const configured of plan.configured) {
-            const cli = configured.instances.filter((instance) => instance.driver !== "n9");
-            const expectedCli =
-              configured.platform === "anthropic"
-                ? ["claudeAgent"]
-                : configured.platform === "openai"
-                  ? ["codex"]
-                  : [];
             assert.deepEqual(
-              cli.map((instance) => instance.driver),
-              expectedCli,
+              configured.instances.map((instance) => instance.driver),
+              ["claudeAgent"],
             );
             for (const { instanceId } of configured.instances) {
-              assert.match(
-                instanceId,
-                new RegExp(`^berserk-(claude|codex|n9)-${configured.groupId}$`),
-              );
+              assert.match(instanceId, new RegExp(`^berserk-claude-${configured.groupId}$`));
             }
           }
           for (const [id, instance] of plan.instances) {
             const groupId = Number(id.split("-").at(-1));
-            const secrets = [
-              ...(instance.environment ?? []).filter((variable) => variable.sensitive),
-              ...(instance.driver === "n9"
-                ? [{ value: (instance.config as { apiKey: string }).apiKey }]
-                : []),
-            ];
+            const secrets = (instance.environment ?? []).filter((variable) => variable.sensitive);
             assert.isAbove(secrets.length, 0);
             for (const variable of secrets) assert.equal(variable.value, keyByGroup.get(groupId));
             const merged = mergeGatewayInstance(undefined, instance);
             assert.deepEqual(mergeGatewayInstance(merged, instance), merged);
           }
-          for (const configured of plan.configured) {
-            assert.include(["anthropic", "openai", "deepseek"], configured.platform);
+          // Berserk rejects any model it does not serve, so no slot may keep a Claude default.
+          for (const [id, instance] of plan.instances) {
+            const served = groups
+              .find((group) => id.endsWith(`-${group.groupId}`))!
+              .models.map((model) => model.id);
+            for (const name of [
+              "ANTHROPIC_MODEL",
+              "ANTHROPIC_DEFAULT_OPUS_MODEL",
+              "ANTHROPIC_DEFAULT_SONNET_MODEL",
+              "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+              "CLAUDE_CODE_SUBAGENT_MODEL",
+            ]) {
+              const slot = instance.environment?.find((variable) => variable.name === name);
+              assert.include(served, slot?.value);
+            }
           }
           assert.equal(
             ids.length,
@@ -128,19 +126,27 @@ describe("buildGatewayInstances", () => {
       environment: [
         { name: "ANTHROPIC_AUTH_TOKEN", value: "sk-old", sensitive: true },
         { name: "HTTPS_PROXY", value: "http://proxy", sensitive: false },
+        { name: "CLAUDE_CODE_EFFORT_LEVEL", value: "high", sensitive: false },
       ],
     };
     const merged = mergeGatewayInstance(existing, fresh);
     assert.equal(merged.displayName, "My Claude");
     assert.isTrue(merged.enabled);
     assert.deepEqual(
-      merged.environment?.map((variable) => [variable.name, variable.value]),
-      [
-        ["HTTPS_PROXY", "http://proxy"],
-        ["ANTHROPIC_BASE_URL", ORIGIN],
-        ["ANTHROPIC_AUTH_TOKEN", "sk-new"],
-        ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"],
-      ],
+      Object.fromEntries(merged.environment!.map((variable) => [variable.name, variable.value])),
+      {
+        HTTPS_PROXY: "http://proxy",
+        ANTHROPIC_BASE_URL: `${ORIGIN}/anthropic`,
+        ANTHROPIC_AUTH_TOKEN: "sk-new",
+        ANTHROPIC_MODEL: FLASH,
+        ANTHROPIC_DEFAULT_OPUS_MODEL: FLASH,
+        ANTHROPIC_DEFAULT_SONNET_MODEL: FLASH,
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: FLASH,
+        CLAUDE_CODE_SUBAGENT_MODEL: FLASH,
+        CLAUDE_CODE_EFFORT_LEVEL: "high",
+        CLAUDE_CODE_AUTO_COMPACT_WINDOW: "786432",
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+      },
     );
     assert.deepEqual(
       gatewayInstancesToDisable("berserk", { [id]: merged, codex: { driver: fresh.driver } }),
@@ -583,14 +589,18 @@ const enabledIds = (instances: Readonly<Record<string, ProviderInstanceConfig>>)
     .map(([id]) => id)
     .sort();
 
-const harnessKey = (settings: {
-  readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>>;
-}) =>
-  (
-    settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
-      | { readonly apiKey?: string }
-      | undefined
-  )?.apiKey;
+const variableOf = (
+  settings: {
+    readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>>;
+  },
+  instanceId: string,
+  name: string,
+) =>
+  settings.providerInstances[ProviderInstanceId.make(instanceId)]?.environment?.find(
+    (variable) => variable.name === name,
+  )?.value;
+const instanceKey = (settings: Parameters<typeof variableOf>[0]) =>
+  variableOf(settings, "berserk-claude-1", "ANTHROPIC_AUTH_TOKEN");
 
 describe("GatewayAccount", () => {
   it.effect("signs in, rotates a fresh key and keeps it only in secret fields", () =>
@@ -604,7 +614,7 @@ describe("GatewayAccount", () => {
         [[1, "DeepSeek", [FLASH]]],
       );
       assert.equal(gateway.created(), 1);
-      // The old same-name key is gone, the user's own key stays, the new one is the harness key.
+      // The old same-name key is gone, the user's own key stays, the new one is the instance key.
       assert.deepEqual(
         gateway.keys().map((key) => [key.name, key.plaintext]),
         [
@@ -612,7 +622,7 @@ describe("GatewayAccount", () => {
           [KEY_NAME, "sk-bsk-new-1"],
         ],
       );
-      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      assert.equal(instanceKey(settings), "sk-bsk-new-1");
       const create = gateway.recorded.find(
         (request) => request.path === "/api/v1/keys" && request.method === "POST",
       );
@@ -648,7 +658,7 @@ describe("GatewayAccount", () => {
       assert.notInclude(JSON.stringify(result), "sk-bsk-");
       assert.equal(settings.defaultModelSelection?.model, FLASH);
       assert.deepEqual(settings.textGenerationModelSelection, {
-        instanceId: ProviderInstanceId.make("berserk-n9-1"),
+        instanceId: ProviderInstanceId.make("berserk-claude-1"),
         model: FLASH,
       });
     }),
@@ -703,7 +713,7 @@ describe("GatewayAccount", () => {
         assert.equal(gateway.created(), succeeded);
         assert.isTrue(gateway.keys().some((key) => key.name === "my laptop"));
         if (succeeded > 0) {
-          assert.equal(harnessKey(settings), `sk-bsk-new-${succeeded}`);
+          assert.equal(instanceKey(settings), `sk-bsk-new-${succeeded}`);
           assert.include(
             mine.map((key) => key.plaintext),
             `sk-bsk-new-${succeeded}`,
@@ -741,7 +751,7 @@ describe("GatewayAccount", () => {
         }),
       );
       assert.equal(result._tag, "done");
-      assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-n9-1"]);
+      assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-claude-1"]);
       assert.notInclude(JSON.stringify(settings), PASSWORD);
       const signIns = gateway.recorded.filter((request) => request.path === "/api/v1/auth/login");
       assert.deepEqual(
@@ -768,7 +778,7 @@ describe("GatewayAccount", () => {
         }),
       );
       assert.equal(result._tag, "done");
-      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      assert.equal(instanceKey(settings), "sk-bsk-new-1");
       const register = gateway.recorded.find((request) => request.path === "/api/v1/auth/register");
       assert.deepEqual(register?.body, {
         email: "u@x.com",
@@ -822,7 +832,7 @@ describe("GatewayAccount", () => {
             .map((key) => key.plaintext),
           ["sk-bsk-new-1"],
         );
-        assert.equal(harnessKey(settings), "sk-bsk-new-1");
+        assert.equal(instanceKey(settings), "sk-bsk-new-1");
         assert.equal(deleted.length, mine.length);
         if (atLimit) {
           // The retry ran after deleting exactly the oldest own key.
@@ -924,8 +934,10 @@ describe("GatewayAccount", () => {
         ["https://platform.berserkapi.com"],
       );
       assert.deepEqual([...new Set(models.map((request) => request.origin))], [address.origin]);
-      const harness = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")];
-      assert.deepInclude(harness?.config, { baseUrl: `${address.origin}/v1` });
+      assert.equal(
+        variableOf(settings, "berserk-claude-1", "ANTHROPIC_BASE_URL"),
+        `${address.origin}/anthropic`,
+      );
     }),
   );
 
@@ -994,7 +1006,7 @@ describe("GatewayAccount", () => {
         }),
       );
       assert.equal(result._tag === "done" && result.email, "u@x.com");
-      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      assert.equal(instanceKey(settings), "sk-bsk-new-1");
       const persisted = JSON.stringify(settings);
       for (const leaked of [JWT, "dev-1"]) assert.notInclude(persisted, leaked);
     }),
@@ -1099,7 +1111,7 @@ describe("GatewayAccount", () => {
         }),
       );
       assert.equal(result._tag, "done");
-      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      assert.equal(instanceKey(settings), "sk-bsk-new-1");
     }),
   );
 
@@ -1161,10 +1173,12 @@ describe("GatewayAccount", () => {
         }),
       );
       assert.equal(result._tag, "done");
-      assert.deepEqual(enabledIds(settings.providerInstances), ["berserk-n9-0", "berserk-n9-1"]);
-      const pasted = settings.providerInstances[ProviderInstanceId.make("berserk-n9-0")];
-      assert.equal((pasted?.config as { apiKey?: string } | undefined)?.apiKey, "sk-pasted");
-      assert.equal(harnessKey(settings), "sk-bsk-new-1");
+      assert.deepEqual(enabledIds(settings.providerInstances), [
+        "berserk-claude-0",
+        "berserk-claude-1",
+      ]);
+      assert.equal(variableOf(settings, "berserk-claude-0", "ANTHROPIC_AUTH_TOKEN"), "sk-pasted");
+      assert.equal(instanceKey(settings), "sk-bsk-new-1");
     }),
   );
 
@@ -1178,12 +1192,11 @@ describe("GatewayAccount", () => {
           return yield* account.logout("berserk");
         }),
       );
-      assert.deepEqual(result.disabled.map(String), ["berserk-n9-1"]);
+      assert.deepEqual(result.disabled.map(String), ["berserk-claude-1"]);
       assert.deepEqual(enabledIds(settings.providerInstances), []);
-      const harness = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")];
       assert.equal(
-        (harness?.config as { baseUrl?: string } | undefined)?.baseUrl,
-        "https://custom-berserk.test:20898/v1",
+        variableOf(settings, "berserk-claude-1", "ANTHROPIC_BASE_URL"),
+        "https://custom-berserk.test:20898/anthropic",
       );
     }),
   );
@@ -1388,7 +1401,7 @@ describe("GatewayAccount.refreshModels", () => {
         Effect.gen(function* () {
           yield* account.login(input());
           const service = yield* ServerSettings.ServerSettingsService;
-          const id = ProviderInstanceId.make("berserk-n9-1");
+          const id = ProviderInstanceId.make("berserk-claude-1");
           const instance = (yield* service.getSettings).providerInstances[id];
           assert.isDefined(instance);
           if (instance === undefined) return [];
@@ -1410,10 +1423,9 @@ describe("GatewayAccount.refreshModels", () => {
           return updated;
         }),
       );
-      assert.deepEqual(result.map(String), ["berserk-n9-1"]);
-      const config = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
-        | { readonly customModels?: unknown }
-        | undefined;
+      assert.deepEqual(result.map(String), ["berserk-claude-1"]);
+      const config = settings.providerInstances[ProviderInstanceId.make("berserk-claude-1")]
+        ?.config as { readonly customModels?: unknown } | undefined;
       assert.deepEqual(config?.customModels, [{ slug: FLASH, name: "Mine" }, "model-c"]);
     }),
   );
@@ -1439,12 +1451,11 @@ describe("GatewayAccount.refreshModels", () => {
           return { set, listed };
         }),
       );
-      assert.deepEqual(result.set.updated.map(String), ["berserk-n9-1"]);
+      assert.deepEqual(result.set.updated.map(String), ["berserk-claude-1"]);
       assert.deepEqual(result.listed?.models, ["model-b", "my-model"]);
       assert.deepEqual(result.listed?.customModels, ["my-model"]);
-      const config = settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]?.config as
-        | { readonly customModels?: unknown }
-        | undefined;
+      const config = settings.providerInstances[ProviderInstanceId.make("berserk-claude-1")]
+        ?.config as { readonly customModels?: unknown } | undefined;
       assert.deepEqual(config?.customModels, ["model-b"]);
     }),
   );
@@ -1577,10 +1588,7 @@ describe("GatewayAccount: NOEXP (sub2api)", () => {
       if (result._tag !== "done") return;
       assert.deepEqual(
         result.configured.map((group) => group.instances.map((instance) => instance.instanceId)),
-        [
-          ["noexp-claude-1", "noexp-n9-1"],
-          ["noexp-codex-2", "noexp-n9-2"],
-        ],
+        [["noexp-claude-1"], ["noexp-codex-2"]],
       );
       assert.deepEqual(result.skipped, [
         { groupName: "Gemini", platform: "gemini", reason: "unsupported_platform" },
@@ -1779,17 +1787,15 @@ describe("GatewayAccount: NOEXP (sub2api)", () => {
         [result.both.berserk.account?.balance, result.both.berserk.account?.currency],
         [7.5, "CNY"],
       );
-      assert.deepEqual(result.disabled.disabled.map(String), ["berserk-n9-1"]);
+      assert.deepEqual(result.disabled.disabled.map(String), ["berserk-claude-1"]);
       // Signing out of one leaves the other signed in.
       assert.deepEqual(prefixed(settings.providerInstances, "noexp-"), [
         "noexp-claude-1",
         "noexp-codex-2",
-        "noexp-n9-1",
-        "noexp-n9-2",
       ]);
       assert.deepEqual(prefixed(settings.providerInstances, "berserk-"), []);
       // Berserk seeded the role models even with NOEXP signed in first.
-      assert.equal(settings.defaultModelSelection?.instanceId, "berserk-n9-1");
+      assert.equal(settings.defaultModelSelection?.instanceId, "berserk-claude-1");
       assert.isFalse(noexp.recorded.some((request) => request.method === "DELETE"));
     }),
   );

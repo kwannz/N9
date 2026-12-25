@@ -65,6 +65,11 @@ const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
+export const providerEnvironmentSecretName = (instanceId: string, variable: string) =>
+  `provider-env-${encode(instanceId)}-${encode(variable)}`;
+export const providerConfigSecretName = (instanceId: string, driver: string, field: string) =>
+  `provider-config-${encode(instanceId)}-${encode(driver)}-${encode(field)}`;
+
 export interface SettingsSecret {
   readonly secretName: string;
   readonly kind: "field" | "environment";
@@ -116,7 +121,7 @@ export function mapSettingsSecrets(
       // A secret reference is not itself secret; storage sees the value cleared.
       const reference = typeof variable.value === "string" ? undefined : variable.value;
       const result = map({
-        secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
+        secretName: providerEnvironmentSecretName(instanceId, variable.name),
         kind: "environment",
         value: typeof variable.value === "string" ? variable.value : "",
         redacted: reference === undefined && variable.valueRedacted === true,
@@ -187,7 +192,7 @@ function mapSecretFieldGroups(
                   config as Record<string, unknown>,
                   providerSecretFields.get(instance.driver) ?? [],
                   (field, serverHost) =>
-                    `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
+                    providerConfigSecretName(instanceId, instance.driver, field) +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),
                 ),
               }

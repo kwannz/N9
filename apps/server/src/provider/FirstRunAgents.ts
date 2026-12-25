@@ -1,5 +1,5 @@
-// 职责：桌面端首次运行时，自动为本机安装缺失的 Claude Code 与 Codex。
-// 边界与依赖：只决定「装不装、装过没有」；安装、进度、取消全部走 ProviderInstallation 现有流程。
+// 职责：启动时装好随包的 Claude Code；桌面端首次运行时再为本机安装仍缺失的 Claude Code 与 Codex。
+// 边界与依赖：只决定「装不装、装过没有」；下载、进度、取消走 ProviderInstallation，随包归档走 npmCliInstall。
 // 核心不变量：每台机器每个 agent 只处理一次并落盘，用户之后删除或取消都不再重装；失败绝不阻塞启动。
 import {
   ClaudeSettings,
@@ -32,8 +32,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ManagedProviders from "../policy/managedProviders.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { bundledResourcesPath, managedCliDirectory } from "./ManagedCliDirectory.ts";
+import * as NpmCliInstall from "./npmCliInstall.ts";
 import * as ProviderInstallation from "./providerInstallation.ts";
+import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 const FIRST_RUN_DRIVERS = ["claudeAgent", "codex"] as const;
 type FirstRunDriver = (typeof FIRST_RUN_DRIVERS)[number];
@@ -161,8 +165,43 @@ export const run = Effect.fn("FirstRunAgents.run")(function* () {
   );
 });
 
+/**
+ * Installs the Claude Code in this package on every server, desktop or not, and replaces the copy
+ * an older N9 installed. The user's own `claude` is left alone and keeps running first.
+ */
+export const installBundledClaude = Effect.fn("FirstRunAgents.installBundledClaude")(function* () {
+  const resourcesPath = yield* bundledResourcesPath;
+  if (resourcesPath === undefined) return;
+  const config = yield* ServerConfig.ServerConfig;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const claude = ProviderDriverKind.make("claudeAgent");
+  if (ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, claude) !== undefined) {
+    return;
+  }
+  const path = yield* Path.Path;
+  const found = yield* resolveCommandPath("claude", {
+    env: yield* withVendorCliInstallPath(yield* HostProcess.Environment),
+  });
+  const managed = managedCliDirectory(path, config.baseDir);
+  if (found !== null && path.dirname(found) !== managed) return;
+  const { installBundled } = yield* NpmCliInstall.make({ baseDir: config.baseDir });
+  if (!(yield* installBundled(resourcesPath))) return;
+  yield* Effect.logInfo("Installed the Claude Code that ships with N9.");
+  const providers = yield* ProviderRegistry.ProviderRegistry;
+  const instances = yield* (yield* ProviderInstanceRegistry.ProviderInstanceRegistry).listInstances;
+  yield* Effect.forEach(
+    instances.filter((instance) => instance.driverKind === claude),
+    (instance) => providers.refreshInstance(instance.instanceId),
+    { discard: true },
+  );
+});
+
 export const layer = Layer.effectDiscard(
-  run().pipe(
+  installBundledClaude().pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Could not install the Claude Code that ships with N9.", { cause }),
+    ),
+    Effect.andThen(run()),
     Effect.catchCause((cause) => Effect.logWarning("First-run agent setup failed.", { cause })),
     forkParked,
   ),

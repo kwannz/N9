@@ -14,8 +14,11 @@ import {
   resolveCommandPath,
 } from "@n9tools/shared/shell";
 import {
+  BUNDLED_CLAUDE_ARCHIVE,
+  BUNDLED_CLAUDE_MANIFEST,
   BUNDLED_PI_ENTRY,
   BUNDLED_PI_ENTRY_ENV,
+  BUNDLED_PI_STANDALONE_ENTRY,
   type VendorCliInstallDriver,
 } from "@n9tools/shared/vendorCliInstall";
 import * as Deferred from "effect/Deferred";
@@ -345,7 +348,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
     const env = yield* withVendorCliInstallPath(host).pipe(
       Effect.provideService(HostProcess.HomeDirectory, home),
     );
-    const npmInstall = yield* NpmCliInstall.make({ baseDir }).pipe(
+    const { install: npmInstall } = yield* NpmCliInstall.make({ baseDir }).pipe(
       Effect.provideService(HttpClient.HttpClient, http),
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(HostProcess.Architecture, "x64"),
@@ -422,6 +425,55 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
   );
 
   it.live(
+    "replaces an older Claude Code with the packaged one, never a newer or tampered one",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-bundled-claude-" });
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const { installBundled } = yield* NpmCliInstall.make({ baseDir: `${root}/base` }).pipe(
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("the packaged copy needs no network")),
+          ),
+        );
+        const ship = Effect.fnUntraced(function* (version: string, tampered = false) {
+          const resources = `${root}/N9 ${version}${tampered ? " tampered" : ""}`;
+          yield* fs.makeDirectory(`${resources}/package`, { recursive: true });
+          yield* fs.writeFileString(`${resources}/package/claude`, `#!/bin/sh\necho ${version}\n`, {
+            mode: 0o755,
+          });
+          const archive = `${resources}/${BUNDLED_CLAUDE_ARCHIVE}`;
+          yield* spawner.exitCode(
+            ChildProcess.make("tar", ["-czf", archive, "-C", resources, "package"]),
+          );
+          const digest = NodeCrypto.createHash("sha512")
+            .update(yield* fs.readFile(archive))
+            .digest("base64");
+          yield* fs.writeFileString(
+            `${resources}/${BUNDLED_CLAUDE_MANIFEST}`,
+            JSON.stringify({ version, integrity: `sha512-${digest}` }),
+          );
+          if (tampered) yield* fs.writeFileString(archive, "changed");
+          return resources;
+        });
+        const running = spawner
+          .string(ChildProcess.make(`${root}/base/tools/bin/claude`, []))
+          .pipe(Effect.map((output) => output.trim()));
+
+        assert.isTrue(yield* installBundled(yield* ship("2.0.9")));
+        assert.strictEqual(yield* running, "2.0.9");
+        assert.isTrue(yield* installBundled(yield* ship("2.0.10")));
+        assert.strictEqual(yield* running, "2.0.10");
+        assert.deepEqual(yield* fs.readDirectory(`${root}/base/tools/npm/claudeAgent`), ["2.0.10"]);
+        assert.isFalse(yield* installBundled(yield* ship("2.0.9")));
+        const refused = yield* Effect.flip(installBundled(yield* ship("2.1.0", true)));
+        assert.include(refused.message, "integrity check");
+        assert.strictEqual(yield* running, "2.0.10");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live(
     "runs the user's own Pi before the bundled one, which a server without the app drops",
     () =>
       Effect.gen(function* () {
@@ -459,6 +511,15 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
         assert.strictEqual(yield* resolvePi, `${root}/user/pi`);
 
         yield* fs.remove(`${root}/user/pi`);
+        // Beside the standalone `n9`, which runs Pi through a subcommand of its own.
+        yield* fs.makeDirectory(`${root}/cli/pi`, { recursive: true });
+        yield* fs.writeFileString(`${root}/cli/pi/${BUNDLED_PI_STANDALONE_ENTRY}`, "");
+        yield* prepare(`${root}/cli`);
+        assert.strictEqual(
+          (yield* spawner.string(ChildProcess.make(bundled, ["-p"]))).trim(),
+          `__bundled-pi ${root}/cli/pi/n9-pi.cjs -p`,
+        );
+
         yield* prepare(undefined);
         assert.isNull(yield* resolvePi);
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
