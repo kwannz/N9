@@ -52,6 +52,7 @@ export type N9McpToolSummaryAction =
   | "project-clone"
   | "environment-read"
   | "environment-links"
+  | "terminal-run"
   | "environment-link"
   | "environment-unlink"
   | "environment-update"
@@ -434,6 +435,7 @@ const N9_MCP_TOOLS: Readonly<Record<string, N9McpToolDefinition>> = {
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",
   ),
+  n9_terminal_run: tool(["Run", "Running", "Ran", "a command on a linked machine"], "terminal-run"),
   n9_environment_link: tool(
     ["Ask to link", "Asking to link", "Asked to link", "an environment"],
     "environment-link",

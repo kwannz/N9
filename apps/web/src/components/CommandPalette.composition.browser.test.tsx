@@ -28,7 +28,13 @@ const scopes = vi.hoisted(() => ({
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
-  openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
+  openDraft:
+    vi.fn<
+      (
+        projectRef?: ReturnType<typeof scopeProjectRef>,
+        options?: { readonly environmentPicked?: boolean },
+      ) => Promise<void>
+    >(),
   addProject:
     vi.fn<
       (command?: {
@@ -238,5 +244,6 @@ it.each([
   );
   expect(scopes.openDraft).toHaveBeenLastCalledWith(
     expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
+    { environmentPicked: true },
   );
 });

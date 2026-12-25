@@ -103,6 +103,8 @@ Link two N9 machines so agents on one can launch, message, delegate to, and mana
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+- **Commands**: An agent can run a single command on a linked machine and read its output. This needs **Full access** in the thread and on the link, and both machines on a version that supports it. A command has at most 45 seconds, takes no input, and everything it started ends with it.
+- **Where a conversation runs**: Linking a machine does not move the conversation. The thread and its files stay where they were until you [move the thread](#continue-a-thread-on-another-machine). Tell the agent you want to work on the other machine and it offers the move in a card. While you have more than one machine, the thread's header names the one it runs on.
 
 ### Read a linked machine's threads
 

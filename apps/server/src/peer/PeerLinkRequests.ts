@@ -450,6 +450,19 @@ const linkTarget = (card: Pick<LinkRequestItem, "url" | "environmentId">) =>
   card.url ?? card.environmentId ?? "a machine";
 
 /**
+ * Linking moves nothing: the agent still runs here, and one told only that the machine is linked
+ * answers as if it were there. A move is the user's choice, in the card the handoff tool shows.
+ */
+const linkedNotice = (label: string, outcome: LinkRequestOutcome) => {
+  const environmentId = outcome.linkedEnvironmentId;
+  const command =
+    outcome.linkedAccess === "full-access"
+      ? `n9_terminal_run with environmentId ${environmentId} for a command, or `
+      : "";
+  return `The user linked ${label} with ${outcome.linkedAccess} access. This conversation, your shell and your files are still on this machine, not on ${label}, so never say you are on it. If the user wants to work on ${label} from here on, call n9_thread_handoff with environmentId ${environmentId}: it asks them in a card, and the conversation moves only if they accept. For one task that reports back here, use ${command}delegate_task with target.environmentId ${environmentId}.`;
+};
+
+/**
  * The notification an answer sends the agent: what the card says, and what
  * to do next. It carries the outcome only, never the pairing code.
  */
@@ -462,7 +475,7 @@ const outcomeNotice = (
     case "linked": {
       const label = outcome.linkedLabel ?? target;
       return {
-        text: `The user linked ${label} with ${outcome.linkedAccess} access. Pass environmentId ${outcome.linkedEnvironmentId} to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId ${outcome.linkedEnvironmentId}. Use n9_thread_handoff only when the user asks to move this conversation there.`,
+        text: linkedNotice(label, outcome),
         notification: {
           source: { kind: "background_task" },
           outcome: "completed",

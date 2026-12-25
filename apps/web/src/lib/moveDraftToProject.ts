@@ -23,7 +23,12 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
  * no active dictation, the caller should open the project's own draft to avoid replacing it
  * and stranding browser tabs on it.
  */
-export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
+export function moveDraftToProject(
+  draftId: DraftId,
+  project: EnvironmentProject,
+  /** `environmentPicked`: the user chose this machine, so load balancing leaves the draft on it. */
+  options?: { readonly environmentPicked?: boolean },
+): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
   if (
@@ -43,6 +48,9 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     ),
     projectRef,
     draftId,
+    options?.environmentPicked
+      ? { environmentSelection: "manual", loadBalancedEnvironmentId: null }
+      : undefined,
   );
   if (session.environmentId !== project.environmentId || session.projectId !== project.id) {
     const current = { envMode: session.envMode, startFromOrigin: session.startFromOrigin };
