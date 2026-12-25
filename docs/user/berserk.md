@@ -33,7 +33,7 @@ When the 402 says the **API key's own quota** is used up, topping up doesn't hel
 
 ## Custom models
 
-The **Berserk account** card lists the model ids of each group. If Berserk offers a model that isn't listed yet, add its id to the group on the card and it appears in the model picker for that group's instances.
+The **Berserk account** card lists the model ids of each group. If Berserk offers a model that isn't listed yet, add its id to a Berserk instance under **Settings → Providers → Models** (web and desktop). Ids you added on the card in an earlier version stay there until you remove them.
 
 ## Sign out
 

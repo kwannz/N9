@@ -1,4 +1,4 @@
-// 职责：设置 › 提供方里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册（网关不支持时退回账号密码）或粘贴 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
+// 职责：设置 › 提供方里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册（网关不支持时退回账号密码）或粘贴 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID、移除已有自定义模型、退出。
 // 边界：只调用 serverEnvironment.gatewayDeviceStart/gatewayDevicePoll/gatewayLogin/gatewayKeyLogin/gatewayLogout/gatewaySetCustomModels/gatewayStatus；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存草稿里，以 Redacted 发送；登录成功或退出后立即清空，从不持久化。
 import { useAtomValue } from "@effect/atom-react";
@@ -612,25 +612,20 @@ function GatewayGroupModels({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const models = group.models ?? [];
   const custom = group.customModels ?? [];
   const listed = models.filter((model) => !custom.includes(model));
-  // Custom ids stay visible so a just-added one never lands behind "Show all".
+  // Custom ids never collapse, so each stays removable.
   const shown = [...custom, ...(expanded ? listed : listed.slice(0, COLLAPSED_MODEL_COUNT))];
-  const trimmed = draft.trim();
-  const canAdd =
-    !pending && trimmed.length > 0 && !models.includes(trimmed) && !custom.includes(trimmed);
 
-  async function save(next: ReadonlyArray<string>, clearDraft: boolean) {
+  async function save(next: ReadonlyArray<string>) {
     setPending(true);
     setError(null);
     const failure = await onSave(next);
     setPending(false);
     setError(failure);
-    if (failure === null && clearDraft) setDraft("");
   }
 
   return (
@@ -665,12 +660,7 @@ function GatewayGroupModels({
                     accessibilityLabel={gt`Remove ${{ model }}`}
                     disabled={pending}
                     hitSlop={8}
-                    onPress={() =>
-                      void save(
-                        custom.filter((id) => id !== model),
-                        false,
-                      )
-                    }
+                    onPress={() => void save(custom.filter((id) => id !== model))}
                   >
                     <Text className="text-xs text-foreground-muted">×</Text>
                   </Pressable>
@@ -686,33 +676,6 @@ function GatewayGroupModels({
             {expanded ? gt`Show less` : gt`Show all (${{ count: listed.length }})`}
           </Text>
         </Pressable>
-      ) : null}
-      {canManage ? (
-        <View className="flex-row items-center gap-2">
-          <TextInput
-            accessibilityLabel={gt`Custom model ID`}
-            placeholder={gt`Custom model ID`}
-            placeholderTextColorClassName="accent-foreground-muted"
-            className={`${INPUT_CLASS} flex-1`}
-            autoCapitalize="none"
-            autoCorrect={false}
-            editable={!pending}
-            maxLength={200}
-            returnKeyType="done"
-            value={draft}
-            onChangeText={setDraft}
-            onSubmitEditing={() => {
-              if (canAdd) void save([...custom, trimmed], true);
-            }}
-          />
-          <Button
-            label={gt`Add model`}
-            size="compact"
-            loading={pending}
-            disabled={!canAdd}
-            onPress={() => void save([...custom, trimmed], true)}
-          />
-        </View>
       ) : null}
       {error ? (
         <Text

@@ -1,4 +1,4 @@
-// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证，验证码被拒可重输；Berserk 另有忘记密码入口）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
+// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证，验证码被拒可重输；Berserk 另有忘记密码入口）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID、移除已有自定义模型、退出。
 // 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
@@ -452,17 +452,6 @@ function GatewayGroupModelRows(props: {
   const shown = expanded ? listed : listed.slice(0, COLLAPSED_MODEL_COUNT);
   const customLabel = m(msg({ context: "model id added by the user" })`Custom`);
 
-  const addModel = async () => {
-    const value = await prompt({
-      title: m(msg("Custom model ID")),
-      initialValue: "",
-      confirmText: m(msg("Add model")),
-    });
-    const model = value?.trim();
-    if (!model || models.includes(model) || custom.includes(model)) return;
-    props.onSave([...custom, model]);
-  };
-
   return (
     <>
       <TextBlock title={group.label} lines={[shown.join("\n")]} />
@@ -489,14 +478,6 @@ function GatewayGroupModelRows(props: {
           <GroupedRow key={model} icon="cpu" title={model} detail={customLabel} />
         ),
       )}
-      {props.canManage ? (
-        <ActionRow
-          icon="plus"
-          title={m(msg("Add custom model"))}
-          disabled={props.pending}
-          onPress={() => void addModel()}
-        />
-      ) : null}
     </>
   );
 }
