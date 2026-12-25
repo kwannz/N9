@@ -1222,7 +1222,7 @@ export type ClaudeAgentSdkProtocolLogEvent =
       readonly stage: "decoded";
       readonly payload: {
         readonly type: "query.apply_flag_settings";
-        readonly settings: ClaudeFlagSettings;
+        readonly settings: ReturnType<typeof loggedClaudeFlagSettings>;
       };
     }
   | {
@@ -1345,6 +1345,12 @@ export function loggedClaudeQueryOptions(
     ...(options.env === undefined ? {} : { hasEnvironment: true }),
     ...(options.mcpServers === undefined ? {} : { hasMcpServers: true }),
   };
+}
+
+/** On a custom endpoint the env block repeats the user's --settings values, credentials included. */
+export function loggedClaudeFlagSettings(settings: ClaudeFlagSettings) {
+  const { env, ...rest } = settings;
+  return env === undefined || env === null ? rest : { ...rest, envKeys: Object.keys(env) };
 }
 
 function makeClaudeAgentSdkProtocolLogger(input: {
@@ -2092,7 +2098,7 @@ export const makeClaudeQueryRunner: () => Effect.Effect<
               stage: "decoded",
               payload: {
                 type: "query.apply_flag_settings",
-                settings,
+                settings: loggedClaudeFlagSettings(settings),
               },
             }),
           ),
