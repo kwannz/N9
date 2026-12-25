@@ -516,9 +516,9 @@ describe("threadLinkContextReferences", () => {
   it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
     const pasted = threadLinkContextReferences(
       [
-        "https://app.n9.codes/threads/env-1/t1",
+        "https://n9.berserkapi.com/threads/env-1/t1",
         "<n9-thread://v2/env-1/t2>",
-        "[Written](https://app.n9.codes/threads/env-2/n9)",
+        "[Written](https://n9.berserkapi.com/threads/env-2/n9)",
       ].join(" "),
       [],
       ({ threadId }) => (threadId === "n9" ? undefined : `Title ${threadId}`),

@@ -1443,7 +1443,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         })),
       fc
         .tuple(
-          fc.constantFrom("box.example.ts.net", "n9code.dev", "app.n9.codes", "203.0.113.7"),
+          fc.constantFrom("box.example.ts.net", "n9code.dev", "n9.berserkapi.com", "203.0.113.7"),
           fc.integer({ min: 1, max: 65_535 }),
         )
         .map(([hostname, port]) => ({
