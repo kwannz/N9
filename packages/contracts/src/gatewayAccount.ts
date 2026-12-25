@@ -4,7 +4,7 @@
 // 老客户端照常解码；Berserk 的余额只显示一个两位小数数字，HTTP 402 指向它的 `/purchase`；NOEXP 保留币种、花费与低余额提醒。
 import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { BERSERK_GATEWAY_ORIGIN, berserkSiteOrigin } from "./berserkOrigin.ts";
+import { BERSERK_API_ORIGIN, BERSERK_GATEWAY_ORIGIN, berserkSiteOrigin } from "./berserkOrigin.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 /**
@@ -19,6 +19,8 @@ export interface GatewayAccountInfo {
   readonly label: string;
   /** 默认网关地址；登录时可改。 */
   readonly origin: string;
+  /** API-only host for a pasted key. Set, clients offer the key first and need no account. */
+  readonly apiOrigin?: string;
   /** 充值页路径；`gatewayTopUpUrl` 把它拼到实际使用的地址上。 */
   readonly topUpPath: `/${string}`;
   /** API key management page; a key-quota 402 points here, since topping up cannot lift it. */
@@ -53,6 +55,7 @@ export const GATEWAY_ACCOUNTS: Readonly<Record<GatewayAccountId, GatewayAccountI
     id: "berserk",
     label: "Berserk",
     origin: BERSERK_GATEWAY_ORIGIN,
+    apiOrigin: BERSERK_API_ORIGIN,
     topUpPath: "/purchase",
     keysPath: "/console/keys",
     protocol: "controlplane",
@@ -77,7 +80,14 @@ const GATEWAY_ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?$/u;
 /** 只收 scheme + host[:port]，不带路径、查询或凭据。 */
 export const GatewayOrigin = Schema.String.check(Schema.isPattern(GATEWAY_ORIGIN_PATTERN));
 
-const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): string => {
+/** The origin of a typed address, which may end in the API's `/v1`; undefined when it is not one. */
+export const parseGatewayAddress = (address: string): string | undefined => {
+  const origin = address.trim().replace(/\/+$/u, "").replace(/\/v1$/u, "");
+  return GATEWAY_ORIGIN_PATTERN.test(origin) ? origin : undefined;
+};
+
+/** The origin that serves the gateway's sign-in and pages, given the address the user actually uses. */
+export const gatewaySiteOrigin = (gateway: GatewayAccountId, origin?: string): string => {
   const candidate = origin?.trim().replace(/\/+$/u, "");
   return candidate && GATEWAY_ORIGIN_PATTERN.test(candidate)
     ? berserkSiteOrigin(candidate)
@@ -89,19 +99,26 @@ const gatewayBase = (gateway: GatewayAccountId, origin: string | undefined): str
  * when it is a bare http(s) scheme+host[:port], else the gateway's default origin.
  */
 export const gatewayTopUpUrl = (gateway: GatewayAccountId, origin?: string): string =>
-  `${gatewayBase(gateway, origin)}${GATEWAY_ACCOUNTS[gateway].topUpPath}`;
+  `${gatewaySiteOrigin(gateway, origin)}${GATEWAY_ACCOUNTS[gateway].topUpPath}`;
 
 /** A page of the gateway's own site (`/register`, `/forgot-password`) on the address the user actually uses. */
 export const gatewaySiteUrl = (
   gateway: GatewayAccountId,
   path: `/${string}`,
   origin?: string,
-): string => `${gatewayBase(gateway, origin)}${path}`;
+): string => `${gatewaySiteOrigin(gateway, origin)}${path}`;
 
 /** The gateway's API key page on the address the user actually uses; null when it has none. */
 export const gatewayKeysUrl = (gateway: GatewayAccountId, origin?: string): string | null => {
   const { keysPath } = GATEWAY_ACCOUNTS[gateway];
-  return keysPath === undefined ? null : `${gatewayBase(gateway, origin)}${keysPath}`;
+  return keysPath === undefined ? null : `${gatewaySiteOrigin(gateway, origin)}${keysPath}`;
+};
+
+/** The address shown for a pasted key: the API host with `/v1` where the gateway has one. */
+export const gatewayKeyAddress = (gateway: GatewayAccountId, origin?: string): string => {
+  const { apiOrigin, origin: defaultOrigin } = GATEWAY_ACCOUNTS[gateway];
+  const site = gatewaySiteOrigin(gateway, origin);
+  return apiOrigin === undefined ? site : `${site === defaultOrigin ? apiOrigin : site}/v1`;
 };
 
 /** The subset of a provider instance that says where a `<gateway>-*` instance sends its requests. */

@@ -21,7 +21,9 @@ import {
   GatewayLoginError,
   gatewayOfInstanceId,
   gatewayQuotaFraction,
+  gatewayKeyAddress,
   gatewayKeysUrl,
+  gatewaySiteOrigin,
   gatewaySiteUrl,
   gatewayTopUpUrl,
   GatewayLoginInput,
@@ -29,6 +31,7 @@ import {
   isGatewayPaymentRequired,
   NoexpLoginError,
   NoexpStatusResult,
+  parseGatewayAddress,
 } from "./gatewayAccount.ts";
 
 const gatewayArb = fc.constantFrom(...GATEWAY_ACCOUNT_IDS);
@@ -90,6 +93,50 @@ describe("gatewayTopUpUrl", () => {
         expect(url).toBe(defaultUrl(gateway));
         expect(/^https?:\/\//u.test(url)).toBe(true);
       }),
+    );
+  });
+});
+
+describe("gatewayKeyAddress", () => {
+  it("witness: a Berserk key goes to the API host, while account pages stay on the site", () => {
+    expect(gatewayKeyAddress("berserk")).toBe("https://api.berserkapi.com/v1");
+    expect(gatewayKeyAddress("berserk", BERSERK_GATEWAY_ORIGIN)).toBe(
+      "https://api.berserkapi.com/v1",
+    );
+    expect(gatewayKeyAddress("berserk", "https://custom-berserk.test")).toBe(
+      "https://custom-berserk.test/v1",
+    );
+    expect(gatewayKeyAddress("noexp")).toBe("https://ai.noexp.net");
+    expect(gatewaySiteOrigin("berserk", "https://api.berserkapi.com")).toBe(BERSERK_GATEWAY_ORIGIN);
+  });
+
+  it("∀ gateway and address: what the field shows parses back to an origin the wire accepts", () => {
+    fc.assert(
+      fc.property(
+        gatewayArb,
+        fc.option(validOriginArb, { nil: undefined }),
+        fc.constantFrom("", "/", "//"),
+        (gateway, origin, slashes) => {
+          const shown = gatewayKeyAddress(gateway, origin);
+          const parsed = parseGatewayAddress(` ${shown}${slashes} `);
+          expect(parsed).toBeDefined();
+          expect(gatewayKeyAddress(gateway, parsed)).toBe(shown);
+        },
+      ),
+    );
+  });
+
+  it("∀ origin: accepts it bare or with /v1, and refuses any other path", () => {
+    fc.assert(
+      fc.property(
+        validOriginArb,
+        fc.constantFrom("/v2", "/v1/models", "/v1?x=1", "/api", "/v1/v1"),
+        (origin, path) => {
+          expect(parseGatewayAddress(origin)).toBe(origin);
+          expect(parseGatewayAddress(`${origin}/v1`)).toBe(origin);
+          expect(parseGatewayAddress(`${origin}${path}`)).toBeUndefined();
+        },
+      ),
     );
   });
 });

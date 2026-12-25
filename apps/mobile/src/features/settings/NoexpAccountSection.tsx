@@ -13,10 +13,12 @@ import {
 import {
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeyAddress,
   gatewayKeysUrl,
+  gatewaySiteOrigin,
   gatewaySiteUrl,
   gatewayTopUpUrl,
-  GatewayOrigin,
+  parseGatewayAddress,
   gatewayInstancePrefix,
   hasGatewayAccount,
   type GatewayAccountId,
@@ -42,7 +44,6 @@ import { useAppearancePreferences } from "./appearance/AppearancePreferencesProv
 import type { SettingsTarget } from "./settings-environment-filter";
 
 const isNoexpLoginError = Schema.is(NoexpLoginError);
-const isGatewayOrigin = Schema.is(GatewayOrigin);
 
 const INPUT_CLASS = "rounded-lg border border-border-subtle px-3 py-2 text-base text-foreground";
 
@@ -144,10 +145,17 @@ export function GatewayAccountSection({
         .filter((part) => part !== null)
         .join(" · ")
     : "";
-  const origin = originDraft ?? account?.origin ?? info.origin;
-  const trimmedOrigin = origin.trim().replace(/\/+$/u, "");
-  const originValid = isGatewayOrigin(trimmedOrigin);
-  const originInput = originValid && trimmedOrigin !== info.origin ? { origin: trimmedOrigin } : {};
+  const keyFirst = !accountOnly && info.apiOrigin !== undefined;
+  const addressOf = (current?: string) =>
+    keyFirst ? gatewayKeyAddress(gateway, current) : gatewaySiteOrigin(gateway, current);
+  const address = originDraft ?? addressOf(account?.origin);
+  const typedOrigin = parseGatewayAddress(address);
+  const originValid = typedOrigin !== undefined;
+  const keyOriginInput =
+    typedOrigin === undefined || typedOrigin === info.origin ? {} : { origin: typedOrigin };
+  // The API host has no sign-in, so an account signs in on the gateway's site.
+  const siteOrigin = gatewaySiteOrigin(gateway, typedOrigin);
+  const originInput = siteOrigin === info.origin ? {} : { origin: siteOrigin };
   const showSignIn = !signedIn || reauthenticating;
 
   function failureText(failure: unknown, withKey: boolean) {
@@ -292,7 +300,7 @@ export function GatewayAccountSection({
     setMessage(null);
     const result = await keyLogin({
       environmentId,
-      input: { gateway, ...originInput, apiKey: Redacted.make(apiKey.trim()) },
+      input: { gateway, ...keyOriginInput, apiKey: Redacted.make(apiKey.trim()) },
     });
     setPending(false);
     if (result._tag === "Success") {
@@ -358,6 +366,32 @@ export function GatewayAccountSection({
     (!tempToken || GATEWAY_SECOND_FACTOR_PATTERN.test(totpCode));
   const canSubmitKey = !pending && originValid && apiKey.trim().length > 0;
 
+  const keyForm = accountOnly ? null : (
+    <>
+      <TextInput
+        accessibilityLabel={gt`API key`}
+        placeholder={keyFirst ? gt`API key` : gt`Or paste an API key`}
+        placeholderTextColorClassName="accent-foreground-muted"
+        className={INPUT_CLASS}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        textContentType="none"
+        editable={!pending}
+        value={apiKey}
+        onChangeText={setApiKey}
+      />
+      <Button
+        label={gt`Use API key`}
+        {...(keyFirst ? { tone: "contrast" } : {})}
+        size="compact"
+        disabled={!canSubmitKey}
+        onPress={() => void signInWithKey()}
+      />
+    </>
+  );
+
   return (
     <View className="gap-3 border-b border-separator p-4">
       <View className="flex-row items-center gap-2">
@@ -400,7 +434,7 @@ export function GatewayAccountSection({
         <>
           <TextInput
             accessibilityLabel={gt`Gateway address`}
-            placeholder={info.origin}
+            placeholder={addressOf()}
             placeholderTextColorClassName="accent-foreground-muted"
             className={INPUT_CLASS}
             autoCapitalize="none"
@@ -408,14 +442,15 @@ export function GatewayAccountSection({
             keyboardType="url"
             editable={!pending}
             maxLength={255}
-            value={origin}
+            value={address}
             onChangeText={setOriginDraft}
           />
           {originValid ? null : (
             <Text textRole="footnote" className="text-danger-foreground">
-              {gt`Enter an address like ${{ example: info.origin }}.`}
+              {gt`Enter an address like ${{ example: addressOf() }}.`}
             </Text>
           )}
+          {keyFirst ? keyForm : null}
           {passwordForm ? null : device ? (
             <View className="gap-2">
               <Text textRole="footnote" className="text-foreground-muted">
@@ -520,37 +555,14 @@ export function GatewayAccountSection({
                   tone="text"
                   onPress={() =>
                     void tryOpenExternalUrl(
-                      gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? trimmedOrigin),
+                      gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? siteOrigin),
                     )
                   }
                 />
               ) : null}
             </>
           ) : null}
-          {accountOnly ? null : (
-            <>
-              <TextInput
-                accessibilityLabel={gt`API key`}
-                placeholder={gt`Or paste an API key`}
-                placeholderTextColorClassName="accent-foreground-muted"
-                className={INPUT_CLASS}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                autoComplete="off"
-                textContentType="none"
-                editable={!pending}
-                value={apiKey}
-                onChangeText={setApiKey}
-              />
-              <Button
-                label={gt`Use API key`}
-                size="compact"
-                disabled={!canSubmitKey}
-                onPress={() => void signInWithKey()}
-              />
-            </>
-          )}
+          {keyFirst ? null : keyForm}
         </>
       ) : null}
       {signedIn ? (

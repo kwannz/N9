@@ -7,7 +7,11 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.n9.codes";
+/**
+ * The hosted app's origin, on a domain this build's owner controls: links and sign-in returns to it
+ * are trusted. Nothing is served there while `N9_HOSTED_SERVICES_ENABLED` is false.
+ */
+export const DEFAULT_HOSTED_APP_URL = "https://n9.berserkapi.com";
 
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 
