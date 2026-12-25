@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -22,7 +23,12 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { forkMigrationManifest, runForkMigrations } from "./ForkMigrations.ts";
-import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  hasPendingMigrations,
+  migrationManifest,
+  runMigrations,
+} from "./Migrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
 const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
@@ -175,6 +181,46 @@ describe("runMigrations", () => {
       assert.equal(failure._tag, "MigrationError");
       assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "fails fast on a newer fork migration in runMigrations and hasPendingMigrations even when main ledger is behind",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations();
+        const [headForkId, headForkName] = forkMigrationManifest.at(-1)!;
+        const futureForkId = headForkId + 1;
+        const futureForkName = `F${String(futureForkId).padStart(3, "0")}_FutureForkMigration`;
+        yield* sql`
+          INSERT INTO fork_sql_migrations (migration_id, name)
+          VALUES (${futureForkId}, ${futureForkName})
+        `;
+
+        const runExit = yield* Effect.exit(runMigrations());
+        assert.isTrue(Exit.isFailure(runExit));
+        if (Exit.isFailure(runExit)) {
+          const error = Cause.squash(runExit.cause);
+          assert.instanceOf(error, Error);
+          if (error instanceof Error) {
+            assert.include(error.message, futureForkName);
+            assert.include(error.message, headForkName);
+            assert.include(error.message, "N9CODE_HOME");
+          }
+        }
+
+        // Even if the main ledger is behind, hasPendingMigrations must still reject the future fork ledger.
+        yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = ${BUILD_MIGRATION_HEAD}`;
+        const pendingExit = yield* Effect.exit(hasPendingMigrations());
+        assert.isTrue(Exit.isFailure(pendingExit));
+        if (Exit.isFailure(pendingExit)) {
+          const error = Cause.squash(pendingExit.cause);
+          assert.instanceOf(error, Error);
+          if (error instanceof Error) {
+            assert.include(error.message, futureForkName);
+          }
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("upgrades a database at 143 to the same schema as a new one, keeping rows", () =>
