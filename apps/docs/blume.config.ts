@@ -32,32 +32,29 @@ function sidebarFromReadme() {
 export default defineConfig({
   title: "N9 Docs",
   description: "How to install, use, and run N9, the open-source control plane for coding agents.",
-  logo: { image: "/logo.svg", text: "N9", href: "https://n9.codes" },
+  logo: { image: "/logo.svg", text: "N9", href: "https://platform.berserkapi.com/n9/" },
   github: { owner: "kwannz", repo: "N9", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
     sidebar: sidebarFromReadme(),
-    actions: [{ href: "https://n9.codes/download", label: "Download" }],
-    // The footer lists GitHub as a text link, like n9.codes.
+    actions: [{ href: "https://platform.berserkapi.com/n9/#download", label: "Download" }],
+    // The footer lists GitHub as a text link, like the marketing site.
     repo: false,
   },
-  // Mirrors the n9.codes footer in apps/marketing/src/layouts/Layout.astro.
+  // Mirrors the marketing footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
     copyright: `© ${new Date().getFullYear()} N9 Inc · MIT licensed`,
     links: [
       { label: "GitHub", href: "https://github.com/kwannz/N9" },
-      { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
-      { label: "Download", href: "https://n9.codes/download" },
-      { label: "Terms", href: "https://n9.codes/terms-of-service" },
-      { label: "Privacy", href: "https://n9.codes/privacy-policy" },
-      { label: "Security", href: "https://n9.codes/security-policy" },
+      { label: "Download", href: "https://platform.berserkapi.com/n9/" },
+      { label: "Security", href: "https://github.com/kwannz/N9/security" },
     ],
   },
   ai: { openInChat: false },
   feedback: false,
   // apps/marketing serves the site-wide robots.txt.
   seo: { robots: false },
-  // Served from apps/marketing's output at n9.codes/docs.
-  deployment: { site: "https://n9.codes", base: "/docs" },
+  // Served from apps/marketing's output at /docs.
+  deployment: { site: "https://n9.berserkapi.com", base: "/docs" },
 });

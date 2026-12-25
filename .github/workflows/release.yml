@@ -1305,7 +1305,7 @@ jobs:
             exit 1
           fi
 
-          router_url="${N9CODE_WEB_ROUTER_URL:-https://app.n9.codes}"
+          router_url="${N9CODE_WEB_ROUTER_URL:-https://n9.berserkapi.com}"
           if [[ "${{ needs.preflight.outputs.release_channel }}" == "stable" ]]; then
             channel_name="latest"
           else
@@ -1396,9 +1396,9 @@ jobs:
             exit 1
           fi
 
-          router_url="${N9CODE_WEB_ROUTER_URL:-https://app.n9.codes}"
-          latest_domain="${N9CODE_WEB_LATEST_DOMAIN:-latest.app.n9.codes}"
-          nightly_domain="${N9CODE_WEB_NIGHTLY_DOMAIN:-nightly.app.n9.codes}"
+          router_url="${N9CODE_WEB_ROUTER_URL:-https://n9.berserkapi.com}"
+          latest_domain="${N9CODE_WEB_LATEST_DOMAIN:-latest.n9.berserkapi.com}"
+          nightly_domain="${N9CODE_WEB_NIGHTLY_DOMAIN:-nightly.n9.berserkapi.com}"
           router_domain="${router_url#http://}"
           router_domain="${router_domain#https://}"
           router_domain="${router_domain%%/*}"
@@ -1426,7 +1426,7 @@ jobs:
           fi
 
   # Same split as the web app: build a production deployment early, then
-  # promote it to n9.codes once the release it links to exists. As above, the
+  # promote it to the site once the release it links to exists. As above, the
   # project's own *.vercel.app hostname moves at build time.
   build_marketing:
     name: Build marketing site

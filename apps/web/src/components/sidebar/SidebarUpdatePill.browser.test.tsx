@@ -277,7 +277,9 @@ describe("SidebarUpdatePill live state", () => {
       await expect.element(card()).not.toBeInTheDocument();
       push(manual);
       await expect.element(card().getByText("0.0.50-nightly.2", { exact: true })).toBeVisible();
-      await expect.element(card().getByText("works with a key")).toBeVisible();
+      await expect
+        .element(card().getByRole("listitem"))
+        .toHaveTextContent("Berserk works with a key");
       // A click elsewhere in the app is not an answer.
       await userEvent.click(document.body);
       await expect.element(card()).toBeVisible();

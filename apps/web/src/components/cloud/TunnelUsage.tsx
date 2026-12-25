@@ -13,7 +13,7 @@ import { Skeleton } from "../ui/skeleton";
 // Above this, one slot per tunnel is too thin to read, so the bar fills instead.
 const MAX_SEGMENTS = 10;
 
-export const N9CHAT_SUBSCRIPTION_URL = "https://n9.chat/settings/subscription";
+export const N9CHAT_SUBSCRIPTION_URL = "https://platform.berserkapi.com/purchase";
 
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(

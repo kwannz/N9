@@ -3,6 +3,7 @@ import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
 } from "@n9tools/shared/markdownLinks";
+import { promptLinkAppPath } from "@n9tools/shared/promptLinks";
 import {
   guessThreadLinkRef,
   parseThreadLinkHref,
@@ -19,6 +20,8 @@ const EXTERNAL_URL = /^(?:mailto|tel):/i;
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */
 export type MessageLinkTarget =
   | { readonly kind: "thread"; readonly link: ThreadLink }
+  /** A prompt link (`n9://new`, or a thread with `?prompt=`), which opens as a draft. */
+  | { readonly kind: "prompt"; readonly url: string }
   /** The web app's relative workflow run route, which opens the run screen. */
   | { readonly kind: "workflowRun"; readonly run: WorkflowRunLink }
   /** One of the environment's own localhost pages, which this device reaches through the tunnel. */
@@ -42,6 +45,7 @@ export function messageLinkTarget(
   // Before web links: a hosted thread link is an https URL that opens the thread in the app.
   const link = parseThreadLinkHref(url, appOrigins);
   if (link !== null) return { kind: "thread", link };
+  if (promptLinkAppPath(url) !== null) return { kind: "prompt", url };
   const run = parseWorkflowRunHref(url);
   if (run !== null) return { kind: "workflowRun", run };
   if (WEB_URL.test(url)) {

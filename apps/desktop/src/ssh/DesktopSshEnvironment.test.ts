@@ -33,7 +33,7 @@ describe("resolveDesktopSshCliRunner", () => {
       "",
       "   ",
       "https://download.berserkapi.com",
-      "https://n9.codes/n9/",
+      "https://berserkapi.com/n9/",
       "http://evil.example/n9",
       "https://github.com/evil/N9/releases",
     );

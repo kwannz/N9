@@ -860,11 +860,11 @@ describe("app-update.yml feed parsing", () => {
   it.effect("accepts only provider=generic trusted HTTPS app-update.yml files", () =>
     Effect.gen(function* () {
       const parsed = yield* DesktopUpdates.parseAppUpdateYml(
-        "provider: generic\nurl: https://n9.codes/n9/\nupdaterCacheDirName: n9-updater\n",
+        "provider: generic\nurl: https://feed.example.com/n9/\nupdaterCacheDirName: n9-updater\n",
       );
       assert.deepEqual(Option.getOrUndefined(parsed), {
         provider: "generic",
-        url: "https://n9.codes/n9",
+        url: "https://feed.example.com/n9",
         updaterCacheDirName: "n9-updater",
       });
       assert.deepEqual(
@@ -1666,7 +1666,7 @@ describe("DesktopUpdates R2 mirror-first and GitHub fallback", () => {
             ? "provider: generic\nurl: https://download.berserkapi.com\n"
             : feedKind === "github"
               ? "provider: generic\nurl: https://github.com/kwannz/N9/releases/latest/download\n"
-              : "provider: generic\nurl: https://releases.n9.codes\n";
+              : "provider: generic\nurl: https://releases.example.com\n";
         let calls = 0;
         const harness = makeHarness({
           env: { N9CODE_DESKTOP_MOCK_UPDATES: "false" },

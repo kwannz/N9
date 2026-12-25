@@ -109,7 +109,7 @@ export const SHOWCASE_PROJECTS = [
     id: "n9code",
     title: "N9",
     directory: "n9code",
-    repositoryUrl: "https://github.com/pingdotgg/n9code.git",
+    repositoryUrl: "https://github.com/kwannz/N9.git",
     favicon: PROJECT_FAVICONS.n9code,
   },
   {
@@ -293,7 +293,7 @@ async function seedN9CodeWorkspace(workspaceRoot: string): Promise<void> {
   );
   await initializeRepository({
     workspaceRoot,
-    repositoryUrl: "https://github.com/pingdotgg/n9code.git",
+    repositoryUrl: "https://github.com/kwannz/N9.git",
     commitMessage: "Show connected environments",
   });
   await runGit(workspaceRoot, ["checkout", "-b", "feat/remote-command-center"]);

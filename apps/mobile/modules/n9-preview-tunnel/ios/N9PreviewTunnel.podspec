@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary = 'Webview whose localhost is another N9 environment.'
   s.description = "Loads an environment's loopback pages on the device through the server's preview tunnel, keeping their localhost origin."
   s.author = 'N9'
-  s.homepage = 'https://n9tools.com'
+  s.homepage = 'https://platform.berserkapi.com/n9/'
   s.platform = :ios, '18.0'
   s.source = { :path => '.' }
   s.static_framework = true

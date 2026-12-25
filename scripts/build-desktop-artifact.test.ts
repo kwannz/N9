@@ -387,18 +387,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           Effect.provide(
             env({
               GITHUB_REPOSITORY: "pingdotgg/n9code",
-              N9CODE_DESKTOP_UPDATE_FEED_URL: "https://n9.codes/n9/",
+              N9CODE_DESKTOP_UPDATE_FEED_URL: "https://berserkapi.com/n9/",
             }),
           ),
         );
         assert.deepStrictEqual(config.publish, [
-          { provider: "generic", url: "https://n9.codes/n9" },
+          { provider: "generic", url: "https://berserkapi.com/n9" },
         ]);
         assert.equal(config.productName, "N9");
         assert.equal(resolveDesktopProductName("1.2.3-nightly.20261214.1"), "N9");
         assert.equal(
-          renderGenericAppUpdateYml("https://n9.codes/n9/"),
-          "provider: generic\nurl: https://n9.codes/n9\n",
+          renderGenericAppUpdateYml("https://berserkapi.com/n9/"),
+          "provider: generic\nurl: https://berserkapi.com/n9\n",
         );
         const githubFeed = "https://github.com/kwannz/N9/releases/latest/download";
         assert.deepStrictEqual(

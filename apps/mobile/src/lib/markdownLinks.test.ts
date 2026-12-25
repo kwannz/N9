@@ -3,6 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 
 describe("resolveMarkdownLinkPresentation", () => {
+  it("keeps prompt links tappable and drops other custom schemes", () => {
+    for (const href of ["n9://new?prompt=Fix%20it", "n9://threads/env-1/thread-1?prompt=Hi"]) {
+      expect(resolveMarkdownLinkPresentation(href)).toEqual({ kind: "link", href });
+    }
+    expect(resolveMarkdownLinkPresentation("n9://settings")).toEqual({ kind: "link", href: null });
+    expect(resolveMarkdownLinkPresentation("javascript:alert(1)")).toMatchObject({ href: null });
+  });
+
   it.each([
     ["file:///Users/julius/project/src/main.ts#L42C7", "/Users/julius/project/src/main.ts"],
   ])("preserves the file URL path and position for %s", (href, path) => {

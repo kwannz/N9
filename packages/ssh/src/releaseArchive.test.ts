@@ -253,7 +253,7 @@ describe("ensureReleaseArchiveFromCandidates", () => {
         const singleError = yield* ReleaseArchive.ensureReleaseArchiveFromCandidates({
           version: VERSION,
           platformKey: PLATFORM_KEY,
-          releaseBaseUrls: ["https://n9.codes/n9"],
+          releaseBaseUrls: ["https://berserkapi.com/n9"],
           cacheDir: singleCacheDir,
         }).pipe(
           Effect.provideService(
