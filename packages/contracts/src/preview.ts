@@ -170,6 +170,11 @@ export const PreviewStreamHostSetup = Schema.Struct({
 });
 export type PreviewStreamHostSetup = typeof PreviewStreamHostSetup.Type;
 export const PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE = 4503;
+/**
+ * Stands in for a command that does not fit the close reason, or a reason the client cannot read.
+ * `sudo` drops the user's PATH on most distributions, and the install script puts `n9` in ~/.local/bin.
+ */
+export const PREVIEW_STREAM_HOST_SETUP_FALLBACK_COMMAND = 'sudo env "PATH=$PATH" n9 browser setup';
 /** The server's browser cannot start (not installed, still installing, unsupported). Preceded by an `unavailable` message with its reason. */
 export const PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE = 4500;
 

@@ -4,6 +4,7 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 import { openRoutedWebSocket, routedFetch } from "../e2ee/router.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_HOST_SETUP_FALLBACK_COMMAND,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
@@ -591,7 +592,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
       return { need: value.need, command: value.command };
     }
   } catch {}
-  return { need: "sandbox", command: "sudo npx n9 browser setup" };
+  return { need: "sandbox", command: PREVIEW_STREAM_HOST_SETUP_FALLBACK_COMMAND };
 };
 
 export const previewStreamHostSetupMessage = (
