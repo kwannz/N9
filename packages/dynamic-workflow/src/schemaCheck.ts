@@ -446,8 +446,16 @@ function validate(schema: unknown, value: unknown, path: string): SchemaValidati
       return fail(path, "string is shorter than minLength");
     if (typeof schema.maxLength === "number" && value.length > schema.maxLength)
       return fail(path, "string is longer than maxLength");
-    if (typeof schema.pattern === "string" && !new RegExp(schema.pattern).test(value))
-      return fail(path, "string does not match pattern");
+    if (typeof schema.pattern === "string") {
+      let pattern: RegExp;
+      try {
+        pattern = new RegExp(schema.pattern);
+      } catch {
+        // An optional property may carry one: the contradiction check rejects only required ones.
+        return fail(`${path}.pattern`, "pattern is not a valid regular expression");
+      }
+      if (!pattern.test(value)) return fail(path, "string does not match pattern");
+    }
   }
   if (Array.isArray(value)) {
     if (typeof schema.minItems === "number" && value.length < schema.minItems)
