@@ -328,7 +328,8 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
       resolvedCommand: input.shellLine === undefined ? spawnCommand.command : undefined,
       resolvedArgumentCount: spawnCommand.args.length,
       shell: spawnCommand.shell,
-      cause,
+      // The platform's error quotes the whole line, which can hold a secret, and this is traced.
+      cause: input.shellLine === undefined ? cause : new Error("The system shell could not start."),
     });
 
   const spawn = spawner

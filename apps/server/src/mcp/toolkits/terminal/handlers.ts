@@ -11,6 +11,9 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "../../threadAccess.ts";
 import { TerminalToolkit } from "./tools.ts";
 
+const refuse = (error: Error) =>
+  Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }));
+
 export const layer = McpToolAccess.toLayer(TerminalToolkit, {
   n9_terminal_run: McpToolAccess.runsLinkedCommand(({ command, cwd, timeoutMs }) =>
     Effect.gen(function* () {
@@ -19,10 +22,8 @@ export const layer = McpToolAccess.toLayer(TerminalToolkit, {
         .run({ command, cwd, timeoutMs: timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS })
         .pipe(
           Effect.catchTags({
-            LinkedCommandFolderError: (error) =>
-              Effect.fail(
-                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-              ),
+            LinkedCommandFolderError: refuse,
+            LinkedCommandLinesError: refuse,
           }),
           Effect.mapError((error) =>
             error._tag === "OrchestratorMcpFailure"

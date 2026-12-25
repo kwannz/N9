@@ -238,13 +238,20 @@ it.effect("hands a Windows machine the command line unescaped", () =>
     const spawner = ChildProcessSpawner.make((command) => {
       spawned.push(command as ChildProcess.StandardCommand);
       return Effect.fail(
-        PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+        PlatformError.systemError({
+          _tag: "NotFound",
+          module: "ChildProcess",
+          method: "spawn",
+          pathOrDescriptor: spawned[0]!.command,
+        }),
       );
     });
     const command = 'git commit -m "a b" && dir "C:\\Program Files"';
-    const error = yield* Effect.gen(function* () {
+    const [error, multiLine] = yield* Effect.gen(function* () {
       const commands = yield* LinkedCommands.LinkedCommands;
-      return yield* commands.run({ command, timeoutMs: 1_000 }).pipe(Effect.flip);
+      const refused = (line: string) =>
+        commands.run({ command: line, timeoutMs: 1_000 }).pipe(Effect.flip);
+      return [yield* refused(command), yield* refused("cd repo\r\nnpm test")] as const;
     }).pipe(
       Effect.provide(
         LinkedCommands.layer.pipe(
@@ -260,6 +267,10 @@ it.effect("hands a Windows machine the command line unescaped", () =>
     // Arguments would be quoted by Node as \", which cmd.exe does not understand.
     expect(spawned).toMatchObject([{ command, args: [], options: { shell: true } }]);
     expect(error._tag).toBe("ProcessSpawnError");
+    // The failure is traced, and a command can hold a secret.
+    expect(String((error as { cause?: unknown }).cause)).not.toContain("git commit");
+    // cmd.exe would run the first line only and report success.
+    expect(multiLine._tag).toBe("LinkedCommandLinesError");
   }),
 );
 

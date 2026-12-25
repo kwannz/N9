@@ -27,6 +27,16 @@ export class LinkedCommandFolderError extends Schema.TaggedError<LinkedCommandFo
   }
 }
 
+/** `cmd.exe /c` runs the first line only and reports its result as the whole command's. */
+export class LinkedCommandLinesError extends Schema.TaggedError<LinkedCommandLinesError>()(
+  "LinkedCommandLinesError",
+  {},
+) {
+  override get message(): string {
+    return "Nothing ran. That machine runs Windows, where a command must be one line. Join the steps with && and try again.";
+  }
+}
+
 export interface LinkedCommandResult {
   /** Null when it timed out; 128 plus the signal number when a signal ended it. */
   readonly exitCode: number | null;
@@ -45,7 +55,7 @@ export class LinkedCommands extends Context.Service<
       readonly timeoutMs: number;
     }) => Effect.Effect<
       LinkedCommandResult,
-      LinkedCommandFolderError | ProcessRunner.ProcessRunError
+      LinkedCommandFolderError | LinkedCommandLinesError | ProcessRunner.ProcessRunError
     >;
   }
 >()("n9/terminal/LinkedCommands") {}
@@ -86,6 +96,7 @@ const make = Effect.gen(function* () {
   );
 
   const run: LinkedCommands["Service"]["run"] = Effect.fn("LinkedCommands.run")(function* (input) {
+    if (onWindows && /[\r\n]/u.test(input.command)) return yield* new LinkedCommandLinesError();
     const cwd = path.resolve(home, expandHomePath(input.cwd ?? home, home));
     const isFolder = yield* fileSystem.stat(cwd).pipe(
       Effect.map((info) => info.type === "Directory"),
