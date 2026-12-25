@@ -46,6 +46,7 @@ import {
 } from "@n9tools/contracts";
 import * as Option from "effect/Option";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import * as fc from "fast-check";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -54,7 +55,7 @@ import type { Thread } from "../types";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
-  getAntigravitySendBlockReason,
+  getProviderSendBlockReason,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -366,8 +367,62 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
     expect(
-      getAntigravitySendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
+      getProviderSendBlockReason(selection.selectedProviderEntry?.snapshot, "gemini-pro"),
     ).toBe("Sign in to Antigravity in provider settings before sending.");
+  });
+
+  // Every computer shares the remembered pick, so it can name an agent this one does not have.
+  it("∀ remembered picks: a new thread never lands on a missing agent while another works", () => {
+    const states = {
+      ready: {},
+      checking: { installed: false, status: "warning", auth: { status: "unknown" } },
+      missing: {
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+        setup: { canAuthenticate: false, canInstall: true },
+      },
+    } as const;
+    const drivers = ["pi", "codex", "claudeAgent", "opencode"] as const;
+    fc.assert(
+      fc.property(
+        fc.tuple(...drivers.map(() => fc.constantFrom("ready", "checking", "missing" as const))),
+        fc.array(fc.constantFrom(...drivers), { maxLength: 4 }),
+        fc.boolean(),
+        (kinds, picks, started) => {
+          const entries = drivers.map((driver, index) =>
+            entry(driver, driver, states[kinds[index]!]),
+          );
+          const stateOf = (id: string | undefined) => kinds[drivers.findIndex((d) => d === id)];
+          const selected = resolveComposerProviderSelection({
+            entries,
+            candidateInstanceIds: picks.map((pick) => ProviderInstanceId.make(pick)),
+            lockedProvider: started && picks[0] ? ProviderDriverKind.make(picks[0]) : null,
+            lockedInstanceId: started && picks[0] ? ProviderInstanceId.make(picks[0]) : null,
+          }).selectedProviderEntry;
+          if (started && picks[0]) {
+            // A started thread is never moved to another agent, only blocked.
+            if (stateOf(picks[0]) === "missing") expect(selected?.instanceId).toBe(picks[0]);
+          } else {
+            const usable = picks.find((pick) => stateOf(pick) !== "missing");
+            if (usable) expect(selected?.instanceId).toBe(usable);
+            else if (kinds.some((kind) => kind !== "missing")) {
+              expect(stateOf(selected?.instanceId)).not.toBe("missing");
+            } else expect(selected?.instanceId).toBe(picks[0]);
+          }
+          expect(getProviderSendBlockReason(selected?.snapshot, "default") !== null).toBe(
+            stateOf(selected?.instanceId) === "missing",
+          );
+        },
+      ),
+      {
+        examples: [
+          [["missing", "ready", "ready", "ready"], ["pi"], false],
+          [["missing", "ready", "ready", "ready"], ["pi"], true],
+          [["missing", "missing", "missing", "missing"], ["pi"], false],
+        ],
+      },
+    );
   });
 
   it("does not continue an existing Antigravity thread in another profile after deletion", () => {

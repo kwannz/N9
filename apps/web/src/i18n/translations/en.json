@@ -6687,7 +6687,7 @@
     ]
   ],
   "84a51776fda6da9b": "The agent is actively controlling these browsers. Closing them may interrupt the current browser actions.",
-  "88d8ce135f11e28b": "Install Antigravity in provider settings before sending.",
+  "4e3e6a4fca4e0e98": ["Install ", ["provider"], " in provider settings before sending."],
   "53bacacd1fa6358a": "Sign in to Antigravity in provider settings before sending.",
   "47fd65cf7c3ce204": "Choose an Antigravity model before sending.",
   "ceedf38fa845ab44": "Refresh Antigravity models in provider settings before sending.",

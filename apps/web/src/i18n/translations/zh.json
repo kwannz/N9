@@ -6191,7 +6191,7 @@
     ]
   ],
   "84a51776fda6da9b": "智能体正在操作这些浏览器，关闭它们可能会中断当前操作。",
-  "88d8ce135f11e28b": "发送前请先在提供方设置中安装 Antigravity。",
+  "4e3e6a4fca4e0e98": ["发送前请先在提供方设置中安装 ", ["provider"], "。"],
   "53bacacd1fa6358a": "发送前请先在提供方设置中登录 Antigravity。",
   "47fd65cf7c3ce204": "发送前请先选择 Antigravity 模型。",
   "ceedf38fa845ab44": "发送前请先在提供方设置中刷新 Antigravity 模型。",

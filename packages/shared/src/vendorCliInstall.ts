@@ -15,8 +15,8 @@ export const BUNDLED_PI_ARCHIVE = "pi.asar";
 export const BUNDLED_PI_ENTRY = "n9-pi.mjs";
 
 /**
- * The vendors' own install scripts for the CLIs N9 can set up on first run. The server runs
- * these and the clients show them, so both read this one table. None needs Node or sudo.
+ * The vendors' own install commands for the CLIs N9 can set up. The server runs these and the
+ * clients show them, so both read this one table. None needs sudo, and only Pi needs Node.
  * The connect timeout keeps a blocked vendor host from holding up the npm fallback.
  */
 const VENDOR_CLI_INSTALL_COMMANDS = {
@@ -36,6 +36,13 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
     binary: "agy",
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     windows: "irm https://antigravity.google/cli/install.ps1 | iex",
+  },
+  pi: {
+    binary: "pi",
+    // Pi runs on Node, so its installer is npm. ~/.local needs no sudo and is on every provider's PATH.
+    posix:
+      'npm install -g --ignore-scripts --prefix "$HOME/.local" @earendil-works/pi-coding-agent',
+    windows: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
   },
 } as const;
 
@@ -103,7 +110,7 @@ function joinWindowsPath(base: string, ...segments: ReadonlyArray<string>): stri
 function vendorCliInstallDirectory(
   driver: VendorCliInstallDriver,
   input: InstallDirectoryInput,
-): string {
+): string | undefined {
   const windows = input.platform === "win32";
   if (!windows) return `${readEnv(input, "HOME") ?? input.home}/.local/bin`;
   const profile =
@@ -119,6 +126,9 @@ function vendorCliInstallDirectory(
       return joinWindowsPath(localAppData, "Programs\\OpenAI\\Codex\\bin");
     case "antigravity":
       return joinWindowsPath(localAppData, "agy\\bin");
+    case "pi":
+      // npm's own folders, which windowsNpmInstallDirectories adds.
+      return undefined;
   }
 }
 
@@ -134,7 +144,7 @@ function windowsNpmInstallDirectories(input: InstallDirectoryInput): ReadonlyArr
 
 export function vendorCliInstallDirectories(input: InstallDirectoryInput): ReadonlyArray<string> {
   const drivers = Object.keys(VENDOR_CLI_INSTALL_COMMANDS).filter(isVendorCliInstallDriver);
-  const directories = drivers.map((driver) => vendorCliInstallDirectory(driver, input));
+  const directories = drivers.flatMap((driver) => vendorCliInstallDirectory(driver, input) ?? []);
   if (input.platform === "win32") directories.push(...windowsNpmInstallDirectories(input));
   const managed = readEnv(input, MANAGED_CLI_DIRECTORY_ENV);
   if (managed !== undefined) directories.push(managed);
