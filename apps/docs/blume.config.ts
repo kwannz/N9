@@ -33,7 +33,7 @@ export default defineConfig({
   title: "N9 Docs",
   description: "How to install, use, and run N9, the open-source control plane for coding agents.",
   logo: { image: "/logo.svg", text: "N9", href: "https://n9.codes" },
-  github: { owner: "pingdotgg", repo: "n9code", dir: "apps/docs" },
+  github: { owner: "kwannz", repo: "N9", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },
   content: { root: DOCS_ROOT },
   navigation: {
@@ -46,7 +46,7 @@ export default defineConfig({
   footer: {
     copyright: `© ${new Date().getFullYear()} N9 Inc · MIT licensed`,
     links: [
-      { label: "GitHub", href: "https://github.com/pingdotgg/n9code" },
+      { label: "GitHub", href: "https://github.com/kwannz/N9" },
       { label: "Discord", href: "https://discord.gg/jn4EGJjrvv" },
       { label: "Download", href: "https://n9.codes/download" },
       {

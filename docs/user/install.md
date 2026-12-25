@@ -39,17 +39,17 @@ If `n9` reports a server is already running, connect with `n9 pair` or pass a se
 
 ### Intel Macs
 
-There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/pingdotgg/n9code/blob/main/docs/operations/00_development.md#first-checkout)):
+There is no standalone `n9` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](https://github.com/kwannz/N9/blob/main/docs/operations/00_development.md#first-checkout)):
 
 ```bash
-git clone https://github.com/pingdotgg/n9code
-cd n9code && vp i && vp run build:desktop
+git clone https://github.com/kwannz/N9
+cd N9 && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
 
 ## Desktop app
 
-Download from [GitHub Releases](https://github.com/pingdotgg/n9code/releases) or install via a package manager:
+Download from [GitHub Releases](https://github.com/kwannz/N9/releases) or install via a package manager:
 
 | Platform                | Command                                                          |
 | ----------------------- | ---------------------------------------------------------------- |

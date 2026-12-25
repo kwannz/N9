@@ -46,8 +46,7 @@ Help us find things we can close.
 A +1 on an existing PR is ALWAYS better than another PR. Search the open PRs before you start. If one
 covers your bug, react to it, test it, and comment with what you saw.
 
-Report bugs in issues. Put feature requests in
-[Ideas discussions](https://github.com/pingdotgg/n9code/discussions/categories/ideas).
+Report bugs and feature requests in [issues](https://github.com/kwannz/N9/issues).
 
 ## Rules for a PR
 
