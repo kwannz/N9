@@ -808,6 +808,8 @@ describe("installer R2 mirror-first and GitHub fallback", () => {
       "http://127.0.0.1:80@evil.example",
       "http://localhost:80@evil.example/feed",
       "http://127.0.0.1.evil.example",
+      "https://n9.codes",
+      "https://releases.n9.codes",
     ]) {
       uniqueSamples.add(fixed);
     }

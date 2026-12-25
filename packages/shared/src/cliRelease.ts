@@ -22,11 +22,7 @@ export const DEFAULT_RELEASE_FEED_CANDIDATES = [
   DEFAULT_MIRROR_RELEASE_FEED_URL,
   DEFAULT_RELEASE_FEED_URL,
 ] as const;
-const TRUSTED_RELEASE_FEED_HOSTS = [
-  "n9.codes",
-  "releases.n9.codes",
-  "download.berserkapi.com",
-] as const;
+const TRUSTED_RELEASE_FEED_HOSTS = ["download.berserkapi.com"] as const;
 // github.com hosts every repository, so only these repositories' release feeds are trusted.
 const TRUSTED_GITHUB_RELEASE_REPOSITORIES = [RELEASE_FEED_REPOSITORY] as const;
 // Where github.com/<owner>/<repo>/releases/download redirects asset downloads.

@@ -156,7 +156,7 @@ trusted_feed_url() {
   fi
   if [ "$pu_scheme" = "https" ] && [ -z "$pu_port" ]; then
     case "$pu_host" in
-      n9.codes | releases.n9.codes | download.berserkapi.com) return 0 ;;
+      download.berserkapi.com) return 0 ;;
     esac
   fi
   case "$pu_host" in

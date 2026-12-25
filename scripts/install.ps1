@@ -60,7 +60,7 @@ function Test-TrustedFeedUrl([string] $candidate) {
   if ($parsed.UserInfo -ne "" -or $parsed.Fragment -ne "") { return $false }
   $scheme = $parsed.Scheme.ToLowerInvariant()
   $hostName = $parsed.Host.ToLowerInvariant()
-  if ($scheme -eq "https" -and $parsed.IsDefaultPort -and ($hostName -eq "n9.codes" -or $hostName -eq "releases.n9.codes" -or $hostName -eq "download.berserkapi.com")) { return $true }
+  if ($scheme -eq "https" -and $parsed.IsDefaultPort -and $hostName -eq "download.berserkapi.com") { return $true }
   if (($scheme -eq "http" -or $scheme -eq "https") -and ($hostName -eq "127.0.0.1" -or $hostName -eq "localhost" -or $hostName -eq "::1" -or $hostName -eq "[::1]")) { return $true }
   return $false
 }
