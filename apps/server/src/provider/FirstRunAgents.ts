@@ -169,7 +169,7 @@ export const run = Effect.fn("FirstRunAgents.run")(function* () {
  * Installs the Claude Code in this package on every server, desktop or not, and replaces the copy
  * an older N9 installed. The user's own `claude` is left alone and keeps running first.
  */
-export const installBundledClaude = Effect.fn("FirstRunAgents.installBundledClaude")(function* () {
+const installBundledClaude = Effect.fn("FirstRunAgents.installBundledClaude")(function* () {
   const resourcesPath = yield* bundledResourcesPath;
   if (resourcesPath === undefined) return;
   const config = yield* ServerConfig.ServerConfig;
