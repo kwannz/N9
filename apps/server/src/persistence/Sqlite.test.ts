@@ -135,15 +135,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
 
-  it.effect("rejects a newer schema before changing the journal mode or clearing statistics", () =>
+  it.effect.each([
+    { table: "effect_sql_migrations", id: BUILD_MIGRATION_HEAD + 1, name: "FutureLayout" },
+    { table: FORK_MIGRATIONS_TABLE, id: 999, name: "F999_FutureLayout" },
+  ])("rejects a newer $table before changing the journal mode or statistics", (newer) =>
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       yield* migrateTo();
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
-          VALUES (${BUILD_MIGRATION_HEAD + 1}, 'FutureLayout')`;
+        yield* sql`INSERT INTO ${sql(newer.table)} (migration_id, name)
+          VALUES (${newer.id}, ${newer.name})`;
         yield* sql`ANALYZE`;
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
@@ -152,7 +155,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
         Effect.provide(SqlitePersistence.layerCliConfig),
         Effect.flip,
       );
-      assert.include(failure.message, "FutureLayout");
+      assert.include(failure.message, newer.name);
       assert.deepEqual(yield* fs.readFile(dbPath), before);
     }).pipe(Effect.scoped, Effect.provide(layerN9Home)),
   );
