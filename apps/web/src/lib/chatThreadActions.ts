@@ -34,6 +34,8 @@ export interface ChatThreadActionContext {
   readonly activeDraftThread: ThreadContextLike | null;
   readonly activeThread: ThreadContextLike | undefined;
   readonly defaultProjectRef: ScopedProjectRef | null;
+  /** The machine on screen, known from the route even while its thread is not loaded. */
+  readonly routeEnvironmentId?: EnvironmentId | null;
   readonly handleNewThread: NewThreadHandler;
 }
 
@@ -98,7 +100,11 @@ export function resolveThreadActionProjectRef(
       context.activeDraftThread.projectId,
     );
   }
-  return context.defaultProjectRef;
+  const { defaultProjectRef, routeEnvironmentId } = context;
+  // The default may be on another machine than the thread on screen; then the user picks.
+  return routeEnvironmentId && defaultProjectRef?.environmentId !== routeEnvironmentId
+    ? null
+    : defaultProjectRef;
 }
 
 export async function startNewThreadFromContext(

@@ -69,18 +69,26 @@ export function createScratchProjectActions(input: {
   ): Promise<EnvironmentProject | null> => {
     if (scratchWorkspaceRootFor(environmentId) === null) {
       const environment = findEnvironment(environmentId);
-      const name = environment?.label ?? environmentId;
       const connected =
         environment?.connection.phase === "connected" && environment.serverConfig !== null;
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: failureTitle,
-          description: connected
-            ? m(msg`${{ environment: name }} does not offer threads without a project.`)
-            : m(
-                msg`${{ environment: name }} is not connected. Reconnect it or choose another machine.`,
-              ),
+          description:
+            environment === undefined
+              ? m(
+                  msg(
+                    "This app has no connection to that machine. Add it in Settings or choose another machine.",
+                  ),
+                )
+              : connected
+                ? m(
+                    msg`${{ environment: environment.label }} does not offer threads without a project.`,
+                  )
+                : m(
+                    msg`${{ environment: environment.label }} is not connected. Reconnect it or choose another machine.`,
+                  ),
         }),
       );
       return null;

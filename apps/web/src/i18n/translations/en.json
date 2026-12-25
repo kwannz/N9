@@ -24326,5 +24326,6 @@
   "5f4a68425534ae06": [
     ["environment"],
     " is not connected. Reconnect it or choose another machine."
-  ]
+  ],
+  "0442b0be13f4904f": "This app has no connection to that machine. Add it in Settings or choose another machine."
 }

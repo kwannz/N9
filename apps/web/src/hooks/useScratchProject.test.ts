@@ -54,6 +54,14 @@ describe("scratchEnvironmentId", () => {
         description: "remote machine is not connected. Reconnect it or choose another machine.",
       }),
     );
+    add.mockClear();
+    expect(await openScratchProject("removed" as EnvironmentId)).toBeNull();
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "error",
+        description: expect.stringContaining("no connection to that machine"),
+      }),
+    );
     add.mockRestore();
   });
 });
