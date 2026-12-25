@@ -112,7 +112,7 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Copied thread links open the app. n9.berserkapi.com/.well-known lists every variant's identifiers.
+// Web links open the app only once this host serves association files for the owner's signing identity.
 const HOSTED_APP_HOST = "n9.berserkapi.com";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
@@ -262,7 +262,7 @@ const config: ExpoConfig = {
     requireFullScreen: process.env.N9_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
     // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
+    ...(repoEnv.N9CODE_APPLE_TEAM_ID ? { appleTeamId: repoEnv.N9CODE_APPLE_TEAM_ID } : {}),
     associatedDomains: [
       `applinks:${variant.relyingParty}`,
       `webcredentials:${variant.relyingParty}`,

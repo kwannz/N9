@@ -451,7 +451,25 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         }}
       >
         <View layout={{ flexGrow: 1 }} />
-        {target === null ? (
+        {context.environmentGone ? (
+          <View layout={{ alignItems: "center", gap: 16 }}>
+            <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+              {context.goneEnvironmentLabel === null
+                ? m(msg("The environment for this thread was removed. Choose another one."))
+                : m(
+                    msg`${{ environment: context.goneEnvironmentLabel }} is turned off. Turn it on in Settings or choose another environment.`,
+                  )}
+            </Text>
+            {context.targets.length === 0 ? null : (
+              <Button
+                label={m(msg("Choose environment"))}
+                icon="desktopcomputer"
+                tone="primary"
+                onPress={chooseEnvironment}
+              />
+            )}
+          </View>
+        ) : target === null ? (
           <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>

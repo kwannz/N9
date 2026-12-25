@@ -2,9 +2,7 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@n9tools/client-runtime/model-traits";
-import { resolveProviderInstanceDisplayName } from "@n9tools/client-runtime/state/provider-instance-display";
 import {
-  ProviderDriverKind,
   ProviderInstanceId,
   type ManagedPolicySummary,
   type ProviderOptionDescriptor,
@@ -15,7 +13,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyProviderOptionSelection,
-  isProviderOffered,
   resolveProviderOptionDescriptors,
   visibleProviderOptionDescriptors,
   withImplicitFastModeSelection,
@@ -178,46 +175,7 @@ describe("prompt-controlled reasoning", () => {
   });
 });
 
-describe("N9 Harness provider visibility", () => {
-  it("names the driver N9 Harness", () => {
-    expect(
-      resolveProviderInstanceDisplayName({
-        instanceId: ProviderInstanceId.make("n9"),
-        driver: ProviderDriverKind.make("n9"),
-      }),
-    ).toBe("N9 Harness");
-  });
-
-  it("only offers n9 while Labs enables it, keeping the current or draft selection", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom("n9", "codex", "claudeAgent", "pi", "antigravity"),
-        fc.stringMatching(/^[a-z0-9-]{1,8}$/u),
-        fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
-        fc.option(fc.stringMatching(/^[a-z0-9-]{1,8}$/u), { nil: undefined }),
-        fc.boolean(),
-        (driver, instanceId, currentInstanceId, fallbackInstanceId, n9HarnessEnabled) => {
-          const offered = isProviderOffered({
-            driver,
-            instanceId,
-            n9HarnessEnabled,
-            ...(currentInstanceId === undefined ? {} : { currentInstanceId }),
-            ...(fallbackInstanceId === undefined ? {} : { fallbackInstanceId }),
-          });
-          if (driver !== "n9") {
-            expect(offered).toBe(true);
-            return;
-          }
-          expect(offered).toBe(
-            n9HarnessEnabled ||
-              instanceId === currentInstanceId ||
-              instanceId === fallbackInstanceId,
-          );
-        },
-      ),
-    );
-  });
-
+describe("workflow option visibility", () => {
   it("keeps Ultracode hidden only while Workflows are off, for every provider", () => {
     const ids = ["effort", "fastMode", "ultracode"] as const;
     fc.assert(

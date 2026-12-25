@@ -22,7 +22,6 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { n9HarnessClient } from "@n9tools/provider-n9/client";
 import type { ProviderClientDefinition } from "@n9tools/provider-core/client";
 
 interface KnownDriver {
@@ -49,7 +48,6 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
-  n9HarnessClient,
   acpRegistryClient,
 ];
 
@@ -77,6 +75,9 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   ),
 ]);
 
+/** The legacy Grok Build ACP and N9 Harness drivers: a policy naming one still enforces the rest. */
+export const RETIRED_DRIVERS: ReadonlySet<string> = new Set(["grok", "n9"]);
+
 /** Each driver a policy may name, with the label users see. */
 export const knownDriverLabels = () =>
   Array.from(KNOWN_DRIVERS, ([driver, { label }]) => ({ driver, label }));
@@ -97,7 +98,6 @@ const LAUNCH_CONFIG_FIELDS = [
   "commandPath",
   "commandArgs",
   "serverUrl",
-  "baseUrl",
 ] as const;
 
 export type ProviderWriteVerdict =
@@ -242,11 +242,6 @@ interface DriverRule {
   readonly config: ReadonlyArray<string>;
   readonly fill: ReadonlyArray<PinnedConfigField>;
   readonly environment: "all" | "locked" | "fill";
-  /**
-   * Fields the administrator owns but a pin cannot express (a policy pin has no `baseUrl`).
-   * They stay locked for clients and keep the stored value instead of being cleared.
-   */
-  readonly keep: ReadonlyArray<string>;
 }
 
 const pinnedValue = (pin: ManagedProviderInstance | undefined, field: string): unknown =>
@@ -318,14 +313,13 @@ export function makeManagedProviders(
   // Windows reads a variable name without regard to case, so there a lock covers every spelling.
   const variableKey = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
   for (const driver of limits.allowedDrivers ?? []) {
-    if (driver !== "grok" && !KNOWN_DRIVERS.has(driver)) {
+    if (!RETIRED_DRIVERS.has(driver) && !KNOWN_DRIVERS.has(driver)) {
       return { _tag: "Invalid", reason: `"${driver}" in allowedDrivers is not a known provider` };
     }
   }
   const pins = new Map<ProviderDriverKind, ManagedProviderInstance>();
   for (const [rawDriver, pin] of Object.entries(limits.instances ?? {})) {
-    // A policy from before the ACP driver was retired must still enforce its allowlist.
-    if (rawDriver === "grok") continue;
+    if (RETIRED_DRIVERS.has(rawDriver)) continue;
     const driver = ProviderDriverKind.make(rawDriver);
     const known = KNOWN_DRIVERS.get(driver);
     if (known === undefined) {
@@ -352,17 +346,12 @@ export function makeManagedProviders(
     if (maxRuntimeMode !== undefined) {
       rules.set(driver, {
         pin,
-        // A pin cannot carry baseUrl, so clearing it would leave the instance unable to run
-        // with no way for the administrator to put an address back. Lock it, keep its value.
         config: [
-          ...LAUNCH_CONFIG_FIELDS.filter(
-            (field) => field !== "baseUrl" && known.configFields.has(field),
-          ),
+          ...LAUNCH_CONFIG_FIELDS.filter((field) => known.configFields.has(field)),
           ...bypasses,
         ],
         fill: [],
         environment: "all",
-        keep: known.configFields.has("baseUrl") ? ["baseUrl"] : [],
       });
     } else if (pin !== undefined) {
       // A home path setting rewrites the provider's home variable at launch, so a lock on that
@@ -380,7 +369,6 @@ export function makeManagedProviders(
           : [],
         fill: pin.locked ? [] : pinnedFields(pin),
         environment: pin.locked ? "locked" : "fill",
-        keep: [],
       });
     }
   }
@@ -549,7 +537,7 @@ export function makeManagedProviders(
   ): Locked | { readonly _tag: "Kept"; readonly instance: ProviderInstanceConfig | undefined } => {
     const config = { ...configRecord(next) };
     const harmless = PIN_BYPASS_FIELDS.get(next.driver) ?? {};
-    for (const field of [...rule.config, ...rule.fill, ...rule.keep]) {
+    for (const field of [...rule.config, ...rule.fill]) {
       const value = configValue(next, field);
       const storedValue = configValue(stored, field);
       if (
@@ -559,7 +547,7 @@ export function makeManagedProviders(
       ) {
         if (storedValue === undefined) delete config[field];
         else config[field] = configRecord(stored)[field];
-      } else if (rule.config.includes(field) || rule.keep.includes(field)) {
+      } else if (rule.config.includes(field)) {
         return { _tag: "Locked", path: `providerInstances.${instanceId}.config.${field}` };
       }
     }
@@ -650,7 +638,6 @@ export function makeManagedProviders(
     [...rules].flatMap(([driver, rule]) => {
       const fields = [
         ...rule.config.map((field) => `config.${field}`),
-        ...rule.keep.map((field) => `config.${field}`),
         ...(rule.environment === "all"
           ? ["environment"]
           : rule.environment === "locked"

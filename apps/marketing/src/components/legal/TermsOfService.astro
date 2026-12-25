@@ -1,0 +1,66 @@
+---
+// 职责：N9 使用条款正文；主体、联系方式与适用法律取自 SITE.legal。
+// 边界：由 pages/[legalDocument].astro 渲染；Berserk 等付费服务适用其自己的条款。
+// 不变量：不得写入未核实的主体或司法管辖地；未配置 SITE.legal 时本页不生成。
+import type { LegalEntity } from "../../lib/site";
+
+interface Props {
+  readonly legal: LegalEntity;
+}
+const { legal } = Astro.props;
+---
+
+<section id="agreement">
+  <p class="section-number">01</p>
+  <h2>协议</h2>
+  <p>本条款是你与 {legal.entity}（“我们”）之间关于使用 N9 软件和 N9 网站的协议。使用 N9 即表示你同意本条款。</p>
+</section>
+
+<section id="software">
+  <p class="section-number">02</p>
+  <h2>软件</h2>
+  <p>
+    N9 免费提供，源代码公开。其中的第三方组件适用各自的许可证，见仓库中的第三方声明。N9 会检查更新，你可以在设置里关闭自动更新。
+  </p>
+</section>
+
+<section id="agents">
+  <p class="section-number">03</p>
+  <h2>智能体的操作</h2>
+  <p>
+    N9 按你选择的权限让智能体读写文件、执行命令和操作应用。你应当自行选择合适的权限、检查结果并备份重要数据，并对在自己设备和账号上执行的操作负责。
+  </p>
+</section>
+
+<section id="third-party">
+  <p class="section-number">04</p>
+  <h2>第三方服务</h2>
+  <p>
+    智能体、模型服务和代码托管平台由各自的提供方运营，使用时须遵守它们的条款，费用由它们收取。通过 Berserk 使用模型时，适用 Berserk 的服务规则和价格。
+  </p>
+</section>
+
+<section id="use">
+  <p class="section-number">05</p>
+  <h2>禁止的用途</h2>
+  <p>不得使用 N9 从事违法活动、侵犯他人权利、未经授权访问他人的系统，或干扰我们的下载和更新服务。</p>
+</section>
+
+<section id="liability">
+  <p class="section-number">06</p>
+  <h2>免责和责任限制</h2>
+  <p>
+    N9 按现状提供。在法律允许的范围内，我们不作任何明示或默示的保证，也不对间接损失、数据丢失或第三方服务造成的损失负责。本条款不排除依法不能排除的责任。
+  </p>
+</section>
+
+<section id="law">
+  <p class="section-number">07</p>
+  <h2>适用法律和联系方式</h2>
+  <p>本条款适用{legal.governingLaw}法律。条款有变化时，我们会更新本页和页首的日期。</p>
+  <address>
+    <strong>{legal.entity}</strong>
+    {legal.address && <><br />{legal.address}</>}
+  </address>
+  <a class="contact-link" href={`mailto:${legal.email}`}>{legal.email}</a>
+</section>

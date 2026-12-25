@@ -88,6 +88,7 @@ const DISPLAY_NAMES: Record<VendorCliInstallDriver, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   antigravity: "Antigravity",
+  pi: "Pi",
 };
 const SCRIPT_TIMEOUT = "15 minutes";
 const VERSION_TIMEOUT = "30 seconds";
@@ -166,6 +167,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
     claudeAgent: yield* SubscriptionRef.make(idle("claudeAgent")),
     codex: yield* SubscriptionRef.make(idle("codex")),
     antigravity: yield* SubscriptionRef.make(idle("antigravity")),
+    pi: yield* SubscriptionRef.make(idle("pi")),
   } satisfies Record<VendorCliInstallDriver, SubscriptionRef.SubscriptionRef<ProviderInstallState>>;
   // The one install running per driver. While it runs, its operation is the driver's state.
   const running = new Map<
@@ -407,7 +409,10 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
                 ? failure(
                     driver,
                     "install",
-                    `The ${name} installer failed (exit code ${script.success}).`,
+                    // The shell's "command not found": npm is the only program Pi's command names.
+                    driver === "pi" && script.success === 127
+                      ? "Pi needs Node.js 22.19 or newer with npm on this computer's PATH."
+                      : `The ${name} installer failed (exit code ${script.success}).`,
                   )
                 : undefined;
           const installed = yield* (
@@ -415,7 +420,7 @@ export const make = Effect.fn("VendorCliInstallation.make")(function* (
           ).pipe(Effect.result);
           if (installed._tag === "Success") return yield* succeed(installed.success);
           const reason = installed.failure;
-          if (options.npmInstall && driver !== "antigravity") {
+          if (options.npmInstall && (driver === "claudeAgent" || driver === "codex")) {
             yield* Effect.logInfo("Vendor CLI installer did not produce a usable CLI; using npm.", {
               driver,
             });
@@ -517,6 +522,6 @@ export const layer = Layer.effect(
   VendorCliInstallation,
   Effect.gen(function* () {
     const { baseDir } = yield* ServerConfig.ServerConfig;
-    return yield* make({ npmInstall: yield* NpmCliInstall.make({ baseDir }) });
+    return yield* make({ npmInstall: (yield* NpmCliInstall.make({ baseDir })).install });
   }),
 );

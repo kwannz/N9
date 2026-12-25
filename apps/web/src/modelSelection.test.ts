@@ -5,7 +5,6 @@ import {
   type ServerProvider,
 } from "@n9tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@n9tools/contracts/settings";
-import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "@n9tools/shared/model";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
@@ -725,6 +724,7 @@ describe("composer fallback to another instance of the same driver", () => {
       candidateInstanceIds: [input.threadModelSelection.instanceId],
       lockedProvider: null,
       lockedInstanceId: undefined,
+      threadStarted: false,
     });
     const selectedInstanceId = selection.selectedProviderEntry!.instanceId;
     const selectedProvider = selection.selectedProviderEntry!.driverKind;
@@ -780,60 +780,5 @@ describe("composer fallback to another instance of the same driver", () => {
     expect(state.selectedModel).toBe("claude-opus-5-5");
     expect(traits.promptEffort).toBe("medium");
     expect(traits.modelOptionsForDispatch).toBeUndefined();
-  });
-});
-
-describe("N9 Harness model slugs", () => {
-  const driver = ProviderDriverKind.make("n9");
-  const instanceId = ProviderInstanceId.make("n9-harness");
-
-  // The server snapshot names harness models `n9-harness/<slug>`; settings keep the bare slug.
-  const harnessProvider = (slug: string): ServerProvider => ({
-    ...provider({ provider: driver, instanceId }),
-    models: [
-      {
-        slug: `n9-harness/${slug}`,
-        name: slug,
-        isCustom: true,
-        aliases: [slug],
-        capabilities: {},
-      },
-    ],
-  });
-  const harnessSettings = (slug: string): UnifiedSettings => ({
-    ...DEFAULT_UNIFIED_SETTINGS,
-    providerInstances: {
-      [instanceId]: { driver, config: { customModels: [slug] } },
-    },
-  });
-
-  it("∀ slug: the bare and prefixed spellings are one option everywhere", () => {
-    fc.assert(
-      fc.property(
-        fc
-          .stringMatching(/^[a-z][a-z0-9/-]{0,20}$/u)
-          .filter((slug) => !slug.startsWith("n9-harness/")),
-        (slug) => {
-          const providers = [harnessProvider(slug)];
-          const settings = harnessSettings(slug);
-          const entry = deriveProviderInstanceEntries(providers)[0]!;
-          const prefixed = `n9-harness/${slug}`;
-          for (const asked of [slug, prefixed]) {
-            const options = getAppModelOptionsForInstance(settings, entry, asked, {
-              keepHiddenSelection: true,
-            });
-            const option = options.find((candidate) => candidate.slug === slug);
-            expect(option).toBeDefined();
-            expect(option?.aliases).toContain(prefixed);
-            expect(
-              resolveAppModelSelectionForInstance(instanceId, settings, providers, asked),
-            ).toBe(slug);
-            expect(
-              resolveModelPickerSelectedModel({ driverKind: driver, model: asked, options }),
-            ).toBe(option);
-          }
-        },
-      ),
-    );
   });
 });

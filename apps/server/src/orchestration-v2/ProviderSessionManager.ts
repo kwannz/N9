@@ -998,6 +998,7 @@ export const layerWithOptions = (
           providerSessionId: entry.runtime.providerSessionId,
           raisedByN9: true,
           ...(detachedThreadId === undefined ? {} : { detachedThreadId }),
+          releaseDetail: detail,
           cause: detail,
         });
         const subscribers = yield* Ref.getAndSet(entry.eventSubscribers, new Map());
@@ -1858,7 +1859,7 @@ export const layerWithOptions = (
                   } else {
                     yield* failSubscribers(
                       entry,
-                      input.detail ?? `Provider session released: ${input.reason}.`,
+                      input.detail ?? "The session was stopped.",
                       afterDrain,
                       input.eventStreamCause,
                       input.detachedThreadId,

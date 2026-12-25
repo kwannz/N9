@@ -194,9 +194,9 @@ export interface McpInvocationScope {
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
   readonly workflows?: boolean;
   /**
-   * True when this thread may use N9's dynamic workflow tool: Labs → Workflows is on, the driver is
-   * known, and an N9 Harness model passed probe C11. Every driver follows the same rule, Claude
-   * included (D14 覆写). `/mcp` computes it per request; unset means unavailable.
+   * True when this thread may use N9's dynamic workflow tool: Labs → Workflows is on and the driver
+   * is known. Every driver follows the same rule, Claude included (D14 覆写). `/mcp` computes it per
+   * request; unset means unavailable.
    */
   readonly dynamicWorkflows?: boolean;
   /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
@@ -296,6 +296,17 @@ export const linkedCallersOnly = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.client?.linked === true;
+};
+
+/**
+ * `McpSchema.EnabledWhen` for a tool an agent here only uses on a linked machine: its thread and
+ * the link that forwards the call are offered it, no other outside client is. It stays while a
+ * policy turns links off, since a call to a hidden tool hears "not found" and not the policy.
+ */
+export const linkedMachineOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.thread !== undefined || scope.client?.linked === true;
 };
 
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while a policy turns them off. */

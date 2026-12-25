@@ -15,6 +15,9 @@ vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
 vi.mock("../i18n/messages.ts", () => ({ m: String }));
+vi.mock("./environmentCatalog.ts", () => ({
+  environmentCatalog: { catalogValueAtom: Atom.make({ isReady: false, entries: new Map() }) },
+}));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
@@ -33,6 +36,7 @@ vi.mock("./threads.ts", () => ({
 import {
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  resolveNewChatTarget,
   startNewChat,
   updateNewChat,
 } from "./newChat.ts";
@@ -106,4 +110,12 @@ it("keeps the pull request chip for retry when the outbox could not be read", as
   expect((await send()).failure).toEqual(expect.any(String));
   expect((await send()).failure).toBeNull();
   expect(enqueueNewChat.mock.calls[1]?.[0].context?.records).toEqual([chip]);
+});
+
+it("never runs a draft on another environment than the one it names", () => {
+  const laptop = { environmentId: EnvironmentId.make("laptop"), connected: true };
+  const server = { environmentId: EnvironmentId.make("server"), connected: false };
+  expect(resolveNewChatTarget(server.environmentId, [laptop, server])).toBe(server);
+  expect(resolveNewChatTarget(server.environmentId, [laptop])).toBeNull();
+  expect(resolveNewChatTarget(null, [server, laptop])).toBe(laptop);
 });

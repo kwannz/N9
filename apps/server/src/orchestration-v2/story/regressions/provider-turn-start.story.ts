@@ -45,6 +45,11 @@ describe("Regressions: Provider turn startup", () => {
         openError(true),
         Story.advance("2 seconds"),
         assertStartupFailure(thread, "Provider session failed to open"),
+        Story.projection(thread, ({ turnItems }) => {
+          const message = turnItems.findLast((item) => item.type === "error")?.failure?.message;
+          assert.include(message ?? "", "installed and signed in");
+          assert.notInclude(message ?? "", "provider-session:");
+        }),
       );
     },
   );

@@ -544,7 +544,7 @@ export function formatConnectReachable(
   ].join(" · ");
 }
 
-/** Sections of docs/user/n9-connect-troubleshooting.md (GitHub heading anchors). */
+/** Sections of docs/operations/07_connect-troubleshooting.md (GitHub heading anchors). */
 const N9_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-hosts-tunnel-is-offline",
   "port-7844-is-blocked-on-the-host",
@@ -560,7 +560,7 @@ export type N9ConnectTroubleshootingSection = (typeof N9_CONNECT_TROUBLESHOOTING
 
 /** Clients, the CLI, and server logs link here as "More info". */
 export function n9ConnectTroubleshootingUrl(section: N9ConnectTroubleshootingSection): string {
-  return `https://github.com/kwannz/N9/blob/main/docs/user/n9-connect-troubleshooting.md#${section}`;
+  return `https://github.com/kwannz/N9/blob/main/docs/operations/07_connect-troubleshooting.md#${section}`;
 }
 
 const REACHABILITY_SECTION = {

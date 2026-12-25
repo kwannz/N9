@@ -8,11 +8,11 @@ NOEXP is a prepaid model gateway, an alternative to the recommended [Berserk](./
 2. In N9, open **Settings → Providers** and sign in on the **NOEXP account** card with your email or username and password (plus your two-factor code if your account uses one). The same card is on the [Welcome page](./welcome-page.md) and under **Settings → Providers** in the mobile app.
 3. N9 lists the groups it set up. Pick a NOEXP model in the composer's model picker and start a thread.
 
-For each group on your account, N9 adds a **NOEXP · &lt;group&gt;** provider instance: Claude Code for Anthropic groups, Codex for OpenAI groups, and an [N9 Harness](./providers-n9.md) instance for every group, with the group's models already listed. N9 Harness is turned on in Labs for you.
+For each group on your account, N9 adds a **NOEXP · &lt;group&gt;** provider instance: Claude Code for Anthropic groups and Codex for OpenAI groups, with the group's models already listed. Other groups have no matching agent and are skipped.
 
 ## Sign in with an API key
 
-If you already have an API key from your NOEXP console, you can paste it on the same card instead of entering your password. N9 lists the models that key can use and adds a **NOEXP · API key** provider: Claude Code when the key only offers Claude models, Codex when it offers GPT models, and N9 Harness in every case.
+If you already have an API key from your NOEXP console, you can paste it on the same card instead of entering your password. N9 lists the models that key can use and adds a **NOEXP · API key** provider: Claude Code when the key only offers Claude models, or Codex when it offers GPT models.
 
 A pasted key sits next to the groups from a password sign-in; neither replaces the other. Pasting a different key later replaces the previous one. If NOEXP rejects the key, nothing is changed.
 

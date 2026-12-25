@@ -15,7 +15,6 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { n9HarnessClient } from "@n9tools/provider-n9/client";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -127,7 +126,6 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
-  n9HarnessClient,
   acpRegistryClient,
 ]);
 

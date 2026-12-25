@@ -133,29 +133,4 @@ describe("layerSettingsWatcher", () => {
         expect(reloads()).toBe(1);
       }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
   );
-
-  effectIt.effect("rebuilds n9 instances in real time when n9HarnessEnabled toggles", () =>
-    Effect.gen(function* () {
-      const settings = yield* ServerSettingsService;
-      const n9InstanceId = ProviderInstanceId.make("n9_main");
-      const codexInstanceId = ProviderInstanceId.make("codex_work");
-      const initial = yield* settings.updateSettings({
-        n9HarnessEnabled: false,
-        providerInstances: {
-          [n9InstanceId]: { driver: ProviderDriverKind.make("n9"), enabled: true },
-          [codexInstanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
-        },
-      });
-      const { rebuilds, change } = yield* watch(initial);
-
-      yield* change(yield* settings.updateSettings({ n9HarnessEnabled: true }));
-      expect(rebuilds()).toEqual([[n9InstanceId]]);
-
-      yield* change(yield* settings.updateSettings({ n9HarnessEnabled: false }));
-      expect(rebuilds()).toEqual([[n9InstanceId], [n9InstanceId]]);
-
-      yield* change(yield* settings.updateSettings({ enableProviderUpdateChecks: false }));
-      expect(rebuilds()).toHaveLength(2);
-    }).pipe(Effect.scoped, Effect.provide(ServerSettingsService.layerTest())),
-  );
 });

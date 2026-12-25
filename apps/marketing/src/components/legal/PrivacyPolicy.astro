@@ -1,0 +1,71 @@
+---
+// 职责：N9 隐私政策正文；只描述本构建实际做的事，主体与联系方式取自 SITE.legal。
+// 边界：由 pages/[legalDocument].astro 渲染；改动数据收集行为时须与 docs/user/telemetry.md 一起更新。
+// 不变量：不得写入未核实的主体、地址或邮箱；未配置 SITE.legal 时本页不生成。
+import type { LegalEntity } from "../../lib/site";
+
+interface Props {
+  readonly legal: LegalEntity;
+}
+const { legal } = Astro.props;
+---
+
+<section id="scope">
+  <p class="section-number">01</p>
+  <h2>适用范围</h2>
+  <p>
+    本政策由 {legal.entity}（“我们”）发布，说明 N9 桌面应用、命令行工具、自行构建的手机应用和 N9 网站如何处理信息。你在 N9
+    里使用的智能体和模型服务由各自的提供方运营，适用它们自己的隐私政策。
+  </p>
+</section>
+
+<section id="local">
+  <p class="section-number">02</p>
+  <h2>保存在你设备上的信息</h2>
+  <p>
+    项目、会话、设置和登录凭据保存在运行 N9 的电脑上。代码和提示词由你的电脑直接发送给你选择的模型服务，不经过我们的服务器。卸载 N9
+    不会自动删除这些数据；要删除，请移除用户目录下的 <code>.n9</code> 文件夹。
+  </p>
+</section>
+
+<section id="collected">
+  <p class="section-number">03</p>
+  <h2>我们会收到的信息</h2>
+  <ul>
+    <li>
+      <strong>检查更新和下载：</strong>N9 会访问下载服务器查询新版本。服务器会收到网络请求本身包含的信息，例如 IP 地址和请求的文件。
+    </li>
+    <li>
+      <strong>匿名使用数据：</strong>默认关闭，只有你在设置里打开“共享使用数据”后才会发送，内容不包括提示词、代码、文件路径或仓库名称，可以随时关闭。
+    </li>
+    <li><strong>你主动提供的内容：</strong>例如你提交的问题反馈或写给我们的邮件。</li>
+  </ul>
+  <p>N9 不发送崩溃报告，也不出售个人信息。</p>
+</section>
+
+<section id="berserk">
+  <p class="section-number">04</p>
+  <h2>使用 Berserk 时</h2>
+  <p>
+    如果你选择 Berserk 作为模型服务，请求会发送到 Berserk 处理，并按你的 Berserk 账号计费。只使用其他提供方时，请求不会发送到 Berserk。
+  </p>
+</section>
+
+<section id="rights">
+  <p class="section-number">05</p>
+  <h2>你的选择和请求</h2>
+  <p>
+    你可以要求查询、更正或删除我们持有的与你有关的信息。请发邮件到{" "}<a href={`mailto:${legal.email}`}>{legal.email}</a>，我们可能需要先核实你的身份。
+  </p>
+</section>
+
+<section id="changes">
+  <p class="section-number">06</p>
+  <h2>变更和联系方式</h2>
+  <p>政策有变化时，我们会更新本页和页首的日期。</p>
+  <address>
+    <strong>{legal.entity}</strong>
+    {legal.address && <><br />{legal.address}</>}
+  </address>
+  <a class="contact-link" href={`mailto:${legal.email}`}>{legal.email}</a>
+</section>

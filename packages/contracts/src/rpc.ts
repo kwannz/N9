@@ -375,11 +375,6 @@ import {
   DiscoverProviderModelsResult,
 } from "./providerRelayDiscovery.ts";
 import {
-  N9HarnessConformanceError,
-  N9HarnessConformanceRunInput,
-  N9HarnessConformanceRunResult,
-} from "./n9HarnessConformance.ts";
-import {
   IssueCandidates,
   IssueCandidatesInput,
   IssueCommentInput,
@@ -760,7 +755,6 @@ export const WS_METHODS = {
   providerInstallCancel: "provider.install.cancel",
   providerInstallSubscribe: "provider.install.subscribe",
   providerInstallRemove: "provider.install.remove",
-  n9HarnessConformanceRun: "provider.n9Harness.conformanceRun",
   providerDiscoverModels: "provider.discoverModels",
 
   vcsPull: "vcs.pull",
@@ -1147,12 +1141,6 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
   payload: ServerProviderUpdateInput,
   success: ServerProviderUpdatedPayload,
   error: Schema.Union([ServerProviderUpdateError, EnvironmentAuthorizationError]),
-});
-
-const WsN9HarnessConformanceRunRpc = Rpc.make(WS_METHODS.n9HarnessConformanceRun, {
-  payload: N9HarnessConformanceRunInput,
-  success: N9HarnessConformanceRunResult,
-  error: Schema.Union([N9HarnessConformanceError, EnvironmentAuthorizationError]),
 });
 
 const WsProviderDiscoverModelsRpc = Rpc.make(WS_METHODS.providerDiscoverModels, {
@@ -3983,7 +3971,6 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsServerDeleteAcpRegistrySessionRpc,
   WsServerListAcpRegistryProvidersRpc,
   WsServerGetProviderRuntimeModeLimitsRpc,
-  WsN9HarnessConformanceRunRpc,
   WsProviderDiscoverModelsRpc,
   WsServerSetAcpRegistryProviderRpc,
   WsServerDisableAcpRegistryProviderRpc,

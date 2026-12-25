@@ -25,6 +25,7 @@ import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
 import { isScratchProject } from "@n9tools/client-runtime/state/projects";
+import { environmentCatalog } from "./environmentCatalog.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
@@ -74,6 +75,18 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
+/**
+ * Where a draft runs. An environment it names is never swapped for another one: when that one was
+ * removed or turned off the draft has no target until the user picks. Only an unset one defaults.
+ */
+export function resolveNewChatTarget<
+  T extends { readonly environmentId: EnvironmentId; readonly connected: boolean },
+>(draftEnvironmentId: EnvironmentId | null, targets: ReadonlyArray<T>): T | null {
+  if (draftEnvironmentId !== null)
+    return targets.find((target) => target.environmentId === draftEnvironmentId) ?? null;
+  return targets.find((target) => target.connected) ?? targets[0] ?? null;
+}
+
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
@@ -82,14 +95,22 @@ export function beginNewChat(): void {
     return;
   }
   const previous = appAtomRegistry.get(newChatDraftAtom);
-  const remembered = preferences.lastThreadProject;
+  const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+  // The remembered project is only a default, so one on a removed environment is forgotten.
+  const isGone = (environmentId: string | null | undefined) =>
+    environmentId != null &&
+    catalog.isReady &&
+    catalog.entries.get(EnvironmentId.make(environmentId))?.enabled !== true;
+  const remembered = isGone(preferences.lastThreadProject?.environmentId)
+    ? null
+    : preferences.lastThreadProject;
   const seed =
     remembered !== null
       ? {
           environmentId: EnvironmentId.make(remembered.environmentId),
           projectId: ProjectId.make(remembered.projectId),
         }
-      : previous !== null
+      : previous !== null && !isGone(previous.environmentId)
         ? { environmentId: previous.environmentId, projectId: previous.projectId }
         : undefined;
   appAtomRegistry.set(newChatDraftAtom, {

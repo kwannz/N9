@@ -1,4 +1,4 @@
-// 职责：添加提供方对话框，含单屏第三方 API 快速配置（内嵌 Claude Code / N9 Harness）与首方账号向导。
+// 职责：添加提供方对话框，含单屏第三方 API 快速配置（内嵌 Claude Code）与首方账号向导。
 // 边界：只编排本地表单状态并调用 useSettings 变更；环境变量与模型合并全部委托给纯逻辑模块。
 // 不变量：首方 Codex/Claude/ACP 流程保持三步向导；快速配置只保留 Base URL、API Key、多模型与折叠高级项。
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
@@ -28,13 +28,11 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type ProviderRelayDiscoveryProtocol,
   isManagedDriverAllowed,
-  isSecretReference,
 } from "@n9tools/contracts";
 
 import {
   useEnvironmentSettings,
   usePersistEnvironmentProviderInstanceMutation,
-  useUpdateEnvironmentSettings,
 } from "../../hooks/useSettings";
 
 import { cn } from "../../lib/utils";
@@ -61,15 +59,12 @@ import {
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
   applyRelayPresetBaseUrl,
-  applyRelayStationPreset,
   buildCreateProviderInstanceConfig,
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
   resolveAcpRegistryWizardNavigation,
   resolveAddProviderDriverSelection,
-  resetRelaySelectionForPresetSwitch,
   resolveWizardNavigation,
-  shouldEnableN9HarnessOnCreate,
   suggestRelayLabelFromBaseUrl,
   suggestRelayPresetInstanceLabel,
   updateProviderIdentityDraft,
@@ -77,20 +72,15 @@ import {
   type WizardNavigation,
 } from "./AddProviderInstanceDialog.logic";
 import {
-  DEFAULT_THIRD_PARTY_RELAY_RUNTIME,
   RELAY_STATION_PRESETS,
   cliRelayBaseUrlError,
   mergeCustomRelayModels,
   mergeRelayCustomModels,
   parseManualRelayModelInput,
   providerDriverDiscoveryProtocol,
-  relayPresetBaseUrlPlaceholder,
   relayPresetModelMetadata,
-  relayPresetSelectedModels,
-  relayPresetsForRuntime,
   type RelayStationPreset,
   type RelayStationPresetId,
-  type ThirdPartyRelayRuntime,
 } from "./providerRelay.logic";
 import {
   CliRelayBaseUrlErrorMessage,
@@ -110,14 +100,12 @@ const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const CLAUDE_AGENT_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
-const N9_HARNESS_DRIVER_KIND = ProviderDriverKind.make("n9");
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
 const EMPTY_SELECTED_MODELS: ReadonlyArray<string> = [];
 const EMPTY_CLI_RELAY_DRAFT: { readonly baseUrl: string; readonly apiKey: string } = {
   baseUrl: "",
   apiKey: "",
 };
-const QUICK_N9_ADVANCED_EXCLUDED_KEYS: ReadonlySet<string> = new Set(["baseUrl", "apiKey"]);
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -304,7 +292,6 @@ export function AddProviderInstanceDialog({
   const gt = useGT();
   const m = useMessages();
   const settings = useEnvironmentSettings(environmentId);
-  const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const secretSources = useSecretSources(environmentId);
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
@@ -313,7 +300,6 @@ export function AddProviderInstanceDialog({
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
-  // N9 Harness is available on the first step even before the Labs setting is on.
   const driverOptions = filterAddProviderDriverOptions(providerClients.definitions, managedPolicy);
   const featuredDriverOptions = driverOptions.filter((option) => option.featured !== false);
   const moreDriverOptions = driverOptions.filter((option) => option.featured === false);
@@ -339,9 +325,6 @@ export function AddProviderInstanceDialog({
   const [cliRelayByDriver, setCliRelayByDriver] = useState<
     Record<string, { readonly baseUrl: string; readonly apiKey: string }>
   >({});
-  const [relayPlaceholderByDriver, setRelayPlaceholderByDriver] = useState<Record<string, string>>(
-    {},
-  );
   const [discoveredModelsByDriver, setDiscoveredModelsByDriver] = useState<
     Record<string, ReadonlyArray<DiscoveredRelayModel>>
   >({});
@@ -402,38 +385,19 @@ export function AddProviderInstanceDialog({
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
   const selectedModels = selectedModelsByDriver[driver] ?? EMPTY_SELECTED_MODELS;
   const cliRelayDraft = cliRelayByDriver[driver] ?? EMPTY_CLI_RELAY_DRAFT;
-  const isN9Harness = driver === N9_HARNESS_DRIVER_KIND;
   const isCliRelayDriver = driver === "claudeAgent" || driver === "codex";
   const cliDiscoveryProtocol = isCliRelayDriver ? providerDriverDiscoveryProtocol(driver) : null;
-  const n9DiscoveryProtocol: ProviderRelayDiscoveryProtocol =
-    providerDriverDiscoveryProtocol(
-      N9_HARNESS_DRIVER_KIND,
-      typeof configDraft.protocol === "string" ? configDraft.protocol : undefined,
-    ) ?? "openai-chat";
-  const n9BaseUrl = typeof configDraft.baseUrl === "string" ? configDraft.baseUrl : "";
-  const n9ApiKeyDraft =
-    typeof configDraft.apiKey === "string" && configDraft.apiKey.trim().length > 0
-      ? configDraft.apiKey
-      : undefined;
-  const n9UsesSecretReference = isSecretReference(configDraft.apiKey);
   const cliRelayBaseUrlIssue = isCliRelayDriver
     ? cliRelayBaseUrlError(cliRelayDraft.baseUrl)
     : null;
-  const n9PresetPlaceholder = relayPlaceholderByDriver[driver] ?? null;
   const claudeAgentAllowed = isManagedDriverAllowed(managedPolicy, CLAUDE_AGENT_DRIVER_KIND);
-  const n9HarnessAllowed = isManagedDriverAllowed(managedPolicy, N9_HARNESS_DRIVER_KIND);
-  const quickRuntime: ThirdPartyRelayRuntime =
-    driver === N9_HARNESS_DRIVER_KIND ? "n9" : "claudeAgent";
   const quickPreset =
     quickRelayPresetId === null
       ? undefined
       : RELAY_STATION_PRESETS.find((preset) => preset.id === quickRelayPresetId);
-  const quickBaseUrl = quickRuntime === "claudeAgent" ? cliRelayDraft.baseUrl : n9BaseUrl;
-  const quickApiKeyDraft =
-    quickRuntime === "claudeAgent" ? cliRelayDraft.apiKey : (n9ApiKeyDraft ?? "");
-  const quickBaseUrlIssue = quickThirdPartyOpen ? cliRelayBaseUrlError(quickBaseUrl) : null;
-  const quickDiscoveryProtocol: ProviderRelayDiscoveryProtocol =
-    quickRuntime === "claudeAgent" ? "anthropic" : n9DiscoveryProtocol;
+  const quickBaseUrlIssue = quickThirdPartyOpen
+    ? cliRelayBaseUrlError(cliRelayDraft.baseUrl)
+    : null;
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -463,24 +427,9 @@ export function AddProviderInstanceDialog({
       return next;
     });
   };
-  const openQuickThirdPartySetup = (
-    preferredRuntime: ThirdPartyRelayRuntime = DEFAULT_THIRD_PARTY_RELAY_RUNTIME,
-  ) => {
-    const preferredAllowed =
-      preferredRuntime === "claudeAgent" ? claudeAgentAllowed : n9HarnessAllowed;
-    const runtime: ThirdPartyRelayRuntime | null = preferredAllowed
-      ? preferredRuntime
-      : preferredRuntime === "claudeAgent"
-        ? n9HarnessAllowed
-          ? "n9"
-          : null
-        : claudeAgentAllowed
-          ? "claudeAgent"
-          : null;
-    if (runtime === null) return;
-    const targetDriver =
-      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : N9_HARNESS_DRIVER_KIND;
-    setDriver(targetDriver);
+  const openQuickThirdPartySetup = () => {
+    if (!claudeAgentAllowed) return;
+    setDriver(CLAUDE_AGENT_DRIVER_KIND);
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
     setQuickThirdPartyOpen(true);
@@ -493,23 +442,11 @@ export function AddProviderInstanceDialog({
     setDriver(next);
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
-    if (next === N9_HARNESS_DRIVER_KIND) {
-      openQuickThirdPartySetup("n9");
-    }
   };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
       ...existing,
       [driver]: { ...(existing[driver] ?? defaultIdentity), ...update },
-    }));
-  };
-  const updateConfigForDriver = (
-    targetDriver: ProviderDriverKind,
-    update: (current: Record<string, unknown>) => Record<string, unknown>,
-  ) => {
-    setConfigByDriver((existing) => ({
-      ...existing,
-      [targetDriver]: update(existing[targetDriver] ?? EMPTY_CONFIG_DRAFT),
     }));
   };
   const updateDiscoveredModels = (models: ReadonlyArray<DiscoveredRelayModel>) => {
@@ -535,138 +472,30 @@ export function AddProviderInstanceDialog({
       [driver]: { ...(existing[driver] ?? EMPTY_CLI_RELAY_DRAFT), ...patch },
     }));
   };
-  const handleApplyRelayPreset = (preset: RelayStationPreset) => {
-    setConfigByDriver((existing) => ({
-      ...existing,
-      [driver]: applyRelayStationPreset(existing[driver], preset),
-    }));
-    setRelayPlaceholderByDriver((existing) => ({
-      ...existing,
-      [driver]: preset.baseUrlPlaceholder,
-    }));
+  const applyQuickPreset = (preset: RelayStationPreset) => {
+    const presetModels = preset.claudeDefaultModels;
+    setQuickRelayPresetId(preset.id);
+    updateCliRelayDraft({ baseUrl: applyRelayPresetBaseUrl(cliRelayDraft.baseUrl, preset) });
+    updateSelectedModels(presetModels, relayPresetModelMetadata(presetModels));
+    updateRelayDraft("");
     setRelayDiscoveryEpochByDriver((existing) => ({
       ...existing,
       [driver]: (existing[driver] ?? 0) + 1,
     }));
-    setDiscoveredModelsByDriver((existing) => ({ ...existing, [driver]: [] }));
-    const resetRelaySelection = resetRelaySelectionForPresetSwitch(
-      { selectedModelsByDriver, relayDraftByDriver },
-      driver,
-    );
-    setSelectedModelsByDriver(resetRelaySelection.selectedModelsByDriver);
-    setRelayDraftByDriver(resetRelaySelection.relayDraftByDriver);
-    const suggestedLabel = suggestRelayPresetInstanceLabel(label, driverOption.label, preset);
-    if (suggestedLabel !== label) {
-      setIdentityDraft({ label: suggestedLabel });
-    }
-  };
-  const applyQuickPreset = (
-    preset: RelayStationPreset,
-    runtime: ThirdPartyRelayRuntime,
-    currentLabelOverride?: string,
-  ) => {
-    const targetDriver =
-      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : N9_HARNESS_DRIVER_KIND;
-    const targetOption = providerClients.get(targetDriver) ?? DEFAULT_DRIVER_OPTION;
-    setQuickRelayPresetId(preset.id);
-    setConfigByDriver((existing) => {
-      const next = { ...existing };
-      const nextConfig = applyRelayStationPreset(existing[targetDriver], preset, runtime);
-      if (Object.keys(nextConfig).length === 0) {
-        delete next[targetDriver];
-      } else {
-        next[targetDriver] = nextConfig;
-      }
-      return next;
-    });
-    if (runtime === "claudeAgent") {
-      setCliRelayByDriver((existing) => {
-        const current = existing[targetDriver] ?? EMPTY_CLI_RELAY_DRAFT;
-        return {
-          ...existing,
-          [targetDriver]: {
-            baseUrl: applyRelayPresetBaseUrl(current.baseUrl, preset, runtime),
-            apiKey: current.apiKey,
-          },
-        };
-      });
-    }
-    const presetModels = relayPresetSelectedModels(preset, runtime);
-    setSelectedModelsByDriver((existing) => ({ ...existing, [targetDriver]: presetModels }));
-    setDiscoveredModelsByDriver((existing) => ({
-      ...existing,
-      [targetDriver]: relayPresetModelMetadata(presetModels),
-    }));
-    setRelayDraftByDriver((existing) => ({ ...existing, [targetDriver]: "" }));
-    setRelayDiscoveryEpochByDriver((existing) => ({
-      ...existing,
-      [targetDriver]: (existing[targetDriver] ?? 0) + 1,
-    }));
-    setIdentityByDriver((existing) => {
-      const base = existing[targetDriver] ?? {
-        label: targetOption.label,
-        accentColor: "",
-        instanceIdOverride: null,
-      };
-      const baseLabel = currentLabelOverride ?? base.label;
-      const suggested = suggestRelayPresetInstanceLabel(baseLabel, targetOption.label, preset);
-      return { ...existing, [targetDriver]: { ...base, label: suggested } };
-    });
-  };
-  const handleQuickRuntimeChange = (runtime: ThirdPartyRelayRuntime) => {
-    if (runtime === "claudeAgent" ? !claudeAgentAllowed : !n9HarnessAllowed) return;
-    const targetDriver =
-      runtime === "claudeAgent" ? CLAUDE_AGENT_DRIVER_KIND : N9_HARNESS_DRIVER_KIND;
-    if (targetDriver === driver) return;
-    const previousOption = driverOption;
-    const previousLabel = label;
-    const targetOption = providerClients.get(targetDriver) ?? DEFAULT_DRIVER_OPTION;
-    setDriver(targetDriver);
-    setHasAttemptedSubmit(false);
-    if (quickPreset !== undefined && (runtime === "n9" || quickPreset.supportsClaudeCode)) {
-      const targetExisting = identityByDriver[targetDriver];
-      const carriedLabel =
-        targetExisting?.label ??
-        (previousLabel.trim().length > 0 && previousLabel !== previousOption.label
-          ? previousLabel
-          : targetOption.label);
-      applyQuickPreset(quickPreset, runtime, carriedLabel);
-      return;
-    }
-    if (quickPreset !== undefined) setQuickRelayPresetId(null);
-    setIdentityByDriver((existing) => {
-      if (existing[targetDriver] !== undefined) return existing;
-      const carriedLabel =
-        previousLabel.trim().length > 0 && previousLabel !== previousOption.label
-          ? previousLabel
-          : targetOption.label;
-      return updateProviderIdentityDraft(existing, targetDriver, { label: carriedLabel });
+    setIdentityDraft({
+      label: suggestRelayPresetInstanceLabel(label, driverOption.label, preset),
     });
   };
   const handleQuickBaseUrlChange = (value: string) => {
-    if (quickRuntime === "claudeAgent") {
-      updateCliRelayDraft({ baseUrl: value });
-    } else {
-      updateConfigForDriver(N9_HARNESS_DRIVER_KIND, (current) => ({ ...current, baseUrl: value }));
-    }
+    updateCliRelayDraft({ baseUrl: value });
     const suggested = suggestRelayLabelFromBaseUrl(label, driverOption.label, value);
     if (suggested !== label) setIdentityDraft({ label: suggested });
-  };
-  const handleQuickApiKeyChange = (value: string) => {
-    if (quickRuntime === "claudeAgent") {
-      updateCliRelayDraft({ apiKey: value });
-    } else {
-      updateConfigForDriver(N9_HARNESS_DRIVER_KIND, (current) => ({ ...current, apiKey: value }));
-    }
   };
   const closeQuickThirdPartySetup = () => {
     setQuickThirdPartyOpen(false);
     setQuickRelayPresetId(null);
     setAdvancedOpen(false);
     setHasAttemptedSubmit(false);
-  };
-  const handleN9NormalizedBaseUrl = (url: string) => {
-    updateConfigForDriver(N9_HARNESS_DRIVER_KIND, (current) => ({ ...current, baseUrl: url }));
   };
   const handleCliNormalizedBaseUrl = (url: string) => {
     updateCliRelayDraft({ baseUrl: url });
@@ -832,23 +661,6 @@ export function AddProviderInstanceDialog({
     };
     const brandedId = ProviderInstanceId.make(instanceId);
     setIsSaving(true);
-    if (shouldEnableN9HarnessOnCreate(driver, settings.n9HarnessEnabled)) {
-      const enabled = await new Promise<boolean>((resolve) => {
-        updateSettings(
-          { n9HarnessEnabled: true },
-          { onSaved: () => resolve(true), onFailed: () => resolve(false) },
-        );
-      });
-      if (!enabled) {
-        setIsSaving(false);
-        toastManager.add({
-          type: "error",
-          title: gt`Could not enable N9 Harness`,
-          description: gt`The settings update failed.`,
-        });
-        return;
-      }
-    }
     const result = await persistProviderInstance({
       operation: "create",
       instanceId: brandedId,
@@ -951,48 +763,18 @@ export function AddProviderInstanceDialog({
                     <T>Quick presets</T>
                   </p>
                   <div className="flex flex-wrap gap-1.5">
-                    {relayPresetsForRuntime(quickRuntime).map((preset) => (
+                    {RELAY_STATION_PRESETS.map((preset) => (
                       <Button
                         key={preset.id}
                         type="button"
                         size="xs"
                         variant={quickRelayPresetId === preset.id ? "default" : "outline"}
                         disabled={isSaving}
-                        onClick={() => applyQuickPreset(preset, quickRuntime)}
+                        onClick={() => applyQuickPreset(preset)}
                       >
                         {preset.displayName}
                       </Button>
                     ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-1.5">
-                  <p className="text-xs font-medium text-foreground">
-                    <T>Provider engine</T>
-                  </p>
-                  <div
-                    role="group"
-                    aria-label={gt`Provider engine`}
-                    className="grid grid-cols-2 gap-1 rounded-lg bg-muted/40 p-1"
-                  >
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={quickRuntime === "claudeAgent" ? "default" : "ghost"}
-                      disabled={!claudeAgentAllowed || isSaving}
-                      onClick={() => handleQuickRuntimeChange("claudeAgent")}
-                    >
-                      <T>Claude Code (recommended)</T>
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={quickRuntime === "n9" ? "default" : "ghost"}
-                      disabled={!n9HarnessAllowed || isSaving}
-                      onClick={() => handleQuickRuntimeChange("n9")}
-                    >
-                      <T>N9 Harness</T>
-                    </Button>
                   </div>
                 </div>
 
@@ -1003,14 +785,11 @@ export function AddProviderInstanceDialog({
                   <Input
                     id={quickBaseUrlId}
                     size="sm"
-                    value={quickBaseUrl}
+                    value={cliRelayDraft.baseUrl}
                     onChange={(event) => handleQuickBaseUrlChange(event.target.value)}
                     placeholder={
-                      quickPreset !== undefined
-                        ? relayPresetBaseUrlPlaceholder(quickPreset, quickRuntime)
-                        : quickRuntime === "claudeAgent"
-                          ? gt`https://api.deepseek.com/anthropic`
-                          : gt`https://api.deepseek.com`
+                      quickPreset?.claudeBaseUrlPlaceholder ??
+                      gt`https://api.deepseek.com/anthropic`
                     }
                     spellCheck={false}
                     aria-invalid={quickBaseUrlIssue !== null || undefined}
@@ -1027,8 +806,8 @@ export function AddProviderInstanceDialog({
                   <SecretInput
                     id={quickApiKeyId}
                     size="sm"
-                    value={quickApiKeyDraft}
-                    onChange={(event) => handleQuickApiKeyChange(event.target.value)}
+                    value={cliRelayDraft.apiKey}
+                    onChange={(event) => updateCliRelayDraft({ apiKey: event.target.value })}
                     placeholder={gt`Optional`}
                   />
                 </div>
@@ -1038,21 +817,18 @@ export function AddProviderInstanceDialog({
                     <T>Models</T>
                   </p>
                   <RelayModelDiscoverySection
-                    key={`quick-relay-${quickRuntime}-${quickRelayPresetId ?? "custom"}-${relayDiscoveryEpochByDriver[driver] ?? 0}`}
+                    key={`quick-relay-${quickRelayPresetId ?? "custom"}-${relayDiscoveryEpochByDriver[driver] ?? 0}`}
                     environmentId={environmentId}
-                    protocol={quickDiscoveryProtocol}
-                    baseUrl={quickBaseUrl}
-                    apiKey={quickApiKeyDraft.trim().length > 0 ? quickApiKeyDraft : undefined}
-                    usesSecretReference={quickRuntime === "n9" && n9UsesSecretReference}
+                    protocol="anthropic"
+                    baseUrl={cliRelayDraft.baseUrl}
+                    apiKey={
+                      cliRelayDraft.apiKey.trim().length > 0 ? cliRelayDraft.apiKey : undefined
+                    }
                     selectedModels={selectedModels}
                     onChangeSelectedModels={updateSelectedModels}
                     onDiscoveredModelsChange={updateDiscoveredModels}
                     onDraftInputChange={updateRelayDraft}
-                    onNormalizedBaseUrl={
-                      quickRuntime === "claudeAgent"
-                        ? handleCliNormalizedBaseUrl
-                        : handleN9NormalizedBaseUrl
-                    }
+                    onNormalizedBaseUrl={handleCliNormalizedBaseUrl}
                   />
                 </div>
 
@@ -1171,9 +947,6 @@ export function AddProviderInstanceDialog({
                             }
                           }
                           environmentId={environmentId}
-                          excludeKeys={
-                            quickRuntime === "n9" ? QUICK_N9_ADVANCED_EXCLUDED_KEYS : undefined
-                          }
                         />
                       </SettingsGroup>
                     </div>
@@ -1225,8 +998,8 @@ export function AddProviderInstanceDialog({
                         variant="outline"
                         size="sm-multiline"
                         className="w-full justify-between"
-                        disabled={isSaving}
-                        onClick={() => openQuickThirdPartySetup("claudeAgent")}
+                        disabled={isSaving || !claudeAgentAllowed}
+                        onClick={openQuickThirdPartySetup}
                       >
                         <span className="min-w-0 truncate">
                           <T>
@@ -1259,7 +1032,7 @@ export function AddProviderInstanceDialog({
                         size="xs"
                         className="w-fit"
                         disabled={isSaving}
-                        onClick={() => openQuickThirdPartySetup("claudeAgent")}
+                        onClick={openQuickThirdPartySetup}
                       >
                         <T>Set up third-party API (embedded Claude Code)</T>
                       </Button>
@@ -1505,39 +1278,6 @@ export function AddProviderInstanceDialog({
 
               {!isAcpRegistry && driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
-                  {isN9Harness ? (
-                    <div className="grid gap-2 rounded-lg border border-border/70 p-3">
-                      <div>
-                        <p className="text-xs font-medium text-foreground">
-                          <T>Relay presets</T>
-                        </p>
-                        <p className="mt-0.5 text-2xs text-muted-foreground">
-                          <T>
-                            Choose a relay station to fill its protocol and endpoint, then fetch its
-                            models.
-                          </T>
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {RELAY_STATION_PRESETS.map((preset) => (
-                          <Button
-                            key={preset.id}
-                            type="button"
-                            size="xs"
-                            variant="outline"
-                            onClick={() => handleApplyRelayPreset(preset)}
-                          >
-                            {preset.displayName}
-                          </Button>
-                        ))}
-                      </div>
-                      {n9PresetPlaceholder === null ? null : (
-                        <p className="text-2xs text-muted-foreground">
-                          {gt`Endpoint example: ${{ url: n9PresetPlaceholder }}`}
-                        </p>
-                      )}
-                    </div>
-                  ) : null}
                   <ProviderSettingsForm
                     definition={driverOption}
                     value={configDraft}
@@ -1549,23 +1289,6 @@ export function AddProviderInstanceDialog({
                     }
                     environmentId={environmentId}
                   />
-                  {isN9Harness ? (
-                    <div className="rounded-lg border border-border/70 p-3">
-                      <RelayModelDiscoverySection
-                        key={`relay-${driver}-${relayDiscoveryEpochByDriver[driver] ?? 0}`}
-                        environmentId={environmentId}
-                        protocol={n9DiscoveryProtocol}
-                        baseUrl={n9BaseUrl}
-                        apiKey={n9ApiKeyDraft}
-                        usesSecretReference={n9UsesSecretReference}
-                        selectedModels={selectedModels}
-                        onChangeSelectedModels={updateSelectedModels}
-                        onDiscoveredModelsChange={updateDiscoveredModels}
-                        onDraftInputChange={updateRelayDraft}
-                        onNormalizedBaseUrl={handleN9NormalizedBaseUrl}
-                      />
-                    </div>
-                  ) : null}
                   {isCliRelayDriver && cliDiscoveryProtocol !== null ? (
                     <CliRelayEndpointSection
                       key={`cli-relay-${driver}`}

@@ -62,6 +62,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   const stageLabel = useEnvironmentStageLabel();
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const gt = useGT();
+  const { isMobile } = useSidebarMobile();
   const backdropVariant =
     environmentIdentificationMode === "artwork"
       ? "cycle"
@@ -89,8 +90,11 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
       <div className="relative z-10 flex h-9 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
-          <div className="hidden items-center md:inline-flex">
+          <div className="hidden items-center gap-1 md:inline-flex">
             <SidebarVersionControl />
+            {isMobile ? null : (
+              <SidebarUpdatePill placement="header" onBackdrop={backdropVariant !== null} />
+            )}
           </div>
           {isElectron ? (
             <div
@@ -139,7 +143,12 @@ export function SidebarBrandWidthProbe({
       <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1">
         <SidebarBrandMark onBackdrop={false} />
         <SidebarVersionTagPreview />
-        {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+        {isElectron ? (
+          <>
+            <div className="size-7" />
+            <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" />
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -331,7 +340,8 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         <SidebarUtilityItem icon={<BotIcon />} label={gt`N9 Bots`} onClick={handleN9BotsClick} />
       ) : null}
       <SidebarThreadUndoNotice />
-      <SidebarUpdatePill />
+      {/* The narrow drawer has no version tag in its header, so the update button stays here. */}
+      {isMobile ? <SidebarUpdatePill /> : null}
     </SidebarMenu>
   );
 });

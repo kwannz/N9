@@ -11,8 +11,6 @@ import {
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ExecutionNode,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderRetry,
@@ -49,11 +47,6 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import { providerMessageTextWithAttachmentPaths } from "@n9tools/provider-core/server/attachmentPrompt";
 import { mcpToolPresentation } from "@n9tools/provider-core/server/mcpToolPresentation";
-import {
-  hasTodoList,
-  todoListPlanStatus,
-  todoListSteps,
-} from "@n9tools/provider-core/server/todoList";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import { parsePiCompactCommand, type PiCompactCommand } from "./commands.ts";
 import {
@@ -69,6 +62,7 @@ import {
   type ProviderAdapterDriverCreateInput,
 } from "@n9tools/provider-core/server/adapterDriver";
 import {
+  knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@n9tools/provider-core/server/failure";
@@ -86,7 +80,6 @@ import {
 } from "./rpc.ts";
 import {
   buildPiRpcLaunch,
-  isShortLivedCompactionExtension,
   materializePiN9McpExtension,
   resolvePiLaunchArgs,
 } from "./mcpInjection.ts";
@@ -99,7 +92,7 @@ import {
   PI_N9_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
 import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
-import { mergePiCapabilities, type PiAdapterCapabilityOverrides } from "./capabilities.ts";
+import { PiProviderCapabilitiesV2 } from "./capabilities.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
@@ -129,32 +122,15 @@ const PI_ASYNC_COMPLETION_WAKE_GRACE = Duration.seconds(5);
 
 const SETTLE_PROBE_RETRY_DELAY = Duration.millis(100);
 
-/** Injection points for Pi-based flavors, without changing the Pi driver's own behavior. */
-export interface PiAdapterV2Injection<TSettings = PiSettings> {
-  /** Maps the flavor's settings onto the Pi settings the runtime consumes. */
-  readonly mapSettings?: (settings: TSettings) => PiSettings;
-  /** Extra extension entry points loaded after N9's bridge on full sessions. */
-  readonly extensions?: ReadonlyArray<string>;
-  /** Extra environment for every Pi launch; N9-owned variables still win. */
-  readonly environment?: NodeJS.ProcessEnv;
-  /** Isolated Pi agent directory, exported as PI_CODING_AGENT_DIR. */
-  readonly agentDir?: string;
-  /** Capability overrides merged over Pi's declared capabilities. */
-  readonly capabilities?: PiAdapterCapabilityOverrides;
-  /** 该 flavor 在引用/会话/事件/线程上声明的驱动种类；缺省即 Pi 驱动本身。 */
-  readonly driver?: ProviderDriverKind;
-}
-
-export interface PiAdapterV2Options<TSettings = PiSettings> {
+export interface PiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
-  readonly settings: TSettings;
+  readonly settings: PiSettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly continuationRequests?: {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
-  readonly injection?: PiAdapterV2Injection<TSettings>;
 }
 
 function contentText(content: unknown): string {
@@ -422,18 +398,8 @@ interface PiWake {
   readonly events: Array<PiRpcRecord>;
 }
 
-interface PiAdapterV2ResolvedOptions {
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-  readonly settings: PiSettings;
-  readonly environment: NodeJS.ProcessEnv;
-  readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
-  readonly extensions: ReadonlyArray<string>;
-  readonly capabilities: OrchestrationV2ProviderCapabilities;
-}
-
-const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
-  options: PiAdapterV2ResolvedOptions,
+export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
+  options: PiAdapterV2Options,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const agentScope = yield* AgentScope;
@@ -442,7 +408,8 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-  const { continuationRequests, driver } = options;
+  const { continuationRequests } = options;
+  const driver = PI_PROVIDER;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -455,7 +422,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
     instanceId: options.instanceId,
     driver,
     getCapabilities: Effect.fn("PiAdapter.getCapabilities")(function () {
-      return Effect.succeed(options.capabilities);
+      return Effect.succeed(PiProviderCapabilitiesV2);
     }),
     planSelectionTransition: Effect.fn("PiAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
@@ -526,7 +493,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
             extensionPath,
             sessionPath,
             runtimeMode: input.runtimePolicy.runtimeMode,
-            extraExtensions: options.extensions,
           });
           const scopedLaunch = yield* agentScope.wrap({
             command: options.settings.binaryPath || "pi",
@@ -592,7 +558,7 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
         status: "ready",
         cwd,
         model: input.modelSelection.model,
-        capabilities: options.capabilities,
+        capabilities: PiProviderCapabilitiesV2,
         extensionStatuses: [],
         createdAt: now,
         updatedAt: now,
@@ -627,9 +593,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
       const openTools = new Map<string, ActivePiTurn>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
-      // todo_write calls keep one plan each; a newer call supersedes the thread's previous list.
-      const todoPlanIds = new Map<string, OrchestrationV2PlanArtifact["id"]>();
-      const latestTodoPlanByThread = new Map<string, OrchestrationV2PlanArtifact>();
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -1443,93 +1406,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           });
         });
 
-      // Mirrors Claude's TodoWrite projection so the composer shows the same task list.
-      const emitTodoListPlan = Effect.fnUntraced(function* (
-        turn: ActivePiTurn,
-        toolCallId: string,
-        args: unknown,
-      ) {
-        const { threadId, runId, rootNodeId } = turn.turnInput;
-        const updatedAt = yield* DateTime.now;
-        const projectionNativeItemId = `todo_list:${toolCallId}`;
-        const planId =
-          todoPlanIds.get(toolCallId) ??
-          (yield* idAllocator.allocate.plan({ threadId, runId, driver }).pipe(Effect.orDie));
-        todoPlanIds.set(toolCallId, planId);
-        const nodeId = idAllocator.derive.nodeFromProviderItem({
-          driver,
-          nativeItemId: projectionNativeItemId,
-        });
-        const nativeItemRef = providerRef(driver, toolCallId);
-        const steps = todoListSteps(args);
-        const plan: OrchestrationV2PlanArtifact = {
-          id: planId,
-          threadId,
-          runId,
-          nodeId,
-          kind: "todo_list",
-          status: todoListPlanStatus(steps),
-          steps,
-        };
-        const previousPlan = latestTodoPlanByThread.get(threadId);
-        if (previousPlan !== undefined && previousPlan.id !== plan.id) {
-          yield* emit({
-            type: "plan.updated",
-            driver,
-            plan: { ...previousPlan, status: "superseded" },
-          });
-        }
-        yield* emit({
-          type: "node.updated",
-          driver,
-          node: {
-            id: nodeId,
-            threadId,
-            runId,
-            parentNodeId: rootNodeId,
-            rootNodeId,
-            kind: "todo_list",
-            status: "completed",
-            countsForRun: false,
-            providerThreadId: turn.turnInput.providerThread.id,
-            providerTurnId: turn.providerTurn.id,
-            nativeItemRef,
-            runtimeRequestId: null,
-            checkpointScopeId: null,
-            startedAt: updatedAt,
-            completedAt: updatedAt,
-          },
-        });
-        yield* emit({ type: "plan.updated", driver, plan });
-        yield* emit({
-          type: "turn_item.updated",
-          driver,
-          turnItem: {
-            id: idAllocator.derive.turnItemFromProviderItem({
-              driver,
-              nativeItemId: projectionNativeItemId,
-            }),
-            threadId,
-            runId,
-            nodeId,
-            providerThreadId: turn.turnInput.providerThread.id,
-            providerTurnId: turn.providerTurn.id,
-            nativeItemRef,
-            parentItemId: null,
-            ordinal: itemOrdinal(turn, projectionNativeItemId),
-            status: "completed",
-            title: null,
-            startedAt: updatedAt,
-            completedAt: updatedAt,
-            updatedAt,
-            type: "todo_list",
-            planId,
-            steps: plan.steps,
-          },
-        });
-        latestTodoPlanByThread.set(threadId, plan);
-      });
-
       const emitToolItem = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         event: PiRpcRecord,
@@ -1553,14 +1429,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           turn.toolArgs.set(toolCallId, event["args"]);
         }
         const args = event["args"] ?? turn.toolArgs.get(toolCallId);
-        if (options.capabilities.planning.emitsTodoList && toolName === "todo_write") {
-          // Pi sends the arguments with the start; a later phase reprojects only if it carries them.
-          // Malformed args (no todos array) must not replace the visible list with an empty one.
-          if (hasTodoList(args) && (phase === "start" || event["args"] !== undefined)) {
-            yield* emitTodoListPlan(turn, toolCallId, args);
-          }
-          if (phase === "end") todoPlanIds.delete(toolCallId);
-        }
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);
@@ -3197,7 +3065,8 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
                   ? null
                   : makeProviderFailure({
                       cause,
-                      message: "Pi process exited unexpectedly.",
+                      message:
+                        knownProviderFailureMessage(cause) ?? "Pi process exited unexpectedly.",
                       class: "transport_error",
                     });
                 yield* finalizeTurn(state, false);
@@ -3253,7 +3122,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           environment: options.environment,
           mcpSession: undefined,
           extensionPath: undefined,
-          extraExtensions: options.extensions,
           shortLived: true,
           disableExtensions: true,
           disableTools: true,
@@ -3372,9 +3240,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
           }
           let handed = false;
           const compactionsAtCopy = nativeCompactions;
-          const shortLivedExtensions = (options.extensions ?? []).filter(
-            isShortLivedCompactionExtension,
-          );
           const helper = Effect.gen(function* () {
             const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-pi-compaction-" });
             // Complete lines only: Pi repairs a torn last line by appending to the file it reads.
@@ -3396,8 +3261,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
               environment: options.environment,
               mcpSession: undefined,
               extensionPath: undefined,
-              extraExtensions: options.extensions,
-              shortLivedExtensions,
               shortLived: true,
               disableExtensions: true,
               disableTools: true,
@@ -5033,32 +4896,6 @@ const makePiAdapterV2Resolved = Effect.fn("makePiAdapterV2")(function* (
     }),
   });
 });
-
-/**
- * Builds a Pi adapter, optionally as a flavor (N9 Harness): `injection` maps another
- * driver's settings onto Pi settings and adds extensions, environment, agent directory,
- * or capability overrides. Without it, behavior is exactly the Pi driver's.
- */
-export function makePiAdapterV2<TSettings = PiSettings>(
-  options: PiAdapterV2Options<TSettings>,
-): ReturnType<typeof makePiAdapterV2Resolved> {
-  const injection = options.injection;
-  return makePiAdapterV2Resolved({
-    instanceId: options.instanceId,
-    driver: injection?.driver ?? PI_PROVIDER,
-    settings: injection?.mapSettings?.(options.settings) ?? (options.settings as PiSettings),
-    environment: {
-      ...options.environment,
-      ...injection?.environment,
-      ...(injection?.agentDir === undefined ? {} : { PI_CODING_AGENT_DIR: injection.agentDir }),
-    },
-    ...(options.continuationRequests === undefined
-      ? {}
-      : { continuationRequests: options.continuationRequests }),
-    extensions: injection?.extensions ?? [],
-    capabilities: mergePiCapabilities(injection?.capabilities),
-  });
-}
 
 const decodeSessionLine = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 

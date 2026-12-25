@@ -2,50 +2,30 @@
 
 Drive N9 from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## N9 Connect (recommended)
+N9 has no cloud relay of its own: your devices connect straight to the host. Pick the route that fits.
 
-N9 Connect links your host to your other devices without router port-forwarding.
+| Your devices                          | Use                                                    |
+| ------------------------------------- | ------------------------------------------------------ |
+| On the same Wi-Fi or office network   | [Pair over a LAN](#pair-over-a-lan-or-private-network) |
+| Anywhere, including a phone on 4G/5G  | [Tailscale HTTPS](#tailscale-https)                    |
+| A server you reach over SSH (desktop) | [Desktop-managed SSH](#desktop-managed-ssh)            |
 
-- **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **N9 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
-- **CLI / headless host**: Run `n9 up` (or `n9 connect` / `n9 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `n9 status [--json]`.
-- **Other devices**: Sign in to the same N9 Connect account. Every environment on the account is added and connects by itself. To leave one out on a device, switch it off or remove it in **Settings → Environments**. A removed environment stays removed on that device until you add it again or sign out.
+Install N9 on another computer from the [N9 page](https://platform.berserkapi.com/n9/). A phone or tablet needs only its browser.
 
-### Add a machine without signing in on it
+## Pair over a LAN or private network
 
-On the machine you want to add, run this command with a verified email address on your N9 account. Check the address carefully. Whoever owns it can approve the request and control this machine.
-
-```sh
-n9 connect --for you@example.com
-```
-
-Save the code the command prints. You can close the terminal. Within 7 days, open your account menu → **N9 Connect** on a signed-in device. Check that the code matches before you approve the machine. The background service connects it automatically.
-
-Run `n9 connect request status` to check progress or `n9 connect request cancel` to withdraw the request. If setup fails after the machine uses your approval, run the command again and approve the new code.
+- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
+- **CLI or headless host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`n9code://pair` opens directly in the desktop app).
+- **Browser**: Open the pairing URL on the other device. On Android with a custom CA, install the CA certificate in Android security settings.
+- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Name your environments
 
 Environments use their machine's name. To rename one on every device, choose **Rename…** from its menu in **Settings → Environments**, run `n9 environment name "Big Box"` on the host, or set `"environmentName"` in its `userdata/settings.json`. Connected devices show the new name right away.
 
-### Approve new devices
-
-By default, any device signed into your N9 Connect account can connect. Turn on **Require approval for new devices** in **Settings → Sharing & access** on the host so new devices must present a short code (valid 10 minutes) that you approve from an existing device or via `n9 auth connect-device approve <code>`. Revoke devices anytime in **Settings → Sharing & access** or `n9 auth connect-device revoke <code>`.
-
-### More machines with N9 Chat
-
-Free N9 Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid N9 Chat account from your account menu → **N9 Chat → Link N9 Chat** to raise the limit to **10** (Pro) or **100** (Premier).
-
-## Pair over a LAN or private network
-
-- **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
-- **CLI host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`n9code://pair` opens directly in the desktop app).
-- **Browser**: Open the pairing URL on the other device. On Android with a custom CA, install the CA certificate in Android security settings.
-- **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
-
 ### Reach one machine several ways
 
-A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH, N9 Connect). N9 automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN and Tailscale above N9 Connect gives both direct routes time to respond before the app tries the relay. Reorder or add routes in **Settings → Environments** (**Add route**).
-
-Routes N9 finds for a machine you added through N9 Connect still sign in through N9 Connect, so they stop working if N9 Connect is unreachable. To make one independent, choose **Pair directly** on that route while you are connected through N9 Connect. The button appears only when the machine runs an N9 version that supports it; update the machine if you don't see it. The host then lists this device under **Sharing & access** like any paired device, and you can revoke it there. Signing out of N9 Connect, or switching accounts, removes these routes from the device.
+A host can have multiple routes (LAN, Tailscale, VPN, public URL, SSH). N9 automatically learns LAN and Tailscale routes when network access is enabled, connects over the fastest working route, and switches back to higher-priority routes when you return home. On Android, connections follow the saved order. For example, placing LAN above Tailscale gives the local route time to respond first. Reorder or add routes in **Settings → Environments** (**Add route**).
 
 ### Tailscale HTTPS
 
@@ -68,6 +48,8 @@ In the desktop app, open **Settings → Environments → Add environment → SSH
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
 - For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
+- After you update the desktop app, it also updates the N9 server on each SSH host the next time it connects. If threads, background tasks or terminal commands are still running there, or N9 cannot check, the older server keeps running and N9 tells you the update is waiting. Once that work finishes, it updates the next time the app opens its SSH connection, for example after you restart the app. To update sooner, choose **Update now** in the notice or in **Settings → Environments**; this interrupts the work on that host.
+- Quitting the desktop app stops the servers it started over SSH unless work is still running there. Switching an environment off or removing it always stops its server.
 - Revoke unused SSH sessions in **Settings → Sharing & access** or `n9 auth session revoke <id>`.
 - If you open the N9 app on the host itself while a server started over SSH uses the host's default N9 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer N9 version is left running, and the app explains how to stop it.
 
@@ -101,6 +83,8 @@ Link two N9 machines so agents on one can launch, message, delegate to, and mana
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
+- **Commands**: An agent can run a single command on a linked machine and read its output. This needs **Full access** in the thread and on the link, and both machines on a version that supports it. A command has at most 45 seconds, takes no input, and everything it started ends with it.
+- **Where a conversation runs**: Linking a machine does not move the conversation. The thread and its files stay where they were until you [move the thread](#continue-a-thread-on-another-machine). Tell the agent you want to work on the other machine and it offers the move in a card. While you have more than one machine, the thread's header names the one it runs on.
 
 ### Read a linked machine's threads
 
@@ -135,7 +119,6 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `n9 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `n9 pair`, `n9 auth pairing create`, or `n9 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
-- **Deregister from N9 Connect**: Open your account menu → **N9 Connect → Deregister** (or `n9 connect unlink` / `n9 connect logout` on CLI hosts). Idle tunnels are automatically cleaned up after 5–10 minutes offline and recreated on reconnect (hosts on older versions offline for 7+ days need an update first).
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only
@@ -144,4 +127,11 @@ Switch off **Settings → Environments → Local environment** in the desktop ap
 
 ## Troubleshooting
 
-See [N9 Connect troubleshooting](./n9-connect-troubleshooting.md) for step-by-step connection diagnostics, and [Outside agents](./outside-agents.md) for MCP connections.
+When a connection fails, open **Settings → Environments**, select the machine, and choose **Details**. The first failed check names the cause.
+
+- **The host does not answer**: Check that it is awake and N9 is running (`n9 status` on the host).
+- **It works on the host but not from other devices**: Turn on **Network access** (desktop) or run `n9 up --lan`, and allow N9 through the host's firewall.
+- **It works at home but not outside**: A LAN address is reachable only on that network. Use [Tailscale HTTPS](#tailscale-https).
+- **The pairing link no longer works**: Links are for one device and expire. Create a new one.
+
+See [Outside agents](./outside-agents.md) for MCP connections.

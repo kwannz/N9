@@ -3,7 +3,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { hasSavedBearerRoute, hostFreezeNotice } from "@n9tools/client-runtime/connection";
+import { canRetryUnsupported, hostFreezeNotice } from "@n9tools/client-runtime/connection";
 import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -79,7 +79,7 @@ export function ConnectionEnvironmentRow(props: {
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
-  const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+  const canRetry = presentation !== null && canRetryUnsupported(presentation.entry);
   const { diagnosis, state: connectionState } = useConnectionDiagnosis(
     props.environment.environmentId,
     presentation,

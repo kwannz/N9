@@ -1642,6 +1642,29 @@ export function summarizeN9ToolCalls(
           );
       break;
     }
+    case "terminal-run": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Ran ${{ count }} command on a linked machine`,
+                other: part`Ran ${{ count }} commands on a linked machine`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to run ${{ count }} command on a linked machine`,
+                other: part`Tried to run ${{ count }} commands on a linked machine`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "environment-links": {
       const count = selected.length;
       label = done

@@ -17,6 +17,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { fromYaml } from "@n9tools/shared/schemaYaml";
+import { BUNDLED_PI_DIRECTORY } from "@n9tools/shared/vendorCliInstall";
 import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import rootPackageJson from "../package.json" with { type: "json" };
 import serverPackageJson from "../apps/server/package.json" with { type: "json" };
@@ -30,6 +31,8 @@ import {
 } from "./build-desktop-artifact.ts";
 import { assertLinuxArm64PageCompatibility } from "./lib/linux-arm64-sea.ts";
 import { selectCliRuntimeExternalDependencies } from "./lib/cli-external-packages.ts";
+import { stageBundledClaude } from "./lib/bundled-claude.ts";
+import { stageBundledPi } from "./lib/bundled-pi.ts";
 import { stageComputerUseScript } from "./lib/computer-use-script.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
@@ -605,6 +608,12 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  yield* stageBundledPi({ directoryPath: path.join(contentDir, BUNDLED_PI_DIRECTORY) });
+  yield* stageBundledClaude({
+    directory: contentDir,
+    platform: input.platform,
+    arch: input.arch,
+  });
   // Computer use on macOS needs the desktop app, which holds the system permissions.
   if (input.platform !== "mac") {
     yield* stageComputerUseScript({

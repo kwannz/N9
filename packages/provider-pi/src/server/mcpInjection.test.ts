@@ -108,35 +108,6 @@ describe("pi N9 MCP injection", () => {
     );
   });
 
-  it("loads injected flavor extensions after the N9 bridge", () => {
-    const launch = buildPiRpcLaunch({
-      launchArgs: [],
-      environment: {},
-      mcpSession: undefined,
-      extensionPath: "/tmp/cache/pi-n9-mcp-extension.ts",
-      extraExtensions: ["/tmp/harness/pi-harness-extension.ts"],
-      runtimeMode: "approval-required",
-    });
-    assert.deepEqual(launch.args, [
-      "--mode",
-      "rpc",
-      "--extension",
-      "/tmp/cache/pi-n9-mcp-extension.ts",
-      "--extension",
-      "/tmp/harness/pi-harness-extension.ts",
-    ]);
-    assert.equal(launch.args.filter((arg) => arg === "--extension").length, 2);
-    const disabled = buildPiRpcLaunch({
-      launchArgs: [],
-      environment: {},
-      mcpSession: undefined,
-      extensionPath: "/tmp/cache/pi-n9-mcp-extension.ts",
-      extraExtensions: ["/tmp/harness/pi-harness-extension.ts"],
-      disableExtensions: true,
-    });
-    assert.deepEqual(disabled.args, ["--mode", "rpc", "--no-extensions"]);
-  });
-
   it("forces tools and user extensions off for unattended text generation", () => {
     const launch = buildPiRpcLaunch({
       launchArgs: [

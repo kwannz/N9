@@ -6,7 +6,7 @@ import {
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
   hasRelayRoute,
-  hasSavedBearerRoute,
+  canRetryUnsupported,
   hostFreezeNotice,
   orchestrationProtocolCompatibilityError,
 } from "@n9tools/client-runtime/connection";
@@ -303,7 +303,7 @@ function useConnectionStatus(presentation: EnvironmentPresentation) {
     unsupported,
     enabled,
     diagnosis: connectionDiagnosis(presentation, state, m),
-    canRetry: hasSavedBearerRoute(presentation.entry),
+    canRetry: canRetryUnsupported(presentation.entry),
     dotPhase: enabled || unsupported ? phase : ("available" as const),
   };
 }

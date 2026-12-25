@@ -53,4 +53,9 @@ describe("domains N9 does not own", () => {
       ]),
     );
   });
+
+  it("carry no trace of upstream's company or signing identity", () => {
+    const identity = String.raw`ARK85ZXQ4[Z]|N9,? In[c]\b|2261 Marke[t]`;
+    expect(filesMatching(identity, ".", ":!.repos", ":!docs/releases")).toEqual([]);
+  });
 });

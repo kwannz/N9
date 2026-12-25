@@ -6,10 +6,6 @@ worked example beyond that guide. The grader then runs the reply in the real iso
 (`packages/dynamic-workflow`) with stand-in agents and checks the run finished, the script made the
 expected number of agent calls, and the returned value has the requested structure.
 
-A pass is also the C11 evidence: the probe's condition and this grader's condition are the same
-(preflight, at least one agent, completed, expected structure). The summary prints the C11 verdict
-and the tool admission it implies.
-
 ## Run
 
 ```sh
@@ -22,9 +18,6 @@ node --env-file-if-exists=../.env dynamic-workflow-authoring/run.ts --out runs/d
   Put keys in the repo root `.env`.
 - Flags: `--out <dir>` (required), `--model <id>`, `--case <id>` (repeatable), `--samples <n>`
   (default 3).
-- `--record-admission <providerStatusCacheDir> --instance-id <id>` writes the C11 verdict into a
-  server's provider status cache, which is what gates `n9_dynamic_workflow` for that instance and
-  model. `--endpoint-base-url` and `--protocol` default to the model vendor's Messages endpoint.
 - A run writes `results.ndjson`, `summary.json` and `summary.md`. A case passes when at least half
   its samples pass, matching `evals/README.md`.
 - Cost: one Messages request per sample. The guide is about 7 KB of input and scripts up to 4K

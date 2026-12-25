@@ -195,6 +195,7 @@ describe("fork migrations", () => {
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
         [30, "F030_MemberModelSyncAndWakeProgress"],
         [31, "F031_RoomPendingModeRaise"],
+        [32, "F032_BotBerserkClaudeInstances"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -469,6 +470,7 @@ describe("fork migrations", () => {
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
         [30, "F030_MemberModelSyncAndWakeProgress"],
         [31, "F031_RoomPendingModeRaise"],
+        [32, "F032_BotBerserkClaudeInstances"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -570,6 +572,7 @@ describe("fork migrations", () => {
         [29, "F029_RoomRuntimeModeCeilingBackfill"],
         [30, "F030_MemberModelSyncAndWakeProgress"],
         [31, "F031_RoomPendingModeRaise"],
+        [32, "F032_BotBerserkClaudeInstances"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

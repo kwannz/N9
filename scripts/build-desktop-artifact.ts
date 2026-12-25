@@ -26,7 +26,11 @@ import {
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@n9tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@n9tools/shared/shell";
-import { BUNDLED_PI_ARCHIVE } from "@n9tools/shared/vendorCliInstall";
+import {
+  BUNDLED_CLAUDE_ARCHIVE,
+  BUNDLED_CLAUDE_MANIFEST,
+  BUNDLED_PI_ARCHIVE,
+} from "@n9tools/shared/vendorCliInstall";
 import rootPackageJson from "../package.json" with { type: "json" };
 import desktopPackageJson from "../apps/desktop/package.json" with { type: "json" };
 import gnomeCaptureBundle from "../apps/desktop/gnome-extension/bundle.json" with { type: "json" };
@@ -45,6 +49,7 @@ import {
 } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import { stageComputerUseScript } from "./lib/computer-use-script.ts";
+import { stageBundledClaude } from "./lib/bundled-claude.ts";
 import { stageBundledPi } from "./lib/bundled-pi.ts";
 import {
   findInlinedExternalPackages,
@@ -1014,6 +1019,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
   `!apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
+  `!apps/desktop/prod-resources/${BUNDLED_CLAUDE_ARCHIVE}`,
+  `!apps/desktop/prod-resources/${BUNDLED_CLAUDE_MANIFEST}`,
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/computer-use",
@@ -1127,6 +1134,10 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: `apps/desktop/prod-resources/${BUNDLED_PI_ARCHIVE}`,
     to: BUNDLED_PI_ARCHIVE,
   },
+  ...[BUNDLED_CLAUDE_ARCHIVE, BUNDLED_CLAUDE_MANIFEST].map((name) => ({
+    from: `apps/desktop/prod-resources/${name}`,
+    to: name,
+  })),
   {
     from: "apps/desktop/prod-resources/computer-use",
     to: "computer-use",
@@ -4201,6 +4212,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     archivePath: path.join(stageProdResourcesDir, BUNDLED_PI_ARCHIVE),
   });
   yield* Effect.log(`[desktop-artifact] Bundled Pi ${bundledPi.version}.`);
+  const bundledClaude = yield* stageBundledClaude({
+    directory: stageProdResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+  });
+  yield* Effect.log(`[desktop-artifact] Bundled Claude Code ${bundledClaude.version}.`);
 
   const configuredMacPasskeySigning =
     options.platform === "mac" && options.signed

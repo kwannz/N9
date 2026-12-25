@@ -68,7 +68,7 @@ export function SidebarProjectsMenu(props: {
 export function SidebarChatsMenu(props: {
   /** Where the listed chats run. */
   readonly environmentIds: readonly EnvironmentId[];
-  /** The environment on screen, used when the primary one offers no chats. */
+  /** The environment on screen, where a new chat starts. */
   readonly currentEnvironmentId: EnvironmentId | null;
   readonly sort: SidebarChatSort;
   readonly settledExpanded: boolean;

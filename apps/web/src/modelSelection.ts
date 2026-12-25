@@ -113,39 +113,6 @@ function toAppModelOption(
   return option;
 }
 
-const N9_HARNESS_MODEL_PREFIX = "n9-harness/";
-
-/**
- * N9 Harness stores custom models bare, while the server snapshot, threads and workflows name them
- * `n9-harness/<slug>`. Both spellings must land on one option, so each row carries the other as an
- * alias and picks up the aliases a snapshot row for the same model already declared.
- */
-function withN9HarnessAliases(
-  options: AppModelOption[],
-  driverKind: ProviderDriverKind,
-  snapshotModels: ReadonlyArray<ServerProvider["models"][number]>,
-): AppModelOption[] {
-  if (driverKind !== "n9") return options;
-  return options.map((option) => {
-    const bare = option.slug.startsWith(N9_HARNESS_MODEL_PREFIX)
-      ? option.slug.slice(N9_HARNESS_MODEL_PREFIX.length)
-      : option.slug;
-    if (bare.length === 0) return option;
-    const prefixed = `${N9_HARNESS_MODEL_PREFIX}${bare}`;
-    const names = new Set([option.slug, bare, prefixed]);
-    const aliases = new Set(option.aliases ?? []);
-    aliases.add(bare === option.slug ? prefixed : bare);
-    for (const model of snapshotModels) {
-      const related =
-        names.has(model.slug) || (model.aliases ?? []).some((alias) => names.has(alias));
-      if (!related) continue;
-      for (const alias of model.aliases ?? []) aliases.add(alias);
-    }
-    aliases.delete(option.slug);
-    return aliases.size === 0 ? option : { ...option, aliases: [...aliases] };
-  });
-}
-
 function readInstanceModelPreferences(
   settings: UnifiedSettings,
   instanceId: ProviderInstanceId,
@@ -248,7 +215,7 @@ function getAppModelOptions(
   options.push(...discoveredCustomModels(options, rawModels, provider));
   const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(withN9HarnessAliases(options, provider, rawModels), preferences),
+    applyInstanceModelPreferences(options, preferences),
     rawModels,
     provider,
     selectedModel,
@@ -293,7 +260,7 @@ export function getAppModelOptionsForInstance(
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(
-      withN9HarnessAliases(options, entry.driverKind, entry.models),
+      options,
       preferences,
       listOptions?.keepHiddenSelection ? selectedModel : null,
     ),

@@ -71,6 +71,10 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
     () => import("./ForkMigrations/F030_MemberModelSyncAndWakeProgress.ts"),
   ],
   ["F031_RoomPendingModeRaise", () => import("./ForkMigrations/F031_RoomPendingModeRaise.ts")],
+  [
+    "F032_BotBerserkClaudeInstances",
+    () => import("./ForkMigrations/F032_BotBerserkClaudeInstances.ts"),
+  ],
 ];
 
 const forkMigrationId = (name: string): number => {

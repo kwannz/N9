@@ -41,7 +41,7 @@ export const zh: Messages = {
     readPost: "在 X 上阅读 {handle} 的帖子",
     harnessTitle: "自带订阅，或用 Berserk",
     harnessBody:
-      "用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。没有订阅？在 N9 里登录 Berserk，它会帮你配好 Claude Code、Codex 和 N9 Harness。",
+      "用你现有的凭据接入 Claude Code、Codex、Antigravity、OpenCode、Grok Build 或 Muse Code。没有订阅？在 N9 里登录 Berserk，它会帮你配好 Claude Code 和 Codex。",
     googleSignIn: "Google 登录",
     harnessPoints: [
       "用你的套餐，或预付费的 Berserk 余额。",
@@ -151,7 +151,7 @@ export const zh: Messages = {
         items: [
           {
             q: "Berserk 是什么？",
-            a: `N9 推荐的模型获取方式：位于 ${BERSERK_HOST} 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code、Codex 和 N9 Harness，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。`,
+            a: `N9 推荐的模型获取方式：位于 ${BERSERK_HOST} 的预付费模型网关。在 Settings → Providers 里登录后，N9 会为账号下的每个分组配好 Claude Code 和 Codex，并在新线程中默认使用 Berserk。充值和计费由 Berserk 负责。`,
           },
           {
             q: "能用我的 Claude Code 或 Codex 订阅吗？",

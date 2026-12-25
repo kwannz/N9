@@ -66,9 +66,11 @@ const withInstanceIdentity =
     readonly displayName: string | undefined;
     readonly accentColor: string | undefined;
     readonly continuationGroupKey: string;
+    readonly canInstall: boolean;
   }) =>
   (snapshot: ServerProviderDraft): ServerProvider => ({
     ...snapshot,
+    setup: { canAuthenticate: false, canInstall: input.canInstall },
     instanceId: input.instanceId,
     driver: DRIVER_KIND,
     ...(input.displayName ? { displayName: input.displayName } : {}),
@@ -113,6 +115,8 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
       displayName,
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
+      // Setup installs `pi` on PATH, where only the default binary path finds it.
+      canInstall: ["", "pi"].includes(config.binaryPath.trim()),
     });
     const effectiveConfig = { ...config, enabled } satisfies PiSettings;
     const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(

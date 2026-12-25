@@ -650,13 +650,11 @@ export function EnvironmentProviderSettings({
 
   const visibleProviderSettings = PROVIDER_SETTINGS.filter(
     (providerSettings) =>
-      (providerSettings.provider !== "cursor" ||
-        serverProviders.some(
-          (provider) =>
-            provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
-        )) &&
-      // Labs gates the empty row; an existing N9 Harness instance still lists below.
-      (providerSettings.provider !== "n9" || settings.n9HarnessEnabled === true),
+      providerSettings.provider !== "cursor" ||
+      serverProviders.some(
+        (provider) =>
+          provider.instanceId === defaultInstanceIdForDriver(ProviderDriverKind.make("cursor")),
+      ),
   );
 
   const refreshProviders = () => {

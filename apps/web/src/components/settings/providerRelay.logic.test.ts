@@ -27,11 +27,7 @@ import {
   providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
   relayMissingCredentialGuidance,
-  relayPresetBaseUrl,
-  relayPresetBaseUrlPlaceholder,
   relayPresetModelMetadata,
-  relayPresetSelectedModels,
-  relayPresetsForRuntime,
   codexRelayPresets,
   selectAllDiscoveredRelayModels,
   toggleDiscoveredRelayModel,
@@ -494,79 +490,50 @@ describe("applyCliRelayEnvironment invariants", () => {
   );
 });
 
-describe("relay station presets for Claude Code and N9 Harness", () => {
+describe("relay station presets", () => {
   const presetById = (id: string) => {
     const preset = RELAY_STATION_PRESETS.find((candidate) => candidate.id === id);
     expect(preset).toBeDefined();
     return preset!;
   };
 
-  it("exposes the DeepSeek embedded Claude Code profile while keeping N9 defaults backward-compatible", () => {
+  it("exposes the DeepSeek embedded Claude Code profile", () => {
     const deepseek = presetById("deepseek");
     expect(deepseek).toMatchObject({
       displayName: "DeepSeek",
-      protocol: "openai-chat",
-      baseUrlPlaceholder: "https://api.deepseek.com",
-      defaultBaseUrl: "https://api.deepseek.com",
-      binaryPath: "pi",
-      supportsClaudeCode: true,
       claudeBaseUrl: "https://api.deepseek.com/anthropic",
       claudeBaseUrlPlaceholder: "https://api.deepseek.com/anthropic",
       claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
       claudeEffortLevel: "max",
       claudeAutoCompactWindow: "786432",
-      n9DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
     });
   });
 
-  it("keeps every preset's Anthropic endpoint, placeholder and N9 endpoint accurate", () => {
+  it("keeps every preset's endpoint and placeholder accurate", () => {
     expect(presetById("newapi-openai")).toMatchObject({
-      supportsClaudeCode: true,
       claudeBaseUrl: null,
       claudeBaseUrlPlaceholder: "https://your-relay.example.com",
-      protocol: "openai-chat",
-      baseUrlPlaceholder: "https://your-relay.example.com/v1",
-      defaultBaseUrl: null,
     });
     expect(presetById("openrouter")).toMatchObject({
-      supportsClaudeCode: true,
       claudeBaseUrl: "https://openrouter.ai/api",
       claudeBaseUrlPlaceholder: "https://openrouter.ai/api",
-      defaultBaseUrl: "https://openrouter.ai/api/v1",
     });
     expect(presetById("siliconflow")).toMatchObject({
-      supportsClaudeCode: true,
       claudeBaseUrl: "https://api.siliconflow.cn/anthropic",
       claudeBaseUrlPlaceholder: "https://api.siliconflow.cn/anthropic",
-      defaultBaseUrl: "https://api.siliconflow.cn/v1",
     });
     expect(presetById("anthropic-relay")).toMatchObject({
-      supportsClaudeCode: true,
       claudeBaseUrl: null,
       claudeBaseUrlPlaceholder: "https://your-relay.example.com",
-      protocol: "anthropic",
-    });
-    expect(presetById("responses-relay")).toMatchObject({
-      supportsClaudeCode: false,
-      protocol: "openai-responses",
-      baseUrlPlaceholder: "https://your-relay.example.com/v1",
     });
     expect(presetById("noexp")).toMatchObject({
-      supportsClaudeCode: true,
       claudeBaseUrl: "https://ai.noexp.net",
-      protocol: "openai-responses",
-      defaultBaseUrl: "https://ai.noexp.net/v1",
       codexBaseUrl: "https://ai.noexp.net/v1",
     });
-    // rust/dataplane app.rs routes only Chat Completions: no Responses (Codex), no Messages (Claude).
     expect(presetById("berserk")).toMatchObject({
-      protocol: "openai-chat",
-      defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
-      supportsClaudeCode: true,
       claudeBaseUrl: BERSERK_GATEWAY_ORIGIN,
       claudeDefaultModels: ["deepseek-flash"],
       codexBaseUrl: null,
-      n9DefaultModels: ["deepseek-flash"],
     });
     expect(RELAY_STATION_PRESETS[0].id).toBe("berserk");
   });
@@ -579,49 +546,19 @@ describe("relay station presets for Claude Code and N9 Harness", () => {
         expect(offered).toBe(preset.codexBaseUrl !== null);
         if (offered) {
           expect(cliRelayBaseUrlError(preset.codexBaseUrl ?? "")).toBeNull();
-          expect(preset.protocol).toBe("openai-responses");
         }
       }),
     );
   });
 
-  it("filters Responses-only presets out of Claude Code while keeping all presets for N9 Harness", () => {
-    const claudePresets = relayPresetsForRuntime("claudeAgent");
-    expect(claudePresets.length).toBeGreaterThan(0);
-    expect(claudePresets.every((preset) => preset.supportsClaudeCode)).toBe(true);
-    expect(claudePresets.some((preset) => preset.id === "responses-relay")).toBe(false);
-    expect(relayPresetsForRuntime("n9")).toStrictEqual([...RELAY_STATION_PRESETS]);
-
-    fc.assert(
-      fc.property(
-        fc.constantFrom("claudeAgent", "n9" as const),
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        (runtime, preset) => {
-          const offered = relayPresetsForRuntime(runtime).includes(preset);
-          expect(offered).toBe(runtime === "n9" || preset.supportsClaudeCode);
-          const models = relayPresetSelectedModels(preset, runtime);
-          expect(new Set(models).size).toBe(models.length);
-          const baseUrl = relayPresetBaseUrl(preset, runtime);
-          expect(baseUrl).toBe(
-            runtime === "claudeAgent" ? preset.claudeBaseUrl : preset.defaultBaseUrl,
-          );
-          expect(relayPresetBaseUrlPlaceholder(preset, runtime).length).toBeGreaterThan(0);
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-
   it("marks deepseek-flash[1m] with a 1M context window and leaves other models plain", () => {
     const deepseek = presetById("deepseek");
-    const claudeModels = relayPresetSelectedModels(deepseek, "claudeAgent");
-    expect(relayPresetModelMetadata(claudeModels)).toStrictEqual([
+    expect(relayPresetModelMetadata(deepseek.claudeDefaultModels)).toStrictEqual([
       { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
     ]);
     expect(relayPresetModelMetadata([" deepseek-flash[1m] ", "deepseek-flash"])).toStrictEqual([
       { id: "deepseek-flash[1m]", contextWindow: 1_000_000 },
     ]);
-    expect(relayPresetModelMetadata(relayPresetSelectedModels(deepseek, "n9"))).toStrictEqual([]);
   });
 });
 
@@ -1359,63 +1296,17 @@ describe("relay model set algebra", () => {
 });
 
 describe("providerDriverDiscoveryProtocol", () => {
-  const n9 = ProviderDriverKind.make("n9");
-  const validProtocols = ["anthropic", "openai-responses", "openai-chat"] as const;
-
-  it("maps built-in relay drivers and validates the n9 raw protocol", () => {
+  it("maps only the built-in relay drivers", () => {
     expect(providerDriverDiscoveryProtocol(CLAUDE)).toBe("anthropic");
     expect(providerDriverDiscoveryProtocol(CODEX)).toBe("openai-responses");
-    for (const protocol of validProtocols) {
-      expect(providerDriverDiscoveryProtocol(n9, protocol)).toBe(protocol);
-    }
-    for (const invalid of [undefined, "", " google ", "ANTHROPIC", "bogus"]) {
-      expect(providerDriverDiscoveryProtocol(n9, invalid)).toBe("openai-chat");
-    }
     for (const driver of [
       ProviderDriverKind.make("pi"),
       ProviderDriverKind.make("opencode"),
       null,
       undefined,
     ]) {
-      expect(providerDriverDiscoveryProtocol(driver, "anthropic")).toBeNull();
+      expect(providerDriverDiscoveryProtocol(driver)).toBeNull();
     }
-  });
-
-  it("agrees with the relay protocol table for arbitrary driver and protocol input", () => {
-    const drivers = [
-      CLAUDE,
-      CODEX,
-      n9,
-      ProviderDriverKind.make("pi"),
-      ProviderDriverKind.make("opencode"),
-      null,
-      undefined,
-    ];
-    const rawProtocols = fc.oneof(
-      fc.constantFrom(...validProtocols),
-      fc.string(),
-      fc.constant<string | undefined>(undefined),
-    );
-    fc.assert(
-      fc.property(fc.constantFrom(...drivers), rawProtocols, (driver, rawProtocol) => {
-        const result = providerDriverDiscoveryProtocol(driver, rawProtocol);
-        if (driver === CLAUDE) {
-          expect(result).toBe("anthropic");
-        } else if (driver === CODEX) {
-          expect(result).toBe("openai-responses");
-        } else if (driver === n9) {
-          expect(result).toBe(
-            typeof rawProtocol === "string" &&
-              (validProtocols as ReadonlyArray<string>).includes(rawProtocol)
-              ? rawProtocol
-              : "openai-chat",
-          );
-        } else {
-          expect(result).toBeNull();
-        }
-      }),
-      { numRuns: 250 },
-    );
   });
 });
 

@@ -50,15 +50,6 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import { WORKER_CONTRACT } from "@n9tools/pstack/workerContract";
 import { PI_N9_MCP_EXTENSION_SOURCE } from "@n9tools/provider-pi/server/mcpExtensionSource";
-import { buildSummaryRequest, serializeMessagesForSummary } from "@n9tools/harness-core/compaction";
-import {
-  renderInstructionSections,
-  renderPathRulesReminder,
-  renderSystemReminder,
-  N9_HARNESS_IDENTITY,
-} from "@n9tools/harness-core/context";
-import { deniedByPolicyMessage } from "@n9tools/harness-core/permissions";
-import { toolContractModelVisibleText } from "../../../../packages/harness-core/src/tools/modelVisible.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -108,6 +99,7 @@ import {
   gateExhaustedNotice,
 } from "../orchestration-v2/turnEndGateText.ts";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
+import { ProcessRunner } from "../processRunner.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -128,7 +120,6 @@ import { SourceControlRepositoryService } from "../sourceControl/SourceControlRe
 import { AnalyticsService } from "../telemetry/AnalyticsService.ts";
 import { GitVcsDriver } from "../vcs/GitVcsDriver.ts";
 import { VcsStatusBroadcaster } from "../vcs/VcsStatusBroadcaster.ts";
-import { PROBES, PROBE_IDS } from "@n9tools/harness-core/conformance/probes";
 import { Workflows } from "../workflows/Workflows.ts";
 import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED } from "../workflows/process/router.ts";
 import {
@@ -184,18 +175,6 @@ export interface ModelVisibleSurfaceDiffItem {
   readonly before: ModelVisibleSurfaceEntry | null;
   readonly after: ModelVisibleSurfaceEntry | null;
 }
-
-// The compaction prompt lives in harness-core and is not a dependency of apps/server; extract the
-// literal so the snapshot records the model-visible text rather than the file's comments.
-const extractCompactionSummaryPrompt = (source: string): string => {
-  const match = /export const COMPACTION_SUMMARY_PROMPT = `([\s\S]*?)`;/.exec(source);
-  if (match?.[1] === undefined) {
-    throw new Error(
-      "Could not find COMPACTION_SUMMARY_PROMPT in the harness-core compaction prompt.",
-    );
-  }
-  return match[1];
-};
 
 /**
  * Role fallback declarations are module-private in OrchestratorMcpService, but their template
@@ -322,6 +301,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProviderAdapterRegistryV2)({}),
   Layer.mock(ProviderInstanceRegistry)({}),
   Layer.mock(ProviderRegistry)({}),
+  Layer.mock(ProcessRunner)({}),
   Layer.mock(PullRequestReviewGuideService)({}),
   Layer.mock(PullRequestService)({}),
   Layer.mock(GitManager)({}),
@@ -391,7 +371,7 @@ const codexAdditionalContextText = (): string =>
 type McpServerInstance = Context.Service.Shape<typeof McpServer.McpServer>;
 
 /**
- * The budget's baseline is a thread without Labs, C11 or a forge: tools gated on those stay out.
+ * The budget's baseline is a thread without Labs or a forge: tools gated on those stay out.
  * The dynamic workflow tool is measured separately so its listing cost is explicit (P76-2).
  */
 const mcpToolJsonEntry = ({ tool }: McpServerInstance["tools"][number]) => ({
@@ -733,81 +713,6 @@ const orchestrationInstructionsText = (): string =>
     n9OrchestrationSystemPrompt(true, false, false),
   ].join("\n---\n");
 
-/** The fixed sentences and data envelope that `buildSummaryRequest` adds around the summary. */
-const compactionSummaryUserPromptText = (): string =>
-  buildSummaryRequest({
-    messages: [
-      { role: "user", content: "Keep the parser tests green. Do not edit src/parser.ts." },
-      { role: "assistant", content: "Running the parser suite now." },
-    ],
-    requiredIdentifiers: ["src/parser.ts", "pnpm test parser"],
-    previousSummary: "## Goal\nKeep the parser tests green.",
-    customInstructions: "Focus on the tokenizer.",
-    maxTokens: 2000,
-    maxInputTokens: 8000,
-  }).userPrompt;
-
-/**
- * `serializeMessagesForSummary` writes the role labels, the tool-call/result headers, the
- * truncation marker and the omitted-message header itself. Snapshot them through the function so
- * a renamed label shows up as a surface change instead of hiding behind the prompt snapshot.
- */
-const compactionSummarySerializationText = (): string =>
-  [
-    serializeMessagesForSummary(
-      [
-        { role: "system", content: "You are a coding agent." },
-        { role: "user", content: "Keep the parser tests green." },
-        {
-          role: "assistant",
-          content: [
-            { type: "text", text: "I will run the parser suite." },
-            { type: "toolCall", id: "call-1", name: "bash", arguments: { command: "pnpm test" } },
-          ],
-        },
-        {
-          role: "toolResult",
-          toolCallId: "call-1",
-          toolName: "bash",
-          content: "1 failed",
-        },
-      ],
-      1_000,
-    ),
-    // A tight budget is the only way the truncation and elision markers become visible.
-    serializeMessagesForSummary(
-      [
-        { role: "user", content: `Older request: ${"x".repeat(200)}` },
-        { role: "user", content: `Newest request: ${"y".repeat(200)}` },
-      ],
-      120,
-    ),
-  ].join("\n---\n");
-
-/** P21 renders these envelopes around dynamic reminders and instruction files. */
-const harnessContextEnvelopeText = (): string =>
-  [
-    renderSystemReminder("Path-gated rules apply to the file you are editing."),
-    renderSystemReminder(
-      renderPathRulesReminder([
-        {
-          id: "parser",
-          file: ".claude/rules/parser.md",
-          realFile: "/workspace/app/.claude/rules/parser.md",
-          body: "Run the parser tests after editing src/parser.ts.",
-        },
-      ]),
-    ),
-    renderInstructionSections([
-      {
-        path: "AGENTS.md",
-        realPath: "/workspace/app/AGENTS.md",
-        content: "Use pnpm test.",
-        depth: 0,
-      },
-    ]),
-  ].join("\n---\n");
-
 /**
  * Text-generation prompts run on commit, PR, branch, title and review-guide requests. Fixed sample
  * inputs pin every static sentence and every conditional rule variant.
@@ -907,8 +812,6 @@ export interface ModelVisibleTexts {
   readonly "claude-system-append": string;
   readonly "claude-system-append-with-browser-and-device-tools": string;
   readonly "codex-additional-context": string;
-  readonly "compaction-summary-prompt": string;
-  readonly "compaction-summary-serialization": string;
   readonly "computer-guide": string;
   readonly "computer-recovery-steps": string;
   readonly "computer-tool-list-json": string;
@@ -919,7 +822,6 @@ export interface ModelVisibleTexts {
   readonly "dynamic-workflow-handler-errors": string;
   readonly "dynamic-workflow-permission-reminder": string;
   readonly "dynamic-workflow-result-envelope": string;
-  readonly "harness-conformance-probes": string;
   readonly "mcp-tool-list-deferred-proxy-json": string;
   readonly "mcp-tool-list-json": string;
   readonly "mcp-tool-list-with-dynamic-workflow-json": string;
@@ -930,12 +832,8 @@ export interface ModelVisibleTexts {
   readonly "provider-background-wait-instructions": string;
   readonly "room-context-block": string;
   readonly "skill-n9-workflows": string;
-  readonly "n9-harness-denied-by-policy": string;
-  readonly "n9-harness-identity-prefix": string;
-  readonly "n9-harness-reminder-and-instruction-envelopes": string;
-  readonly "n9-harness-role-model-declarations": string;
-  readonly "n9-harness-tool-contract": string;
-  readonly "n9-harness-worker-contract": string;
+  readonly "role-model-declarations": string;
+  readonly "worker-contract": string;
   readonly "text-generation-prompts": string;
   readonly "ultracode-workflows-off-notice": string;
   readonly "workflow-builtin-briefs": string;
@@ -950,7 +848,6 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
   const repoRoot = yield* path.fromFileUrl(REPO_ROOT_URL);
   const [
     workflowSkill,
-    compactionPromptSource,
     orchestratorMcpSource,
     deepResearchSource,
     cursorSource,
@@ -958,7 +855,6 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     verificationRunnerSource,
   ] = yield* Effect.all([
     fs.readFileString(path.join(repoRoot, "skills/n9-workflows/SKILL.md")),
-    fs.readFileString(path.join(repoRoot, "packages/harness-core/src/compaction/prompt.ts")),
     fs.readFileString(path.join(repoRoot, "apps/server/src/mcp/OrchestratorMcpService.ts")),
     fs.readFileString(
       path.join(repoRoot, "apps/server/src/dynamicWorkflows/builtin/deepResearch.js"),
@@ -967,7 +863,6 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     fs.readFileString(path.join(repoRoot, "packages/provider-opencode/src/server/v2/adapter.ts")),
     fs.readFileString(path.join(repoRoot, "apps/server/src/workflows/builtin/playbooks/runner.ts")),
   ]);
-  const compactionPrompt = extractCompactionSummaryPrompt(compactionPromptSource);
   // The generated bundle is what Pi actually loads; reading the source file missed every
   // model-visible string inside the extension after P10 moved it.
   const piInstructions = [
@@ -984,13 +879,6 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
       deviceToolsAvailable: true,
     }),
     "codex-additional-context": codexAdditionalContextText(),
-    // The system prompt alone misses buildSummaryRequest's fixed sentences and data envelope.
-    "compaction-summary-prompt": [compactionPrompt, compactionSummaryUserPromptText()].join(
-      "\n---\n",
-    ),
-    // The prompt is only half of it: every role label and elision marker the serialized
-    // conversation carries is model-visible too, and none of them appear in the prompt.
-    "compaction-summary-serialization": compactionSummarySerializationText(),
     "computer-guide": [
       ...(["darwin", "win32", "linux"] as const).map((platform) => computerGuide(platform, true)),
       computerGuide(undefined, false),
@@ -1020,9 +908,6 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
       status: "completed",
       result: { ok: true },
     }).text,
-    "harness-conformance-probes": PROBE_IDS.map(
-      (id) => `${PROBES[id].title}\n${PROBES[id].prompt}`,
-    ).join("\n\n"),
     "mcp-tool-list-deferred-proxy-json": mcpToolListDeferredProxyJsonText(mcp),
     "mcp-tool-list-json": mcpToolListJsonText(mcp),
     "mcp-tool-list-with-dynamic-workflow-json": mcpToolListJsonText(mcp, true),
@@ -1039,12 +924,8 @@ export const collectModelVisibleTexts = Effect.gen(function* () {
     ].join("\n---\n"),
     "room-context-block": [roomContextBlockText(), roomContextOmittedText()].join("\n---\n"),
     "skill-n9-workflows": workflowSkill,
-    "n9-harness-denied-by-policy": deniedByPolicyMessage("bash"),
-    "n9-harness-identity-prefix": N9_HARNESS_IDENTITY,
-    "n9-harness-reminder-and-instruction-envelopes": harnessContextEnvelopeText(),
-    "n9-harness-role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
-    "n9-harness-tool-contract": toolContractModelVisibleText(),
-    "n9-harness-worker-contract": WORKER_CONTRACT.text,
+    "role-model-declarations": extractRoleModelDeclarations(orchestratorMcpSource),
+    "worker-contract": WORKER_CONTRACT.text,
     "text-generation-prompts": textGenerationPromptsText(),
     "ultracode-workflows-off-notice": ULTRACODE_WORKFLOWS_OFF_NOTICE,
     "workflow-builtin-briefs": [

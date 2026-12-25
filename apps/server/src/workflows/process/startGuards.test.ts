@@ -1,10 +1,9 @@
 // 职责：守住流程启动的模型准入与查找服务映射：clarifier/builder 模型回退、伪造字段剥离与 workspaceRoot。
 // 边界：假查找与服务层测试，不查真实数据库、不启引擎。
-// 核心不变量：候选实例缺失/禁用/不可用/C 档时安全回退到线程模型；服务端写入字段永远覆盖客户端值。
+// 核心不变量：候选实例缺失/禁用/不可用时安全回退到线程模型；服务端写入字段永远覆盖客户端值。
 
 import { it as effectIt } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@n9tools/contracts";
-import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -60,10 +59,6 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
       pi: { driver: "deepseek" },
       disabled: { driver: "anthropic", enabled: false },
       codex: { driver: "codex" },
-      harness: {
-        driver: N9_HARNESS_DRIVER_KIND,
-        config: { baseUrl: "http://x", protocol: "openai" },
-      },
     },
   }),
   latestUserTask: () => Effect.succeed("Fix the rate-limit bug."),
@@ -73,13 +68,7 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
         ? null
         : {
             driver:
-              instanceId === "harness"
-                ? N9_HARNESS_DRIVER_KIND
-                : instanceId === "claude"
-                  ? "anthropic"
-                  : instanceId === "pi"
-                    ? "deepseek"
-                    : "codex",
+              instanceId === "claude" ? "anthropic" : instanceId === "pi" ? "deepseek" : "codex",
             auth: {
               endpoint:
                 instanceId === "claude" ? "https://api.anthropic.com" : "https://api.deepseek.com",
@@ -87,12 +76,9 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
             models:
               instanceId === "claude"
                 ? [{ slug: "work-a" }, { slug: "work-b" }]
-                : instanceId === "harness"
-                  ? [{ slug: "deepseek-pro" }]
-                  : [{ slug: "deepseek" }],
+                : [{ slug: "deepseek" }],
           },
     ),
-  conformanceTier: () => Effect.undefined,
   ...overrides,
 });
 
@@ -293,44 +279,6 @@ describe("process start model admission", () => {
     }),
   );
 
-  effectIt.effect("falls back to the shell model when the candidate is conformance tier C", () =>
-    Effect.gen(function* () {
-      let asked = 0;
-      const enriched = yield* enrichProcessStart(
-        input(),
-        lookup({
-          settings: Effect.succeed({
-            roleModels: "",
-            workflowsEnabled: true,
-            requirementsModelSelection: { instanceId: "harness", model: "deepseek-pro" },
-            builderModelSelection: { instanceId: "harness", model: "deepseek-pro" },
-            providerInstances: {
-              claude: { driver: "anthropic" },
-              harness: {
-                driver: N9_HARNESS_DRIVER_KIND,
-                config: { baseUrl: "http://x", protocol: "openai" },
-              },
-            },
-          }),
-          providerSnapshot: (instanceId) =>
-            Effect.succeed({
-              driver: instanceId === "harness" ? N9_HARNESS_DRIVER_KIND : "anthropic",
-              models: instanceId === "harness" ? [{ slug: "deepseek-pro" }] : [{ slug: "work-a" }],
-            }),
-          conformanceTier: (question) => {
-            asked += 1;
-            return Effect.succeed(question.model === "deepseek-pro" ? "C" : undefined);
-          },
-        }),
-      );
-      expect(asked).toBe(2);
-      expect(enriched.payload).toMatchObject({
-        clarifierModel: shellSelection,
-        builderModel: shellSelection,
-      });
-    }),
-  );
-
   it("∀ clarifier selections: absent default instances are admitted and disabled/missing configs fall back", async () => {
     const sampleArb = fc.record({
       instanceId: fc.constantFrom("codex", "claudeAgent", "missing", "claude"),
@@ -489,7 +437,6 @@ describe("clarifier plan mode capability", () => {
           { driver: "claudeAgent", expected: true, show: true },
           { driver: "codex", expected: true },
           { driver: "pi", expected: false, show: true },
-          { driver: "n9", expected: false, show: true },
           { driver: "muse", expected: false, show: true },
           { driver: "kiro", expected: false, show: true },
           { driver: "fx", expected: false, show: true },
@@ -859,59 +806,6 @@ describe("interrogate model selection and reviewer seats", () => {
             { vendor: "anthropic", instanceId: "claude", model: "work-b" },
           ]);
         }
-
-        let tierModel: string | undefined;
-        const rejectedByTier = yield* enrichProcessStart(
-          input(),
-          lookup({
-            threadShell: () =>
-              Effect.succeed({
-                projectId: "project-1",
-                runtimeMode: "approval-required",
-                branch: "fix/rate-limit",
-                worktreePath: null,
-                modelSelection: { instanceId: "claude", model: "work-a" },
-              }),
-            settings: Effect.succeed({
-              roleModels: "",
-              workflowsEnabled: true,
-              interrogateModelSelection: { instanceId: "harness", model: "deepseek-pro" },
-              providerInstances: {
-                claude: { driver: "claudeAgent" },
-                harness: {
-                  driver: N9_HARNESS_DRIVER_KIND,
-                  config: { baseUrl: "http://x", protocol: "openai" },
-                },
-              },
-            }),
-            providerSnapshot: (instanceId) =>
-              Effect.succeed(
-                instanceId === "claude"
-                  ? {
-                      driver: "claudeAgent",
-                      auth: { endpoint: "https://api.anthropic.com" },
-                      models: [{ slug: "work-a" }, { slug: "work-b" }],
-                    }
-                  : instanceId === "harness"
-                    ? {
-                        driver: N9_HARNESS_DRIVER_KIND,
-                        models: [{ slug: "deepseek-pro" }],
-                      }
-                    : null,
-              ),
-            conformanceTier: (question) => {
-              tierModel = question.model;
-              return Effect.succeed("C");
-            },
-          }),
-        );
-        expect(tierModel).toBe("deepseek-pro");
-        expect(reviewersOf(rejectedByTier)[0]).toEqual({
-          vendor: "anthropic",
-          instanceId: "claude",
-          model: "work-a",
-        });
-        expect(reviewersOf(rejectedByTier)).toHaveLength(2);
       }),
   );
 

@@ -1,0 +1,51 @@
+---
+// 职责：生成 /privacy-policy 与 /terms-of-service。
+// 边界：正文在 components/legal；主体信息只取自 SITE.legal。
+// 不变量：SITE.legal 未填写时一个页面都不生成，避免以他人或虚构主体发布法律文件。
+import LegalPage from "../components/LegalPage.astro";
+import PrivacyPolicy from "../components/legal/PrivacyPolicy.astro";
+import TermsOfService from "../components/legal/TermsOfService.astro";
+import { SITE } from "../lib/site";
+
+export const getStaticPaths = () =>
+  SITE.legal === undefined
+    ? []
+    : ["privacy-policy", "terms-of-service"].map((legalDocument) => ({
+        params: { legalDocument },
+        props: { legal: SITE.legal! },
+      }));
+
+const { legal } = Astro.props;
+const privacy = Astro.params.legalDocument === "privacy-policy";
+const heading = privacy ? "N9 隐私政策" : "N9 使用条款";
+const sections = privacy
+  ? ([
+      ["scope", "适用范围"],
+      ["local", "设备上的信息"],
+      ["collected", "我们会收到的信息"],
+      ["berserk", "使用 Berserk 时"],
+      ["rights", "你的选择和请求"],
+      ["changes", "变更和联系方式"],
+    ] as const)
+  : ([
+      ["agreement", "协议"],
+      ["software", "软件"],
+      ["agents", "智能体的操作"],
+      ["third-party", "第三方服务"],
+      ["use", "禁止的用途"],
+      ["liability", "免责和责任限制"],
+      ["law", "适用法律和联系方式"],
+    ] as const);
+---
+
+<LegalPage
+  title={`${heading} | N9`}
+  description={privacy ? "N9 如何处理信息。" : "使用 N9 软件和网站的条款。"}
+  heading={heading}
+  lede={privacy ? "说明 N9 会处理哪些信息，以及你可以怎样控制。" : "使用 N9 前请阅读本条款。"}
+  effectiveDate={legal.effectiveDate}
+  lastUpdated={legal.effectiveDate}
+  sections={sections}
+>
+  {privacy ? <PrivacyPolicy legal={legal} /> : <TermsOfService legal={legal} />}
+</LegalPage>

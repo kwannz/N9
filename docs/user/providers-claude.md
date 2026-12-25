@@ -4,7 +4,9 @@ N9 drives your Claude Code installation, login, skills, and plugins.
 
 ## Set up Claude Code
 
-Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in **Settings → Providers**. N9 installs Claude Code with Anthropic's installer if it is missing, then starts Claude Code's own sign-in.
+Click **Set up** next to Claude Code on the Welcome page, or open Claude Code in **Settings → Providers**. N9 starts Claude Code's own sign-in.
+
+N9 comes with Claude Code, exactly as Anthropic publishes it, and sets it up on first start without a download. Updating N9 updates that copy. If you installed `claude` yourself, N9 uses yours and leaves it alone.
 
 - Sign-in happens at claude.ai in your browser. N9 never asks for your Claude password.
 - **Another device**: claude.ai shows a code after you sign in. Paste it into N9.

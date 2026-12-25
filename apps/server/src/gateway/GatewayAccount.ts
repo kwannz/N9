@@ -80,6 +80,7 @@ import {
   type GatewayGroupInstances,
   mergeGatewayInstance,
   gatewayBaseUrl,
+  gatewayDiscoveryProtocol,
   gatewayInstancesToDisable,
   gatewayPlatformPlan,
   type GatewayGroupAccess,
@@ -290,10 +291,6 @@ interface Target {
   readonly label: string;
 }
 
-const ProtocolConfig = Schema.Struct({
-  protocol: Schema.Literals(["anthropic", "openai-responses", "openai-chat"]),
-});
-const decodeProtocol = Schema.decodeUnknownOption(ProtocolConfig);
 const decodeCustomModels = Schema.decodeUnknownOption(
   Schema.Struct({ customModels: Schema.Array(CustomModelSetting) }),
 );
@@ -581,7 +578,6 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
   ) {
     const plan = buildGatewayInstances(target.gateway, target.origin, groups);
     const current = (yield* settings.getSettings).providerInstances;
-    const hasN9 = plan.instances.some(([, instance]) => instance.driver === "n9");
     const masked = email === undefined || email === "" ? undefined : maskEmail(email);
     for (const [instanceId, instance] of plan.instances) {
       const next =
@@ -596,14 +592,11 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
                 [GATEWAY_ACCOUNT_EMAIL_KEY]: masked,
               },
             };
-      yield* settings.updateProviderInstance(
-        {
-          operation: "upsert",
-          instanceId,
-          instance: mergeGatewayInstance(current[instanceId], next),
-        },
-        hasN9 ? { n9HarnessEnabled: true } : {},
-      );
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: mergeGatewayInstance(current[instanceId], next),
+      });
     }
     yield* disable(
       gatewayInstancesToDisable(
@@ -628,8 +621,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     const normalize = (id: string) => id.toLowerCase().replace(/[^a-z0-9]/gu, "");
     for (const group of configured) {
       const model = group.models.find((id) => normalize(id) === normalize(wanted));
-      const instance =
-        group.instances.find((candidate) => candidate.driver !== "n9") ?? group.instances[0];
+      const instance = group.instances[0];
       if (model !== undefined && instance !== undefined) {
         return { instanceId: instance.instanceId, model };
       }
@@ -642,9 +634,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     configured: ReadonlyArray<GatewayConfiguredGroup>,
   ) {
     const group = configured.find((candidate) => candidate.models.length > 0);
-    // A CLI instance runs without Pi installed, so it is preferred over the N9 Harness one.
-    const instance =
-      group?.instances.find((candidate) => candidate.driver !== "n9") ?? group?.instances[0];
+    const instance = group?.instances[0];
     const model = group?.models[0];
     if (instance === undefined || model === undefined) return;
     const selection = { instanceId: instance.instanceId, model };
@@ -674,7 +664,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     apiKey: string,
     skipped: GatewaySkippedGroup[],
   ) {
-    const plan = gatewayPlatformPlan(group.platform);
+    const plan = gatewayPlatformPlan(target.gateway, group.platform);
     if (plan === undefined) return [];
     const discovered = yield* discoverProviderModels(
       { protocol: plan.protocol, baseUrl: gatewayBaseUrl(target.origin, plan.protocol), apiKey },
@@ -739,7 +729,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
       groups,
       (group) =>
         Effect.gen(function* () {
-          if (gatewayPlatformPlan(group.platform) === undefined) {
+          if (gatewayPlatformPlan(target.gateway, group.platform) === undefined) {
             skipped.push({
               groupName: group.name,
               platform: group.platform,
@@ -1109,12 +1099,12 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     return undefined;
   });
 
-  /** 分组落盘时的网关地址：取自它 Harness 实例的 Base URL。 */
+  /** 分组落盘时的网关地址：取自它实例的 Base URL。 */
   const groupOrigin = (gateway: GatewayAccountId, group: GatewayGroupInstances): string => {
-    const harness = group.instances.find(([id]) => id === group.harnessId)?.[1];
+    const instance = group.instances[0]?.[1];
     return (
       gatewayOriginOf(
-        harness === undefined ? undefined : relayInstanceCredentialSource(harness).baseUrl,
+        instance === undefined ? undefined : relayInstanceCredentialSource(instance).baseUrl,
       ) ?? defaultOrigin(gateway)
     );
   };
@@ -1246,10 +1236,8 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         groups: groups.map((group, index): GatewayGroupStatus => {
           const id = readingKey(index);
           const reading = id === undefined ? undefined : readings.get(id);
-          const harness = (
-            group.instances.find(([id]) => id === group.harnessId) ?? group.instances[0]
-          )?.[1];
-          const stored = harness === undefined ? undefined : storedModels(harness.config);
+          const instance = group.instances[0]?.[1];
+          const stored = instance === undefined ? undefined : storedModels(instance.config);
           return {
             groupId: group.groupId,
             label: group.label,
@@ -1257,7 +1245,7 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
             state: reading?.state ?? "invalid",
             monthSpend: reading?.monthSpend ?? null,
             models: (stored ?? []).map((model) => (typeof model === "string" ? model : model.slug)),
-            customModels: gatewayCustomModelsOf(harness?.config),
+            customModels: gatewayCustomModelsOf(instance?.config),
           };
         }),
         origin:
@@ -1280,8 +1268,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
         (yield* settings.getSettings).providerInstances,
       ).filter((group) => group.enabled);
       for (const group of groups) {
-        const harness = group.instances.find(([id]) => id === group.harnessId);
-        const discovered = harness === undefined ? undefined : yield* discoverFor(...harness);
+        const instance = group.instances[0];
+        const discovered =
+          instance === undefined ? undefined : yield* discoverFor(gateway, ...instance);
         // An empty or failed listing is a gateway hiccup, never a reason to wipe the picker.
         if (discovered === undefined || discovered.length === 0) continue;
         for (const [instanceId] of group.instances) {
@@ -1310,15 +1299,19 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
     return updated;
   }).pipe(Effect.withSpan("GatewayAccount.refreshModels"));
 
-  const discoverFor = (harnessId: ProviderInstanceId, harness: ProviderInstanceConfig) => {
-    const baseUrl = relayInstanceCredentialSource(harness).baseUrl;
-    const protocol = decodeProtocol(harness.config);
-    if (baseUrl === undefined || protocol._tag === "None") return Effect.undefined;
+  const discoverFor = (
+    gateway: GatewayAccountId,
+    instanceId: ProviderInstanceId,
+    instance: ProviderInstanceConfig,
+  ) => {
+    const origin = gatewayOriginOf(relayInstanceCredentialSource(instance).baseUrl);
+    if (origin === undefined) return Effect.undefined;
+    const protocol = gatewayDiscoveryProtocol(gateway, instance.driver);
     return discoverProviderModels(
       {
-        protocol: protocol.value.protocol satisfies ProviderRelayDiscoveryProtocol,
-        baseUrl,
-        instanceId: harnessId,
+        protocol,
+        baseUrl: gatewayBaseUrl(origin, protocol),
+        instanceId,
       },
       discoveryOptions,
     ).pipe(

@@ -169,6 +169,7 @@ interface SshTunnelEntry {
   readonly target: DesktopSshEnvironmentTarget;
   readonly remotePort: number;
   readonly remoteServerKind: "external" | "managed" | null;
+  readonly updateWaiting: "busy" | "unknown" | null;
   readonly localPort: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
@@ -248,6 +249,7 @@ const RemoteLaunchResult = Schema.Struct({
   remotePort: Schema.Number,
   remoteHost: Schema.optional(Schema.Literals(["127.0.0.1", "::1"])),
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
+  updateWaiting: Schema.optional(Schema.Literals(["busy", "unknown"])),
 });
 
 const RemotePairingResult = Schema.Struct({
@@ -836,7 +838,7 @@ mkdir -p "$STATE_DIR"
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
-  rm -f "$RUNNER_NEXT"
+  rm -f "$RUNNER_NEXT" "$RUNNER_NEXT.install"
   for OWNED_LOCK in "$LAUNCH_LOCK" "$LAUNCH_BREAK_LOCK"; do
     if [ "$(cat "$OWNED_LOCK" 2>/dev/null || true)" = "$$" ]; then
       rm -f "$OWNED_LOCK"
@@ -937,7 +939,13 @@ RUNNER_CHANGED=0
 if [ ! -f "$RUNNER_FILE" ] || ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
   RUNNER_CHANGED=1
 fi
-mv "$RUNNER_NEXT" "$RUNNER_FILE"
+# RUNNER_FILE stays the runner of the managed server that is running, so a
+# later connect still sees an update that had to wait, and pairing uses that
+# server's own version. This launch's helpers run from RUNNER_NEXT.
+install_runner() {
+  cp "$1" "$RUNNER_NEXT.install"
+  mv -f "$RUNNER_NEXT.install" "$RUNNER_FILE"
+}
 # Desktops with the same connection details share this record. A server
 # another desktop launched is only borrowed: it is neither replaced nor
 # claimed here, and that desktop's ID stays on record.
@@ -950,7 +958,7 @@ elif [ -n "$LAUNCHER_ID" ]; then
 fi
 pick_port() {
   if [ "$N9_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE" "@@N9_DEFAULT_REMOTE_PORT@@" "@@N9_REMOTE_PORT_SCAN_WINDOW@@"
+    "$RUNNER_NEXT" __ssh-helper pick-port "$PORT_FILE" "@@N9_DEFAULT_REMOTE_PORT@@" "@@N9_REMOTE_PORT_SCAN_WINDOW@@"
     return
   fi
   node - "$PORT_FILE" "@@N9_DEFAULT_REMOTE_PORT@@" "@@N9_REMOTE_PORT_SCAN_WINDOW@@" <<'NODE'
@@ -959,7 +967,7 @@ NODE
 }
 wait_ready() {
   if [ "$N9_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@N9_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
+    "$RUNNER_NEXT" __ssh-helper wait-ready "$REMOTE_PORT" "$1" "@@N9_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST"
     return
   fi
   node - "$REMOTE_PORT" "$1" "@@N9_READY_PROBE_TIMEOUT_MS@@" "$REMOTE_HOST" <<'NODE'
@@ -993,9 +1001,23 @@ wait_for_new_server() {
   server_migrating && wait_ready "@@N9_MIGRATION_GRACE_MS@@"
 }
 # An older client replacing a same-or-newer server would run below the database's migrations.
+KEPT_VERSION=""
 keeps_running_server() {
   [ "$N9_ARCHIVE_MODE" = "1" ] &&
-    "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
+    KEPT_VERSION="$("$RUNNER_NEXT" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" 2>/dev/null)"
+}
+# Replacing a server ends its turns and terminal commands, so an update waits
+# for a later connect unless the server is known to be idle. The new version's
+# helper answers, so the running server can be too old to know the question.
+UPDATE_WAITING=""
+update_must_wait() {
+  IDLE_STATUS=0
+  "$RUNNER_NEXT" __ssh-helper server-idle "$DEFAULT_SERVER_HOME" "$REMOTE_PID" >/dev/null 2>&1 || IDLE_STATUS=$?
+  case "$IDLE_STATUS" in
+    0) return 1 ;;
+    3) UPDATE_WAITING="busy" ;;
+    *) UPDATE_WAITING="unknown" ;;
+  esac
 }
 @@N9_MANAGED_SERVER_RUNNING_SCRIPT@@
 # The server publishes its runtime record only after it answers, so one that
@@ -1015,7 +1037,7 @@ managed_server_stopping() {
 # it stops or idles behind another server.
 home_owned() {
   if [ "$N9_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
+    "$RUNNER_NEXT" __ssh-helper home-owned "$DEFAULT_SERVER_HOME" 2>/dev/null
     return
   fi
   node - "$DEFAULT_SERVER_HOME" 2>/dev/null <<'NODE'
@@ -1044,7 +1066,7 @@ NODE
 }
 resolve_default_runtime_port() {
   if [ "$N9_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
+    "$RUNNER_NEXT" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"
     return
   fi
   node - "$DEFAULT_RUNTIME_FILE" <<'NODE'
@@ -1077,7 +1099,7 @@ NODE
 # This script ships with the SSH client; older clients do not honor this marker.
 update_remaining() {
   if [ "$N9_ARCHIVE_MODE" = "1" ]; then
-    "$RUNNER_FILE" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@N9_UPDATE_MARKER_FILE@@"
+    "$RUNNER_NEXT" __ssh-helper update-remaining "$DEFAULT_SERVER_HOME/runtime/@@N9_UPDATE_MARKER_FILE@@"
     return
   fi
   node - "$DEFAULT_SERVER_HOME/runtime/@@N9_UPDATE_MARKER_FILE@@" <<'NODE'
@@ -1176,12 +1198,16 @@ if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
     printf '%s\\n' "$LAUNCHER_ID" >"$STATE_DIR/launcher"
     FOREIGN_LAUNCHER=0
     RUNNER_CHANGED=1
-    if cmp -s "$RUNNER_FILE" "$SIBLING_DIR/run-n9.sh"; then
-      RUNNER_CHANGED=0
+    if [ -f "$SIBLING_DIR/run-n9.sh" ]; then
+      install_runner "$SIBLING_DIR/run-n9.sh"
+      if cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
+        RUNNER_CHANGED=0
+      fi
     fi
     break
   done
 fi
+KEPT_MANAGED_SERVER=0
 if [ "$REMOTE_MANAGED" = "external" ]; then
   # A server adopted above has just answered. While it is still alive, probing
   # it again could catch a momentary stall and launch a second server beside it.
@@ -1197,7 +1223,7 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
 elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
   # Reconnect owns the local tunnel, not the lifetime of an already running
   # server. A changed runner is the update path and replaces an older server.
-  if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
+  if [ "$RUNNER_CHANGED" -eq 1 ] && ! keeps_running_server && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! update_must_wait; then
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""
@@ -1214,19 +1240,31 @@ elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
       printf 'The previous remote N9 server (PID %s) is still shutting down. Retry once it has exited.\\n' "$REMOTE_PID" >&2
       exit 1
     fi
+    UPDATE_WAITING=""
     REMOTE_PID=""
     REMOTE_PORT=""
     REMOTE_MANAGED=""
   elif [ "$READY_STATUS" -ne 0 ] && ! wait_ready "@@N9_READY_TIMEOUT_MS@@"; then
     printf 'Remote N9 server is still running but did not become ready. Retry the connection; the server was left running.\\n' >&2
+    if [ -n "$UPDATE_WAITING" ]; then
+      printf 'It may still be running work, so the update did not replace it. To replace it anyway, switch this environment off and on again.\\n' >&2
+    fi
     exit 1
-  elif [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
-    REMOTE_MANAGED="external"
+  else
+    KEPT_MANAGED_SERVER=1
+    if [ "$FOREIGN_LAUNCHER" -eq 1 ]; then
+      REMOTE_MANAGED="external"
+    fi
   fi
 else
   REMOTE_PID=""
   REMOTE_PORT=""
   REMOTE_MANAGED=""
+fi
+# Clients up to 0.5.3 record their own runner even beside a newer server, so a
+# server of this version gets this runner back.
+if [ "$RUNNER_CHANGED" -eq 1 ] && { [ "$KEPT_MANAGED_SERVER" -eq 0 ] || [ "$KEPT_VERSION" = "same" ]; }; then
+  install_runner "$RUNNER_NEXT"
 fi
 # The server may answer long before it publishes its runtime record, or never
 # publish one; another alias's launch record still names it. Only one server
@@ -1360,7 +1398,11 @@ REMOTE_HOST_FIELD=""
 if [ "$REMOTE_HOST" = "::1" ]; then
   REMOTE_HOST_FIELD='"remoteHost":"::1",'
 fi
-printf '{"remotePort":%s,%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "\${REMOTE_MANAGED:-managed}"
+UPDATE_WAITING_FIELD=""
+if [ -n "$UPDATE_WAITING" ]; then
+  UPDATE_WAITING_FIELD='"updateWaiting":"'"$UPDATE_WAITING"'",'
+fi
+printf '{"remotePort":%s,%s%s"serverKind":"%s"}\\n' "$REMOTE_PORT" "$REMOTE_HOST_FIELD" "$UPDATE_WAITING_FIELD" "\${REMOTE_MANAGED:-managed}"
 exit 0
 }
 `;
@@ -1369,14 +1411,23 @@ const REMOTE_PAIRING_SCRIPT = `set -eu
 STATE_DIR="$HOME/.n9/ssh-launch/@@N9_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/.n9"
 RUNNER_FILE="$STATE_DIR/run-n9.sh"
+RUNNER_NEXT="$STATE_DIR/run-n9.pair.$$"
 @@N9_ENSURE_N9_HOME_SCRIPT@@
 mkdir -p "$STATE_DIR"
-cat >"$RUNNER_FILE" <<'SH'
+trap 'rm -f "$RUNNER_NEXT"' EXIT
+cat >"$RUNNER_NEXT" <<'SH'
 @@N9_RUNNER_SCRIPT@@
 SH
-chmod 700 "$RUNNER_FILE"
+chmod 700 "$RUNNER_NEXT"
 PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
-@@N9_UPLOADED_ARCHIVE_ENV@@"$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+# The launch leaves another runner here only while a server of that version
+# keeps running. This version's CLI would refuse that server's database when it
+# has migrations to add. An uploaded archive is this version's.
+if [ -f "$RUNNER_FILE" ] && ! cmp -s "$RUNNER_NEXT" "$RUNNER_FILE"; then
+  "$RUNNER_FILE" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+else
+  @@N9_UPLOADED_ARCHIVE_ENV@@"$RUNNER_NEXT" auth pairing create --base-dir "$PAIRING_BASE_DIR" --json
+fi
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
@@ -1394,6 +1445,12 @@ fi
 REMOTE_MANAGED="$(cat "$MANAGED_FILE" 2>/dev/null || true)"
 REMOTE_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
 @@N9_MANAGED_SERVER_RUNNING_SCRIPT@@
+# A quit, which can be installing an app update, leaves running work alone.
+if [ "@@N9_STOP_ONLY_IDLE@@" = "1" ] && [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID" &&
+  ! "$STATE_DIR/run-n9.sh" __ssh-helper server-idle "$HOME/.n9" "$REMOTE_PID" </dev/null >/dev/null 2>&1; then
+  printf '{"stopped":false}\\n'
+  exit 0
+fi
 if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; then
   kill "$REMOTE_PID" 2>/dev/null || true
   WAIT_COUNT=0
@@ -1582,10 +1639,15 @@ function buildRemotePairingScript(
 const validLauncherId = (launcherId: string | null | undefined) =>
   typeof launcherId === "string" && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
 
-function buildRemoteStopScript(stateKey: string, launcherId: string | null): string {
+function buildRemoteStopScript(
+  stateKey: string,
+  launcherId: string | null,
+  onlyIfIdle: boolean,
+): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
     N9_STATE_KEY: stateKey,
     N9_LAUNCHER_ID: launcherId ?? "",
+    N9_STOP_ONLY_IDLE: onlyIfIdle ? "1" : "0",
     N9_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
   });
 }
@@ -1618,6 +1680,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       readonly remotePort: number;
       readonly remoteHost: "127.0.0.1" | "::1";
       readonly remoteServerKind: "external" | "managed" | null;
+      readonly updateWaiting: "busy" | "unknown" | null;
     },
     SshCommandError | SshInvalidTargetError | SshLaunchError,
     ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
@@ -1666,12 +1729,14 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...sshTargetLogFields(target),
       remotePort: parsed.remotePort,
       remoteServerKind: parsed.serverKind ?? null,
+      updateWaiting: parsed.updateWaiting ?? null,
       stateKey,
     });
     return {
       remotePort: parsed.remotePort,
       remoteHost: parsed.remoteHost ?? "127.0.0.1",
       remoteServerKind: parsed.serverKind ?? null,
+      updateWaiting: parsed.updateWaiting ?? null,
     };
   },
 );
@@ -1763,6 +1828,7 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
   launcherId?: string | null,
+  options?: { readonly onlyIfIdle?: boolean },
 ): Effect.fn.Return<
   void,
   SshCommandError | SshInvalidTargetError,
@@ -1775,7 +1841,11 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   });
   yield* runSshCommand(target, {
     remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId)),
+    stdin: buildRemoteStopScript(
+      stateKey,
+      validLauncherId(launcherId),
+      options?.onlyIfIdle === true,
+    ),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1930,6 +2000,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
   readonly remoteServerKind: "external" | "managed" | null;
+  readonly updateWaiting: "busy" | "unknown" | null;
   readonly scope: Scope.Closeable;
 }): Effect.fn.Return<
   SshTunnelEntry,
@@ -2041,6 +2112,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     localPort: input.localPort,
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
+    updateWaiting: input.updateWaiting,
     httpBaseUrl: input.httpBaseUrl,
   });
   const child = yield* spawner
@@ -2080,6 +2152,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     target: input.resolvedTarget,
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
+    updateWaiting: input.updateWaiting,
     localPort: input.localPort,
     httpBaseUrl: input.httpBaseUrl,
     wsBaseUrl: input.wsBaseUrl,
@@ -2561,6 +2634,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
       remotePort,
       remoteServerKind: remoteLaunch.remoteServerKind,
+      updateWaiting: remoteLaunch.updateWaiting,
     });
     const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key));
     const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
@@ -2588,6 +2662,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             authOptions,
             controlPath,
             remoteServerKind: remoteLaunch.remoteServerKind,
+            updateWaiting: remoteLaunch.updateWaiting,
             scope: entryScope,
           });
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
@@ -2651,6 +2726,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                 interactiveAuth: true,
               },
           launcherId,
+          // Only a quit gets here; a disconnect stops the server itself.
+          { onlyIfIdle: true },
         ).pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawnerService),
           Effect.provideService(Digest.Digest, digestService),
@@ -2855,6 +2932,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ...(claim === undefined ? {} : { tunnelClaim: claim }),
           remotePort: entry.remotePort,
           ...(entry.remoteServerKind ? { remoteServerKind: entry.remoteServerKind } : {}),
+          ...(entry.updateWaiting ? { serverUpdateWaiting: entry.updateWaiting } : {}),
         };
       }),
     );

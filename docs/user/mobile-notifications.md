@@ -2,9 +2,11 @@
 
 Get push alerts, Live Activities, and home-screen widgets on iOS and Android when agents finish, fail, or need your approval or input.
 
+> **Not available in this version.** Push alerts need a notification service that N9 does not currently run. The app shows new activity while it is open.
+
 ## Prerequisites
 
-- Sign in to **N9 Connect** on both your phone and host machine (direct/Tailscale connections alone do not deliver background push notifications).
+- A push service for both your phone and host machine (LAN and Tailscale connections alone do not deliver background notifications).
 - Enable **Publish agent activity** in **Settings → Sharing & access** on the host.
 - Enable **Device Notifications** in **Settings → Notifications** on mobile (Android requires Android 7.0+ and Google Play services).
 

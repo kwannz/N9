@@ -1,26 +1,28 @@
 ---
 import Layout from "../layouts/Layout.astro";
+import { SITE } from "../lib/site";
 
 const documents = [
   {
-    number: "01",
+    title: "Security Policy",
+    description: "Our security practices, responsible disclosure process, and shared responsibilities.",
+    href: "/security-policy",
+  },
+  ...(SITE.legal
+    ? [
+  {
     title: "Privacy Policy",
     description: "How N9 handles information, connected services, and your privacy choices.",
     href: "/privacy-policy",
   },
   {
-    number: "02",
     title: "Terms of Service",
     description: "The terms that govern your use of N9 and N9-operated services.",
     href: "/terms-of-service",
   },
-  {
-    number: "03",
-    title: "Security Policy",
-    description: "Our security practices, responsible disclosure process, and shared responsibilities.",
-    href: "/security-policy",
-  },
-] as const;
+      ]
+    : []),
+];
 ---
 
 <Layout
@@ -30,15 +32,15 @@ const documents = [
 >
   <div class="legal-index">
     <header class="legal-index-hero">
-      <p class="eyebrow">N9, Inc. / Legal</p>
+      <p class="eyebrow">N9 / Legal</p>
       <h1>Legal</h1>
       <p>Policies and terms for N9, collected in one place.</p>
     </header>
 
     <nav class="document-list" aria-label="Legal documents">
-      {documents.map((document) => (
+      {documents.map((document, index) => (
         <a href={document.href} class="document-card">
-          <span class="document-number">{document.number}</span>
+          <span class="document-number">{String(index + 1).padStart(2, "0")}</span>
           <span class="document-copy">
             <strong>{document.title}</strong>
             <span>{document.description}</span>

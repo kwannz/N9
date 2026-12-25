@@ -330,6 +330,7 @@ describe("F023/F024 dispatch schema", () => {
             "F029_RoomRuntimeModeCeilingBackfill",
             "F030_MemberModelSyncAndWakeProgress",
             "F031_RoomPendingModeRaise",
+            "F032_BotBerserkClaudeInstances",
           ],
         );
         const columns = yield* sql<{ readonly name: string }>`
@@ -550,7 +551,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           forkLedger.map((row) => Number(row.migration_id)),
-          [24, 25, 26, 27, 28, 29, 30, 31],
+          [24, 25, 26, 27, 28, 29, 30, 31, 32],
         );
         assert.deepEqual(yield* capture, fresh);
         const rows = yield* sql<{ readonly dispatch_id: string; readonly live: number }>`
@@ -594,7 +595,8 @@ describe("F023/F024 dispatch schema", () => {
             name !== "F028_RoomProjectBinding" &&
             name !== "F029_RoomRuntimeModeCeilingBackfill" &&
             name !== "F030_MemberModelSyncAndWakeProgress" &&
-            name !== "F031_RoomPendingModeRaise",
+            name !== "F031_RoomPendingModeRaise" &&
+            name !== "F032_BotBerserkClaudeInstances",
         );
         assert.deepEqual(
           entriesBeforeF025.map(([name]) => name),
@@ -683,7 +685,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           ledgerAfter.map((row) => Number(row.migration_id)),
-          [24, 25, 26, 27, 28, 29, 30, 31],
+          [24, 25, 26, 27, 28, 29, 30, 31, 32],
         );
         const normalized = yield* readLives;
         yield* F025_RoomDispatchLiveNormalize;

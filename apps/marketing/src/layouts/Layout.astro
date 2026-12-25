@@ -226,8 +226,8 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
               <a href={ANDROID_PLAY_STORE_URL} target="_blank" rel="noopener noreferrer">{t.androidApp}</a>
             )}
             <a href={BERSERK_URL} target="_blank" rel="noopener noreferrer">Berserk</a>
-            <a href="/terms-of-service">{t.terms}</a>
-            <a href="/privacy-policy">{t.privacy}</a>
+            {SITE.legal && <a href="/terms-of-service">{t.terms}</a>}
+            {SITE.legal && <a href="/privacy-policy">{t.privacy}</a>}
             <a href="/security-policy">{t.security}</a>
           </div>
         </div>

@@ -30,7 +30,7 @@ const EXTRA_OWNERS = [
   [/^native\/computer-use-(linux|macos|windows)\//, ["n9", "@n9tools/scripts"]],
   [/^native\/libghostty-vt\//, ["@n9tools/web", "@n9tools/mobile-nitro"]],
   // apps/server/src/cloud/ConnectReachability.test.ts checks the guide's headings.
-  [/^docs\/user\/n9-connect-troubleshooting\.md$/, ["n9"]],
+  [/^docs\/operations\/07_connect-troubleshooting\.md$/, ["n9"]],
   // apps/mobile-nitro imports/bundles/symlinks shared catalogs, assets, browser streams, and native sources from apps/mobile.
   [/^apps\/mobile\/gt\.config\.json$/, ["@n9tools/mobile-nitro"]],
   [/^apps\/mobile\/src\/i18n\/translations\//, ["@n9tools/mobile-nitro"]],

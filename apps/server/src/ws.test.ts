@@ -85,7 +85,6 @@ import {
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@n9tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
-import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -3963,7 +3962,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
+          }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -4054,7 +4056,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
+          }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -4139,7 +4144,10 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -5340,7 +5348,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -5564,7 +5575,10 @@ const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptio
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -5675,271 +5689,260 @@ const dispatchCommandRpcs = WsRpcGroup.omit(
   ),
 );
 
-it.effect(
-  "auto-route uses text generator and provider instance fallbacks without an N9 Harness instance",
-  () =>
-    Effect.gen(function* () {
-      const generatorId = ProviderInstanceId.make("text-generator-fallback");
-      const providerId = ProviderInstanceId.make("provider-fallback");
-      const generatorThreadId = ThreadId.make("thread-auto-route-generator");
-      const providerThreadId = ThreadId.make("thread-auto-route-provider");
-      const worktreePath = "/workspace/demo";
-      const starts: Array<{
-        readonly workflow: string;
-        readonly idempotencyKey: string;
-        readonly payload: unknown;
-      }> = [];
-      const generatorRequests: Array<{
-        readonly operation: string;
-        readonly cwd: string;
-        readonly prompt: string;
-        readonly modelSelection: {
-          readonly instanceId: ProviderInstanceId;
-          readonly model: string;
-        };
-      }> = [];
-      const providerRequests: Array<{
-        readonly cwd: string;
-        readonly prompt: string;
-        readonly modelSelection: {
-          readonly instanceId: ProviderInstanceId;
-          readonly model: string;
-        };
-      }> = [];
-      const providerSnapshot: ServerProvider = {
-        instanceId: providerId,
-        driver: ProviderDriverKind.make("codex"),
-        enabled: true,
-        installed: true,
-        version: "1.0.0",
-        status: "ready",
-        auth: { status: "authenticated" },
-        checkedAt: "2026-11-01T00:00:00.000Z",
-        models: [
-          {
-            slug: "provider-model",
-            name: "Provider Model",
-            isCustom: true,
-            capabilities: null,
-          },
-        ],
-        slashCommands: [],
-        skills: [],
-        supportsTextGeneration: true,
+it.effect("auto-route uses text generator and provider instance fallbacks", () =>
+  Effect.gen(function* () {
+    const generatorId = ProviderInstanceId.make("text-generator-fallback");
+    const providerId = ProviderInstanceId.make("provider-fallback");
+    const generatorThreadId = ThreadId.make("thread-auto-route-generator");
+    const providerThreadId = ThreadId.make("thread-auto-route-provider");
+    const worktreePath = "/workspace/demo";
+    const starts: Array<{
+      readonly workflow: string;
+      readonly idempotencyKey: string;
+      readonly payload: unknown;
+    }> = [];
+    const generatorRequests: Array<{
+      readonly operation: string;
+      readonly cwd: string;
+      readonly prompt: string;
+      readonly modelSelection: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
       };
-      const services = Layer.mergeAll(
-        layerUnusedConfigRpcServices,
-        Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
-        Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-        Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/unused",
-          isScratchProject: () => Effect.succeed(false),
-        }),
-        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-          latestApplicationSequence: Effect.succeed(7),
-        }),
-        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-          enqueueCommand: (effect) => effect,
-        }),
-        Layer.mock(Workflows.Workflows)({
-          start: (workflow, payload, options) => {
-            starts.push({
-              workflow,
-              idempotencyKey: options.idempotencyKey,
-              payload,
-            });
-            return Effect.succeed({ runId: "run-routed" });
-          },
-          started: () => Effect.succeed(false),
-          about: () => Effect.succeed({ runs: [], questions: [] }),
-        }),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          hasReceipt: () => Effect.succeed(false),
-          dispatch: () =>
-            Effect.succeed({ sequence: 7, storedEvents: [], replayed: false } as never),
-          getThreadShell: (id) =>
-            Effect.succeed({
-              id,
-              projectId: "project-1",
-              runtimeMode: "approval-required",
-              branch: "thread-branch",
-              worktreePath,
-              modelSelection:
-                id === generatorThreadId
-                  ? { instanceId: generatorId, model: "generator-model" }
-                  : { instanceId: providerId, model: "provider-model" },
-            } as never),
-        }),
-        Layer.mock(ProjectService.ProjectService)({
-          getShell: () => Effect.succeedNone,
-        }),
-        ServerSettings.layerTest({
-          workflowsEnabled: true,
-          processModeDefault: true,
-          roleModels: "",
-          providerInstances: {
-            [generatorId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
-            [providerId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
-          },
-        }),
-        Layer.mock(TextGenerators.TextGenerators)({
-          runner: (id) =>
-            Effect.succeed(
-              id === generatorId
-                ? (((request: {
-                    readonly operation: string;
-                    readonly cwd: string;
-                    readonly prompt: string;
-                    readonly modelSelection: {
-                      readonly instanceId: ProviderInstanceId;
-                      readonly model: string;
-                    };
-                  }) => {
-                    generatorRequests.push({
-                      operation: request.operation,
-                      cwd: request.cwd,
-                      prompt: request.prompt,
-                      modelSelection: request.modelSelection,
-                    });
-                    return Effect.succeed({ transcription: "bug-fix" });
-                  }) as never)
-                : undefined,
-            ),
-        }),
-        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-          getInstance: (id) =>
-            Effect.succeed(
-              id === providerId
-                ? ({
-                    instanceId: providerId,
-                    driverKind: ProviderDriverKind.make("codex"),
-                    snapshot: { getSnapshot: Effect.succeed(providerSnapshot) },
-                    textGeneration: {
-                      generateTranscriptionPostProcessing: (input: {
-                        readonly cwd: string;
-                        readonly prompt: string;
-                        readonly modelSelection: {
-                          readonly instanceId: ProviderInstanceId;
-                          readonly model: string;
-                        };
-                      }) => {
-                        providerRequests.push({
-                          cwd: input.cwd,
-                          prompt: input.prompt,
-                          modelSelection: input.modelSelection,
-                        });
-                        return Effect.succeed({ transcription: "feature" });
-                      },
-                    },
-                  } as unknown as ProviderInstance)
-                : undefined,
-            ),
-        }),
-      );
-      const client = yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
-        Effect.provide(
-          layerWsRpc(
-            {
-              sessionId: AuthSessionId.make("auto-route-fallback-test"),
-              subject: "auto-route-fallback-test",
-              method: "browser-session-cookie",
-              scopes: [AuthOrchestrationOperateScope],
-            },
-            {},
-            yield* ServerBrowser.ServerBrowser,
-            () => Effect.void,
-            { secretReferences: true },
-          ).pipe(
-            Layer.provide(services),
-            Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
+    }> = [];
+    const providerRequests: Array<{
+      readonly cwd: string;
+      readonly prompt: string;
+      readonly modelSelection: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+      };
+    }> = [];
+    const providerSnapshot: ServerProvider = {
+      instanceId: providerId,
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-11-01T00:00:00.000Z",
+      models: [
+        {
+          slug: "provider-model",
+          name: "Provider Model",
+          isCustom: true,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+      supportsTextGeneration: true,
+    };
+    const services = Layer.mergeAll(
+      layerUnusedConfigRpcServices,
+      Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+        latestApplicationSequence: Effect.succeed(7),
+      }),
+      Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+        enqueueCommand: (effect) => effect,
+      }),
+      Layer.mock(Workflows.Workflows)({
+        start: (workflow, payload, options) => {
+          starts.push({
+            workflow,
+            idempotencyKey: options.idempotencyKey,
+            payload,
+          });
+          return Effect.succeed({ runId: "run-routed" });
+        },
+        started: () => Effect.succeed(false),
+        about: () => Effect.succeed({ runs: [], questions: [] }),
+      }),
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        hasReceipt: () => Effect.succeed(false),
+        dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [], replayed: false } as never),
+        getThreadShell: (id) =>
+          Effect.succeed({
+            id,
+            projectId: "project-1",
+            runtimeMode: "approval-required",
+            branch: "thread-branch",
+            worktreePath,
+            modelSelection:
+              id === generatorThreadId
+                ? { instanceId: generatorId, model: "generator-model" }
+                : { instanceId: providerId, model: "provider-model" },
+          } as never),
+      }),
+      Layer.mock(ProjectService.ProjectService)({
+        getShell: () => Effect.succeedNone,
+      }),
+      ServerSettings.layerTest({
+        workflowsEnabled: true,
+        processModeDefault: true,
+        roleModels: "",
+        providerInstances: {
+          [generatorId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+          [providerId]: { driver: ProviderDriverKind.make("codex"), enabled: true, config: {} },
+        },
+      }),
+      Layer.mock(TextGenerators.TextGenerators)({
+        runner: (id) =>
+          Effect.succeed(
+            id === generatorId
+              ? (((request: {
+                  readonly operation: string;
+                  readonly cwd: string;
+                  readonly prompt: string;
+                  readonly modelSelection: {
+                    readonly instanceId: ProviderInstanceId;
+                    readonly model: string;
+                  };
+                }) => {
+                  generatorRequests.push({
+                    operation: request.operation,
+                    cwd: request.cwd,
+                    prompt: request.prompt,
+                    modelSelection: request.modelSelection,
+                  });
+                  return Effect.succeed({ transcription: "bug-fix" });
+                }) as never)
+              : undefined,
           ),
+      }),
+      Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+        getInstance: (id) =>
+          Effect.succeed(
+            id === providerId
+              ? ({
+                  instanceId: providerId,
+                  driverKind: ProviderDriverKind.make("codex"),
+                  snapshot: { getSnapshot: Effect.succeed(providerSnapshot) },
+                  textGeneration: {
+                    generateTranscriptionPostProcessing: (input: {
+                      readonly cwd: string;
+                      readonly prompt: string;
+                      readonly modelSelection: {
+                        readonly instanceId: ProviderInstanceId;
+                        readonly model: string;
+                      };
+                    }) => {
+                      providerRequests.push({
+                        cwd: input.cwd,
+                        prompt: input.prompt,
+                        modelSelection: input.modelSelection,
+                      });
+                      return Effect.succeed({ transcription: "feature" });
+                    },
+                  },
+                } as unknown as ProviderInstance)
+              : undefined,
+          ),
+      }),
+    );
+    const client = yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+      Effect.provide(
+        layerWsRpc(
+          {
+            sessionId: AuthSessionId.make("auto-route-fallback-test"),
+            subject: "auto-route-fallback-test",
+            method: "browser-session-cookie",
+            scopes: [AuthOrchestrationOperateScope],
+          },
+          {},
+          yield* ServerBrowser.ServerBrowser,
+          () => Effect.void,
+          { secretReferences: true },
+        ).pipe(
+          Layer.provide(services),
+          Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
         ),
-      );
-      const dispatch = (threadId: ThreadId, commandId: CommandId) =>
-        client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-          type: "message.dispatch",
-          commandId,
-          threadId,
-          messageId: MessageId.make("message-auto-route-fallback"),
-          text: "Fix the checkout loop",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-          dispatchMode: { type: "start_immediately" },
-        });
-
-      assert.deepEqual(
-        yield* dispatch(generatorThreadId, CommandId.make("command-auto-route-generator")),
-        { sequence: 7, routed: true },
-      );
-      assert.deepEqual(
-        yield* dispatch(providerThreadId, CommandId.make("command-auto-route-provider")),
-        { sequence: 7, routed: true },
-      );
-      const ordinary = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      ),
+    );
+    const dispatch = (threadId: ThreadId, commandId: CommandId) =>
+      client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
         type: "message.dispatch",
-        commandId: CommandId.make("command-auto-route-ordinary"),
-        threadId: providerThreadId,
-        messageId: MessageId.make("message-auto-route-ordinary"),
-        text: "/help",
+        commandId,
+        threadId,
+        messageId: MessageId.make("message-auto-route-fallback"),
+        text: "Fix the checkout loop",
         attachments: [],
         createdBy: "user",
         creationSource: "web",
         dispatchMode: { type: "start_immediately" },
       });
-      assert.strictEqual(ordinary.sequence, 7);
-      assert.isUndefined(ordinary.routed);
 
-      expect(starts.map((entry) => entry.workflow)).toEqual(["process-bug-fix", "process-feature"]);
-      expect(generatorRequests).toHaveLength(1);
-      expect(generatorRequests[0]).toMatchObject({
-        operation: "generateTranscriptionPostProcessing",
-        cwd: worktreePath,
-        modelSelection: { instanceId: generatorId, model: "generator-model" },
-      });
-      expect(generatorRequests[0]?.prompt).toContain(
-        'Put only the chosen process word in the "transcription" field.',
-      );
-      expect(generatorRequests[0]?.prompt).toContain("Route this task:");
-      expect(generatorRequests[0]?.prompt).toContain(
-        "You must choose exactly one of these 8 processes",
-      );
-      expect(providerRequests).toHaveLength(1);
-      expect(providerRequests[0]).toMatchObject({
-        cwd: worktreePath,
-        modelSelection: { instanceId: providerId, model: "provider-model" },
-      });
-      expect(providerRequests[0]?.prompt).toContain(
-        'Put only the chosen process word in the "transcription" field.',
-      );
-      expect(providerRequests[0]?.prompt).toContain("Route this task:");
-    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+    assert.deepEqual(
+      yield* dispatch(generatorThreadId, CommandId.make("command-auto-route-generator")),
+      { sequence: 7, routed: true },
+    );
+    assert.deepEqual(
+      yield* dispatch(providerThreadId, CommandId.make("command-auto-route-provider")),
+      { sequence: 7, routed: true },
+    );
+    const ordinary = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      type: "message.dispatch",
+      commandId: CommandId.make("command-auto-route-ordinary"),
+      threadId: providerThreadId,
+      messageId: MessageId.make("message-auto-route-ordinary"),
+      text: "/help",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "start_immediately" },
+    });
+    assert.strictEqual(ordinary.sequence, 7);
+    assert.isUndefined(ordinary.routed);
+
+    expect(starts.map((entry) => entry.workflow)).toEqual(["process-bug-fix", "process-feature"]);
+    expect(generatorRequests).toHaveLength(1);
+    expect(generatorRequests[0]).toMatchObject({
+      operation: "generateTranscriptionPostProcessing",
+      cwd: worktreePath,
+      modelSelection: { instanceId: generatorId, model: "generator-model" },
+    });
+    expect(generatorRequests[0]?.prompt).toContain(
+      'Put only the chosen process word in the "transcription" field.',
+    );
+    expect(generatorRequests[0]?.prompt).toContain("Route this task:");
+    expect(generatorRequests[0]?.prompt).toContain(
+      "You must choose exactly one of these 8 processes",
+    );
+    expect(providerRequests).toHaveLength(1);
+    expect(providerRequests[0]).toMatchObject({
+      cwd: worktreePath,
+      modelSelection: { instanceId: providerId, model: "provider-model" },
+    });
+    expect(providerRequests[0]?.prompt).toContain(
+      'Put only the chosen process word in the "transcription" field.',
+    );
+    expect(providerRequests[0]?.prompt).toContain("Route this task:");
+  }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
 it.effect(
-  "auto-route prefers requirementsModelSelection over N9 Harness roleModels and falls back when it is unavailable",
+  "auto-route prefers requirementsModelSelection over roleModels and falls back when it is unavailable",
   () =>
     Effect.gen(function* () {
-      const harnessModel = "harness-model";
-      const harnessId = ProviderInstanceId.make("harness");
+      const fallbackId = ProviderInstanceId.make("fallback-provider");
       const generatorId = ProviderInstanceId.make("requirements-generator");
       const unavailableId = ProviderInstanceId.make("requirements-unavailable");
       const threadId = ThreadId.make("thread-auto-route-requirements");
       const worktreePath = "/workspace/demo";
-      const harnessConfig = {
-        enabled: true,
-        baseUrl: "https://api.deepseek.com",
-        protocol: "openai-chat",
-        apiKey: "secret-key",
-        customModels: [harnessModel],
-      };
       const providerSnapshot = (
         instanceId: ProviderInstanceId,
         authenticated: boolean,
@@ -5964,219 +5967,204 @@ it.effect(
         skills: [],
         supportsTextGeneration: true,
       });
-      const fetchBodies: Array<Record<string, unknown>> = [];
-      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
-        fetchBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        return Response.json({
-          choices: [{ message: { content: "refactoring" } }],
-          usage: { total_tokens: 4 },
-        });
-      });
-      vi.stubGlobal("fetch", upstream);
-      yield* Effect.gen(function* () {
-        const makeClient = Effect.fn("test.autoRouteRequirementsClient")(function* (input: {
-          readonly requirementsModelSelection: {
-            readonly instanceId: ProviderInstanceId;
-            readonly model: string;
-          };
-          readonly starts: Array<{
-            readonly workflow: string;
-            readonly idempotencyKey: string;
-          }>;
-          readonly textGenerators: Layer.Layer<TextGenerators.TextGenerators>;
-          readonly providerInstances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry>;
-        }) {
-          const services = Layer.mergeAll(
-            layerUnusedConfigRpcServices,
-            Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-            Layer.mock(UsageLimitSources.UsageLimitSources)({}),
-            Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
-            Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-              namedProjectsRoot: "/unused",
-              isScratchProject: () => Effect.succeed(false),
-            }),
-            Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-            Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-            Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
-            Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
-              latestApplicationSequence: Effect.succeed(7),
-            }),
-            Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
-              enqueueCommand: (effect) => effect,
-            }),
-            Layer.mock(Workflows.Workflows)({
-              start: (workflow, _payload, options) => {
-                input.starts.push({ workflow, idempotencyKey: options.idempotencyKey });
-                return Effect.succeed({ runId: "run-routed" });
+      const makeClient = Effect.fn("test.autoRouteRequirementsClient")(function* (input: {
+        readonly requirementsModelSelection: {
+          readonly instanceId: ProviderInstanceId;
+          readonly model: string;
+        };
+        readonly starts: Array<{
+          readonly workflow: string;
+          readonly idempotencyKey: string;
+        }>;
+        readonly textGenerators: Layer.Layer<TextGenerators.TextGenerators>;
+        readonly providers?: ReadonlyArray<ServerProvider>;
+        readonly providerInstances: Layer.Layer<ProviderInstanceRegistry.ProviderInstanceRegistry>;
+      }) {
+        const services = Layer.mergeAll(
+          layerUnusedConfigRpcServices,
+          Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
+          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(input.providers ?? []),
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+          Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+          Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+          Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+          Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+          Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+            latestApplicationSequence: Effect.succeed(7),
+          }),
+          Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+            enqueueCommand: (effect) => effect,
+          }),
+          Layer.mock(Workflows.Workflows)({
+            start: (workflow, _payload, options) => {
+              input.starts.push({ workflow, idempotencyKey: options.idempotencyKey });
+              return Effect.succeed({ runId: "run-routed" });
+            },
+            started: () => Effect.succeed(false),
+            about: () => Effect.succeed({ runs: [], questions: [] }),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            dispatch: () =>
+              Effect.succeed({ sequence: 7, storedEvents: [], replayed: false } as never),
+            getThreadShell: (id) =>
+              Effect.succeed({
+                id,
+                projectId: "project-1",
+                runtimeMode: "approval-required",
+                branch: "thread-branch",
+                worktreePath,
+                modelSelection: { instanceId: "codex", model: "gpt-5" },
+              } as never),
+          }),
+          Layer.mock(ProjectService.ProjectService)({
+            getShell: () => Effect.succeedNone,
+          }),
+          ServerSettings.layerTest({
+            workflowsEnabled: true,
+            processModeDefault: true,
+            roleModels: `judgment and prose: judge-model`,
+            requirementsModelSelection: input.requirementsModelSelection,
+            providerInstances: {
+              [generatorId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                config: {},
               },
-              started: () => Effect.succeed(false),
-              about: () => Effect.succeed({ runs: [], questions: [] }),
-            }),
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              hasReceipt: () => Effect.succeed(false),
-              dispatch: () => Effect.succeed({ sequence: 7 } as never),
-              getThreadShell: (id) =>
-                Effect.succeed({
-                  id,
-                  projectId: "project-1",
-                  runtimeMode: "approval-required",
-                  branch: "thread-branch",
-                  worktreePath,
-                  modelSelection: { instanceId: "codex", model: "gpt-5" },
-                } as never),
-            }),
-            Layer.mock(ProjectService.ProjectService)({
-              getShell: () => Effect.succeedNone,
-            }),
-            ServerSettings.layerTest({
-              workflowsEnabled: true,
-              processModeDefault: true,
-              roleModels: `judgment and prose: ${harnessModel}`,
-              requirementsModelSelection: input.requirementsModelSelection,
-              providerInstances: {
-                [harnessId]: {
-                  driver: N9_HARNESS_DRIVER_KIND,
-                  enabled: true,
-                  config: harnessConfig,
-                },
-                [generatorId]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  enabled: true,
-                  config: {},
-                },
-                [unavailableId]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  enabled: true,
-                  config: {},
-                },
+              [unavailableId]: {
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                config: {},
               },
-            }),
-            input.textGenerators,
-            input.providerInstances,
-          );
-          return yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
-            Effect.provide(
-              layerWsRpc(
-                {
-                  sessionId: AuthSessionId.make("auto-route-requirements-test"),
-                  subject: "auto-route-requirements-test",
-                  method: "browser-session-cookie",
-                  scopes: [AuthOrchestrationOperateScope],
-                },
-                {},
-                yield* ServerBrowser.ServerBrowser,
-                () => Effect.void,
-                { secretReferences: true },
-              ).pipe(
-                Layer.provide(services),
-                Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
-              ),
+            },
+          }),
+          input.textGenerators,
+          input.providerInstances,
+        );
+        return yield* RpcTest.makeClient(dispatchCommandRpcs).pipe(
+          Effect.provide(
+            layerWsRpc(
+              {
+                sessionId: AuthSessionId.make("auto-route-requirements-test"),
+                subject: "auto-route-requirements-test",
+                method: "browser-session-cookie",
+                scopes: [AuthOrchestrationOperateScope],
+              },
+              {},
+              yield* ServerBrowser.ServerBrowser,
+              () => Effect.void,
+              { secretReferences: true },
+            ).pipe(
+              Layer.provide(services),
+              Layer.merge(RpcAuthorization.layer([AuthOrchestrationOperateScope])),
             ),
-          );
-        });
-
-        const command = (commandId: CommandId) => ({
-          type: "message.dispatch" as const,
-          commandId,
-          threadId,
-          messageId: MessageId.make("message-auto-route-requirements"),
-          text: "Fix the checkout loop",
-          attachments: [],
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          dispatchMode: { type: "start_immediately" as const },
-        });
-
-        const requirementsStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
-        const generatorRequests: Array<{
-          operation: string;
-          modelSelection: { instanceId: ProviderInstanceId; model: string };
-        }> = [];
-        const requirementsClient = yield* makeClient({
-          requirementsModelSelection: { instanceId: generatorId, model: "generator-model" },
-          starts: requirementsStarts,
-          textGenerators: Layer.mock(TextGenerators.TextGenerators)({
-            runner: (id) =>
-              Effect.succeed(
-                id === generatorId
-                  ? (((request: {
-                      readonly operation: string;
-                      readonly modelSelection: {
-                        readonly instanceId: ProviderInstanceId;
-                        readonly model: string;
-                      };
-                    }) => {
-                      generatorRequests.push({
-                        operation: request.operation,
-                        modelSelection: request.modelSelection,
-                      });
-                      return Effect.succeed({ transcription: "bug-fix" });
-                    }) as never)
-                  : undefined,
-              ),
-          }),
-          providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            getInstance: () => Effect.undefined,
-          }),
-        });
-
-        assert.deepEqual(
-          yield* requirementsClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
-            command(CommandId.make("command-auto-route-requirements")),
           ),
-          { sequence: 7, routed: true },
         );
-        expect(requirementsStarts.map((entry) => entry.workflow)).toEqual(["process-bug-fix"]);
-        expect(generatorRequests).toEqual([
-          {
-            operation: "generateTranscriptionPostProcessing",
-            modelSelection: { instanceId: generatorId, model: "generator-model" },
-          },
-        ]);
-        expect(fetchBodies).toHaveLength(0);
+      });
 
-        const fallbackStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
-        const providerCalls: Array<unknown> = [];
-        const fallbackClient = yield* makeClient({
-          requirementsModelSelection: { instanceId: unavailableId, model: "unavailable-model" },
-          starts: fallbackStarts,
-          textGenerators: Layer.mock(TextGenerators.TextGenerators)({
-            runner: () => Effect.undefined,
-          }),
-          providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            getInstance: (id) =>
-              Effect.succeed(
-                id === unavailableId
-                  ? ({
-                      instanceId: unavailableId,
-                      driverKind: ProviderDriverKind.make("codex"),
-                      snapshot: {
-                        getSnapshot: Effect.succeed(providerSnapshot(unavailableId, false)),
-                      },
-                      textGeneration: {
-                        generateTranscriptionPostProcessing: (input: unknown) => {
-                          providerCalls.push(input);
-                          return Effect.succeed({ transcription: "feature" });
-                        },
-                      },
-                    } as unknown as ProviderInstance)
-                  : undefined,
-              ),
-          }),
-        });
-        assert.deepEqual(
-          yield* fallbackClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
-            command(CommandId.make("command-auto-route-requirements-fallback")),
-          ),
-          { sequence: 7, routed: true },
-        );
-        expect(fallbackStarts.map((entry) => entry.workflow)).toEqual(["process-refactoring"]);
-        expect(providerCalls).toHaveLength(0);
-        expect(fetchBodies).toHaveLength(1);
-        expect(fetchBodies[0]).toMatchObject({ model: harnessModel, max_tokens: 16 });
-      }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals())));
+      const command = (commandId: CommandId) => ({
+        type: "message.dispatch" as const,
+        commandId,
+        threadId,
+        messageId: MessageId.make("message-auto-route-requirements"),
+        text: "Fix the checkout loop",
+        attachments: [],
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        dispatchMode: { type: "start_immediately" as const },
+      });
+
+      const requirementsStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
+      const generatorRequests: Array<{
+        operation: string;
+        modelSelection: { instanceId: ProviderInstanceId; model: string };
+      }> = [];
+      const requirementsClient = yield* makeClient({
+        requirementsModelSelection: { instanceId: generatorId, model: "generator-model" },
+        starts: requirementsStarts,
+        textGenerators: Layer.mock(TextGenerators.TextGenerators)({
+          runner: (id) =>
+            Effect.succeed(
+              id === generatorId
+                ? (((request: {
+                    readonly operation: string;
+                    readonly modelSelection: {
+                      readonly instanceId: ProviderInstanceId;
+                      readonly model: string;
+                    };
+                  }) => {
+                    generatorRequests.push({
+                      operation: request.operation,
+                      modelSelection: request.modelSelection,
+                    });
+                    return Effect.succeed({ transcription: "bug-fix" });
+                  }) as never)
+                : undefined,
+            ),
+        }),
+        providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: () => Effect.undefined,
+        }),
+      });
+
+      assert.deepEqual(
+        yield* requirementsClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
+          command(CommandId.make("command-auto-route-requirements")),
+        ),
+        { sequence: 7, routed: true },
+      );
+      expect(requirementsStarts.map((entry) => entry.workflow)).toEqual(["process-bug-fix"]);
+      expect(generatorRequests).toEqual([
+        {
+          operation: "generateTranscriptionPostProcessing",
+          modelSelection: { instanceId: generatorId, model: "generator-model" },
+        },
+      ]);
+
+      const fallbackStarts: Array<{ workflow: string; idempotencyKey: string }> = [];
+      const providerCalls: Array<unknown> = [];
+      const fallbackClient = yield* makeClient({
+        requirementsModelSelection: { instanceId: unavailableId, model: "unavailable-model" },
+        starts: fallbackStarts,
+        textGenerators: Layer.mock(TextGenerators.TextGenerators)({
+          runner: () => Effect.undefined,
+        }),
+        providers: [providerSnapshot(unavailableId, false), providerSnapshot(fallbackId, true)],
+        providerInstances: Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          getInstance: (id) =>
+            Effect.succeed({
+              instanceId: id,
+              driverKind: ProviderDriverKind.make("codex"),
+              snapshot: {
+                getSnapshot: Effect.succeed(providerSnapshot(id, id === fallbackId)),
+              },
+              textGeneration: {
+                generateTranscriptionPostProcessing: (request: {
+                  readonly modelSelection: { readonly instanceId: ProviderInstanceId };
+                }) => {
+                  providerCalls.push(request.modelSelection.instanceId);
+                  return Effect.succeed({ transcription: "refactoring" });
+                },
+              },
+            } as unknown as ProviderInstance),
+        }),
+      });
+      assert.deepEqual(
+        yield* fallbackClient[ORCHESTRATION_V2_WS_METHODS.dispatchCommand](
+          command(CommandId.make("command-auto-route-requirements-fallback")),
+        ),
+        { sequence: 7, routed: true },
+      );
+      expect(fallbackStarts.map((entry) => entry.workflow)).toEqual(["process-refactoring"]);
+      expect(providerCalls).toEqual([fallbackId]);
     }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );
 
@@ -6984,7 +6972,10 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -7400,7 +7391,10 @@ const roomRpcServices = (calls: Array<unknown>) =>
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -7632,7 +7626,10 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -8989,7 +8986,10 @@ it.effect(
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -9466,7 +9466,10 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),

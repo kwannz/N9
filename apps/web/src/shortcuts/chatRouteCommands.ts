@@ -55,7 +55,11 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   const scratch = createScratchProjectActions({
     environments: () =>
       [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
-        ([environmentId, presentation]) => ({ ...presentation, environmentId }),
+        ([environmentId, presentation]) => ({
+          ...presentation,
+          environmentId,
+          label: presentation.entry.target.label,
+        }),
       ),
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
     registry: appAtomRegistry,
@@ -102,6 +106,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
         selectProjectGroupingSettings(getClientSettings()),
       ),
+      routeEnvironmentId: readRouteEnvironmentId(),
       handleNewThread,
     };
   };
@@ -143,10 +148,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     {
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
-        const { activeThread, activeDraftThread } = readThreadContext();
-        const environmentId = scratch.scratchEnvironmentId(
-          activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null,
-        );
+        const environmentId = scratch.scratchEnvironmentId(readRouteEnvironmentId());
         if (environmentId === null) return;
         claim(event);
         void scratch.startScratchThread(environmentId);

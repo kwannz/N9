@@ -163,7 +163,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.dynamicWorkflowList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSavedList]: "dynamicWorkflow",
   [WS_METHODS.dynamicWorkflowSave]: "dynamicWorkflow",
-  [WS_METHODS.n9HarnessConformanceRun]: "n9Harness",
   [WS_METHODS.providerDiscoverModels]: "provider",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",

@@ -154,15 +154,58 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
-it("shows why a Pi-based session could not start, but not Pi's runtime errors", () => {
+it("shows why a Pi session could not start, but not Pi's runtime errors", () => {
   const piFailure = (operation: string) =>
     new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver: ProviderDriverKind.make("n9"),
+      driver: ProviderDriverKind.make("pi"),
       providerSessionId: ProviderSessionId.make("provider-session:pi"),
       cause: { _tag: "PiRpcError", operation, message: `Pi RPC ${operation} failed: detail.` },
     });
   assert.equal(knownProviderFailureMessage(piFailure("spawn")), "Pi RPC spawn failed: detail.");
   assert.isUndefined(knownProviderFailureMessage(piFailure("prompt")));
+
+  const piStreamFailure = (detail: string) => ({
+    _tag: "ProviderAdapterEventStreamError",
+    cause: Cause.fail({ _tag: "PiRpcError", operation: "read", detail, message: detail }),
+  });
+  assert.include(
+    knownProviderFailureMessage(piStreamFailure("pi process exited with code 1")) ?? "",
+    "Pi process exited with code 1",
+  );
+  assert.isUndefined(
+    knownProviderFailureMessage(piStreamFailure("pi process exited with code 1: token=private")),
+  );
+});
+
+it("names why a provider could not open or lost its stream, never the private text", () => {
+  const privateText = "/Users/private/bin https://private.example.test/?token=secret";
+  const platformError = (module: string, _tag: string) => ({
+    _tag: "PlatformError",
+    message: privateText,
+    reason: { _tag, module, method: "spawn", pathOrDescriptor: privateText },
+  });
+  const causes = [
+    [platformError("ChildProcess", "NotFound"), "its program was not found on the server"],
+    [platformError("FileSystem", "PermissionDenied"), "N9 was denied access to a file or folder"],
+    [
+      { _tag: "CodexAppServerTransportError", message: privateText },
+      "N9 lost its connection to the provider process",
+    ],
+  ] as const;
+  for (const category of ["ProviderAdapterOpenSessionError", "ProviderAdapterEventStreamError"]) {
+    for (const [root, reason] of causes) {
+      // However deep the cause sits, and whatever unknown errors wrap it.
+      for (const wrappers of [0, 1, 5]) {
+        let cause: unknown = root;
+        for (let depth = 0; depth < wrappers; depth++) {
+          cause = { _tag: "PrivateWrapperError", message: privateText, cause };
+        }
+        const { message } = makeProviderFailure({ cause: { _tag: category, cause } });
+        assert.include(message, reason);
+        assert.notInclude(message, "private");
+      }
+    }
+  }
 });
 
 it("surfaces Codex managed requirements rejections for simple and compound policy variants", () => {

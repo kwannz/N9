@@ -803,7 +803,10 @@ function OpenCommandPaletteDialog(props: {
     project: EnvironmentProject,
     pathnameAtSubmit: string,
   ): Promise<boolean> => {
-    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) {
+    if (
+      addProjectDraftId === null ||
+      !moveDraftToProject(addProjectDraftId, project, { environmentPicked: true })
+    ) {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {
@@ -816,7 +819,9 @@ function OpenCommandPaletteDialog(props: {
       addProjectDraftId === null
         ? undefined
         : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    // An SSH host's copy of a local repository joins that project, and load balancing would then
+    // start this thread on whichever machine is less busy instead of the one just picked.
+    return handleNewThread(projectRef, { environmentPicked: true, ...(group ? { group } : {}) });
   };
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,

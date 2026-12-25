@@ -42,8 +42,6 @@ N9_HOST=127.0.0.1
 - **macOS**: Starts at login, stops at logout. Keep the Mac logged in and awake for unattended access. If agents can't read Desktop/Documents/Downloads, grant Full Disk Access to the `n9` path in `~/Library/LaunchAgents/com.n9tools.n9.service.plist`.
 - **Windows**: Runs windowless via Task Scheduler (`n9-<domain>-<user>`) while signed in and auto-restarts on exit. Lock the screen instead of signing out for unattended access.
 
-> Note: Signing out of N9 Connect does not stop or uninstall the background service.
-
 ## Keep the server responsive under memory pressure (Linux)
 
 On Linux, agents run at lower priority than the server, but heavy memory use can still trigger the OOM killer. Run as your normal user:
@@ -84,7 +82,7 @@ Run `n9 service status` on the host to see the log path and health checks:
 | `service-disabled` / `service-stopped` | Check the log and `systemctl --user status n9.service`, then run `n9 service install`.                                                     |
 | `restart-pending`                      | Run `n9 service restart` to switch to the newly installed version.                                                                         |
 
-For N9 Connect issues, see [N9 Connect troubleshooting](./n9-connect-troubleshooting.md).
+For connection issues, see [Remote access](./remote-access.md#troubleshooting).
 
 ## Reclaim database space
 

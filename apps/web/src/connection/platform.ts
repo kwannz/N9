@@ -58,6 +58,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { desktopIpcErrorText } from "../lib/desktopIpcError";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { forgetSshServerUpdate, recordSshServerUpdate } from "../state/sshServerUpdates";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
   desktopLocalConnectionId,
@@ -326,6 +327,13 @@ const authenticateDesktopSshEnvironment = Effect.fn(
       ),
     });
   }
+  yield* Effect.sync(() =>
+    recordSshServerUpdate(
+      descriptor.environmentId,
+      bootstrap.target,
+      bootstrap.serverUpdateWaiting,
+    ),
+  );
   const access = yield* Effect.tryPromise({
     try: () => bridge.bootstrapSshBearerSession(bootstrap.httpBaseUrl, pairingToken),
     catch: (cause) => {
@@ -384,6 +392,13 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
           ),
         });
       }
+      yield* Effect.sync(() =>
+        recordSshServerUpdate(
+          descriptor.environmentId,
+          bootstrap.target,
+          bootstrap.serverUpdateWaiting,
+        ),
+      );
       const session = yield* Effect.tryPromise({
         try: () => bridge.fetchSshSessionState(bootstrap.httpBaseUrl, bearerToken),
         catch: sshPreparationError,
@@ -501,6 +516,7 @@ const layerCapabilities = Layer.effectContext(
         }
         pendingSshSetups.delete(sshSetupKey(target, false));
         pendingSshSetups.delete(sshSetupKey(target, true));
+        yield* Effect.sync(() => forgetSshServerUpdate(target));
         yield* Effect.tryPromise({
           try: () => bridge.disconnectSshEnvironment(target),
           catch: (cause) =>

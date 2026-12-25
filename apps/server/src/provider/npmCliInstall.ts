@@ -1,9 +1,11 @@
-// 职责：厂商脚本不可用时，从 npm 官方源下载 Claude Code / Codex 的平台原生包并装入 N9 自管目录。
+// 职责：把 Claude Code / Codex 的 npm 平台原生包装入 N9 自管目录：来自随包归档，或厂商脚本不可用时现下载。
 // 边界与依赖：不需要系统 Node、npm 或 sudo，也不运行包内脚本；进度与取消由 VendorCliInstallation 持有。
 // 核心不变量：先校验 sha512 与归档条目再解压；先就位版本目录，最后才原子切换启动器。
 // oxlint-disable effecttsgo/node-builtin-import -- Effect has no incremental digest.
 import { cliArchiveTarCommand } from "@n9tools/shared/cliRelease";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import { compareSemverVersions } from "@n9tools/shared/semver";
+import { BUNDLED_CLAUDE_ARCHIVE, BUNDLED_CLAUDE_MANIFEST } from "@n9tools/shared/vendorCliInstall";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -40,6 +42,11 @@ const PlatformPackage = Schema.Struct({
     integrity: Schema.String.check(Schema.isPattern(/^sha512-[A-Za-z0-9+/]{86}==$/u)),
   }),
 });
+
+const BundledPackage = Schema.fromJsonString(
+  Schema.Struct({ version: Version, integrity: PlatformPackage.fields.dist.fields.integrity }),
+);
+const decodeBundledPackage = Schema.decodeEffect(BundledPackage);
 
 class NpmCliInstallError extends Schema.TaggedError<NpmCliInstallError>()("NpmCliInstallError", {
   detail: Schema.String,
@@ -149,12 +156,70 @@ export const make = Effect.fn("NpmCliInstall.make")(function* (options: {
     }
   }, Effect.scoped);
 
-  return Effect.fn("NpmCliInstall.install")(
+  /** Checks and unpacks a verified archive in `staging`, then switches the launcher to it. */
+  const unpack = Effect.fn("NpmCliInstall.unpack")(function* (input: {
+    readonly driver: NpmCliDriver;
+    readonly version: string;
+    readonly archive: string;
+    readonly staging: string;
+  }) {
+    const { binary, label } = NPM_CLIS[input.driver];
+    const root = path.join(options.baseDir, "tools", "npm", input.driver);
+    const unpacked = path.join(input.staging, "unpacked");
+    yield* fs.makeDirectory(unpacked);
+    const names = yield* runTar(["-tzf", input.archive]);
+    const details = yield* runTar(["-tvzf", input.archive]);
+    if (hasUnsafeTarEntries(names, details)) {
+      return yield* new NpmCliInstallError({
+        detail: `The ${label} download contains unsafe files. Nothing was installed.`,
+      });
+    }
+    yield* runTar(["-xzf", input.archive, "-C", unpacked]);
+
+    // Claude Code ships one binary; Codex ships its release layout under vendor/<target>.
+    const packageDirectory = path.join(unpacked, "package");
+    const relativeDirectory =
+      input.driver === "claudeAgent"
+        ? "package"
+        : path.join(
+            "package",
+            "vendor",
+            (yield* fs.readDirectory(path.join(packageDirectory, "vendor")))[0] ?? "",
+            "bin",
+          );
+    const relativeExecutable = path.join(relativeDirectory, `${binary}${executableSuffix}`);
+    if (!(yield* fs.exists(path.join(unpacked, relativeExecutable)))) {
+      return yield* new NpmCliInstallError({
+        detail: `The ${label} download has no executable for this computer.`,
+      });
+    }
+
+    yield* Effect.gen(function* () {
+      const destination = path.join(root, input.version);
+      yield* fs.remove(destination, { recursive: true, force: true });
+      // Windows Defender can hold a new executable open for a moment.
+      yield* fs.rename(unpacked, destination).pipe(
+        Effect.retry({
+          times: platform === "win32" ? 10 : 0,
+          schedule: Schedule.spaced("100 millis"),
+        }),
+      );
+      yield* activate(binary, path.join(destination, relativeExecutable));
+      for (const entry of yield* fs.readDirectory(root)) {
+        if (entry === input.version || entry.startsWith(".")) continue;
+        yield* fs
+          .remove(path.join(root, entry), { recursive: true, force: true })
+          .pipe(Effect.ignore);
+      }
+    }).pipe(Effect.uninterruptible);
+  });
+
+  const install = Effect.fn("NpmCliInstall.install")(
     function* (
       driver: NpmCliDriver,
       onProgress: (progress: NpmCliInstallProgress) => Effect.Effect<void>,
     ) {
-      const { packageName, binary, label } = NPM_CLIS[driver];
+      const { packageName, label } = NPM_CLIS[driver];
       const latest = yield* readPackage(packageName, "latest", LatestPackage);
       const target = platformPackage(packageName, latest.optionalDependencies, {
         platform,
@@ -177,8 +242,6 @@ export const make = Effect.fn("NpmCliInstall.make")(function* (options: {
       yield* fs.makeDirectory(root, { recursive: true });
       const staging = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".install-" });
       const archive = path.join(staging, "package.tgz");
-      const unpacked = path.join(staging, "unpacked");
-      yield* fs.makeDirectory(unpacked);
 
       const response = yield* http
         .get(dist.tarball)
@@ -215,51 +278,7 @@ export const make = Effect.fn("NpmCliInstall.make")(function* (options: {
       }
 
       yield* onProgress({ phase: "extracting", downloadedBytes, totalBytes });
-      const names = yield* runTar(["-tzf", archive]);
-      const details = yield* runTar(["-tvzf", archive]);
-      if (hasUnsafeTarEntries(names, details)) {
-        return yield* new NpmCliInstallError({
-          detail: `The ${label} download contains unsafe files. Nothing was installed.`,
-        });
-      }
-      yield* runTar(["-xzf", archive, "-C", unpacked]);
-
-      // Claude Code ships one binary; Codex ships its release layout under vendor/<target>.
-      const packageDirectory = path.join(unpacked, "package");
-      const relativeDirectory =
-        driver === "claudeAgent"
-          ? "package"
-          : path.join(
-              "package",
-              "vendor",
-              (yield* fs.readDirectory(path.join(packageDirectory, "vendor")))[0] ?? "",
-              "bin",
-            );
-      const relativeExecutable = path.join(relativeDirectory, `${binary}${executableSuffix}`);
-      if (!(yield* fs.exists(path.join(unpacked, relativeExecutable)))) {
-        return yield* new NpmCliInstallError({
-          detail: `The ${label} download has no executable for this computer.`,
-        });
-      }
-
-      yield* Effect.gen(function* () {
-        const destination = path.join(root, target.version);
-        yield* fs.remove(destination, { recursive: true, force: true });
-        // Windows Defender can hold a new executable open for a moment.
-        yield* fs.rename(unpacked, destination).pipe(
-          Effect.retry({
-            times: platform === "win32" ? 10 : 0,
-            schedule: Schedule.spaced("100 millis"),
-          }),
-        );
-        yield* activate(binary, path.join(destination, relativeExecutable));
-        for (const entry of yield* fs.readDirectory(root)) {
-          if (entry === target.version || entry.startsWith(".")) continue;
-          yield* fs
-            .remove(path.join(root, entry), { recursive: true, force: true })
-            .pipe(Effect.ignore);
-        }
-      }).pipe(Effect.uninterruptible);
+      yield* unpack({ driver, version: target.version, archive, staging });
     },
     Effect.scoped,
     Effect.mapError((cause) =>
@@ -274,5 +293,45 @@ export const make = Effect.fn("NpmCliInstall.make")(function* (options: {
           }),
     ),
   );
+
+  /**
+   * Installs the Claude Code that ships with N9, without a download. A newer copy N9 fetched since
+   * stays; an older one is replaced, so updating N9 updates it too. True when it installed one.
+   */
+  const installBundled = Effect.fn("NpmCliInstall.installBundled")(function* (
+    resourcesPath: string,
+  ) {
+    const manifest = path.join(resourcesPath, BUNDLED_CLAUDE_MANIFEST);
+    if (!(yield* fs.exists(manifest))) return false;
+    const bundled = yield* fs.readFileString(manifest).pipe(Effect.flatMap(decodeBundledPackage));
+    const root = path.join(options.baseDir, "tools", "npm", "claudeAgent");
+    yield* fs.makeDirectory(root, { recursive: true });
+    const launcher = path.join(
+      managedCliDirectory(path, options.baseDir),
+      platform === "win32" ? "claude.cmd" : "claude",
+    );
+    // `exists` follows the launcher's link, so a launcher whose target is gone counts as missing.
+    const installed = (yield* fs.exists(launcher))
+      ? (yield* fs.readDirectory(root)).filter(isVersion)
+      : [];
+    if (installed.some((version) => compareSemverVersions(version, bundled.version) >= 0)) {
+      return false;
+    }
+    const archive = path.join(resourcesPath, BUNDLED_CLAUDE_ARCHIVE);
+    const hash = NodeCrypto.createHash("sha512");
+    yield* fs
+      .stream(archive)
+      .pipe(Stream.runForEach((chunk) => Effect.sync(() => hash.update(chunk))));
+    if (`sha512-${hash.digest("base64")}` !== bundled.integrity) {
+      return yield* new NpmCliInstallError({
+        detail: "The Claude Code that ships with N9 failed its integrity check.",
+      });
+    }
+    const staging = yield* fs.makeTempDirectoryScoped({ directory: root, prefix: ".install-" });
+    yield* unpack({ driver: "claudeAgent", version: bundled.version, archive, staging });
+    return true;
+  }, Effect.scoped);
+
+  return { install, installBundled };
 });
-export type NpmCliInstall = Effect.Success<ReturnType<typeof make>>;
+export type NpmCliInstall = Effect.Success<ReturnType<typeof make>>["install"];

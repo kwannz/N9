@@ -28,7 +28,6 @@ import { WS_METHODS } from "./rpc.ts";
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
   // Running admission probes spends the instance's endpoint key on the owner's wallet.
-  [WS_METHODS.n9HarnessConformanceRun]: AuthOrchestrationOperateScope,
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,

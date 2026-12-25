@@ -149,7 +149,7 @@ export interface BotModelHint {
 }
 
 const HINT_MATCHES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  pi: ["n9", "pi", "n9-harness"],
+  pi: ["pi"],
   claude: ["claudeAgent", "claude"],
   codex: ["codex"],
   antigravity: ["antigravity"],

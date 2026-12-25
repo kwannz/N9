@@ -1,6 +1,5 @@
 import {
   defaultInstanceIdForDriver,
-  ProviderDriverKind,
   ProviderInstanceId,
   providerInstanceConfigEnabledFlag,
   resolveProviderInstanceEnabled,
@@ -126,8 +125,6 @@ export const layerSettingsWatcher = (
       const mutator = yield* ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator;
       const serverSettings = yield* Settings.ServerSettingsService;
       let secretProviders = initialSettings && vaultConfigs(initialSettings);
-      let n9HarnessEnabled = initialSettings?.n9HarnessEnabled === true;
-      const n9Driver = ProviderDriverKind.make("n9");
       yield* settingsChanges.pipe(
         Stream.runForEach(() =>
           // The subscription predates the seed read, so a queued change can be
@@ -135,17 +132,7 @@ export const layerSettingsWatcher = (
           serverSettings.getSettings.pipe(
             Effect.flatMap((current) =>
               Effect.gen(function* () {
-                const configMap = deriveProviderInstanceConfigMap(current);
-                yield* mutator.reconcile(configMap);
-                // 运行期切换 Labs 开关必须让 n9 实例重新读取开关并重探测快照，而不是等重启。
-                const nextN9HarnessEnabled = current.n9HarnessEnabled === true;
-                if (nextN9HarnessEnabled !== n9HarnessEnabled) {
-                  n9HarnessEnabled = nextN9HarnessEnabled;
-                  const n9InstanceIds = Object.entries(configMap)
-                    .filter(([, instance]) => instance.driver === n9Driver)
-                    .map(([rawInstanceId]) => ProviderInstanceId.make(rawInstanceId));
-                  if (n9InstanceIds.length > 0) yield* mutator.rebuild(n9InstanceIds);
-                }
+                yield* mutator.reconcile(deriveProviderInstanceConfigMap(current));
                 // Reconcile leaves instances parked on an unreadable secret alone,
                 // and a corrected secret provider is what can make them readable.
                 const next = vaultConfigs(current);

@@ -1152,9 +1152,6 @@ importers:
       '@n9tools/dynamic-workflow':
         specifier: workspace:*
         version: link:../../packages/dynamic-workflow
-      '@n9tools/harness-core':
-        specifier: workspace:*
-        version: link:../../packages/harness-core
       '@n9tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1182,9 +1179,6 @@ importers:
       '@n9tools/provider-muse':
         specifier: workspace:*
         version: link:../../packages/provider-muse
-      '@n9tools/provider-n9':
-        specifier: workspace:*
-        version: link:../../packages/provider-n9
       '@n9tools/provider-opencode':
         specifier: workspace:*
         version: link:../../packages/provider-opencode
@@ -1860,9 +1854,6 @@ importers:
       '@n9tools/provider-muse':
         specifier: workspace:*
         version: link:../provider-muse
-      '@n9tools/provider-n9':
-        specifier: workspace:*
-        version: link:../provider-n9
       '@n9tools/provider-opencode':
         specifier: workspace:*
         version: link:../provider-opencode
@@ -1997,15 +1988,6 @@ importers:
       '@effect/vitest':
         specifier: 4.2.1
         version: 4.2.1(patch_hash=77bc6474a20669205342bfa40b08fe2c65c1e1fe15aa03de4866b4e037538895)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.33(typescript@6.0.3))(effect@4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@napi-rs/canvas@1.0.13)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.1)
-      '@types/node':
-        specifier: 26.6.12
-        version: 26.6.12
-      vite-plus:
-        specifier: 1.10.0
-        version: 1.10.0(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.33(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@napi-rs/canvas@1.0.13)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.1)
-
-  packages/harness-core:
-    devDependencies:
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -2300,40 +2282,6 @@ importers:
       '@n9tools/provider-testing':
         specifier: workspace:*
         version: link:../provider-testing
-      '@types/node':
-        specifier: 26.6.12
-        version: 26.6.12
-      vite-plus:
-        specifier: 1.10.0
-        version: 1.10.0(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.33(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@napi-rs/canvas@1.0.13)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.1)
-
-  packages/provider-n9:
-    dependencies:
-      '@n9tools/contracts':
-        specifier: workspace:*
-        version: link:../contracts
-      '@n9tools/harness-core':
-        specifier: workspace:*
-        version: link:../harness-core
-      '@n9tools/provider-core':
-        specifier: workspace:*
-        version: link:../provider-core
-      '@n9tools/provider-pi':
-        specifier: workspace:*
-        version: link:../provider-pi
-      '@n9tools/shared':
-        specifier: workspace:*
-        version: link:../shared
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c)
-    devDependencies:
-      '@effect/platform-node':
-        specifier: 4.2.1
-        version: 4.2.1(effect@4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c))(redis@6.2.1)
-      '@effect/vitest':
-        specifier: 4.2.1
-        version: 4.2.1(patch_hash=77bc6474a20669205342bfa40b08fe2c65c1e1fe15aa03de4866b4e037538895)(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.33(typescript@6.0.3))(effect@4.2.1(patch_hash=5a774e00ee7ff150f312d24e02f1431a29e363f66908bc020137692bb799ce4c))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@31.3.0(@napi-rs/canvas@1.0.13)(@noble/hashes@2.5.0))(playwright@1.66.0)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.1)
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12

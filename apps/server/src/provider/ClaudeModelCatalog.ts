@@ -241,7 +241,7 @@ export function claudeEndpointEnvironmentModels(
 }
 
 // These hosts serve only their own models, so a bundled Claude slug there fails with HTTP 400.
-const NON_CLAUDE_ENDPOINT_DOMAINS = ["deepseek.com", "siliconflow.cn"] as const;
+const NON_CLAUDE_ENDPOINT_DOMAINS = ["deepseek.com", "siliconflow.cn", "berserkapi.com"] as const;
 
 /** On an endpoint that serves no Claude models, drops bundled catalog rows once it lists its own. */
 export function withoutUnservedClaudeCatalogModels(

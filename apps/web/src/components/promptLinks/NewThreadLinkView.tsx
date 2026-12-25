@@ -185,7 +185,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
   };
 
   const openScratchDraft = async () => {
-    const environmentId = scratchEnvironmentId(lastActiveEnvironmentId());
+    const environmentId = scratchEnvironmentId(null) ?? lastActiveEnvironmentId();
     const project = environmentId === null ? null : await openScratchProject(environmentId);
     if (project === null) {
       openedLinkKeys.delete(locationKey);

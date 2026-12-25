@@ -7,24 +7,10 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderInstanceId } from "@n9tools/contracts";
-import * as DateTime from "effect/DateTime";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Effect from "effect/Effect";
 
-import {
-  dynamicWorkflowAdmissionCachePath,
-  writeDynamicWorkflowAdmission,
-} from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/admission.ts";
 import { DYNAMIC_WORKFLOW_GUIDE } from "../../apps/server/src/mcp/toolkits/dynamicWorkflow/guide.ts";
-import { n9HarnessEndpointIdentity } from "../../packages/provider-n9/src/server/conformance.ts";
-import {
-  admitDynamicWorkflow,
-  C11_PROBE_ID,
-  C11_TITLE,
-  type DynamicWorkflowProbeVerdict,
-} from "../../packages/harness-core/src/conformance/dynamicWorkflow.ts";
 import { callMessagesModel, isMessagesModel } from "../shared/messages.ts";
 import { CASES, type AuthoringCase } from "./cases.ts";
 import { extractScript, gradeAuthoringScript } from "./grading.ts";
@@ -100,7 +86,7 @@ const summarize = (rows: ReadonlyArray<Row>, models: ReadonlyArray<string>) =>
     const samples = rows.filter((row) => row.model === model);
     const passed = samples.filter((row) => row.pass).length;
     const passRate = samples.length === 0 ? 0 : passed / samples.length;
-    // C11 的产品判定是单任务；评测把多数样本通过视为 pass，阈值与 evals/README 的“过半失败即失败”一致。
+    // 阈值与 evals/README 的“过半失败即失败”一致。
     const verdict = passRate >= 0.5 ? "pass" : "fail";
     return {
       model,
@@ -108,12 +94,7 @@ const summarize = (rows: ReadonlyArray<Row>, models: ReadonlyArray<string>) =>
       samples: samples.length,
       passed,
       passRate,
-      c11: {
-        probe: C11_PROBE_ID,
-        title: C11_TITLE,
-        verdict,
-        admission: admitDynamicWorkflow(verdict),
-      },
+      verdict,
       tokens: samples.reduce((total, row) => total + row.tokens, 0),
     };
   });
@@ -125,10 +106,6 @@ const runCli = async () => {
       model: { type: "string" },
       samples: { type: "string" },
       case: { type: "string", multiple: true },
-      "record-admission": { type: "string" },
-      "instance-id": { type: "string" },
-      "endpoint-base-url": { type: "string" },
-      protocol: { type: "string" },
     },
     allowPositionals: false,
   });
@@ -209,7 +186,6 @@ const runCli = async () => {
       {
         eval: "dynamic-workflow-authoring",
         model,
-        c11Probe: { id: C11_PROBE_ID, title: C11_TITLE },
         summary,
         usage: {
           inputTokens,
@@ -224,7 +200,7 @@ const runCli = async () => {
   const lines = ["# Dynamic workflow authoring", "", `Model: ${model}`, ""];
   for (const result of summary) {
     lines.push(
-      `C11 verdict: **${result.c11.verdict}** (${result.passed}/${result.samples} samples passed; admission admitted=${result.c11.admission.admitted}).`,
+      `Verdict: **${result.verdict}** (${result.passed}/${result.samples} samples passed).`,
       "",
     );
     for (const testCase of result.cases) {
@@ -241,39 +217,6 @@ const runCli = async () => {
   }
   NodeFS.writeFileSync(NodePath.join(out, "summary.md"), `${lines.join("\n")}\n`);
   process.stdout.write(`Wrote ${rows.length} rows to ${out}\n`);
-
-  // Optional: write the C11 verdict into a server's provider status cache so the tool gate reads it.
-  const recordDir = values["record-admission"];
-  const instance = values["instance-id"];
-  if (recordDir !== undefined) {
-    if (instance === undefined) {
-      throw new Error(
-        "--record-admission needs --instance-id, the provider instance the model is in.",
-      );
-    }
-    const verdict = summary[0]!.c11.verdict as DynamicWorkflowProbeVerdict;
-    const baseUrl =
-      values["endpoint-base-url"] ??
-      (model.startsWith("deepseek-") ? "https://api.deepseek.com" : "https://api.anthropic.com");
-    const protocol = values.protocol ?? "anthropic";
-    const instanceId = ProviderInstanceId.make(instance);
-    const entry = {
-      endpoint: n9HarnessEndpointIdentity({ baseUrl, protocol, model }),
-      verdict,
-      reason: summary[0]!.cases.flatMap((testCase) => testCase.failReasons).join("; "),
-      checkedAt: DateTime.formatIso(DateTime.nowUnsafe()),
-    };
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const filePath = yield* dynamicWorkflowAdmissionCachePath({
-          providerStatusCacheDir: recordDir,
-          instanceId,
-        });
-        yield* writeDynamicWorkflowAdmission({ filePath, instanceId, model, entry });
-      }).pipe(Effect.provide(NodeServices.layer)),
-    );
-    process.stdout.write(`Recorded C11 ${verdict} for ${instance}/${model} in ${recordDir}\n`);
-  }
 };
 
 await runCli();

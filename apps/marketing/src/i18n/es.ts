@@ -41,7 +41,7 @@ export const es: Messages = {
     readPost: "Leer la publicación de {handle} en X",
     harnessTitle: "Tu suscripción, o Berserk",
     harnessBody:
-      "Conecta Claude Code, Codex, Antigravity, OpenCode, Grok Build o Muse Code con las credenciales que ya tienes. ¿Sin suscripción? Inicia sesión en Berserk dentro de N9 y configurará Claude Code, Codex y N9 Harness por ti.",
+      "Conecta Claude Code, Codex, Antigravity, OpenCode, Grok Build o Muse Code con las credenciales que ya tienes. ¿Sin suscripción? Inicia sesión en Berserk dentro de N9 y configurará Claude Code y Codex por ti.",
     googleSignIn: "Inicio de sesión con Google",
     harnessPoints: [
       "Tu plan, o saldo prepago de Berserk.",
@@ -154,7 +154,7 @@ export const es: Messages = {
         items: [
           {
             q: "¿Qué es Berserk?",
-            a: `La forma recomendada de obtener modelos en N9: una pasarela de modelos prepago en ${BERSERK_HOST}. Inicia sesión en Settings → Providers y N9 configura Claude Code, Codex y N9 Harness para cada grupo de tu cuenta y usa Berserk en los hilos nuevos. Las recargas y la facturación las gestiona Berserk.`,
+            a: `La forma recomendada de obtener modelos en N9: una pasarela de modelos prepago en ${BERSERK_HOST}. Inicia sesión en Settings → Providers y N9 configura Claude Code y Codex para cada grupo de tu cuenta y usa Berserk en los hilos nuevos. Las recargas y la facturación las gestiona Berserk.`,
           },
           {
             q: "¿Puedo usar mi suscripción de Claude Code o Codex?",

@@ -27,7 +27,8 @@ import {
   resolvePromptInjectedEffort,
   trimMessageText,
 } from "@n9tools/shared/model";
-import { getProviderModelCapabilities } from "../providerModels";
+import { formatProviderDriverKindLabel, getProviderModelCapabilities } from "../providerModels";
+import { isProviderKnownMissing } from "@n9tools/client-runtime/state/unstarted-thread-model";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type {
   EnvironmentThread,
@@ -553,6 +554,8 @@ export function resolveComposerProviderSelection(input: {
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
+  /** Not implied by `lockedProvider`: a started thread that can hand off has no lock. */
+  threadStarted: boolean;
 }) {
   const requestedInstanceId = input.candidateInstanceIds.find(
     (candidate) => candidate != null && candidate !== NO_PROVIDER_MODEL_SELECTION.instanceId,
@@ -577,19 +580,22 @@ export function resolveComposerProviderSelection(input: {
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
       (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
   );
+  const candidates = input.candidateInstanceIds.flatMap(
+    (candidate) =>
+      compatibleEntries.find(
+        (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
+      ) ?? [],
+  );
   const selectedProviderEntry =
-    input.candidateInstanceIds
-      .map((candidate) =>
-        compatibleEntries.find(
-          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
-        ),
-      )
-      .find((entry) => entry !== undefined) ??
+    // The remembered pick is shared by every computer, so a new thread skips an agent this one
+    // does not have. A started thread keeps its agent; the send is blocked until it is installed.
+    candidates.find((entry) => input.threadStarted || !isProviderKnownMissing(entry.snapshot)) ??
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,
     ) ??
-    resolveSelectableProviderInstanceEntry(compatibleEntries, undefined);
+    resolveSelectableProviderInstanceEntry(compatibleEntries, undefined) ??
+    candidates[0];
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
@@ -604,18 +610,27 @@ export function resolveComposerProviderSelection(input: {
   };
 }
 
-export function getAntigravitySendBlockReason(
+export function getProviderSendBlockReason(
   provider:
-    | Pick<ServerProvider, "driver" | "installed" | "auth" | "models" | "status">
+    | Pick<
+        ServerProvider,
+        "driver" | "displayName" | "installed" | "auth" | "models" | "status" | "setup"
+      >
     | null
     | undefined,
   model: string,
   resolve: MessageResolver = m,
 ): string | null {
-  if (provider?.driver !== "antigravity") return null;
-  if (!provider.installed) {
-    return resolve(msg("Install Antigravity in provider settings before sending."));
+  if (!provider) return null;
+  if (
+    provider.driver === "antigravity"
+      ? !provider.installed
+      : provider.setup?.canInstall === true && isProviderKnownMissing(provider)
+  ) {
+    const name = provider.displayName?.trim() || formatProviderDriverKindLabel(provider.driver);
+    return resolve(msg`Install ${{ provider: name }} in provider settings before sending.`);
   }
+  if (provider.driver !== "antigravity") return null;
   if (provider.auth.status === "unauthenticated") {
     return resolve(msg("Sign in to Antigravity in provider settings before sending."));
   }

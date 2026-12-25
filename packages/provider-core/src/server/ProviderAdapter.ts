@@ -506,6 +506,8 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
     detachedThreadId: Schema.optional(ThreadId),
     /** Set when N9 raised this itself; unset when the adapter reported its runtime failing. */
     raisedByN9: Schema.optional(Schema.Boolean),
+    /** Why N9 released the session. Users see it, so it holds only text N9 wrote. */
+    releaseDetail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -518,6 +520,7 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
 const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
   "attachment_unreadable",
+  "startup_unanswered",
 ]);
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 
