@@ -972,9 +972,13 @@ describe("Claude endpoint models named in env", () => {
       ["API.DeepSeek.com", true],
       ["eu.api.deepseek.com", true],
       ["api.siliconflow.cn", true],
+      ["platform.berserkapi.com", true],
+      ["api.berserkapi.com", true],
       ["openrouter.ai", false],
       ["deepseek.com.evil.test", false],
       ["notdeepseek.com", false],
+      ["berserkapi.com.evil.test", false],
+      ["notberserkapi.com", false],
     );
     fc.assert(
       fc.property(fc.array(rowArb, { maxLength: 10 }), hostArb, (models, [host, pure]) => {
