@@ -322,7 +322,7 @@ const override = Effect.fn("checkChanged.override")(function* (
 
 // Tests that read a doc; a changed doc has no test beside it to select them.
 export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/n9-connect-troubleshooting.md")
+  files.includes("docs/operations/07_connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 

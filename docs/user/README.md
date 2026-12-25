@@ -35,7 +35,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 1. **Install N9** on the machine where your agents will run ([Install N9](./install.md)).
 2. **Set up at least one agent** via the [Welcome page](./welcome-page.md) or **Settings → Providers** (for example, `claude auth login` or `codex login`), or [sign in to Berserk](./berserk.md).
 3. **Open or clone a project** and start a thread ([Working with threads](./thread-sidebar.md)).
-4. **Optional — connect your phone or another computer**: Run `n9 up` on the host or enable **N9 Connect** in **Settings → Sharing & access** ([Remote access](./remote-access.md)).
+4. **Optional — connect your phone or another computer**: Run `n9 up --lan` on the host or turn on **Settings → Sharing & access → Network access** ([Remote access](./remote-access.md)).
 
 ---
 
@@ -103,8 +103,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ### Remote, mobile & integrations
 
-- [Remote access](./remote-access.md) — N9 Connect, LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
-- [N9 Connect troubleshooting](./n9-connect-troubleshooting.md) — Diagnosing tunnel, port 7844, DNS, clock, and account errors.
+- [Remote access](./remote-access.md) — LAN/Tailscale pairing, desktop SSH, multi-route failover, load balancing, and linked environments.
 - [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to N9 over MCP, plus `n9 thread` host scripting.

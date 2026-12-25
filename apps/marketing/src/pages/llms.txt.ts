@@ -53,9 +53,11 @@ ${links.join("\n")}
 
 ## Policies
 
-- [Security policy](${absoluteUrl("/security-policy")})
-- [Privacy policy](${absoluteUrl("/privacy-policy")})
-- [Terms of service](${absoluteUrl("/terms-of-service")})
+- [Security policy](${absoluteUrl("/security-policy")})${
+    SITE.legal
+      ? `\n- [Privacy policy](${absoluteUrl("/privacy-policy")})\n- [Terms of service](${absoluteUrl("/terms-of-service")})`
+      : ""
+  }
 `;
 };
 

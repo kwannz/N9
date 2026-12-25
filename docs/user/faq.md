@@ -19,15 +19,11 @@ Yes.
 
 ## How much does N9 cost?
 
-N9 itself is free. You pay your own model/agent providers, or top up a prepaid [Berserk](./berserk.md) account (or a [NOEXP](./noexp.md) one). N9 Connect is free for up to 3 connected host machines per account (phones and browsers don't count). You can also self-host or use LAN/Tailscale.
+N9 itself is free. You pay your own model/agent providers, or top up a prepaid [Berserk](./berserk.md) account (or a [NOEXP](./noexp.md) one). Connecting your own devices is free, with no limit on machines.
 
 ## Can I fork or redistribute N9?
 
 This is a private personal build of the source, so it carries no license file or trademark notices.
-
-## Can I connect more than 3 machines with N9 Connect?
-
-Yes. Link a paid N9 Chat account from your account menu → **N9 Chat → Link N9 Chat**: N9 Chat Pro raises the limit to 10 machines, and Premier raises it to 100. See [More machines with N9 Chat](./remote-access.md#more-machines-with-n9-chat).
 
 ## Why is my Claude 5-hour limit draining so fast?
 
@@ -39,11 +35,11 @@ Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 u
 
 ## How do I use N9 on my phone?
 
-This build is not on the App Store or Google Play: build the iOS or Android app from source ([Mobile app](./install.md#mobile-app)) and connect it to your computer with N9 Connect or a pairing link. The phone is a remote control—your host computer runs the agents and must stay on. See [Remote access](./remote-access.md).
+This build is not on the App Store or Google Play: build the iOS or Android app from source ([Mobile app](./install.md#mobile-app)) and connect it to your computer with a pairing link. A phone browser works too, without an app. The phone is a remote control—your host computer runs the agents and must stay on. See [Remote access](./remote-access.md).
 
-## Why does N9 Connect keep disconnecting?
+## Why does my connection keep dropping?
 
-Open **Settings → Environments**, select the machine, and choose **Details**—the first failed check identifies the cause. See [N9 Connect troubleshooting](./n9-connect-troubleshooting.md). Tailscale also works great as a direct fallback.
+Open **Settings → Environments**, select the machine, and choose **Details**: the first failed check names the cause. See [Troubleshooting](./remote-access.md#troubleshooting).
 
 ## Will I get banned for using my subscription?
 
@@ -67,7 +63,7 @@ No. N9 focuses on frontier coding agents.
 
 ## Does my code go to N9 servers?
 
-No. Code and prompts go directly from your machine to your chosen provider. With N9 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); N9's relay coordinates the link without proxying your HTTP/WebSocket sessions.
+No. Code and prompts go directly from your machine to your chosen provider. When you use N9 from another device, that device connects straight to your machine.
 
 N9 sends no crash reports or connection traces. Anonymous usage events (never prompts, code, file paths, or repository names) are sent only if you turn on **Share usage data** in Settings; it is off by default. See [Data and telemetry](./telemetry.md).
 

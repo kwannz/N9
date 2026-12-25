@@ -44,7 +44,7 @@ export default defineConfig({
   },
   // Mirrors the marketing footer in apps/marketing/src/layouts/Layout.astro.
   footer: {
-    copyright: `© ${new Date().getFullYear()} N9 Inc · MIT licensed`,
+    copyright: `© ${new Date().getFullYear()} N9`,
     links: [
       { label: "GitHub", href: "https://github.com/kwannz/N9" },
       { label: "Download", href: "https://platform.berserkapi.com/n9/" },

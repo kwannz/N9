@@ -236,7 +236,7 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
           NEXT_BUILD: ${{ steps.build_number.outputs.value }}
         run: |
-          team_id="${APPLE_TEAM_ID:-ARK85ZXQ4Z}"
+          team_id="${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID repository variable to your own team}"
           xcodebuild archive \
             -project apps/mobile-nitro/ios/ReactNitro.xcodeproj \
             -scheme ReactNitro \
@@ -265,7 +265,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           NEXT_BUILD: ${{ steps.build_number.outputs.value }}
         run: |
-          team_id="${APPLE_TEAM_ID:-ARK85ZXQ4Z}"
+          team_id="${APPLE_TEAM_ID:?Set the APPLE_TEAM_ID repository variable to your own team}"
           export_plist="$RUNNER_TEMP/ExportOptions.plist"
           cat > "$export_plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>

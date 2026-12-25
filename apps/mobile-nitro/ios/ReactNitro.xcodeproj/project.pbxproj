@@ -348,7 +348,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = "N9 Nitro Dev";
 				APP_URL_SCHEME = "n9nitro-dev";
@@ -385,7 +385,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = ReactNitro/ReactNitro.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				APP_DISPLAY_NAME = "N9 Nitro";
 				APP_URL_SCHEME = n9nitro;
@@ -424,7 +424,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -452,7 +452,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -480,7 +480,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
@@ -508,7 +508,7 @@
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 47;
-				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
+				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;

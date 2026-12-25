@@ -6,15 +6,14 @@ See [Install N9](./install.md#command-line) for installation (`curl -fsSL https:
 
 ## Running and connecting
 
-| Command                  | Description                                                                                                                      |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `n9 [path]` / `n9 start` | Start a foreground server and open the web app (optionally in a project directory).                                              |
-| `n9 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
-| `n9 app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
-| `n9 up`                  | Interactive setup for remote access (N9 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `n9 connect`             | Manage N9 Connect (`n9 connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                     |
-| `n9 status`              | Show how other devices can reach this host (`--json`).                                                                           |
-| `n9 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
+| Command                  | Description                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `n9 [path]` / `n9 start` | Start a foreground server and open the web app (optionally in a project directory).                          |
+| `n9 serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`). |
+| `n9 app [path]`          | Open a directory as a project/thread in the running desktop app.                                             |
+| `n9 up`                  | Interactive setup for remote access plus background service (`--lan`, `--no-lan`, `--yes`).                  |
+| `n9 status`              | Show how other devices can reach this host (`--json`).                                                       |
+| `n9 pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                |
 
 ## Background service and updates
 
@@ -38,7 +37,7 @@ See [Install N9](./install.md#command-line) for installation (`curl -fsSL https:
 | Command          | Description                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `n9 environment` | Name this environment on every device (`n9 environment name "Big Box"`, `--reset`), or link peer environments (`link <addr> --pairing-code <code> --access <mode>`, `--from <file>`). |
-| `n9 auth`        | Manage pairing codes, sessions, and N9 Connect device approvals (`pairing create`, `session list/revoke/issue`, `connect-device list/approve/revoke`).                                |
+| `n9 auth`        | Manage pairing codes and sessions (`pairing create`, `session list/revoke/issue`).                                                                                                    |
 | `n9 theme`       | Manage server-published themes (`set <id>`, `clear`, `show`). See [Appearance](./appearance.md#environment-themes).                                                                   |
 | `n9 policy`      | Validate, inspect, and generate MDM/GPO templates for [managed policies](./managed-policy.md) (`check`, `show`, `settings`, `templates`).                                             |
 

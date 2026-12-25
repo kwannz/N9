@@ -176,7 +176,7 @@ const agents = [
 
           <footer class="site-footer">
             <p>© {new Date().getFullYear()} {SITE.publisher}</p>
-            <nav aria-label="Footer"><a href="/">Back to the present</a><a href={GITHUB_REPOSITORY_URL}>GitHub</a><a href="/privacy-policy">Privacy</a><a href="/terms-of-service">Terms</a></nav>
+            <nav aria-label="Footer"><a href="/">Back to the present</a><a href={GITHUB_REPOSITORY_URL}>GitHub</a>{SITE.legal && <><a href="/privacy-policy">Privacy</a><a href="/terms-of-service">Terms</a></>}</nav>
           </footer>
         </main>
 

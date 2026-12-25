@@ -5,6 +5,20 @@
 
 import { BERSERK_GATEWAY_ORIGIN } from "@n9tools/contracts/berserk-origin";
 
+/** 条款与隐私政策的签约主体。四项必须是网站经营者自己的真实信息。 */
+export interface LegalEntity {
+  /** 公司或个人的法定名称。 */
+  entity: string;
+  /** 注册或通信地址；不公开则省略。 */
+  address?: string;
+  /** 有人查收的联系邮箱。 */
+  email: string;
+  /** 适用法律的地区，例如“中国香港”。 */
+  governingLaw: string;
+  /** 生效日期，YYYY-MM-DD。 */
+  effectiveDate: string;
+}
+
 export interface SiteConfig {
   /** 正式域名，带协议、不带尾斜杠。 */
   origin: string;
@@ -18,6 +32,8 @@ export interface SiteConfig {
   securityEmail?: string;
   /** 页脚展示的开源许可证名称；未设置则不展示。 */
   license?: { name: string; url: string };
+  /** 未填写时不生成条款和隐私政策页面，也不显示它们的链接。 */
+  legal?: LegalEntity;
   channels: {
     iosAppStore?: string;
     googlePlay?: string;
@@ -41,6 +57,7 @@ export const SITE = {
   repository: "your-github-name/n9",
   securityEmail: undefined,
   license: undefined,
+  legal: undefined,
   channels: {
     iosAppStore: undefined,
     googlePlay: undefined,
