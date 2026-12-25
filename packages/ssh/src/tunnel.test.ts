@@ -1791,6 +1791,13 @@ const canBind = (port) =>
       const order = runtime.serverVersion.localeCompare(version, "en", { numeric: true });
       if (String(runtime.pid) === b && order >= 0) return;
     } catch {}
+  } else if (helper === "server-idle") {
+    // Holds the helper's exit code; a missing file is an idle server.
+    const work = path.join(process.env.HOME, "server-work");
+    process.exitCode = fs.existsSync(work) ? Number(fs.readFileSync(work, "utf8")) : 0;
+    return;
+  } else if (args[0] === "auth") {
+    return console.log(JSON.stringify({ credential: "paired-by-" + version }));
   }
   process.exitCode = 1;
 })();
@@ -1891,7 +1898,18 @@ const canBind = (port) =>
         });
       const timeoutDuringMigration = (waits: number) =>
         fs.writeFileString(`${home}/migration-timeouts`, String(waits));
-      return { tryConnect, connect, readManagedPid, readServerVersion, timeoutDuringMigration };
+      const setServerWork = (exitCode: 0 | 1 | 3) =>
+        fs.writeFileString(`${home}/server-work`, String(exitCode));
+      return {
+        home,
+        launchedPids,
+        tryConnect,
+        connect,
+        readManagedPid,
+        readServerVersion,
+        timeoutDuringMigration,
+        setServerWork,
+      };
     });
 
   it.live.skipIf(windowsHost)(
@@ -1910,6 +1928,90 @@ const canBind = (port) =>
         assert.equal(pidAfterOlderClient, newerPid);
         assert.equal(yield* readServerVersion, "0.1.6");
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "an update waits until the older server is known to run nothing, then replaces it",
+    () =>
+      Effect.gen(function* () {
+        const launch = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+        const olderPid = yield* launch.connect("0.1.5");
+
+        yield* launch.setServerWork(1);
+        const result = yield* launch.tryConnect("0.1.6");
+        assert.equal(result.exitCode, 0, result.stderr);
+        assert.isTrue(isAlive(olderPid), "the update killed a server that may be working");
+        assert.include(result.stdout, '"updateWaiting":"unknown"');
+
+        yield* launch.setServerWork(0);
+        const newerPid = yield* launch.connect("0.1.6");
+        assert.notEqual(newerPid, olderPid);
+        assert.isFalse(isAlive(olderPid));
+        assert.equal(yield* launch.readServerVersion, "0.1.6");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live.skipIf(windowsHost)(
+    "quitting to install an update leaves a working server, which the new version pairs with",
+    () =>
+      Effect.gen(function* () {
+        const launch = yield* prepareLaunch(["0.1.5", "0.1.6"]);
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = `${launch.home}/.n9/ssh-launch/${yield* remoteStateKey(target)}`;
+        yield* fs.makeDirectory(stateDir, { recursive: true });
+        yield* fs.writeFileString(`${stateDir}/port`, `${yield* freeLoopbackPort}\n`);
+        const testScope = yield* Scope.Scope;
+        const real = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const ssh = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
+          if (args.includes("-N")) return Effect.succeed(makeRunningProcess(() => undefined));
+          if (command._tag !== "StandardCommand") return Effect.die("unexpected pipeline");
+          return real
+            .spawn(
+              ChildProcess.make("/bin/sh", ["-c", args.slice(args.indexOf("--") + 2).join(" ")], {
+                env: { HOME: launch.home, SHELL: "/bin/unknown" },
+                ...(command.options.stdin === undefined ? {} : { stdin: command.options.stdin }),
+              }),
+            )
+            .pipe(Effect.provideService(Scope.Scope, testScope));
+        });
+        // One run of the app: connect, look at the host, quit.
+        const runApp = (archiveVersion: string, workAtQuit: 0 | 3) =>
+          Effect.gen(function* () {
+            const manager = yield* SshTunnel.SshEnvironmentManager;
+            const bootstrap = yield* manager.ensureEnvironment(target, { issuePairingToken: true });
+            const pid = Number(yield* fs.readFileString(`${stateDir}/pid`));
+            launch.launchedPids.add(pid);
+            yield* launch.setServerWork(workAtQuit);
+            return { bootstrap, pid };
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                NodeServices.layer,
+                NodeCrypto.layer,
+                Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, ssh),
+                Layer.succeed(HttpClient.HttpClient, testHttpClient),
+                Layer.succeed(NetService.NetService, testNetService),
+                SshAuth.SshPasswordPrompt.disabledLayer,
+                SshTunnel.SshEnvironmentManager.layer({
+                  resolveCliRunner: Effect.succeed({ archiveVersion }),
+                }),
+              ),
+            ),
+            Effect.scoped,
+          );
+
+        const older = yield* runApp("0.1.5", 3);
+        assert.isTrue(isAlive(older.pid), "quitting stopped a server that was working");
+
+        const updated = yield* runApp("0.1.6", 0);
+        assert.equal(updated.pid, older.pid);
+        assert.equal(updated.bootstrap.serverUpdateWaiting, "busy");
+        assert.equal(updated.bootstrap.pairingToken, "paired-by-0.1.5");
+        assert.isFalse(isAlive(older.pid), "quitting left an idle server running");
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.live.skipIf(windowsHost)("a newer client waits for the replacement server to migrate", () =>

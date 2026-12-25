@@ -52,7 +52,7 @@ import {
   entryWithLabel,
   entryWithRoutes,
   findRouteToSameAddress,
-  hasSavedBearerRoute,
+  canRetryUnsupported,
   isRelayLearnedRoute,
   mergeLearnedRoutes,
   routesAfterRemoving,
@@ -1199,7 +1199,7 @@ export const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const entry = yield* getEntry(environmentId);
         const retryUnsupported = enabled && entry.unsupportedReason !== undefined;
-        if (retryUnsupported && !hasSavedBearerRoute(entry)) {
+        if (retryUnsupported && !canRetryUnsupported(entry)) {
           return yield* new ConnectionBlockedError({
             reason: "unsupported",
             detail: entry.unsupportedReason,

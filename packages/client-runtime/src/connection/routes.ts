@@ -284,9 +284,16 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
   return routeHttpBaseUrl(route);
 }
 
-/** Learned routes alone must not make relay environments manually retryable. */
-export const hasSavedBearerRoute = (entry: ConnectionCatalogEntry) =>
-  connectionRoutes(entry).some((r) => !isLearned(r) && r.target._tag === "BearerConnectionTarget");
+/**
+ * Learned routes alone must not make relay environments manually retryable. An SSH route is
+ * retryable because connecting over it can replace the host's server.
+ */
+export const canRetryUnsupported = (entry: ConnectionCatalogEntry) =>
+  connectionRoutes(entry).some(
+    (r) =>
+      !isLearned(r) &&
+      (r.target._tag === "BearerConnectionTarget" || r.target._tag === "SshConnectionTarget"),
+  );
 
 export function hasRelayRoute(
   entry: Pick<ConnectionCatalogEntry, "target" | "alternateRoutes">,

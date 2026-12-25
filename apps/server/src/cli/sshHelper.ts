@@ -1,9 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- port probes are Promise helpers over raw node:net sockets and a node:http request
 // oxlint-disable effecttsgo/global-timers -- wait-ready polls in a plain async loop that sleeps between probes
 // oxlint-disable effecttsgo/global-date-in-effect -- the wait-ready deadline is tracked inside a plain async loop wrapped in Effect.promise
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -174,6 +178,85 @@ const keepServer = Command.make("keep-server", {
   ),
 );
 
+// Work a server's exit ends. Queued runs and pull request watches survive a restart. Only columns
+// every V2 database has, because the server that owns this one can be older than this helper.
+const RUNNING_WORK_SQL = `
+  SELECT (
+    EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+    )
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_threads
+      WHERE CASE WHEN json_valid(payload_json)
+        THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    )
+  ) AS running`;
+
+const hasRunningAgentWork = (databasePath: string) => {
+  const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    return db.prepare(RUNNING_WORK_SQL).get()?.running !== 0;
+  } finally {
+    db.close();
+  }
+};
+
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/** Whether a terminal of server `pid` runs a command. An idle shell reopens with its history. */
+const hasRunningTerminalWork = async (pid: number) => {
+  const { stdout } = await execFile("ps", ["-eo", "pid=,ppid=,tpgid=,comm="], {
+    timeout: 10_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const foregroundGroups = new Map<number, number>();
+  const table = stdout.replace(
+    /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+/gmu,
+    (_match, childPid: string, parentPid: string, group: string) => {
+      foregroundGroups.set(Number(childPid), Number(group));
+      return `${childPid} ${parentPid} `;
+    },
+  );
+  if (!foregroundGroups.has(pid)) throw new Error(`ps does not list the server ${pid}.`);
+  // Loaded here because every other helper runs without the terminal stack.
+  const { deriveSubprocessInspectResult, parsePosixProcessTable } =
+    await import("../terminal/Manager.ts");
+  const snapshot = parsePosixProcessTable(table);
+  return (snapshot.childrenByParent.get(pid) ?? []).some((child) => {
+    // Agents talk over pipes; only a terminal's process has a terminal of its own.
+    const group = foregroundGroups.get(child) ?? 0;
+    // `ps` means a POSIX host, and those are all read alike.
+    return (
+      group > 0 &&
+      deriveSubprocessInspectResult(snapshot, child, "sh", "linux", group).hasRunningSubprocess
+    );
+  });
+};
+
+export const serverHasRunningWork = async (baseDir: string, pid: number) =>
+  hasRunningAgentWork(NodePath.join(baseDir, "userdata", "statev2.sqlite")) ||
+  (await hasRunningTerminalWork(pid));
+
+/** Exits 0 when server `pid` runs nothing and 3 when it does; any other exit means unknown. */
+const serverIdle = Command.make("server-idle", {
+  baseDir: Argument.String("base-dir"),
+  pid: Argument.Int("pid"),
+}).pipe(
+  Command.withHandler(({ baseDir, pid }) =>
+    Effect.promise(async () => {
+      try {
+        if (await serverHasRunningWork(baseDir, pid)) process.exitCode = 3;
+      } catch (error) {
+        process.stderr.write(`${String(error)}\n`);
+        process.exitCode = 1;
+      }
+    }),
+  ),
+);
+
 const updateRemaining = Command.make("update-remaining", {
   markerFile: Argument.String("marker-file"),
 }).pipe(
@@ -211,5 +294,6 @@ export const sshHelperCommand = Command.make("__ssh-helper").pipe(
     updateRemaining,
     homeOwned,
     keepServer,
+    serverIdle,
   ]),
 );
