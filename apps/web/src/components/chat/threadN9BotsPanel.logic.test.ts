@@ -31,18 +31,17 @@ import {
   type RoomActivityThreadShell,
 } from "./threadN9BotsPanel.logic";
 
-const driverKinds = ["n9", "pi", "claudeAgent", "codex", "antigravity", "opencode"] as const;
-const instanceIds = ["n9", "n9-harness", "pi", "claudeAgent", "codex", "relay-1"] as const;
+const driverKinds = ["pi", "claudeAgent", "codex", "antigravity", "opencode"] as const;
+const instanceIds = ["pi", "claudeAgent", "codex", "relay-1"] as const;
 const hints = [undefined, "pi", "claude", "codex", "antigravity", "unknown"] as const;
 const modelSlugs = [
   "deepseek-flash",
-  "n9-harness/deepseek-flash",
   "gpt-5.3-codex",
   "claude-sonnet-4-5",
   "gemini-2.5-pro",
 ] as const;
 
-const aliasSlug = fc.constantFrom("deepseek-flash", "n9-harness/deepseek-flash", "alias-one");
+const aliasSlug = fc.constantFrom("deepseek-flash", "alias-one");
 
 const choiceArb: fc.Arbitrary<BotModelChoice> = fc
   .tuple(
@@ -75,11 +74,6 @@ const hintArb: fc.Arbitrary<{ agentHint?: string; defaultModel?: ModelSelection 
   });
 
 const matchesHint = (choice: BotModelChoice, hint: string): boolean => {
-  if (hint === "pi")
-    return (
-      ["n9", "pi", "n9-harness"].includes(choice.driverKind) ||
-      ["n9", "pi", "n9-harness"].includes(choice.instanceId)
-    );
   if (hint === "claude")
     return (
       ["claudeAgent", "claude"].includes(choice.driverKind) ||
@@ -138,17 +132,17 @@ describe("selectPreferredBotModel", () => {
     );
   });
 
-  it("同时匹配 n9-harness/ 前缀、裸 slug 与模型 aliases", () => {
+  it("同时匹配 slug 与模型 aliases", () => {
     const entries = [
       {
-        instanceId: ProviderInstanceId.make("n9-harness"),
-        driverKind: ProviderDriverKind.make("n9"),
-        displayName: "N9 Harness",
+        instanceId: ProviderInstanceId.make("pi"),
+        driverKind: ProviderDriverKind.make("pi"),
+        displayName: "Pi",
         enabled: true,
         isAvailable: true,
         models: [
           {
-            slug: "n9-harness/deepseek-flash",
+            slug: "deepseek/deepseek-flash",
             name: "DeepSeek Flash",
             aliases: ["deepseek-flash"],
           },
@@ -162,7 +156,7 @@ describe("selectPreferredBotModel", () => {
       selectPreferredBotModel(
         {
           defaultModel: {
-            instanceId: ProviderInstanceId.make("n9-harness"),
+            instanceId: ProviderInstanceId.make("pi"),
             model: "deepseek-flash",
           },
         },
@@ -175,8 +169,8 @@ describe("selectPreferredBotModel", () => {
         {
           agentHint: "pi",
           defaultModel: {
-            instanceId: ProviderInstanceId.make("n9-harness"),
-            model: "n9-harness/deepseek-flash",
+            instanceId: ProviderInstanceId.make("pi"),
+            model: "deepseek/deepseek-flash",
           },
         },
         choices,
@@ -195,9 +189,9 @@ describe("selectPreferredBotModel", () => {
   it("botModelChoices 只展平启用且可用、支持文本生成的模型", () => {
     const choices = botModelChoices([
       {
-        instanceId: ProviderInstanceId.make("n9"),
-        driverKind: ProviderDriverKind.make("n9"),
-        displayName: "N9 Harness",
+        instanceId: ProviderInstanceId.make("pi"),
+        driverKind: ProviderDriverKind.make("pi"),
+        displayName: "Pi",
         enabled: true,
         isAvailable: true,
         models: [
@@ -214,7 +208,7 @@ describe("selectPreferredBotModel", () => {
         models: [{ slug: "claude-sonnet-4-5", name: "Sonnet" }],
       },
     ]);
-    expect(choices.map((choice) => choice.key)).toEqual(["n9:deepseek-chat"]);
+    expect(choices.map((choice) => choice.key)).toEqual(["pi:deepseek-chat"]);
   });
 
   it("无匹配时回退到可用模型，未知 agentHint 落回首个可用项", () => {
@@ -245,15 +239,15 @@ describe("selectPreferredBotModel", () => {
         [
           {
             ...choices[0]!,
-            key: "n9:first",
-            instanceId: ProviderInstanceId.make("n9"),
+            key: "pi:first",
+            instanceId: ProviderInstanceId.make("pi"),
             model: "first",
           },
           choices[0]!,
         ],
-        { instanceId: ProviderInstanceId.make("n9"), model: "first" },
+        { instanceId: ProviderInstanceId.make("pi"), model: "first" },
       ),
-    ).toMatchObject({ instanceId: ProviderInstanceId.make("n9"), model: "first" });
+    ).toMatchObject({ instanceId: ProviderInstanceId.make("pi"), model: "first" });
   });
 });
 

@@ -142,21 +142,12 @@ export function customModelContextWindow(
   if (!Array.isArray(customModels)) return null;
   const target = model.trim();
   if (target === "") return null;
-  const n9Harness = instance?.driver === "n9";
   for (const entry of customModels) {
     if (typeof entry === "string") continue;
     if (typeof entry !== "object" || entry === null) continue;
     const record = entry as { readonly slug?: unknown; readonly contextWindow?: unknown };
     if (typeof record.slug !== "string") continue;
-    const entrySlug = record.slug.trim();
-    const matches =
-      entrySlug === target ||
-      (n9Harness &&
-        ((target.startsWith("n9-harness/") && entrySlug === target.slice("n9-harness/".length)) ||
-          `n9-harness/${entrySlug}` === target ||
-          (entrySlug.startsWith("n9-harness/") &&
-            entrySlug.slice("n9-harness/".length) === target)));
-    if (!matches) continue;
+    if (record.slug.trim() !== target) continue;
     const configured = positiveFinite(record.contextWindow);
     if (configured !== null) return configured;
   }

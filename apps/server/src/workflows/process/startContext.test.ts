@@ -383,7 +383,7 @@ describe("stronger model fallback ladder", () => {
 
 describe("dedicated plan mode capability", () => {
   it("disables dedicated plan mode for drivers without a toggle or an explicit off toggle", () => {
-    for (const driver of ["pi", "n9", "muse", "kiro", "fx"]) {
+    for (const driver of ["pi", "muse", "kiro", "fx"]) {
       expect(supportsDedicatedPlanMode(driver)).toBe(false);
       expect(supportsDedicatedPlanMode(driver, true)).toBe(false);
     }
@@ -400,7 +400,6 @@ describe("dedicated plan mode capability", () => {
       "codex",
       "cursor",
       "pi",
-      "n9",
       "muse",
       "kiro",
       "fx",
@@ -412,7 +411,7 @@ describe("dedicated plan mode capability", () => {
       fc.property(driverArb, toggleArb, (driver, toggle) => {
         const expected =
           toggle !== false &&
-          (driver === undefined || !["pi", "n9", "muse", "kiro", "fx"].includes(driver));
+          (driver === undefined || !["pi", "muse", "kiro", "fx"].includes(driver));
         expect(supportsDedicatedPlanMode(driver, toggle)).toBe(expected);
       }),
       { numRuns: 80, seed: 0x51a7_0513 },
@@ -449,7 +448,6 @@ const lookup = (overrides: Partial<ProcessStartLookup> = {}): ProcessStartLookup
       models:
         instanceId === "claude" ? [{ slug: "work-a" }, { slug: "work-b" }] : [{ slug: "deepseek" }],
     }),
-  conformanceTier: () => Effect.undefined,
   ...overrides,
 });
 
@@ -535,8 +533,7 @@ describe("process start guards", () => {
               workflowsEnabled: true,
               providerInstances: {
                 deepseek: {
-                  driver: "n9",
-                  config: { baseUrl: "https://api.deepseek.com", protocol: "openai" },
+                  driver: "pi",
                 },
               },
             }),
@@ -570,7 +567,7 @@ describe("process start guards", () => {
             workflowsEnabled: true,
             providerInstances: {
               pi: { driver: "pi" },
-              harness: { driver: "n9" },
+              harness: { driver: "opencode", enabled: true },
             },
           }),
           providerSnapshot: (instanceId) =>
@@ -586,43 +583,6 @@ describe("process start guards", () => {
         ],
       });
     }),
-  );
-
-  effectIt.effect(
-    "reads the conformance cache under the bare model slug a harness thread carries",
-    () =>
-      Effect.gen(function* () {
-        let asked: string | undefined;
-        const failure = yield* Effect.flip(
-          enrichProcessStart(
-            input(),
-            lookup({
-              threadShell: () =>
-                Effect.succeed({
-                  projectId: "project-1",
-                  runtimeMode: "approval-required",
-                  branch: "fix/rate-limit",
-                  worktreePath: null,
-                  modelSelection: { instanceId: "claude", model: "n9-harness/deepseek-flash" },
-                }),
-              settings: Effect.succeed({
-                roleModels: "",
-                workflowsEnabled: true,
-                providerInstances: {
-                  claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
-                },
-              }),
-              conformanceTier: (question) => {
-                asked = question.model;
-                return Effect.succeed(question.model === "deepseek-flash" ? "C" : undefined);
-              },
-            }),
-          ),
-        );
-        expect(asked).toBe("deepseek-flash");
-        expect(failure).toBeInstanceOf(ProcessStartRefused);
-        expect(failure.message).toContain("tier C");
-      }),
   );
 
   effectIt.effect("fails closed when the settings cannot be read", () =>
@@ -701,7 +661,7 @@ describe("process start guards", () => {
     }),
   );
 
-  effectIt.effect("drops an escalation model the conformance report rates C", () =>
+  effectIt.effect("resolves a cross-instance escalation model to the instance advertising it", () =>
     Effect.gen(function* () {
       const enriched = yield* enrichProcessStart(
         input(),
@@ -710,50 +670,18 @@ describe("process start guards", () => {
             roleModels: "bug-fix: work-a, deepseek-pro",
             workflowsEnabled: true,
             providerInstances: {
-              claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
-              pi: { driver: "deepseek" },
-            },
-          }),
-          providerSnapshot: (instanceId) =>
-            Effect.succeed({
-              models:
-                instanceId === "claude"
-                  ? [{ slug: "work-a" }, { slug: "n9-harness/deepseek-pro" }]
-                  : [{ slug: "deepseek" }],
-            }),
-          conformanceTier: (question) =>
-            Effect.succeed(question.model === "deepseek-pro" ? "C" : undefined),
-        }),
-      );
-      expect(enriched.payload).not.toHaveProperty("strongerModel");
-    }),
-  );
-
-  effectIt.effect("resolves a cross-instance escalation model to the instance advertising it", () =>
-    Effect.gen(function* () {
-      const enriched = yield* enrichProcessStart(
-        input(),
-        lookup({
-          settings: Effect.succeed({
-            roleModels: "bug-fix: work-a, n9-harness/deepseek-pro",
-            workflowsEnabled: true,
-            providerInstances: {
               claude: { driver: "anthropic" },
-              harness: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
+              pi: { driver: "pi" },
             },
           }),
           providerSnapshot: (instanceId) =>
             Effect.succeed({
-              models:
-                instanceId === "claude"
-                  ? [{ slug: "work-a" }]
-                  : [{ slug: "n9-harness/deepseek-pro" }],
+              models: instanceId === "claude" ? [{ slug: "work-a" }] : [{ slug: "deepseek-pro" }],
             }),
-          conformanceTier: () => Effect.undefined,
         }),
       );
       expect(enriched.payload).toMatchObject({
-        strongerModel: { instanceId: "harness", model: "n9-harness/deepseek-pro" },
+        strongerModel: { instanceId: "pi", model: "deepseek-pro" },
       });
     }),
   );
@@ -766,53 +694,6 @@ describe("process start guards", () => {
         { task: "Fix the checkout loop." },
       );
       expect(enriched.payload).toMatchObject({ task: "Fix the checkout loop." });
-    }),
-  );
-
-  effectIt.effect("refuses a model the conformance report rates C", () =>
-    Effect.gen(function* () {
-      const failure = yield* Effect.flip(
-        enrichProcessStart(
-          input(),
-          lookup({
-            settings: Effect.succeed({
-              roleModels: "",
-              workflowsEnabled: true,
-              providerInstances: {
-                claude: { driver: "n9", config: { baseUrl: "http://x", protocol: "openai" } },
-              },
-            }),
-            conformanceTier: () => Effect.succeed("C"),
-          }),
-        ),
-      );
-      expect(failure).toBeInstanceOf(ProcessStartRefused);
-      expect(failure.message).toContain("tier C");
-    }),
-  );
-
-  effectIt.effect("reads the conformance identity with the probe writer's decoded defaults", () =>
-    Effect.gen(function* () {
-      let asked: { readonly baseUrl: string; readonly protocol: string } | undefined;
-      yield* enrichProcessStart(
-        input(),
-        lookup({
-          settings: Effect.succeed({
-            roleModels: "",
-            workflowsEnabled: true,
-            providerInstances: {
-              // No protocol key: the form leaves the default out of the stored config.
-              claude: { driver: "n9", config: { baseUrl: "https://api.deepseek.com" } },
-            },
-          }),
-          conformanceTier: (question) => {
-            asked = question;
-            return Effect.undefined;
-          },
-        }),
-      );
-      expect(asked?.protocol).toBe("openai-chat");
-      expect(asked?.baseUrl).toBe("https://api.deepseek.com");
     }),
   );
 });
@@ -885,15 +766,12 @@ describe("process reviewer vendor (D17)", () => {
               workflowsEnabled: true,
               providerInstances: {
                 pi: { driver: "pi" },
-                n9: {
-                  driver: "n9",
-                  config: { baseUrl: `https://${host}/v1`, protocol: "openai" },
-                },
+                opencode: { driver: "opencode" },
               },
             }),
             providerSnapshot: (instanceId) =>
               Effect.succeed({
-                driver: instanceId === "pi" ? "pi" : "n9",
+                driver: instanceId === "pi" ? "pi" : "opencode",
                 auth: { endpoint: `https://${host}/v1` },
                 models: [{ slug: model }],
               }),

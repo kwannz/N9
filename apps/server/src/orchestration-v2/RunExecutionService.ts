@@ -3,7 +3,6 @@
 // 不变量：驱动不原生消费 appContext 时，MCP 与 workflow 条目必须经信封转义内联到当轮输入，绝不静默丢弃；
 //           原生驱动保持 appContext 通道，roomAppContext 语义不变；resumeTurn 同样不得丢失上下文。
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
-import { escapeEnvelopeBody, wrapEnvelope } from "@n9tools/harness-core/compaction";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import {
   isDelegatedAppThread,
@@ -800,7 +799,6 @@ export const NATIVE_APP_CONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "codex",
   "acp",
   "acpRegistry",
-  "n9",
 ]);
 
 type AppContextCapabilitySource = {
@@ -844,17 +842,26 @@ const escapeAttribute = (value: string): string =>
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
 
+/**
+ * Neutralizes every opener/closer of the model-visible envelope tag families by escaping its
+ * leading `<`. The lookahead tolerates leading whitespace/backslashes, an optional slash, and
+ * attributes, so unclosed, nested, case/whitespace/backslash variants and tags assembled from
+ * multiple fragments are all inert once the surrounding envelope wraps this text.
+ */
+export function escapeEnvelopeBody(text: string): string {
+  return text.replace(
+    /<(?=[\\\s]*\/?[\\\s]*(?:system-reminder|room-(?:data|context)|room_(?:context|identity|roster|state|summary)|external_|conversation))/giu,
+    "&lt;",
+  );
+}
+
 const renderInlineAppContext = (entries: ReadonlyArray<TurnAppContextEntry>): string =>
   entries
     .map((entry) => {
       const key = entry.key.replace(/[^\w.-]/gu, "_") || "context";
       const updatedAt =
         entry.updatedAt === undefined ? "" : ` updated_at="${escapeAttribute(entry.updatedAt)}"`;
-      return wrapEnvelope(
-        `<external_${key}${updatedAt}>`,
-        `</external_${key}>`,
-        escapeEnvelopeBody(entry.text),
-      );
+      return `<external_${key}${updatedAt}>\n${escapeEnvelopeBody(entry.text)}\n</external_${key}>`;
     })
     .join("\n");
 

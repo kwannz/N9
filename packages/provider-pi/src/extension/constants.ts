@@ -66,16 +66,3 @@ export function n9ExtensionEnv(name: string): string | undefined {
   const value = process.env[name];
   return value && value.length > 0 ? value : undefined;
 }
-
-/** N9 Harness 权限扩展成功注册后写入的进程内标记；未写入时基础扩展必须继续审批。 */
-export const N9_PERMISSIONS_ACTIVE_GLOBAL = "__n9HarnessPermissionsActive";
-
-/**
- * 基础扩展在本轮 `session_before_compact` 接受了 N9 预制压缩时置真。
- * 压缩绑定后于基础扩展执行，据此让路，避免覆盖 N9 已付模型调用生成的摘要。
- */
-export const N9_PREPARED_COMPACTION_USED_GLOBAL = "__n9PreparedCompactionUsedThisEmit";
-
-export function n9HarnessPermissionsLoaded(): boolean {
-  return (globalThis as Record<string, unknown>)[N9_PERMISSIONS_ACTIVE_GLOBAL] === true;
-}

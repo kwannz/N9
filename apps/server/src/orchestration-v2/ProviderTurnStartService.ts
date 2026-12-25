@@ -47,7 +47,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import * as ServerConfig from "../config.ts";
+import type * as ServerConfig from "../config.ts";
 import {
   DYNAMIC_WORKFLOW_PERMISSION_APP_CONTEXT_KEY,
   ULTRACODE_WORKFLOWS_OFF_APP_CONTEXT_KEY,
@@ -62,10 +62,6 @@ import {
   ultracodeOptionSelected,
 } from "../dynamicWorkflows/permissionSource.ts";
 import type { WorkflowPermission } from "../dynamicWorkflows/permission.ts";
-import {
-  dynamicWorkflowInstanceConfig,
-  dynamicWorkflowThreadAdmission,
-} from "../mcp/toolkits/dynamicWorkflow/admission.ts";
 import {
   CLAUDE_PROVIDER,
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
@@ -517,7 +513,7 @@ const startFailureMessage = (error: Error): string | undefined => {
   );
 };
 
-/** 一轮 workflow appContext 的输入：许可已由来源过滤与 C11 准入定过。 */
+/** 一轮 workflow appContext 的输入：许可已由来源过滤定过。 */
 export interface WorkflowTurnAppContextInput {
   readonly settings:
     | {
@@ -622,7 +618,6 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const serverConfig = yield* ServerConfig.ServerConfig;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1778,7 +1773,6 @@ export const layer: Layer.Layer<
         roomBlock !== null && roomChannel === "appContext"
           ? (() => {
               const updatedAt = DateTime.formatIso(providerMessage.createdAt);
-              const roomKey = (roomId: string) => roomId.replace(/[^\w.-]/gu, "_");
               return [
                 {
                   key: roomContextDelivery("appContext", {
@@ -1788,16 +1782,6 @@ export const layer: Layer.Layer<
                   text: roomBlock.text,
                   updatedAt,
                 },
-                // N9 Harness freezes identity into its static prefix, where compaction cannot reach it.
-                ...(session.driver === "n9" && roomBlock.identityText !== ""
-                  ? [
-                      {
-                        key: `room_identity_${roomKey(roomBlock.roomId)}`,
-                        text: roomBlock.identityText,
-                        updatedAt,
-                      },
-                    ]
-                  : []),
               ];
             })()
           : undefined;
@@ -3515,9 +3499,8 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // P77：把发起许可作为每轮 appContext 交给模型。来源过滤先决定这条消息能不能置位；
-      // 能置位时再走与 /mcp 工具可见性相同的准入，Claude 线程也一样（D14 覆写），
-      // 未过准入的 N9 Harness 线程收不到这条许可提醒。
+      // P77：把发起许可作为每轮 appContext 交给模型，来源过滤决定这条消息能不能置位；
+      // 能打开会话的线程驱动必然已知，所以只剩 Labs → Workflows 开关，Claude 线程也一样（D14 覆写）。
       const workflowSettings = yield* serverSettings.getSettings.pipe(
         Effect.orElseSucceed(() => undefined),
       );
@@ -3553,28 +3536,8 @@ export const layer: Layer.Layer<
               keywordEnabled: workflowSettings.dynamicWorkflowKeywordEnabled,
               ultracode,
             });
-      // 内置默认实例（Claude/Codex/Pi）可能不在 settings.providerInstances 里；用解析后的实例，
-      // 再以本次 provider 会话的驱动兜底，默认实例与自定义实例表现一致。
-      const workflowInstanceConfig =
-        workflowSettings === undefined
-          ? undefined
-          : dynamicWorkflowInstanceConfig(workflowSettings, run.modelSelection.instanceId);
-      const workflowAdmission =
-        workflowPermissionGrant === undefined || workflowSettings === undefined
-          ? undefined
-          : yield* dynamicWorkflowThreadAdmission({
-              workflowsEnabled: workflowSettings.workflowsEnabled,
-              driver: workflowInstanceConfig?.driver ?? session.driver,
-              config: workflowInstanceConfig?.config,
-              model: run.modelSelection.model,
-              instanceId: run.modelSelection.instanceId,
-              providerStatusCacheDir: serverConfig.providerStatusCacheDir,
-            }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
-            );
       const workflowPermission =
-        workflowAdmission?.admitted === true ? workflowPermissionGrant : undefined;
+        workflowSettings?.workflowsEnabled === true ? workflowPermissionGrant : undefined;
       const workflowAppContext = workflowTurnAppContext({
         settings: workflowSettings,
         permission: workflowPermission,

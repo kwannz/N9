@@ -4,7 +4,6 @@ export {
   PI_PROVIDER,
   PiAdapterV2Driver,
   type PiAdapterV2DriverEnv,
-  type PiAdapterV2Injection,
   type PiAdapterV2Options,
   makePiAdapterV2,
 } from "./server/adapter.ts";

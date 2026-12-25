@@ -26,7 +26,6 @@ import { kiroClient } from "@n9tools/provider-kiro/client";
 import { museClient } from "@n9tools/provider-muse/client";
 import { openCodeClient } from "@n9tools/provider-opencode/client";
 import { piClient } from "@n9tools/provider-pi/client";
-import { n9HarnessClient } from "@n9tools/provider-n9/client";
 import {
   readSecretFieldValues,
   SOURCE_CONTROL_HOST_SECRET_FIELDS,
@@ -40,15 +39,9 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[
-    cursorClient,
-    kiroClient,
-    museClient,
-    openCodeClient,
-    piClient,
-    n9HarnessClient,
-    acpRegistryClient,
-  ].map(
+  // Removed driver; instances saved while it existed still hold a key.
+  ["n9", ["apiKey"]],
+  ...[cursorClient, kiroClient, museClient, openCodeClient, piClient, acpRegistryClient].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
@@ -64,6 +57,11 @@ const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
+
+export const providerEnvironmentSecretName = (instanceId: string, variable: string) =>
+  `provider-env-${encode(instanceId)}-${encode(variable)}`;
+export const providerConfigSecretName = (instanceId: string, driver: string, field: string) =>
+  `provider-config-${encode(instanceId)}-${encode(driver)}-${encode(field)}`;
 
 export interface SettingsSecret {
   readonly secretName: string;
@@ -116,7 +114,7 @@ export function mapSettingsSecrets(
       // A secret reference is not itself secret; storage sees the value cleared.
       const reference = typeof variable.value === "string" ? undefined : variable.value;
       const result = map({
-        secretName: `provider-env-${encode(instanceId)}-${encode(variable.name)}`,
+        secretName: providerEnvironmentSecretName(instanceId, variable.name),
         kind: "environment",
         value: typeof variable.value === "string" ? variable.value : "",
         redacted: reference === undefined && variable.valueRedacted === true,
@@ -187,7 +185,7 @@ function mapSecretFieldGroups(
                   config as Record<string, unknown>,
                   providerSecretFields.get(instance.driver) ?? [],
                   (field, serverHost) =>
-                    `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
+                    providerConfigSecretName(instanceId, instance.driver, field) +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),
                 ),
               }
@@ -364,7 +362,7 @@ const hasSavedEnvironmentSecret = (saved: ProviderEnvironmentVariable | undefine
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
-  [n9HarnessClient.driverKind, ["apiKey", "baseUrl"]],
+  ["n9", ["apiKey", "baseUrl"]],
 ]);
 
 /** The secret field bound to an address field for one driver, for the completeness test. */

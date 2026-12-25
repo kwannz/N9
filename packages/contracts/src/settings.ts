@@ -1668,8 +1668,6 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Beta: agents reach HTTP MCP servers N9 signed in to through N9, which adds the sign-in. */
   mcpGatewayEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Beta: the N9 Harness driver, which runs arbitrary endpoints on the Pi runtime. On unless stored false; off hides it. */
-  n9HarnessEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** MCP servers whose sign-in notice the user turned off; new threads no longer show it. */
   dismissedMcpSignIns: Schema.Array(Schema.String).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -2385,7 +2383,6 @@ export const ServerSettingsPatch = Schema.Struct({
   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
   mcpGatewayEnabled: Schema.optionalKey(Schema.Boolean),
-  n9HarnessEnabled: Schema.optionalKey(Schema.Boolean),
   processModeDefault: Schema.optionalKey(Schema.Boolean),
   roleModels: Schema.optionalKey(TrimmedString),
   /** 按线程覆盖流程模式；键值合并，未列出的线程跟 processModeDefault。 */

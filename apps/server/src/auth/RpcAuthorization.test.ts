@@ -60,12 +60,6 @@ describe("RPC authorization scopes", () => {
     }
   });
 
-  it("keeps admission probes, which spend the instance's endpoint key, behind operate scope", () => {
-    expect(requiredScopeForRpcMethod(WS_METHODS.n9HarnessConformanceRun)).toBe(
-      AuthOrchestrationOperateScope,
-    );
-  });
-
   it("keeps model discovery, which sends the instance's stored key, behind provider management", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.providerDiscoverModels)).toBe(
       AuthProvidersManageScope,

@@ -361,7 +361,6 @@ describe("resolveSubagentStopTarget", () => {
       driver: fc.constantFrom(
         ProviderDriverKind.make("claudeAgent"),
         ProviderDriverKind.make("codex"),
-        ProviderDriverKind.make("n9"),
       ),
       canStop: fc.option(fc.boolean(), { nil: undefined }),
       childThreadPresent: fc.boolean(),

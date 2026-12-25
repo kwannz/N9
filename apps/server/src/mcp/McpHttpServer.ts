@@ -1,4 +1,3 @@
-import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -27,10 +26,8 @@ import {
   OrchestratorMcpFailure,
   PreviewAutomationError,
   ProviderInteractionMode,
-  type ProviderInstanceId,
   type RunId,
   RuntimeMode,
-  type ServerSettings as ServerSettingsSnapshot,
   OrchestrationV2LinkedSender,
   ThreadId,
 } from "@n9tools/contracts";
@@ -333,57 +330,6 @@ const withLinkLabel = (
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
-/**
- * `/mcp` 的 dynamic workflow 可见性缓存键（P76）。线程、准入版本或当前选择变化都要重新判定；
- * Labs 开关与实例配置（驱动、端点、密钥）同样是结论的输入，任一变化都不许命中旧键。
- */
-export const dynamicWorkflowVisibilityCacheKey = (input: {
-  readonly threadId: ThreadId;
-  readonly revision: number;
-  readonly selection: { readonly instanceId: string; readonly model: string } | undefined;
-  readonly workflowsEnabled: boolean;
-  readonly instanceConfig: unknown;
-}): string =>
-  [
-    input.threadId,
-    input.revision,
-    input.selection?.instanceId ?? "",
-    input.selection?.model ?? "",
-    input.workflowsEnabled ? "on" : "off",
-    DynamicWorkflowAdmission.dynamicWorkflowInstanceConfigDigest(input.instanceConfig),
-  ].join("\u0000");
-
-/**
- * 一个线程的 dynamic workflow 可见性：先按默认实例规则解析 provider 实例（内置 Claude/Codex/Pi
- * 通常不在 `settings.providerInstances` 里），再走与每轮许可提醒同一条 C11 准入。
- */
-export const dynamicWorkflowVisibleFor = Effect.fn("McpHttpServer.dynamicWorkflowVisibleFor")(
-  function* (input: {
-    readonly settings: ServerSettingsSnapshot;
-    readonly thread: {
-      readonly providerInstanceId: ProviderInstanceId;
-      readonly modelSelection: { readonly model: string };
-    };
-    readonly providerStatusCacheDir: string | undefined;
-  }): Effect.fn.Return<boolean, never, FileSystem.FileSystem | Path.Path> {
-    const instanceConfig = DynamicWorkflowAdmission.dynamicWorkflowInstanceConfig(
-      input.settings,
-      input.thread.providerInstanceId,
-    );
-    // An unknown instance has no driver, so no workflow tool either.
-    if (instanceConfig === undefined) return false;
-    const admission = yield* DynamicWorkflowAdmission.dynamicWorkflowThreadAdmission({
-      workflowsEnabled: input.settings.workflowsEnabled,
-      driver: instanceConfig.driver,
-      config: instanceConfig.config,
-      model: input.thread.modelSelection.model,
-      instanceId: input.thread.providerInstanceId,
-      providerStatusCacheDir: input.providerStatusCacheDir,
-    });
-    return admission.admitted;
-  },
-);
-
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
@@ -403,7 +349,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         agentFeedback: settings?.agentFeedback.mode ?? ("off" as const),
         workflows: settings?.workflowsEnabled ?? false,
         threadGroups: settings?.threadGroupsEnabled ?? false,
-        // dynamic workflow 的实例解析与缓存摘要都要完整设置，随这一次读取带上。
+        // dynamic workflow 的实例解析要完整设置，随这一次读取带上。
         settings,
       };
     }),
@@ -462,43 +408,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? Effect.succeed(false)
         : rooms.value.isMemberThread(threadId).pipe(Effect.orElseSucceed(() => false)),
   });
-  // P76：n9_dynamic_workflow 的可见性。结论按线程缓存一分钟，避免每个 /mcp 请求都读设置与
-  // 准入缓存文件；键里带上开关与实例配置摘要，任一项变化都不会命中旧结论。
-  const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-  const dynamicWorkflowAllowedFor = Effect.fn("McpHttpServer.dynamicWorkflowAllowedFor")(function* (
-    threadId: ThreadId,
-  ) {
-    if (Option.isNone(projections)) return false;
-    const settings = yield* serverSettings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-    if (settings === undefined) return false;
-    const shell = yield* projections.value
-      .getThreadShell(threadId)
-      .pipe(Effect.orElseSucceed(() => null));
-    if (shell === null) return false;
-    return yield* dynamicWorkflowVisibleFor({
-      settings,
-      thread: shell,
-      providerStatusCacheDir: Option.getOrUndefined(serverConfig)?.providerStatusCacheDir,
-    }).pipe(
-      Effect.provide(NodeServices.layer),
-      Effect.orElseSucceed(() => false),
-    );
-  });
-  // 键带上准入版本：写完成 C11 结论后 bump 一次，旧线程缓存立刻失效。
-  const admissionRevision = yield* Effect.serviceOption(
-    DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
-  );
-  const currentAdmissionRevision = Option.isSome(admissionRevision)
-    ? admissionRevision.value.current
-    : Effect.succeed(0);
-  const dynamicWorkflowAllowed = yield* Cache.make({
-    capacity: 1_000,
-    timeToLive: Duration.minutes(1),
-    lookup: (key: string) =>
-      dynamicWorkflowAllowedFor(ThreadId.make(key.split("\u0000")[0] ?? "")).pipe(
-        Effect.orElseSucceed(() => false),
-      ),
-  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -554,39 +463,22 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? false
         : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
     const callingThread = limited.thread;
-    // 读取线程当前模型放进缓存键；投影读取很便宜，换取切模型后立即重新判定。
-    const dynamicWorkflowSelection =
-      callingThread === undefined || Option.isNone(projections)
-        ? undefined
-        : yield* projections.value.getThreadShell(callingThread.threadId).pipe(
-            Effect.map((shell) => shell?.modelSelection ?? undefined),
-            Effect.orElseSucceed(() => undefined),
-          );
-    // 配置与开关也是结论的输入：改了 instance 配置或关了 Labs，旧结论不能继续命中（P76）。
-    // 用解析后的实例（含内置默认实例），否则默认实例只剩空摘要。
-    const dynamicWorkflowInstanceConfig =
-      dynamicWorkflowSelection === undefined || settings === undefined
-        ? undefined
-        : DynamicWorkflowAdmission.dynamicWorkflowInstanceConfig(
-            settings,
-            dynamicWorkflowSelection.instanceId,
-          );
     const dynamicWorkflows =
-      callingThread === undefined
+      callingThread === undefined ||
+      Option.isNone(projections) ||
+      settings === undefined ||
+      !workflows
         ? false
-        : yield* currentAdmissionRevision.pipe(
-            Effect.flatMap((revision) =>
-              Cache.get(
-                dynamicWorkflowAllowed,
-                dynamicWorkflowVisibilityCacheKey({
-                  threadId: callingThread.threadId,
-                  revision,
-                  selection: dynamicWorkflowSelection,
-                  workflowsEnabled: workflows,
-                  instanceConfig: dynamicWorkflowInstanceConfig,
-                }),
-              ),
+        : yield* projections.value.getThreadShell(callingThread.threadId).pipe(
+            Effect.map(
+              (shell) =>
+                shell !== null &&
+                DynamicWorkflowAdmission.dynamicWorkflowAdmitted(
+                  settings,
+                  shell.providerInstanceId,
+                ),
             ),
+            Effect.orElseSucceed(() => false),
           );
     return {
       ...limited,

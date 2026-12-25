@@ -13,13 +13,7 @@ export interface ProcessStartModelSelection {
   readonly supportsPlanMode?: boolean;
 }
 
-const NO_DEDICATED_PLAN_MODE_DRIVERS: ReadonlySet<string> = new Set([
-  "pi",
-  "n9",
-  "muse",
-  "kiro",
-  "fx",
-]);
+const NO_DEDICATED_PLAN_MODE_DRIVERS: ReadonlySet<string> = new Set(["pi", "muse", "kiro", "fx"]);
 
 export const supportsDedicatedPlanMode = (
   driver: string | undefined,

@@ -16,37 +16,37 @@ import {
   type ProviderRelayDiscoveryProtocol,
 } from "@n9tools/contracts";
 
+import { berserkClaudeEnvironment } from "./berserkClaudeInstances.ts";
+
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
 const CODEX = ProviderDriverKind.make("codex");
-const N9 = ProviderDriverKind.make("n9");
-
-/** 网关经 OpenAI 网关按 Chat Completions 转发的平台。 */
-const OPENAI_CHAT_PLATFORMS: ReadonlySet<string> = new Set([
-  "grok",
-  "kimi",
-  "zhipu",
-  "deepseek",
-  "minimax",
-  "opencode_go",
-  "command_code",
-  "cline",
-  "ollama_cloud",
-  /** 粘贴的密钥列出的不是 Claude 也不是 GPT 模型时用它。 */
-  "openai_compatible",
-]);
 
 export interface GatewayPlatformPlan {
-  /** 探测 `/models` 与 N9 Harness 共用的线路协议。 */
+  /** 探测 `/models` 用的线路协议。 */
   readonly protocol: ProviderRelayDiscoveryProtocol;
-  readonly cliDriver: ProviderDriverKind | undefined;
+  readonly driver: ProviderDriverKind;
 }
 
-export function gatewayPlatformPlan(platform: string): GatewayPlatformPlan | undefined {
-  if (platform === "anthropic") return { protocol: "anthropic", cliDriver: CLAUDE };
-  if (platform === "openai") return { protocol: "openai-responses", cliDriver: CODEX };
-  if (OPENAI_CHAT_PLATFORMS.has(platform)) return { protocol: "openai-chat", cliDriver: undefined };
+/**
+ * Berserk 的每个模型都能用 Anthropic 格式访问，所以一律配 Claude Code；NOEXP 只有 Claude 与
+ * GPT 分组有能直接跑的 CLI，其余分组没有对应的 agent。
+ */
+export function gatewayPlatformPlan(
+  gateway: GatewayAccountId,
+  platform: string,
+): GatewayPlatformPlan | undefined {
+  if (gateway === "berserk") return { protocol: "openai-chat", driver: CLAUDE };
+  if (platform === "anthropic") return { protocol: "anthropic", driver: CLAUDE };
+  if (platform === "openai") return { protocol: "openai-responses", driver: CODEX };
   return undefined;
 }
+
+/** 已落盘实例探测模型用的协议：由网关与驱动唯一决定，与登录时一致。 */
+export const gatewayDiscoveryProtocol = (
+  gateway: GatewayAccountId,
+  driver: ProviderDriverKind,
+): ProviderRelayDiscoveryProtocol =>
+  gateway === "berserk" ? "openai-chat" : driver === CODEX ? "openai-responses" : "anthropic";
 
 /** Anthropic 客户端自己补 `/v1`，其余协议的根地址带 `/v1`。 */
 export const gatewayBaseUrl = (origin: string, protocol: ProviderRelayDiscoveryProtocol): string =>
@@ -66,7 +66,7 @@ const instanceId = (
   groupId: number,
 ): ProviderInstanceId =>
   ProviderInstanceId.make(
-    `${gatewayInstancePrefix(gateway)}${driver === CLAUDE ? "claude" : driver === CODEX ? "codex" : "n9"}-${groupId}`,
+    `${gatewayInstancePrefix(gateway)}${driver === CODEX ? "codex" : "claude"}-${groupId}`,
   );
 
 const customModels = (models: ReadonlyArray<DiscoveredRelayModel>): CustomModelSetting[] =>
@@ -87,26 +87,41 @@ const secret = (name: string, value: string): ProviderInstanceEnvironmentVariabl
   sensitive: true,
 });
 
-/** 与设置面板 Berserk 中转预设写出的环境变量同形。 */
 const cliEnvironment = (
+  gateway: GatewayAccountId,
   driver: ProviderDriverKind,
   origin: string,
   apiKey: string,
-): ReadonlyArray<ProviderInstanceEnvironmentVariable> =>
-  driver === CLAUDE
+  models: ReadonlyArray<DiscoveredRelayModel>,
+): ReadonlyArray<ProviderInstanceEnvironmentVariable> => {
+  if (gateway === "berserk") {
+    return [
+      ...berserkClaudeEnvironment(
+        origin,
+        models.map((model) => model.id),
+      ),
+      secret("ANTHROPIC_AUTH_TOKEN", apiKey),
+    ];
+  }
+  return driver === CLAUDE
     ? [
         plain("ANTHROPIC_BASE_URL", origin),
         secret("ANTHROPIC_AUTH_TOKEN", apiKey),
         plain("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
       ]
     : [plain("OPENAI_BASE_URL", `${origin}/v1`), secret("OPENAI_API_KEY", apiKey)];
+};
 
-/** 每次登录都会整体改写的变量；其余用户自加的变量保留。 */
+/** 每次登录都会整体改写的变量；其余变量一旦存在就以用户的为准。 */
 const MANAGED_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_API_KEY",
-  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "CLAUDE_CODE_SUBAGENT_MODEL",
   "OPENAI_BASE_URL",
   "OPENAI_API_KEY",
 ]);
@@ -125,52 +140,31 @@ export function buildGatewayInstances(
   const configured: GatewayConfiguredGroup[] = [];
   const seen = new Set<number>();
   for (const group of groups) {
-    const plan = gatewayPlatformPlan(group.platform);
+    const plan = gatewayPlatformPlan(gateway, group.platform);
     if (plan === undefined || seen.has(group.groupId)) continue;
     seen.add(group.groupId);
     const displayName = `${GATEWAY_ACCOUNTS[gateway].label} · ${group.groupName}`;
     const models = customModels(group.models);
-    const created: Array<{ instanceId: ProviderInstanceId; driver: ProviderDriverKind }> = [];
-    if (plan.cliDriver !== undefined) {
-      const id = instanceId(gateway, plan.cliDriver, group.groupId);
-      instances.push([
-        id,
-        {
-          driver: plan.cliDriver,
-          displayName,
-          enabled: true,
-          environment: cliEnvironment(plan.cliDriver, origin, group.apiKey),
-          config:
-            plan.cliDriver === CODEX
-              ? { setupMode: "existing", customModels: models }
-              : { customModels: models },
-        },
-      ]);
-      created.push({ instanceId: id, driver: plan.cliDriver });
-    }
-    const n9Id = instanceId(gateway, N9, group.groupId);
+    const id = instanceId(gateway, plan.driver, group.groupId);
     instances.push([
-      n9Id,
+      id,
       {
-        driver: N9,
+        driver: plan.driver,
         displayName,
         enabled: true,
-        config: {
-          binaryPath: "pi",
-          protocol: plan.protocol,
-          baseUrl: gatewayBaseUrl(origin, plan.protocol),
-          apiKey: group.apiKey,
-          customModels: models,
-        },
+        environment: cliEnvironment(gateway, plan.driver, origin, group.apiKey, group.models),
+        config:
+          plan.driver === CODEX
+            ? { setupMode: "existing", customModels: models }
+            : { customModels: models },
       },
     ]);
-    created.push({ instanceId: n9Id, driver: N9 });
     configured.push({
       groupId: group.groupId,
       groupName: group.groupName,
       platform: group.platform,
       models: group.models.map((model) => model.id),
-      instances: created,
+      instances: [{ instanceId: id, driver: plan.driver }],
     });
   }
   return { instances, configured };
@@ -188,10 +182,17 @@ export function mergeGatewayInstance(
   const { enabled: _staleEnabled, ...existingConfig } = isRecord(existing.config)
     ? existing.config
     : {};
-  const keptEnvironment = (existing.environment ?? []).filter(
-    (variable) => !MANAGED_ENVIRONMENT_NAMES.has(variable.name),
+  const mine = new Map(
+    (existing.environment ?? [])
+      .filter((variable) => !MANAGED_ENVIRONMENT_NAMES.has(variable.name))
+      .map((variable) => [variable.name, variable]),
   );
-  const environment = [...keptEnvironment, ...(next.environment ?? [])];
+  const written = next.environment ?? [];
+  const names = new Set(written.map((variable) => variable.name));
+  const environment = [
+    ...[...mine.values()].filter((variable) => !names.has(variable.name)),
+    ...written.map((variable) => mine.get(variable.name) ?? variable),
+  ];
   const config = { ...existingConfig, ...(isRecord(next.config) ? next.config : {}) };
   const custom = gatewayCustomModelsOf(existing.config);
   return {
@@ -283,15 +284,13 @@ export const sameCustomModels = (
   left.every((model, index) => JSON.stringify(model) === JSON.stringify(right[index]));
 
 const gatewayInstancePattern = (gateway: GatewayAccountId): RegExp =>
-  new RegExp(`^${gatewayInstancePrefix(gateway)}(claude|codex|n9)-(\\d+)$`, "u");
+  new RegExp(`^${gatewayInstancePrefix(gateway)}(claude|codex)-(\\d+)$`, "u");
 
 export interface GatewayGroupInstances {
   readonly groupId: number;
   readonly label: string;
   /** 分组下该网关的所有实例，含已停用的。 */
   readonly instances: ReadonlyArray<readonly [ProviderInstanceId, ProviderInstanceConfig]>;
-  /** 存协议与 Base URL 的 N9 Harness 实例，模型探测用它。 */
-  readonly harnessId: ProviderInstanceId | undefined;
   readonly enabled: boolean;
 }
 
@@ -301,39 +300,26 @@ export function gatewayGroupsOf(
   current: Readonly<Record<string, ProviderInstanceConfig>>,
 ): GatewayGroupInstances[] {
   const pattern = gatewayInstancePattern(gateway);
-  const groups = new Map<
-    number,
-    {
-      instances: Array<readonly [ProviderInstanceId, ProviderInstanceConfig]>;
-      harnessId: ProviderInstanceId | undefined;
-    }
-  >();
+  const groups = new Map<number, Array<readonly [ProviderInstanceId, ProviderInstanceConfig]>>();
   for (const [id, instance] of Object.entries(current)) {
     const match = pattern.exec(id);
     if (match === null) continue;
     const groupId = Number(match[2]);
     if (!Number.isSafeInteger(groupId)) continue;
-    const group = groups.get(groupId) ?? { instances: [], harnessId: undefined };
-    const instanceId = ProviderInstanceId.make(id);
-    group.instances.push([instanceId, instance]);
-    if (match[1] === "n9" && instance.driver === N9) group.harnessId = instanceId;
-    groups.set(groupId, group);
+    const instances = groups.get(groupId) ?? [];
+    instances.push([ProviderInstanceId.make(id), instance]);
+    groups.set(groupId, instances);
   }
   return [...groups.entries()]
     .toSorted(([left], [right]) => left - right)
-    .map(([groupId, group]) => {
-      const harness = group.instances.find(([id]) => id === group.harnessId)?.[1];
-      return {
-        groupId,
-        label:
-          harness?.displayName ??
-          group.instances.find(([, instance]) => instance.displayName)?.[1].displayName ??
-          `${GATEWAY_ACCOUNTS[gateway].label} · ${groupId}`,
-        instances: group.instances,
-        harnessId: group.harnessId,
-        enabled: group.instances.some(([, instance]) => instance.enabled !== false),
-      };
-    });
+    .map(([groupId, instances]) => ({
+      groupId,
+      label:
+        instances.find(([, instance]) => instance.displayName)?.[1].displayName ??
+        `${GATEWAY_ACCOUNTS[gateway].label} · ${groupId}`,
+      instances,
+      enabled: instances.some(([, instance]) => instance.enabled !== false),
+    }));
 }
 
 /**
@@ -347,7 +333,7 @@ export function keyPlatformOf(models: ReadonlyArray<DiscoveredRelayModel>): stri
   return "openai_compatible";
 }
 
-/** 分组 Harness 实例存的 Base URL 所属的网关地址；登录时改过地址也能读回。 */
+/** 实例存的 Base URL 所属的网关地址；登录时改过地址也能读回。 */
 export function gatewayOriginOf(baseUrl: string | undefined): string | undefined {
   if (baseUrl === undefined) return undefined;
   try {

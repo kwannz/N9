@@ -37,7 +37,12 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
-import { SECRET_REDACTED } from "./settingsSecrets.ts";
+import { migrateBerserkHarnessInstances } from "./gateway/berserkClaudeInstances.ts";
+import {
+  providerConfigSecretName,
+  providerEnvironmentSecretName,
+  SECRET_REDACTED,
+} from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
@@ -510,20 +515,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const serverConfig = yield* ServerConfig.ServerConfig;
       const fileSystem = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      const harness = ProviderInstanceId.make("berserk-n9-1");
       const codex = ProviderInstanceId.make("berserk-codex-1");
       const elsewhere = ProviderInstanceId.make("router");
       yield* fileSystem.writeFileString(
         serverConfig.settingsPath,
         JSON.stringify({
           providerInstances: {
-            [harness]: {
-              driver: "n9",
-              config: {
-                baseUrl: "https://test-platform.berserkapi.com/v1",
-                apiKey: "sk-bsk-saved",
-              },
-            },
             [codex]: {
               driver: "codex",
               environment: [
@@ -544,10 +541,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const variable = (name: string) =>
         providerInstances[codex]?.environment?.find((entry) => entry.name === name)?.value;
 
-      assert.deepInclude(providerInstances[harness]?.config, {
-        baseUrl: "https://platform.berserkapi.com/v1",
-      });
-      assert.property(providerInstances[harness]?.config, "apiKey");
       assert.equal(variable("OPENAI_BASE_URL"), "https://platform.berserkapi.com/v1");
       assert.isDefined(variable("OPENAI_API_KEY"));
       assert.equal(variable("NOTE"), "https://test-platform.berserkapi.com/v1");
@@ -555,6 +548,71 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         baseUrl: "https://test-platform.berserkapi.com.router.test/v1",
       });
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("turns a saved Berserk N9 Harness instance into Claude Code with its key", () =>
+    Effect.gen(function* () {
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secretStore = yield* ServerSecretStore.ServerSecretStore;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const claude = ProviderInstanceId.make("berserk-claude-1");
+      const oldKey = providerConfigSecretName("berserk-n9-1", "n9", "apiKey");
+      const newKey = providerEnvironmentSecretName(claude, "ANTHROPIC_AUTH_TOKEN");
+      yield* secretStore.set(oldKey, new TextEncoder().encode("sk-bsk-saved"));
+      const plaintext = `${serverConfig.stateDir}/n9-harness/berserk-n9-1/models.json`;
+      yield* fileSystem.makeDirectory(`${serverConfig.stateDir}/n9-harness/berserk-n9-1`, {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(plaintext, '{"apiKey":"sk-bsk-saved"}');
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          defaultModelSelection: { instanceId: "berserk-n9-1", model: "deepseek-v4.1-flash" },
+          builderModelSelection: {
+            instanceId: "berserk-n9-1",
+            model: "n9-harness/deepseek-v4.1-flash",
+          },
+          providerInstances: {
+            "berserk-n9-1": {
+              driver: "n9",
+              displayName: "Mine",
+              config: {
+                binaryPath: "pi",
+                protocol: "openai-chat",
+                baseUrl: "https://test-platform.berserkapi.com/v1",
+                apiKey: SECRET_REDACTED,
+                customModels: ["deepseek-v4.1-flash"],
+              },
+            },
+            "my-endpoint": { driver: "n9", config: { baseUrl: "https://router.test/v1" } },
+          },
+        }),
+      );
+
+      const settings = yield* serverSettings.getSettings;
+      const migrated = settings.providerInstances[claude];
+      const selection = { instanceId: claude, model: "deepseek-v4.1-flash" };
+      const variable = (name: string) =>
+        migrated?.environment?.find((entry) => entry.name === name)?.value;
+      assert.equal(migrated?.driver, "claudeAgent");
+      assert.equal(migrated?.displayName, "Mine");
+      assert.deepEqual(migrated?.config, { customModels: ["deepseek-v4.1-flash"] });
+      assert.equal(variable("ANTHROPIC_BASE_URL"), "https://api.berserkapi.com/anthropic");
+      assert.equal(variable("ANTHROPIC_AUTH_TOKEN"), "sk-bsk-saved");
+      assert.deepEqual(settings.defaultModelSelection, selection);
+      assert.deepEqual(settings.builderModelSelection, selection);
+      assert.isUndefined(settings.providerInstances[ProviderInstanceId.make("berserk-n9-1")]);
+      // An endpoint the user added themselves has no Claude Code equivalent, so it is kept as is.
+      assert.isDefined(settings.providerInstances[ProviderInstanceId.make("my-endpoint")]);
+
+      assert.isTrue(Option.isSome(yield* secretStore.get(newKey)));
+      assert.isTrue(Option.isNone(yield* secretStore.get(oldKey)));
+      assert.isFalse(yield* fileSystem.exists(plaintext));
+      const file = yield* fileSystem.readFileString(serverConfig.settingsPath);
+      assert.notInclude(file, "sk-bsk-saved");
+      assert.strictEqual(migrateBerserkHarnessInstances(settings).settings, settings);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
   it.effect("reads settings secrets once per settings change", () => {

@@ -28,8 +28,8 @@ const BOT_DIR_SLUG = /^[A-Za-z0-9._-]+$/u;
 const MEMORY_DESCRIPTION_PREFIX = "One line per fact, newest first.";
 const IMPORTED_RUNTIME_MODE: RuntimeMode = "approval-required";
 const DEFAULT_MODEL: ModelSelection = {
-  instanceId: ProviderInstanceId.make("n9"),
-  model: "deepseek-chat",
+  instanceId: ProviderInstanceId.make("claudeAgent"),
+  model: "claude-sonnet-4-5",
 };
 
 const BOTS_DIR_ENV_SUFFIX = "BOTS_DIR";
@@ -173,9 +173,7 @@ const n9BotNameForDisk = (rawName: string, fallbackSlug: string): string => {
 const defaultModelForN9Agent = (agent: string | null | undefined): ModelSelection => {
   switch ((agent ?? "").trim().toLowerCase()) {
     case "pi":
-      return { instanceId: ProviderInstanceId.make("n9"), model: "deepseek-chat" };
-    case "claude":
-      return { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-sonnet-4-5" };
+      return { instanceId: ProviderInstanceId.make("pi"), model: "default" };
     case "codex":
       return { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.3-codex" };
     case "antigravity":
@@ -193,6 +191,7 @@ const agentHintForModel = (model: ModelSelection): string => {
       return "codex";
     case "antigravity":
       return "antigravity";
+    // Bots saved while N9 Harness existed.
     case "n9":
       return "pi";
     default:

@@ -42,7 +42,7 @@ export const pl: Messages = {
     readPost: "Przeczytaj post {handle} na X",
     harnessTitle: "Twoja subskrypcja albo Berserk",
     harnessBody:
-      "Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. Nie masz subskrypcji? Zaloguj się do Berserk w N9, a N9 skonfiguruje za Ciebie Claude Code, Codex i N9 Harness.",
+      "Podłącz Claude Code, Codex, Antigravity, OpenCode, Grok Build lub Muse Code z danymi uwierzytelniającymi, które już masz. Nie masz subskrypcji? Zaloguj się do Berserk w N9, a N9 skonfiguruje za Ciebie Claude Code i Codex.",
     googleSignIn: "Logowanie Google",
     harnessPoints: [
       "Twój plan albo przedpłacone środki Berserk.",
@@ -158,7 +158,7 @@ export const pl: Messages = {
         items: [
           {
             q: "Czym jest Berserk?",
-            a: `Zalecany sposób na modele w N9: przedpłacona bramka modeli pod ${BERSERK_HOST}. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code, Codex i N9 Harness dla każdej grupy na Twoim koncie i użyje Berserk w nowych wątkach. Doładowaniami i rozliczeniami zajmuje się Berserk.`,
+            a: `Zalecany sposób na modele w N9: przedpłacona bramka modeli pod ${BERSERK_HOST}. Zaloguj się w Settings → Providers, a N9 skonfiguruje Claude Code i Codex dla każdej grupy na Twoim koncie i użyje Berserk w nowych wątkach. Doładowaniami i rozliczeniami zajmuje się Berserk.`,
           },
           {
             q: "Czy mogę używać subskrypcji Claude Code lub Codex?",

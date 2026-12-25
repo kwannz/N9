@@ -808,6 +808,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       Effect.gen(function* () {
         const codexId = ProviderInstanceId.make("codex_main");
         const ghostId = ProviderInstanceId.make("ghost_main");
+        const retiredId = ProviderInstanceId.make("berserk_n9");
 
         const configMap: ProviderInstanceConfigMap = {
           [codexId]: {
@@ -821,6 +822,13 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             enabled: false,
             config: { arbitrary: "payload", preserved: true },
           },
+          // Settings saved while N9 Harness existed.
+          [retiredId]: {
+            driver: ProviderDriverKind.make("n9"),
+            displayName: "Berserk · DeepSeek",
+            enabled: true,
+            config: { baseUrl: "https://api.example.com/v1", customModels: ["deepseek-flash"] },
+          },
         };
 
         const { registry } = yield* makeProviderInstanceRegistry<CodexDriverEnv>({
@@ -833,8 +841,16 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         expect(instances[0]!.instanceId).toBe(codexId);
 
         const unavailable = yield* registry.listUnavailable;
-        expect(unavailable).toHaveLength(1);
+        expect(unavailable).toHaveLength(2);
         const ghost = unavailable[0]!;
+        const retired = unavailable[1]!;
+        expect(retired).toMatchObject({
+          instanceId: retiredId,
+          driver: "n9",
+          displayName: "Berserk · DeepSeek",
+          availability: "unavailable",
+          unavailableReason: expect.stringContaining("N9 Harness was removed"),
+        });
         expect(ghost.instanceId).toBe(ghostId);
         expect(ghost.driver).toBe("ghostDriver");
         expect(ghost.availability).toBe("unavailable");

@@ -1,6 +1,6 @@
 // 职责：用示例与 fast-check 属性测试固化创建向导（可见性、预设、配置与环境组装）的纯逻辑不变量。
 // 边界：只测 AddProviderInstanceDialog.logic 与 providerRelay.logic 的纯函数，不挂载 React、不触网。
-// 不变量：n9 首屏不因 Labs 开关隐藏；预设与模型归一化幂等；claudeAgent 预设不改写 autoCompactWindow；空中转输入不污染实例结构。
+// 不变量：预设与模型归一化幂等；claudeAgent 预设不改写 autoCompactWindow；空中转输入不污染实例结构。
 import {
   BERSERK_GATEWAY_ORIGIN,
   ProviderDriverKind,
@@ -15,15 +15,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyRelayPresetBaseUrl,
-  applyRelayStationPreset,
   buildCreateProviderInstanceConfig,
   buildCreateProviderInstanceEnvironment,
   filterAddProviderDriverOptions,
   relayLabelFromBaseUrl,
-  relayRuntimeForDriver,
-  resetRelaySelectionForPresetSwitch,
   resolveAddProviderDriverSelection,
-  shouldEnableN9HarnessOnCreate,
   suggestRelayLabelFromBaseUrl,
   suggestRelayPresetInstanceLabel,
 } from "./AddProviderInstanceDialog.logic";
@@ -33,12 +29,10 @@ import {
   applyCliRelayEnvironment,
   mergeCustomRelayModels,
   readCliRelayEnvironment,
-  relayPresetBaseUrl,
 } from "./providerRelay.logic";
 
 const codex = ProviderDriverKind.make("codex");
 const claudeAgent = ProviderDriverKind.make("claudeAgent");
-const n9 = ProviderDriverKind.make("n9");
 const acpRegistry = ProviderDriverKind.make("acpRegistry");
 const pi = ProviderDriverKind.make("pi");
 
@@ -54,35 +48,9 @@ const policyAllowing = (
   },
 });
 
-const arbitraryBooleanOrUndefined = fc.oneof(
-  fc.boolean(),
-  fc.constant<boolean | undefined>(undefined),
-);
-
 describe("filterAddProviderDriverOptions", () => {
-  it("keeps n9 on the first step without checking the Labs switch and hides only acpRegistry", () => {
-    const options = [codex, claudeAgent, n9, acpRegistry, pi].map((driverKind) => ({
-      driverKind,
-      featured: driverKind !== pi,
-    }));
-
-    expect(
-      filterAddProviderDriverOptions(options, undefined).map((option) => option.driverKind),
-    ).toEqual([codex, claudeAgent, n9, pi]);
-    expect(
-      filterAddProviderDriverOptions(options, policyAllowing([codex, n9])).map(
-        (option) => option.driverKind,
-      ),
-    ).toEqual([codex, n9]);
-    expect(
-      filterAddProviderDriverOptions(options, policyAllowing([n9])).some(
-        (option) => option.driverKind === n9,
-      ),
-    ).toBe(true);
-  });
-
   it("matches the policy allowlist while filtering acpRegistry for any option order", () => {
-    const pool = [codex, claudeAgent, n9, acpRegistry, pi];
+    const pool = [codex, claudeAgent, acpRegistry, pi];
     fc.assert(
       fc.property(
         fc.uniqueArray(fc.constantFrom(...pool), { minLength: 1, maxLength: pool.length }),
@@ -99,11 +67,6 @@ describe("filterAddProviderDriverOptions", () => {
               (option) => option.driverKind !== acpRegistry && allowed.includes(option.driverKind),
             ),
           );
-          if (allowed.includes(n9)) {
-            expect(filtered.some((option) => option.driverKind === n9)).toBe(
-              orderedPool.includes(n9),
-            );
-          }
         },
       ),
       { numRuns: 250 },
@@ -115,14 +78,15 @@ describe("resolveAddProviderDriverSelection", () => {
   const options = [
     { driverKind: codex, featured: true },
     { driverKind: claudeAgent, featured: true },
-    { driverKind: n9, featured: false },
     { driverKind: acpRegistry, featured: false },
     { driverKind: pi, featured: false },
   ];
 
   it("keeps an allowed selection and falls back to the first allowed featured driver", () => {
     expect(resolveAddProviderDriverSelection(options, undefined, claudeAgent)).toBe(claudeAgent);
-    expect(resolveAddProviderDriverSelection(options, policyAllowing([n9]), codex)).toBe(n9);
+    expect(resolveAddProviderDriverSelection(options, policyAllowing([claudeAgent]), codex)).toBe(
+      claudeAgent,
+    );
     expect(resolveAddProviderDriverSelection(options, policyAllowing([]), codex)).toBeNull();
     expect(resolveAddProviderDriverSelection(options, policyAllowing([acpRegistry]), codex)).toBe(
       acpRegistry,
@@ -133,7 +97,7 @@ describe("resolveAddProviderDriverSelection", () => {
   });
 
   it("∀ policy/current selection never resolves to a disallowed driver or disabled codex", () => {
-    const pool = [codex, claudeAgent, n9, acpRegistry, pi];
+    const pool = [codex, claudeAgent, acpRegistry, pi];
     const currentOptions = [...pool, null] as const;
     fc.assert(
       fc.property(
@@ -166,163 +130,19 @@ describe("resolveAddProviderDriverSelection", () => {
   });
 });
 
-describe("shouldEnableN9HarnessOnCreate", () => {
-  it("is true only for a new n9 instance while the Labs switch is not already on", () => {
-    expect(shouldEnableN9HarnessOnCreate(n9, false)).toBe(true);
-    expect(shouldEnableN9HarnessOnCreate(n9, undefined)).toBe(true);
-    expect(shouldEnableN9HarnessOnCreate(n9, true)).toBe(false);
-    expect(shouldEnableN9HarnessOnCreate(codex, false)).toBe(false);
-
-    fc.assert(
-      fc.property(
-        fc.constantFrom(codex, claudeAgent, n9, acpRegistry, pi),
-        arbitraryBooleanOrUndefined,
-        (driver, enabled) => {
-          expect(shouldEnableN9HarnessOnCreate(driver, enabled)).toBe(
-            driver === n9 && enabled !== true,
-          );
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-});
-
-const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
-  RELAY_STATION_PRESETS.flatMap((preset) =>
-    preset.defaultBaseUrl === null ? [] : [preset.defaultBaseUrl],
-  ),
-);
-
-describe("RELAY_STATION_PRESETS application", () => {
-  it("sets pi, protocol and endpoint while preserving unrelated config fields", () => {
-    for (const preset of RELAY_STATION_PRESETS) {
-      const existing = {
-        apiKey: "sk-existing",
-        customModels: ["existing-model"],
-        binaryPath: "/usr/local/bin/pi",
-        baseUrl: "https://old.example.com/v1",
-      };
-      const next = applyRelayStationPreset(existing, preset);
-
-      expect(next.binaryPath).toBe("pi");
-      expect(next.protocol).toBe(preset.protocol);
-      expect(next.apiKey).toBe("sk-existing");
-      expect(next.customModels).toEqual(["existing-model"]);
-      if (preset.defaultBaseUrl !== null) {
-        expect(next.baseUrl).toBe(preset.defaultBaseUrl);
-      } else {
-        expect(next.baseUrl).toBe("https://old.example.com/v1");
-      }
-      expect(applyRelayStationPreset(next, preset)).toEqual(next);
-    }
-  });
-
-  it("clears a previous preset official endpoint when switching to a custom preset", () => {
-    const presetWithEndpoint = RELAY_STATION_PRESETS.find(
-      (preset) => preset.defaultBaseUrl !== null,
-    );
-    const customPreset = RELAY_STATION_PRESETS.find((preset) => preset.defaultBaseUrl === null);
-    expect(presetWithEndpoint?.defaultBaseUrl).toBeDefined();
-    expect(customPreset).toBeDefined();
-    const officialUrl = presetWithEndpoint?.defaultBaseUrl ?? "";
-
-    const next = applyRelayStationPreset({ baseUrl: ` ${officialUrl} ` }, customPreset!);
-    expect(Object.hasOwn(next, "baseUrl")).toBe(false);
-  });
-
-  it("normalizes any preset/config combination idempotently and drops blank or old preset base URLs", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.dictionary(
-          fc.constantFrom("baseUrl", "apiKey", "customModels", "protocol", "binaryPath"),
-          fc.oneof(
-            fc.string(),
-            fc.constantFrom(...RELAY_STATION_PRESETS.map((preset) => preset.defaultBaseUrl)),
-            fc.boolean(),
-            fc.constant(null),
-          ),
-        ),
-        (preset, existing) => {
-          const next = applyRelayStationPreset(existing, preset);
-
-          expect(next.binaryPath).toBe("pi");
-          expect(next.protocol).toBe(preset.protocol);
-          if (preset.defaultBaseUrl !== null) {
-            expect(next.baseUrl).toBe(preset.defaultBaseUrl);
-          } else if (
-            typeof existing.baseUrl === "string" &&
-            (existing.baseUrl.trim().length === 0 ||
-              PRESET_DEFAULT_BASE_URLS.has(existing.baseUrl.trim()))
-          ) {
-            expect(Object.hasOwn(next, "baseUrl")).toBe(false);
-          } else if (Object.hasOwn(existing, "baseUrl")) {
-            expect(next.baseUrl).toBe(existing.baseUrl);
-          }
-          for (const key of ["apiKey", "customModels"] as const) {
-            if (Object.hasOwn(existing, key)) expect(next[key]).toEqual(existing[key]);
-          }
-          expect(applyRelayStationPreset(next, preset)).toEqual(next);
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-
-  it("never leaks a previous preset endpoint and keeps user custom URLs across preset switches", () => {
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.stringMatching(/^https:\/\/custom-[a-z0-9]{1,12}\.example\.com\/v1$/),
-        (firstPreset, secondPreset, customUrl) => {
-          const switched = applyRelayStationPreset(
-            applyRelayStationPreset({}, firstPreset),
-            secondPreset,
-          );
-
-          expect(switched.binaryPath).toBe("pi");
-          expect(switched.protocol).toBe(secondPreset.protocol);
-          if (secondPreset.defaultBaseUrl !== null) {
-            expect(switched.baseUrl).toBe(secondPreset.defaultBaseUrl);
-          } else {
-            expect(Object.hasOwn(switched, "baseUrl")).toBe(false);
-          }
-
-          const withCustomUrl = applyRelayStationPreset({ baseUrl: customUrl }, secondPreset);
-          if (secondPreset.defaultBaseUrl !== null) {
-            expect(withCustomUrl.baseUrl).toBe(secondPreset.defaultBaseUrl);
-          } else {
-            expect(withCustomUrl.baseUrl).toBe(customUrl);
-          }
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-
+describe("suggestRelayPresetInstanceLabel", () => {
   it("suggests a preset name only when the label was not customized", () => {
-    for (const preset of RELAY_STATION_PRESETS) {
-      expect(suggestRelayPresetInstanceLabel("", "N9 Harness", preset)).toBe(preset.displayName);
-      expect(suggestRelayPresetInstanceLabel("   ", "N9 Harness", preset)).toBe(preset.displayName);
-      expect(suggestRelayPresetInstanceLabel("N9 Harness", "N9 Harness", preset)).toBe(
-        preset.displayName,
-      );
-      expect(suggestRelayPresetInstanceLabel("My Work Relay", "N9 Harness", preset)).toBe(
-        "My Work Relay",
-      );
-    }
-
     fc.assert(
       fc.property(
         fc.constantFrom(...RELAY_STATION_PRESETS),
         fc.constantFrom(...RELAY_STATION_PRESETS),
         (preset, previousPreset) => {
-          expect(
-            suggestRelayPresetInstanceLabel(previousPreset.displayName, "N9 Harness", preset),
-          ).toBe(preset.displayName);
-          expect(suggestRelayPresetInstanceLabel("My Work Relay", "N9 Harness", preset)).toBe(
+          for (const untouched of ["", "   ", "Claude", previousPreset.displayName]) {
+            expect(suggestRelayPresetInstanceLabel(untouched, "Claude", preset)).toBe(
+              preset.displayName,
+            );
+          }
+          expect(suggestRelayPresetInstanceLabel("My Work Relay", "Claude", preset)).toBe(
             "My Work Relay",
           );
         },
@@ -332,135 +152,23 @@ describe("RELAY_STATION_PRESETS application", () => {
   });
 });
 
-describe("resetRelaySelectionForPresetSwitch", () => {
-  it("clears selected models and manual draft for the switched driver only", () => {
-    expect(
-      resetRelaySelectionForPresetSwitch(
-        {
-          selectedModelsByDriver: {
-            n9: ["gpt-4o", "manual-a"],
-            claudeAgent: ["claude-sonnet"],
-          },
-          relayDraftByDriver: { n9: "manual-a, manual-b", claudeAgent: "claude-draft" },
-        },
-        "n9",
-      ),
-    ).toEqual({
-      selectedModelsByDriver: { n9: [], claudeAgent: ["claude-sonnet"] },
-      relayDraftByDriver: { n9: "", claudeAgent: "claude-draft" },
-    });
-  });
-
-  it("never keeps selected models or manual drafts from a previous preset across switches", () => {
-    const modelId = fc.stringMatching(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,15}$/);
-    fc.assert(
-      fc.property(
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.array(modelId, { maxLength: 8 }),
-        fc.string(),
-        fc.dictionary(fc.constantFrom("codex", "claudeAgent"), fc.array(modelId, { maxLength: 4 })),
-        (firstPreset, secondPreset, selectedModels, manualDraft, otherSelections) => {
-          const configAfterSwitch = applyRelayStationPreset(
-            applyRelayStationPreset({}, firstPreset),
-            secondPreset,
-          );
-          const afterSwitch = resetRelaySelectionForPresetSwitch(
-            {
-              selectedModelsByDriver: { ...otherSelections, n9: selectedModels },
-              relayDraftByDriver: { n9: manualDraft, codex: manualDraft },
-            },
-            "n9",
-          );
-
-          expect(configAfterSwitch.protocol).toBe(secondPreset.protocol);
-          if (secondPreset.defaultBaseUrl !== null) {
-            expect(configAfterSwitch.baseUrl).toBe(secondPreset.defaultBaseUrl);
-          }
-          expect(afterSwitch.selectedModelsByDriver.n9).toEqual([]);
-          expect(afterSwitch.relayDraftByDriver.n9).toBe("");
-          for (const [otherDriver, models] of Object.entries(otherSelections)) {
-            expect(afterSwitch.selectedModelsByDriver[otherDriver]).toEqual(models);
-          }
-          expect(afterSwitch.relayDraftByDriver.codex).toBe(manualDraft);
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-});
-
-describe("quick third-party preset switching across claudeAgent and n9", () => {
+describe("quick third-party preset switching", () => {
   const presetById = (id: (typeof RELAY_STATION_PRESETS)[number]["id"]) => {
     const preset = RELAY_STATION_PRESETS.find((candidate) => candidate.id === id);
     expect(preset).toBeDefined();
     return preset!;
   };
-  const claudePresetUrls = new Set<string>(
-    RELAY_STATION_PRESETS.flatMap((preset) =>
-      preset.claudeBaseUrl === null ? [] : [preset.claudeBaseUrl],
-    ),
-  );
-  const n9PresetUrls = new Set<string>(
-    RELAY_STATION_PRESETS.flatMap((preset) =>
-      preset.defaultBaseUrl === null ? [] : [preset.defaultBaseUrl],
-    ),
-  );
-
-  it("keeps claudeAgent config untouched and leaves N9 protocol/endpoint to n9 runtime", () => {
-    const deepseek = presetById("deepseek");
-    const claudeConfig = applyRelayStationPreset(
-      { launchArgs: "--chrome", autoCompactWindow: "300000" },
-      deepseek,
-      "claudeAgent",
-    );
-    expect(claudeConfig).toEqual({
-      launchArgs: "--chrome",
-      autoCompactWindow: "300000",
-    });
-    const switchedAway = applyRelayStationPreset(
-      claudeConfig,
-      presetById("openrouter"),
-      "claudeAgent",
-    );
-    expect(switchedAway).toEqual({ launchArgs: "--chrome", autoCompactWindow: "300000" });
-    expect(
-      applyRelayStationPreset(
-        { autoCompactWindow: "300000" },
-        presetById("openrouter"),
-        "claudeAgent",
-      ),
-    ).toEqual({ autoCompactWindow: "300000" });
-    expect(applyRelayStationPreset({}, deepseek, "claudeAgent")).toEqual({});
-
-    expect(applyRelayStationPreset({}, deepseek, "n9")).toEqual({
-      binaryPath: "pi",
-      protocol: "openai-chat",
-      baseUrl: "https://api.deepseek.com",
-    });
-    expect(applyRelayStationPreset({}, deepseek)).toEqual(
-      applyRelayStationPreset({}, deepseek, "n9"),
-    );
-  });
-
   it("prefills official endpoints and clears only previous preset endpoints", () => {
     const deepseek = presetById("deepseek");
     const newapi = presetById("newapi-openai");
-    expect(applyRelayPresetBaseUrl("", deepseek, "claudeAgent")).toBe(
-      "https://api.deepseek.com/anthropic",
+    expect(applyRelayPresetBaseUrl("", deepseek)).toBe("https://api.deepseek.com/anthropic");
+    expect(applyRelayPresetBaseUrl("https://api.deepseek.com/anthropic", newapi)).toBe("");
+    expect(applyRelayPresetBaseUrl("https://custom.example.com/anthropic", newapi)).toBe(
+      "https://custom.example.com/anthropic",
     );
-    expect(
-      applyRelayPresetBaseUrl("https://api.deepseek.com/anthropic", newapi, "claudeAgent"),
-    ).toBe("");
-    expect(
-      applyRelayPresetBaseUrl("https://custom.example.com/anthropic", newapi, "claudeAgent"),
-    ).toBe("https://custom.example.com/anthropic");
-    expect(applyRelayPresetBaseUrl("", deepseek, "n9")).toBe("https://api.deepseek.com");
-    expect(applyRelayPresetBaseUrl("https://api.deepseek.com", newapi, "n9")).toBe("");
     const berserk = presetById("berserk");
-    expect(applyRelayPresetBaseUrl("", berserk, "claudeAgent")).toBe(BERSERK_GATEWAY_ORIGIN);
-    expect(applyRelayPresetBaseUrl("", berserk, "n9")).toBe(`${BERSERK_GATEWAY_ORIGIN}/v1`);
-    expect(applyRelayPresetBaseUrl("https://ai.noexp.net", newapi, "claudeAgent")).toBe("");
+    expect(applyRelayPresetBaseUrl("", berserk)).toBe(BERSERK_GATEWAY_ORIGIN);
+    expect(applyRelayPresetBaseUrl("https://ai.noexp.net", newapi)).toBe("");
   });
 
   it("derives auto display names from hostname only while the label is untouched", () => {
@@ -481,90 +189,21 @@ describe("quick third-party preset switching across claudeAgent and n9", () => {
     expect(
       suggestRelayLabelFromBaseUrl("My Work Relay", "Claude", "https://api.deepseek.com/anthropic"),
     ).toBe("My Work Relay");
-    expect(relayRuntimeForDriver(claudeAgent)).toBe("claudeAgent");
-    expect(relayRuntimeForDriver(n9)).toBe("n9");
-    expect(relayRuntimeForDriver(codex)).toBeNull();
   });
 
-  it("∀ preset switches across both runtimes never leak a previous preset endpoint and stay idempotent", () => {
-    const customClaudeUrl = "https://custom-relay.example.com/anthropic";
-    const customN9Url = "https://custom-relay.example.com/v1";
+  it("∀ preset switches never leak a previous preset endpoint and stay idempotent", () => {
+    const customUrl = "https://custom-relay.example.com/anthropic";
     fc.assert(
       fc.property(
         fc.constantFrom(...RELAY_STATION_PRESETS),
         fc.constantFrom(...RELAY_STATION_PRESETS),
-        fc.constantFrom("claudeAgent", "n9" as const),
-        (firstPreset, secondPreset, runtime) => {
-          const customUrl = runtime === "claudeAgent" ? customClaudeUrl : customN9Url;
-          const presetUrls = runtime === "claudeAgent" ? claudePresetUrls : n9PresetUrls;
-          const firstUrl = relayPresetBaseUrl(firstPreset, runtime);
-          const secondUrl = relayPresetBaseUrl(secondPreset, runtime);
-
-          const switched = applyRelayPresetBaseUrl(firstUrl ?? "", secondPreset, runtime);
-          if (secondUrl !== null) {
-            expect(switched).toBe(secondUrl);
-          } else {
-            expect(switched).toBe("");
-          }
-
-          expect(applyRelayPresetBaseUrl(customUrl, secondPreset, runtime)).toBe(
-            secondUrl ?? customUrl,
+        (firstPreset, secondPreset) => {
+          const switched = applyRelayPresetBaseUrl(firstPreset.claudeBaseUrl ?? "", secondPreset);
+          expect(switched).toBe(secondPreset.claudeBaseUrl ?? "");
+          expect(applyRelayPresetBaseUrl(switched, secondPreset)).toBe(switched);
+          expect(applyRelayPresetBaseUrl(customUrl, secondPreset)).toBe(
+            secondPreset.claudeBaseUrl ?? customUrl,
           );
-
-          const configWithPreset = applyRelayStationPreset({}, firstPreset, runtime);
-          const configAfter = applyRelayStationPreset(configWithPreset, secondPreset, runtime);
-          expect(applyRelayStationPreset(configAfter, secondPreset, runtime)).toEqual(configAfter);
-          if (runtime === "n9") {
-            expect(configAfter.binaryPath).toBe("pi");
-            expect(configAfter.protocol).toBe(secondPreset.protocol);
-            if (secondUrl !== null) expect(configAfter.baseUrl).toBe(secondUrl);
-          } else {
-            expect(configAfter).toEqual({});
-            expect(Object.hasOwn(configAfter, "autoCompactWindow")).toBe(false);
-          }
-          if (!presetUrls.has(customUrl)) {
-            expect(applyRelayPresetBaseUrl(customUrl, secondPreset, runtime)).not.toBe("");
-          }
-        },
-      ),
-      { numRuns: 250 },
-    );
-  });
-
-  it("∀ existingConfig and preset, claudeAgent preset never writes or mutates autoCompactWindow", () => {
-    fc.assert(
-      fc.property(
-        fc.dictionary(
-          fc.constantFrom(
-            "autoCompactWindow",
-            "launchArgs",
-            "protocol",
-            "baseUrl",
-            "binaryPath",
-            "customModels",
-            "apiKey",
-          ),
-          fc.oneof(
-            fc.string({ maxLength: 16 }),
-            fc.constantFrom("786432", "300000", " 786432 "),
-            fc.boolean(),
-            fc.constant(null),
-          ),
-        ),
-        fc.constantFrom(...RELAY_STATION_PRESETS),
-        (existingConfig, preset) => {
-          const snapshot = { ...existingConfig };
-          const next = applyRelayStationPreset(existingConfig, preset, "claudeAgent");
-
-          expect(existingConfig).toEqual(snapshot);
-          expect(next).toEqual(snapshot);
-          expect(next).not.toBe(existingConfig);
-          if (Object.hasOwn(snapshot, "autoCompactWindow")) {
-            expect(next.autoCompactWindow).toBe(snapshot.autoCompactWindow);
-          } else {
-            expect(Object.hasOwn(next, "autoCompactWindow")).toBe(false);
-          }
-          expect(applyRelayStationPreset(next, preset, "claudeAgent")).toEqual(next);
         },
       ),
       { numRuns: 250 },
@@ -709,30 +348,6 @@ describe("single-step quick relay config and environment", () => {
     ).toStrictEqual(environment);
   });
 
-  it("keeps the N9 Harness single-step config with protocol, endpoint and selected models", () => {
-    const deepseek = RELAY_STATION_PRESETS.find((preset) => preset.id === "deepseek")!;
-    const presetConfig = applyRelayStationPreset({}, deepseek, "n9");
-    const config = buildCreateProviderInstanceConfig(n9, presetConfig, [
-      " deepseek-chat ",
-      "deepseek-reasoner",
-    ]);
-    expect(config).toEqual({
-      binaryPath: "pi",
-      protocol: "openai-chat",
-      baseUrl: "https://api.deepseek.com",
-      customModels: ["deepseek-chat", "deepseek-reasoner"],
-    });
-    expect(
-      buildCreateProviderInstanceEnvironment(
-        n9,
-        [{ name: "HTTP_PROXY", value: "http://proxy", sensitive: false }],
-        "https://api.deepseek.com",
-        "sk",
-        { models: ["deepseek-chat"] },
-      ),
-    ).toEqual([{ name: "HTTP_PROXY", value: "http://proxy", sensitive: false }]);
-  });
-
   it("∀ arbitrary model lists map into applyCliRelayEnvironment while preserving unrelated vars", () => {
     const modelArbitrary = fc.oneof(
       fc.stringMatching(/^[A-Za-z][A-Za-z0-9._:/-]{0,11}$/),
@@ -795,27 +410,15 @@ describe("buildCreateProviderInstanceConfig", () => {
     });
     expect(buildCreateProviderInstanceConfig(claudeAgent, undefined)).toBeUndefined();
     expect(buildCreateProviderInstanceConfig(pi, undefined)).toBeUndefined();
-    expect(buildCreateProviderInstanceConfig(n9, undefined)).toEqual({ binaryPath: "pi" });
-  });
-
-  it("defaults n9 binary path to pi without overwriting an explicit path", () => {
-    expect(
-      buildCreateProviderInstanceConfig(n9, { binaryPath: "  ", protocol: "anthropic" }),
-    ).toEqual({ binaryPath: "pi", protocol: "anthropic" });
-    expect(buildCreateProviderInstanceConfig(n9, { binaryPath: "/opt/pi" })).toEqual({
-      binaryPath: "/opt/pi",
-    });
   });
 
   it("normalizes selected models into deduplicated customModels in order", () => {
     expect(
-      buildCreateProviderInstanceConfig(n9, { protocol: "openai-chat", binaryPath: "pi" }, [
-        " deepseek-chat ",
-        "deepseek-reasoner",
-        "deepseek-chat",
-        "",
-        "  ",
-      ]),
+      buildCreateProviderInstanceConfig(
+        claudeAgent,
+        { protocol: "openai-chat", binaryPath: "pi" },
+        [" deepseek-chat ", "deepseek-reasoner", "deepseek-chat", "", "  "],
+      ),
     ).toEqual({
       protocol: "openai-chat",
       binaryPath: "pi",
@@ -829,7 +432,7 @@ describe("buildCreateProviderInstanceConfig", () => {
     const arbitrarySelectedModels = fc.array(rawModelId, { maxLength: 8 });
     fc.assert(
       fc.property(
-        fc.constantFrom(n9, claudeAgent, codex, pi),
+        fc.constantFrom(claudeAgent, codex, pi),
         arbitrarySelectedModels,
         fc.dictionary(
           fc.constantFrom("binaryPath", "launchArgs", "protocol"),
@@ -837,7 +440,7 @@ describe("buildCreateProviderInstanceConfig", () => {
         ),
         (driver, selectedModels, existing) => {
           const normalized = mergeCustomRelayModels([], selectedModels);
-          const takesRelayModels = driver === n9 || driver === claudeAgent || driver === codex;
+          const takesRelayModels = driver === claudeAgent || driver === codex;
           const result = buildCreateProviderInstanceConfig(driver, existing, selectedModels);
 
           if (takesRelayModels && normalized.length > 0) {
@@ -894,12 +497,12 @@ describe("buildCreateProviderInstanceEnvironment", () => {
     const existing: ReadonlyArray<ProviderInstanceEnvironmentVariable> = [
       { name: "HTTP_PROXY", value: "http://proxy.local:8080", sensitive: false },
     ];
-    for (const driver of [n9, claudeAgent, codex, pi]) {
+    for (const driver of [claudeAgent, codex, pi]) {
       expect(buildCreateProviderInstanceEnvironment(driver, existing, "", "   ")).toEqual(existing);
       expect(buildCreateProviderInstanceEnvironment(driver, undefined, "", "")).toEqual([]);
     }
     expect(
-      buildCreateProviderInstanceEnvironment(n9, existing, "https://relay.example.com", "sk-key"),
+      buildCreateProviderInstanceEnvironment(pi, existing, "https://relay.example.com", "sk-key"),
     ).toEqual(existing);
   });
 
@@ -964,7 +567,7 @@ describe("buildCreateProviderInstanceConfig relay metadata", () => {
       { id: "deepseek-reasoner", label: "deepseek-reasoner", contextWindow: 0 },
     ];
     const result = buildCreateProviderInstanceConfig(
-      n9,
+      claudeAgent,
       { protocol: "openai-chat", binaryPath: "pi" },
       [" deepseek-chat ", "deepseek-reasoner", "deepseek-chat"],
       {
@@ -1010,7 +613,12 @@ describe("buildCreateProviderInstanceConfig relay metadata", () => {
 
   it("keeps plain strings when no metadata is supplied", () => {
     expect(
-      buildCreateProviderInstanceConfig(n9, { binaryPath: "pi" }, [" m1 ", "m1", "m2", ""]),
+      buildCreateProviderInstanceConfig(claudeAgent, { binaryPath: "pi" }, [
+        " m1 ",
+        "m1",
+        "m2",
+        "",
+      ]),
     ).toEqual({
       binaryPath: "pi",
       customModels: ["m1", "m2"],

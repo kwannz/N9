@@ -270,10 +270,10 @@ describe("ultracode routing", () => {
 });
 
 describe("delegation validation", () => {
-  const model = "n9-harness/deepseek-flash";
+  const model = "claude-sonnet-5-5";
   const provider: ServerProvider = {
-    instanceId: ProviderInstanceId.make("n9-harness"),
-    driver: ProviderDriverKind.make("n9"),
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: ProviderDriverKind.make("claudeAgent"),
     enabled: true,
     installed: true,
     version: "test",
@@ -283,7 +283,7 @@ describe("delegation validation", () => {
     models: [
       {
         slug: model,
-        name: "DeepSeek Flash",
+        name: "Claude Sonnet",
         isCustom: true,
         capabilities: capabilitiesWithUltracode,
       },

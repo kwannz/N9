@@ -4,7 +4,6 @@
   "computerToolListJsonBytes": 6583,
   "mcpToolListJsonBytes": 66125,
   "mcpToolListWithDynamicWorkflowJsonBytes": 67257,
-  "n9HarnessStaticPrefixBytes": 180,
   "roomContextBlockFixedBytes": 2048,
   "roomContextBlockIncrementalBytes": 4096,
   "roomSummaryBytes": 2560

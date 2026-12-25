@@ -5,6 +5,7 @@ import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 
 import { applyN9EnvAliases } from "@n9tools/shared/n9Env";
+import { BUNDLED_PI_SUBCOMMAND } from "@n9tools/shared/vendorCliInstall";
 
 import { isEntrypoint } from "./entrypoint.ts";
 
@@ -84,6 +85,12 @@ if (
     // Single executables host the launcher here; other builds run it with `node -e`.
     const { run } = await import("@effect/platform-node-shared/NodeChildProcessProxy");
     run();
+  } else if (process.argv[2] === BUNDLED_PI_SUBCOMMAND && process.argv[3] !== undefined) {
+    const entry = process.argv[3];
+    // Pi reads its own arguments from the third element on, as under a plain Node.
+    process.argv = [process.execPath, entry, ...process.argv.slice(4)];
+    // import() inside a single executable finds only built-in modules.
+    NodeModule.createRequire(entry)(entry);
   } else {
     const { runCliCommand } = await loadCliMain();
     await runCliCommand();

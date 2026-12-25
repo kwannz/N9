@@ -522,6 +522,6 @@ export const layer = Layer.effect(
   VendorCliInstallation,
   Effect.gen(function* () {
     const { baseDir } = yield* ServerConfig.ServerConfig;
-    return yield* make({ npmInstall: yield* NpmCliInstall.make({ baseDir }) });
+    return yield* make({ npmInstall: (yield* NpmCliInstall.make({ baseDir })).install });
   }),
 );

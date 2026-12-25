@@ -17,8 +17,6 @@ const decodeCustomModelEntry = Schema.decodeUnknownSync(CustomModelEntry);
 const decodeCustomModelSetting = Schema.decodeUnknownSync(CustomModelSetting);
 const encodeCustomModelEntry = Schema.encodeSync(CustomModelEntry);
 
-const N9_DRIVER_KIND = ProviderDriverKind.make("n9");
-
 describe("CustomModelEntry contextWindow", () => {
   it("accepts a positive integer window and keeps it through a round trip", () => {
     const entry = decodeCustomModelEntry({ slug: "deepseek-flash", contextWindow: 32_000 });
@@ -67,12 +65,7 @@ describe("CustomModelEntry contextWindow", () => {
   });
 });
 
-describe("n9 harness defaults", () => {
-  it("gives N9 Harness a default model and a display name", () => {
-    expect(DEFAULT_MODEL_BY_PROVIDER[N9_DRIVER_KIND]?.trim()).not.toBe("");
-    expect(PROVIDER_DISPLAY_NAMES[N9_DRIVER_KIND]).toBe("N9 Harness");
-  });
-
+describe("provider defaults", () => {
   it("keeps every registered default model non-blank and named", () => {
     const drivers = Object.keys(DEFAULT_MODEL_BY_PROVIDER) as Array<ProviderDriverKind>;
     fc.assert(

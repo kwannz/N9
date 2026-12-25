@@ -171,15 +171,6 @@ function bearerTokenFromAuthorizationHeader(header: string): string {
   return header.startsWith("Bearer ") ? header.slice("Bearer ".length) : header;
 }
 
-const SHORT_LIVED_COMPACTION_EXTENSION_FILENAME = "n9-harness-compaction.mjs";
-
-export function isShortLivedCompactionExtension(extensionPath: string): boolean {
-  const normalized = extensionPath.replace(/\\/g, "/").replace(/\/+$/, "");
-  return (
-    normalized.slice(normalized.lastIndexOf("/") + 1) === SHORT_LIVED_COMPACTION_EXTENSION_FILENAME
-  );
-}
-
 function normalizedPiPath(value: string): string {
   return value.replace(/\\/g, "/").replace(/\/+$/, "");
 }
@@ -268,10 +259,6 @@ export function buildPiRpcLaunch(input: {
   readonly environment: NodeJS.ProcessEnv;
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
-  // Flavor extensions (N9 Harness); loaded after N9's bridge and never in short-lived helpers.
-  readonly extraExtensions?: ReadonlyArray<string> | undefined;
-  // Explicit extensions still loaded while auto-discovery is disabled (compaction copy only).
-  readonly shortLivedExtensions?: ReadonlyArray<string> | undefined;
   readonly sessionPath?: string | undefined;
   readonly ephemeral?: boolean;
   // N9 stops these processes as soon as they answer. They run --offline because Pi's startup
@@ -312,25 +299,6 @@ export function buildPiRpcLaunch(input: {
     !hasExplicitExtension(args, input.extensionPath)
   ) {
     args.push("--extension", input.extensionPath);
-  }
-  if (input.disableExtensions !== true) {
-    for (const extensionPath of input.extraExtensions ?? []) {
-      if (!hasExplicitExtension(args, extensionPath)) {
-        args.push("--extension", extensionPath);
-      }
-    }
-  }
-  // `--no-extensions` disables directory discovery only; Pi still honors explicit `--extension`.
-  const shortLivedCandidates = [
-    ...(input.shortLivedExtensions ?? []),
-    ...(input.disableExtensions === true
-      ? (input.extraExtensions ?? []).filter(isShortLivedCompactionExtension)
-      : []),
-  ];
-  for (const extensionPath of shortLivedCandidates) {
-    if (!hasExplicitExtension(args, extensionPath)) {
-      args.push("--extension", extensionPath);
-    }
   }
   const environment = { ...input.environment };
   // MCP credentials belong to this N9 session; discard inherited server/parent credentials.

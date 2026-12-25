@@ -195,20 +195,20 @@ const signIn = Effect.fn("berserkLane.signIn")(function* (
     return yield* new LaneError({ stage: "login", message: "Sign-in asked for a second factor." });
   }
   for (const group of result.configured) {
-    const harness = group.instances.find((instance) => String(instance.driver) === "n9");
-    if (harness === undefined) continue;
+    const claude = group.instances.find((instance) => String(instance.driver) === "claudeAgent");
+    if (claude === undefined) continue;
     const model =
       group.models.find((candidate) => candidate === SIM_USER_MODEL) ??
       group.models.find((candidate) => /flash/iu.test(candidate));
     if (model === undefined) continue;
     return {
-      instanceId: ProviderInstanceId.make(harness.instanceId),
+      instanceId: ProviderInstanceId.make(claude.instanceId),
       model,
     } satisfies ModelSelection;
   }
   return yield* new LaneError({
     stage: "login",
-    message: `No N9 harness instance with a flash model: ${result.configured.map((group) => `${group.groupName}[${group.models.length}]`).join(", ")}`,
+    message: `No Claude Code instance with a flash model: ${result.configured.map((group) => `${group.groupName}[${group.models.length}]`).join(", ")}`,
   });
 });
 

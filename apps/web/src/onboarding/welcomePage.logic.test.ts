@@ -114,7 +114,7 @@ describe("groupWelcomeAgents", () => {
     const entry = fc
       .record({
         gateway: fc.constantFrom(null, "noexp", "berserk"),
-        driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "n9Harness", "pi"),
+        driver: fc.constantFrom("claudeAgent", "codex", "antigravity", "pi"),
         suffix: fc.nat({ max: 5 }),
         state: fc.constantFrom("ready", "disabled", "signIn", "install", "checking"),
       })

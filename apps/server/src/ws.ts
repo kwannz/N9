@@ -46,19 +46,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
-import * as DynamicWorkflowAdmission from "./mcp/toolkits/dynamicWorkflow/admission.ts";
-import {
-  resolveN9HarnessProbeTarget,
-  runN9HarnessInstanceConformance,
-} from "./provider/n9HarnessConformance.ts";
-import { productionN9HarnessProbeRunner } from "./provider/n9HarnessConformanceProbes.ts";
-import { requestN9HarnessModelText } from "@n9tools/provider-n9/server";
 import * as TextGenerationOperations from "@n9tools/provider-core/server/textGenerationOperations";
 import { discoverProviderModels } from "./provider/relayModelDiscovery.ts";
 import {
   AcpRegistryOperationError,
   CommandId,
-  N9HarnessConformanceError,
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
@@ -163,7 +155,6 @@ import {
   WsRpcGroup,
 } from "@n9tools/contracts";
 import {
-  FetchHttpClient,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
@@ -203,7 +194,6 @@ import {
 } from "./workflows/process/autoRoute.ts";
 import {
   makeFallbackProcessClassifier,
-  makeProcessClassifier,
   ProcessClassifierError,
   resolveProcessClassifierTarget,
 } from "./workflows/process/classifier.ts";
@@ -2489,10 +2479,7 @@ export const layerWsRpc = (
           const projectId =
             projectIdHint ?? (shell === null ? undefined : ProjectId.make(shell.projectId));
           const settings = resolveProjectSettings(rawSettings, projectId ?? null).settings;
-          const preferred = shell?.modelSelection?.instanceId as ProviderInstanceId | undefined;
           const target = resolveProcessClassifierTarget(settings, shell?.modelSelection);
-          const n9Classifier = makeProcessClassifier(settings, preferred, true);
-          if (target?.source !== "requirements" && n9Classifier !== undefined) return n9Classifier;
           const classifyText = <A, E>(
             effect: Effect.Effect<A, E>,
             extract: (value: A) => string,
@@ -2630,43 +2617,11 @@ export const layerWsRpc = (
             }
             return null;
           });
-          if (target === undefined) {
-            const fallbackHarness = makeProcessClassifier(settings, undefined, true);
-            if (fallbackHarness !== undefined) return fallbackHarness;
-            const other = yield* fallbackClassifier();
-            return other ?? n9Classifier ?? null;
-          }
+          if (target === undefined) return yield* fallbackClassifier();
           const targetInstanceId = ProviderInstanceId.make(target.instanceId);
-          const resolvedHarness = resolveN9HarnessProbeTarget({
-            settings,
-            instanceId: targetInstanceId,
-            model: target.model,
-          });
-          if (resolvedHarness.ok) {
-            return makeFallbackProcessClassifier({
-              model: target.model,
-              disallowDirect: true,
-              invokeText: (args) =>
-                classifyText(
-                  Effect.suspend(() =>
-                    requestN9HarnessModelText({
-                      target: resolvedHarness.target,
-                      system: args.system,
-                      prompt: args.prompt,
-                      maxTokens: args.maxTokens,
-                    }),
-                  ).pipe(Effect.provide(FetchHttpClient.layer)),
-                  (reply) => reply.text,
-                ),
-            });
-          }
           const main = yield* classifierForInstance(targetInstanceId, target.model);
           if (main !== null) return main;
-          const fallbackHarness = makeProcessClassifier(settings, undefined, true);
-          if (fallbackHarness !== undefined) return fallbackHarness;
-          const other = yield* fallbackClassifier(targetInstanceId);
-          if (other !== null) return other;
-          return n9Classifier ?? null;
+          return yield* fallbackClassifier(targetInstanceId);
         }),
         thread: Effect.fn("ws.autoRoute.thread")(function* (threadId) {
           const shell = yield* processStartLookup.threadShell(threadId).pipe(
@@ -2760,9 +2715,6 @@ export const layerWsRpc = (
             })
             .pipe(Effect.map((result) => ({ sequence: result.sequence }))),
       });
-      const admissionRevision = yield* Effect.serviceOption(
-        DynamicWorkflowAdmission.DynamicWorkflowAdmissionRevision,
-      );
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -4463,37 +4415,6 @@ export const layerWsRpc = (
               scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
             }),
           };
-        }),
-        [WS_METHODS.n9HarnessConformanceRun]: Effect.fnUntraced(function* (input) {
-          const settings = yield* serverSettings.getSettings.pipe(
-            Effect.mapError(
-              (error) =>
-                new N9HarnessConformanceError({
-                  reason: "probe_failed",
-                  message: error instanceof Error ? error.message : String(error),
-                }),
-            ),
-          );
-          return yield* runN9HarnessInstanceConformance({
-            settings,
-            instanceId: input.instanceId,
-            model: input.model,
-            ...(input.probes === undefined ? {} : { probes: input.probes }),
-            providerStatusCacheDir: config.providerStatusCacheDir,
-            runner: productionN9HarnessProbeRunner,
-            // 落盘后立刻重读：准入修订号让工具可见性失效，实例快照让前端的 Ultracode 开关跟上。
-            // 两者都必须 await；RPC 作用域一关闭就会中断 fork，客户端拿到的仍是旧开关。
-            onCachesWritten: Effect.all(
-              [
-                Option.isSome(admissionRevision) ? admissionRevision.value.bump : Effect.void,
-                providerRegistry.refreshInstance(input.instanceId).pipe(
-                  Effect.asVoid,
-                  Effect.orElseSucceed(() => undefined),
-                ),
-              ],
-              { discard: true },
-            ),
-          });
         }),
         // 模型发现会把实例已存的密钥发给端点，因此只在 origin 与已存 Base URL 一致时才发出请求。
         [WS_METHODS.providerDiscoverModels]: Effect.fnUntraced(function* (input) {

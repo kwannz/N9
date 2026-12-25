@@ -41,7 +41,7 @@ export const ja: Messages = {
     readPost: "X で {handle} の投稿を読む",
     harnessTitle: "サブスクの持ち込み、または Berserk",
     harnessBody:
-      "すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。サブスクがない場合は、N9 の中で Berserk にサインインすれば Claude Code、Codex、N9 Harness を自動で設定します。",
+      "すでにお持ちの認証情報で、Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をつなぐだけ。サブスクがない場合は、N9 の中で Berserk にサインインすれば Claude Code、Codex を自動で設定します。",
     googleSignIn: "Google でサインイン",
     harnessPoints: [
       "手持ちのプランでも、プリペイドの Berserk でも。",
@@ -157,7 +157,7 @@ export const ja: Messages = {
         items: [
           {
             q: "Berserk とは？",
-            a: `N9 でモデルを使うためのおすすめの方法で、${BERSERK_HOST} のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex、N9 Harness を N9 が設定し、新しいスレッドでは Berserk を使います。チャージと請求は Berserk が扱います。`,
+            a: `N9 でモデルを使うためのおすすめの方法で、${BERSERK_HOST} のプリペイド型モデルゲートウェイです。Settings → Providers でサインインすると、アカウントのグループごとに Claude Code、Codex を N9 が設定し、新しいスレッドでは Berserk を使います。チャージと請求は Berserk が扱います。`,
           },
           {
             q: "Claude Code や Codex のサブスクリプションを使えますか？",

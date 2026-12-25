@@ -12,16 +12,9 @@ import {
   type ProviderRelayDiscoveryProtocol,
 } from "@n9tools/contracts";
 
-export type RelayStationProtocol = "openai-chat" | "openai-responses" | "anthropic";
-
-export type ThirdPartyRelayRuntime = "claudeAgent" | "n9";
-
-export const DEFAULT_THIRD_PARTY_RELAY_RUNTIME: ThirdPartyRelayRuntime = "claudeAgent";
-
 export type RelayStationPresetId =
   | "newapi-openai"
   | "anthropic-relay"
-  | "responses-relay"
   | "openrouter"
   | "deepseek"
   | "siliconflow"
@@ -31,21 +24,13 @@ export type RelayStationPresetId =
 export interface RelayStationPreset {
   readonly id: RelayStationPresetId;
   readonly displayName: string;
-  readonly protocol: RelayStationProtocol;
-  /** 无固定端点的中转站让用户粘贴地址，这里只给出格式示意。 */
-  readonly baseUrlPlaceholder: string;
   /** 可直接预填的官方端点；需要用户自填时为 null。 */
-  readonly defaultBaseUrl: string | null;
-  /** 该预设启动的 CLI；三种协议全部由 N9 Harness 的 pi 驱动。 */
-  readonly binaryPath: string;
-  /** Claude Code 仅支持 Anthropic Messages，Responses 专用预设不提供。 */
-  readonly supportsClaudeCode: boolean;
   readonly claudeBaseUrl: string | null;
+  /** 无固定端点的中转站让用户粘贴地址，这里只给出格式示意。 */
   readonly claudeBaseUrlPlaceholder: string;
   readonly claudeDefaultModels: ReadonlyArray<string>;
   readonly claudeEffortLevel: string | null;
   readonly claudeAutoCompactWindow: string | null;
-  readonly n9DefaultModels: ReadonlyArray<string>;
   /** Codex 只走 Responses；只有确知提供 `/v1/responses` 的固定端点才填，其余为 null。 */
   readonly codexBaseUrl: string | null;
 }
@@ -57,170 +42,81 @@ const DEEPSEEK_CLAUDE_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = 
 };
 
 export const RELAY_STATION_PRESETS = [
-  // Berserk supports `/v1/messages` (Claude Code) and `/v1/chat/completions` (N9 Harness);
-  // default to `deepseek-flash` for prompt understanding.
   {
     id: "berserk",
     displayName: "Berserk",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: `${BERSERK_GATEWAY_ORIGIN}/v1`,
-    defaultBaseUrl: `${BERSERK_GATEWAY_ORIGIN}/v1`,
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: BERSERK_GATEWAY_ORIGIN,
     claudeBaseUrlPlaceholder: BERSERK_GATEWAY_ORIGIN,
     claudeDefaultModels: ["deepseek-flash"],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: ["deepseek-flash"],
     codexBaseUrl: null,
   },
   {
     id: "deepseek",
     displayName: "DeepSeek",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: "https://api.deepseek.com",
-    defaultBaseUrl: "https://api.deepseek.com",
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: "https://api.deepseek.com/anthropic",
     claudeBaseUrlPlaceholder: "https://api.deepseek.com/anthropic",
     claudeDefaultModels: ["deepseek-flash[1m]", "deepseek-flash", "deepseek-v4-pro"],
     claudeEffortLevel: DEEPSEEK_CLAUDE_DEFAULT_EFFORT_LEVEL,
     claudeAutoCompactWindow: DEEPSEEK_CLAUDE_DEFAULT_AUTO_COMPACT_WINDOW,
-    n9DefaultModels: ["deepseek-chat", "deepseek-reasoner"],
     codexBaseUrl: null,
   },
   {
     id: "noexp",
     displayName: "NOEXP",
-    protocol: "openai-responses",
-    baseUrlPlaceholder: "https://ai.noexp.net/v1",
-    defaultBaseUrl: "https://ai.noexp.net/v1",
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: "https://ai.noexp.net",
     claudeBaseUrlPlaceholder: "https://ai.noexp.net",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
     codexBaseUrl: "https://ai.noexp.net/v1",
   },
   {
     id: "newapi-openai",
     displayName: "NewAPI / OneAPI",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: "https://your-relay.example.com/v1",
-    defaultBaseUrl: null,
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: null,
     claudeBaseUrlPlaceholder: "https://your-relay.example.com",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
     id: "openrouter",
     displayName: "OpenRouter",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: "https://openrouter.ai/api/v1",
-    defaultBaseUrl: "https://openrouter.ai/api/v1",
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: "https://openrouter.ai/api",
     claudeBaseUrlPlaceholder: "https://openrouter.ai/api",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
     id: "siliconflow",
     displayName: "SiliconFlow",
-    protocol: "openai-chat",
-    baseUrlPlaceholder: "https://api.siliconflow.cn/v1",
-    defaultBaseUrl: "https://api.siliconflow.cn/v1",
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: "https://api.siliconflow.cn/anthropic",
     claudeBaseUrlPlaceholder: "https://api.siliconflow.cn/anthropic",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
     codexBaseUrl: null,
   },
   {
     id: "anthropic-relay",
     displayName: "Anthropic",
-    protocol: "anthropic",
-    baseUrlPlaceholder: "https://your-relay.example.com",
-    defaultBaseUrl: null,
-    binaryPath: "pi",
-    supportsClaudeCode: true,
     claudeBaseUrl: null,
     claudeBaseUrlPlaceholder: "https://your-relay.example.com",
     claudeDefaultModels: [],
     claudeEffortLevel: null,
     claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
-    codexBaseUrl: null,
-  },
-  {
-    id: "responses-relay",
-    displayName: "OpenAI Responses",
-    protocol: "openai-responses",
-    baseUrlPlaceholder: "https://your-relay.example.com/v1",
-    defaultBaseUrl: null,
-    binaryPath: "pi",
-    supportsClaudeCode: false,
-    claudeBaseUrl: null,
-    claudeBaseUrlPlaceholder: "https://your-relay.example.com",
-    claudeDefaultModels: [],
-    claudeEffortLevel: null,
-    claudeAutoCompactWindow: null,
-    n9DefaultModels: [],
     codexBaseUrl: null,
   },
 ] as const satisfies ReadonlyArray<RelayStationPreset>;
 
-export function relayPresetsForRuntime(
-  runtime: ThirdPartyRelayRuntime,
-): ReadonlyArray<RelayStationPreset> {
-  return runtime === "claudeAgent"
-    ? RELAY_STATION_PRESETS.filter((preset) => preset.supportsClaudeCode)
-    : RELAY_STATION_PRESETS;
-}
-
 /** Codex 实例卡片可一键套用的预设：只列有固定 Responses 端点的。 */
 export function codexRelayPresets(): ReadonlyArray<RelayStationPreset> {
   return RELAY_STATION_PRESETS.filter((preset) => preset.codexBaseUrl !== null);
-}
-
-export function relayPresetBaseUrl(
-  preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime,
-): string | null {
-  return runtime === "claudeAgent" ? preset.claudeBaseUrl : preset.defaultBaseUrl;
-}
-
-export function relayPresetBaseUrlPlaceholder(
-  preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime,
-): string {
-  return runtime === "claudeAgent" ? preset.claudeBaseUrlPlaceholder : preset.baseUrlPlaceholder;
-}
-
-export function relayPresetSelectedModels(
-  preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime,
-): ReadonlyArray<string> {
-  return runtime === "claudeAgent" ? preset.claudeDefaultModels : preset.n9DefaultModels;
 }
 
 export function relayPresetModelMetadata(
@@ -250,7 +146,6 @@ export const CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES = [
 
 const CLAUDE_AGENT_DRIVER: ProviderDriverKind = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER: ProviderDriverKind = ProviderDriverKind.make("codex");
-const N9_HARNESS_DRIVER: ProviderDriverKind = ProviderDriverKind.make("n9");
 const CLAUDE_MANAGED_ENVIRONMENT_NAME_SET: ReadonlySet<string> = new Set(
   CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES,
 );
@@ -285,17 +180,9 @@ export function isDeepSeekClaudeRelayUrl(value: string): boolean {
 
 export function providerDriverDiscoveryProtocol(
   driverKind: ProviderDriverKind | null | undefined,
-  rawProtocol?: string | undefined,
 ): ProviderRelayDiscoveryProtocol | null {
   if (driverKind === CLAUDE_AGENT_DRIVER) return "anthropic";
   if (driverKind === CODEX_DRIVER) return "openai-responses";
-  if (driverKind === N9_HARNESS_DRIVER) {
-    return rawProtocol === "anthropic" ||
-      rawProtocol === "openai-responses" ||
-      rawProtocol === "openai-chat"
-      ? rawProtocol
-      : "openai-chat";
-  }
   return null;
 }
 

@@ -196,7 +196,6 @@ describe("room context block", () => {
       assert.strictEqual(roomContextChannel("claudeAgent"), "appContext");
       assert.strictEqual(roomContextChannel("codex"), "appContext");
       assert.strictEqual(roomContextChannel("acpRegistry"), "appContext");
-      assert.strictEqual(roomContextChannel("n9"), "appContext");
       assert.strictEqual(roomContextChannel("pi"), "inline");
       assert.strictEqual(roomContextChannel("opencode"), "inline");
       const appContext = roomContextDelivery("appContext", { ...block, roomId: "room:daily" });

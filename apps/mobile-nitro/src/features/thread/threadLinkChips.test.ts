@@ -116,30 +116,4 @@ describe("mention links", () => {
     });
     expect(mentionLinkTarget("$HOME", skills, models)).toBeNull();
   });
-
-  it("draws an N9 Harness model pill with its own logo and accent", () => {
-    const n9Models = [
-      {
-        source: "model:n9/muse-spark",
-        label: "Muse Spark",
-        providerLabel: "N9 Harness",
-        driver: "n9",
-      },
-    ];
-    const entries = (
-      JSON.parse(mentionLinksJson([], n9Models, mentionLook)) as ReadonlyArray<{
-        readonly url?: string;
-        readonly color?: string;
-        readonly icon?: string;
-        readonly iconTint?: string;
-      }>
-    ).filter((entry) => entry.url !== undefined);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      url: "model:n9/muse-spark",
-      color: "#006B50",
-      icon: "context-chip-icons/provider-n9.png",
-    });
-    expect(entries[0]!.iconTint).toBeUndefined();
-  });
 });

@@ -136,8 +136,8 @@ export const GATEWAY_BASE_URL_VARIABLES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The gateway origin a signed-in instance uses: the N9 Harness `config.baseUrl`, else the CLI's
- * base-URL variable. Undefined when neither parses, so callers fall back to the default origin.
+ * The gateway origin a signed-in instance uses: a `config.baseUrl` from an older server, else the
+ * CLI's base-URL variable. Undefined when neither parses, so callers fall back to the default origin.
  */
 export const gatewayOriginOfInstance = (
   instance: GatewayInstanceAddress | undefined,

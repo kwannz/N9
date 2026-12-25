@@ -1,10 +1,10 @@
-// 职责：把固定版本的 Pi 打成随桌面端分发的 pi.asar（含许可证），并用构建机 Node 实跑验证。
-// 边界：仅构建期脚本；运行时由桌面端自带的 Electron（Node 模式）执行，启动器见 ManagedCliDirectory。
+// 职责：把固定版本的 Pi（含许可证）打进安装包：桌面端为 pi.asar，独立 n9 为 pi/ 目录，并用构建机 Node 实跑验证。
+// 边界：仅构建期脚本；运行时由桌面端的 Electron 或独立 n9 自身执行，启动器见 ManagedCliDirectory。
 // 核心不变量：每个 npm 包都钉死 sha512；Pi 换版时其依赖钉版必须同步，否则构建失败。
 import { createPackage } from "@electron/asar";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { cliArchiveTarCommand } from "@n9tools/shared/cliRelease";
-import { BUNDLED_PI_ENTRY } from "@n9tools/shared/vendorCliInstall";
+import { BUNDLED_PI_ENTRY, BUNDLED_PI_STANDALONE_ENTRY } from "@n9tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -147,9 +147,9 @@ const unpackNpmPackage = Effect.fn("bundledPi.unpackNpmPackage")(function* (
   return target;
 });
 
-/** One archive for every platform: Pi's bundle holds no native code. */
+/** The same files for every platform: Pi's bundle holds no native code. */
 export const stageBundledPi = Effect.fn("stageBundledPi")(
-  function* (input: { readonly archivePath: string }) {
+  function* (input: { readonly archivePath: string } | { readonly directoryPath: string }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const work = yield* fs.makeTempDirectoryScoped({ prefix: "n9-bundled-pi-" });
@@ -196,6 +196,14 @@ export const stageBundledPi = Effect.fn("stageBundledPi")(
       });
     }
 
+    if ("directoryPath" in input) {
+      yield* fs.copy(root, input.directoryPath);
+      yield* fs.writeFileString(
+        path.join(input.directoryPath, BUNDLED_PI_STANDALONE_ENTRY),
+        `import("./${BUNDLED_PI_ENTRY}");\n`,
+      );
+      return { version };
+    }
     yield* fs.makeDirectory(path.dirname(input.archivePath), { recursive: true });
     yield* Effect.tryPromise({
       try: () => createPackage(root, input.archivePath),

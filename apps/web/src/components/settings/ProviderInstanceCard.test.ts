@@ -154,7 +154,7 @@ const arbitraryConfigRecord: fc.Arbitrary<Record<string, unknown>> = fc
 const DRIVERS = [
   ProviderDriverKind.make("claudeAgent"),
   ProviderDriverKind.make("codex"),
-  ProviderDriverKind.make("n9"),
+  ProviderDriverKind.make("pi"),
 ] as const;
 
 const arbitraryInstance: fc.Arbitrary<ProviderInstanceConfig> = fc
@@ -255,7 +255,7 @@ describe("buildProviderRelaySyncInstanceUpdate", () => {
 
   it("keeps config absent when customModels is not patched", () => {
     const instance: ProviderInstanceConfig = {
-      driver: ProviderDriverKind.make("n9"),
+      driver: ProviderDriverKind.make("pi"),
       enabled: false,
     };
     const next = buildProviderRelaySyncInstanceUpdate(instance, {
@@ -269,7 +269,7 @@ describe("buildProviderRelaySyncInstanceUpdate", () => {
 
   it("reproduces stale split-write loss and avoids it with one atomic update", () => {
     const instance: ProviderInstanceConfig = {
-      driver: ProviderDriverKind.make("n9"),
+      driver: ProviderDriverKind.make("pi"),
       config: { baseUrl: "https://old.example.com/v1", customModels: ["old-model"] },
       environment: [{ name: "HTTP_PROXY", value: "http://proxy", sensitive: false }],
     };

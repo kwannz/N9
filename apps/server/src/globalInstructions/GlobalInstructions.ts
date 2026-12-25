@@ -1,5 +1,5 @@
-// 职责：读写本机全局指令文件（AGENTS.md 给 Codex 与 N9 Harness，CLAUDE.md 给 Claude Code 与 N9 Harness）。
-// 边界：路径只来自 harness-core 的 globalInstructionFiles（HostProcess 的 env 与 home）；不缓存、不复制，磁盘即唯一真源。
+// 职责：读写本机全局指令文件（AGENTS.md 给 Codex，CLAUDE.md 给 Claude Code）。
+// 边界：路径只来自 HostProcess 的 env 与 home；不缓存、不复制，磁盘即唯一真源。
 // 不变量：写入前比对 etag（文件字节的 sha256），不一致即 conflict；写入经同目录临时文件 + rename 原子落盘；
 // 进程内写入串行；超过 GLOBAL_INSTRUCTIONS_MAX_BYTES 的读写都拒绝。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous sha256 over at most 256 KiB.
@@ -13,7 +13,6 @@ import {
   type GlobalInstructionsResult,
   type GlobalInstructionsWriteInput,
 } from "@n9tools/contracts";
-import { globalInstructionFiles } from "@n9tools/harness-core/context";
 import { writeFileStringAtomically } from "@n9tools/shared/atomicWrite";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -25,6 +24,18 @@ import type * as PlatformError from "effect/PlatformError";
 import * as Semaphore from "effect/Semaphore";
 
 const NEW_FILE_MODE = 0o644;
+
+const configDir = (value: string | undefined, homeDir: string, fallback: string): string =>
+  value !== undefined && value.trim() !== "" ? value : `${homeDir}/${fallback}`;
+
+const globalInstructionFile = (
+  kind: GlobalInstructionsKind,
+  env: Readonly<Record<string, string | undefined>>,
+  homeDir: string,
+): string =>
+  kind === "agents"
+    ? `${configDir(env.CODEX_HOME, homeDir, ".codex")}/AGENTS.md`
+    : `${configDir(env.CLAUDE_CONFIG_DIR, homeDir, ".claude")}/CLAUDE.md`;
 
 const etagOf = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 
@@ -47,7 +58,7 @@ export const make = Effect.fn("GlobalInstructions.make")(function* () {
   const pathOf = Effect.fn("GlobalInstructions.pathOf")(function* (kind: GlobalInstructionsKind) {
     const env = yield* HostProcess.Environment;
     const home = yield* HostProcess.HomeDirectory;
-    return path.resolve(globalInstructionFiles(env, home)[kind]);
+    return path.resolve(globalInstructionFile(kind, env, home));
   });
 
   const ioError = (filePath: string) => (cause: PlatformError.PlatformError) =>

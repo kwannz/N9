@@ -28,8 +28,6 @@ import { resolveModelShortName } from "@n9tools/client-runtime/provider-clients"
 import { resolveProvidersForCwd } from "@n9tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@n9tools/client-runtime/state/unstarted-thread-model";
 
-import { isProviderOffered } from "./providerOptions";
-
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
   return organization === undefined
@@ -475,18 +473,8 @@ function computeModelOptions(
     };
   };
 
-  const n9HarnessEnabled = config?.settings?.n9HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (
-      !isProviderOffered({
-        driver: provider.driver,
-        instanceId: provider.instanceId,
-        n9HarnessEnabled,
-        ...(providerInstanceId === undefined ? {} : { currentInstanceId: providerInstanceId }),
-        ...(fallbackModelSelection === null
-          ? {}
-          : { fallbackInstanceId: fallbackModelSelection.instanceId }),
-      }) ||
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||

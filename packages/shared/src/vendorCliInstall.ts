@@ -10,9 +10,19 @@
  */
 export const MANAGED_CLI_DIRECTORY_ENV = "N9CODE_MANAGED_CLI_DIR";
 
-/** The desktop app resource holding Pi, and the script in it that starts Pi. */
+/**
+ * Pi inside the desktop app (Electron reads an asar) and beside the standalone `n9`, which starts it
+ * through the subcommand because a single executable is not a Node that runs any script.
+ */
 export const BUNDLED_PI_ARCHIVE = "pi.asar";
+export const BUNDLED_PI_DIRECTORY = "pi";
+export const BUNDLED_PI_SUBCOMMAND = "__bundled-pi";
 export const BUNDLED_PI_ENTRY = "n9-pi.mjs";
+/** A single executable can `require` a file but not `import` one; this file does the import. */
+export const BUNDLED_PI_STANDALONE_ENTRY = "n9-pi.cjs";
+/** Claude Code as Anthropic published it on npm, untouched, plus its version and checksum. */
+export const BUNDLED_CLAUDE_ARCHIVE = "claude-code.tgz";
+export const BUNDLED_CLAUDE_MANIFEST = "claude-code.json";
 /** Set on the server's environment only while the app it runs from includes Pi. */
 export const BUNDLED_PI_ENTRY_ENV = "N9CODE_BUNDLED_PI_ENTRY";
 

@@ -154,10 +154,10 @@ it("tells the user to sign in only when an ACP agent answers auth_required", () 
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
 });
 
-it("shows why a Pi-based session could not start, but not Pi's runtime errors", () => {
+it("shows why a Pi session could not start, but not Pi's runtime errors", () => {
   const piFailure = (operation: string) =>
     new ProviderAdapter.ProviderAdapterOpenSessionError({
-      driver: ProviderDriverKind.make("n9"),
+      driver: ProviderDriverKind.make("pi"),
       providerSessionId: ProviderSessionId.make("provider-session:pi"),
       cause: { _tag: "PiRpcError", operation, message: `Pi RPC ${operation} failed: detail.` },
     });

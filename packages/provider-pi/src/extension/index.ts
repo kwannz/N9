@@ -20,11 +20,8 @@ import {
   N9_MCP_BEARER_ENV,
   N9_MCP_BROWSER_TOOLS_ENV,
   N9_MCP_URL_ENV,
-  N9_PERMISSIONS_ACTIVE_GLOBAL,
   N9_PI_MCP_EXTENSION_PATH_ENV,
-  N9_PREPARED_COMPACTION_USED_GLOBAL,
   n9ExtensionEnv,
-  n9HarnessPermissionsLoaded,
   N9_FULL_ACCESS_SKIPS_MARK,
 } from "./constants.ts";
 import {
@@ -48,10 +45,6 @@ import {
 } from "./permissions.ts";
 
 export default async function n9McpExtension(pi: ExtensionApi) {
-  // A reload rebuilds the extension set and reruns this factory, while the marker from the
-  // previous generation survives on globalThis. Clear it before registering: if the harness
-  // permissions extension fails to load this time, this bridge must approve again (fail closed).
-  delete (globalThis as Record<string, unknown>)[N9_PERMISSIONS_ACTIVE_GLOBAL];
   // RPC has no trust prompt, so Pi skips an untrusted folder's protected resources. Session
   // replacement reruns this factory without project_trust, and N9 drops notices outside a turn,
   // so check each session's first turn. An explicit --no-approve is deliberate and stays quiet.
@@ -189,13 +182,7 @@ export default async function n9McpExtension(pi: ExtensionApi) {
   pi.on("session_compact", () => {
     preparedCompaction = undefined;
   });
-  // The harness compaction binding loads after this extension and runs after this handler, so
-  // each emit must state whether this extension already produced the compaction.
-  const markPreparedCompactionUsed = (used: boolean): void => {
-    (globalThis as Record<string, unknown>)[N9_PREPARED_COMPACTION_USED_GLOBAL] = used;
-  };
   pi.on("session_before_compact", (event, ctx) => {
-    markPreparedCompactionUsed(false);
     const prepared = preparedCompaction;
     if (prepared === undefined || event.customInstructions) return;
     if (ctx.model?.provider + "/" + ctx.model?.id !== prepared.model) return;
@@ -219,7 +206,6 @@ export default async function n9McpExtension(pi: ExtensionApi) {
     if (reserve === undefined || !Number.isFinite(reserve) || reserve < 0) return;
     // Written so a missing or non-numeric value never counts as fitting.
     if (!(after < (contextWindow ?? Number.NaN) - reserve)) return;
-    markPreparedCompactionUsed(true);
     return {
       compaction: {
         summary: prepared.summary,
@@ -349,9 +335,6 @@ export default async function n9McpExtension(pi: ExtensionApi) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
-    // The N9 Harness permissions extension owns approvals only once it has actually
-    // registered. An env flag would keep skipping approvals when that extension fails to load.
-    if (n9HarnessPermissionsLoaded()) return;
     const mode = n9RuntimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
