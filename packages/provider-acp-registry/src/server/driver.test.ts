@@ -4,12 +4,16 @@ import {
   AcpRegistryOperationError,
   DEFAULT_SERVER_SETTINGS,
   ProviderInstanceId,
+  ProviderSessionId,
   type ServerProvider,
+  ThreadId,
 } from "@n9tools/contracts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@n9tools/provider-testing/TestProviderHost";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import { AcpRegistrySettings } from "../settings.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -20,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
 
 import * as AcpRegistryRuntimeCoordinator from "./AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
@@ -452,6 +457,33 @@ describe("acpRegistrySnapshotReadiness", () => {
     },
   );
 
+  it("lists the sign-in methods instead of picking one the user has not chosen", () => {
+    const snapshot = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "npx",
+      },
+      probeError: new AcpRegistryOperationError({
+        reason: "authentication_failed",
+        message: "Login required.",
+        authMethods: [
+          { id: "staff", name: "Staff login", description: null, type: "agent" },
+          { id: "public", name: "Public login", description: null, type: "agent" },
+        ],
+      }),
+    });
+
+    expect(snapshot.auth).toEqual({ status: "unauthenticated", canLogout: false });
+    expect(snapshot.message).toBe(
+      'Choose how to sign in in provider settings: "Staff login" or "Public login".',
+    );
+  });
+
   it("keeps a richer probed catalog when a live session reports one provisional model", () => {
     const provider = providerWithModels(
       [
@@ -655,6 +687,71 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         message: "Checking ACP Registry agent readiness...",
       });
     }),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "inspects and launches a local CLI that is only in the vendor install folder",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-home-" });
+        const installDirectory = path.join(home, ".local", "bin");
+        const agentPath = path.join(home, "agent.mjs");
+        const modelsPath = path.join(home, "models.json");
+        const commandPath = path.join(installDirectory, "vendor-agent");
+        yield* fileSystem.makeDirectory(installDirectory, { recursive: true });
+        yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
+        yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["model-a"]));
+        yield* fileSystem.writeFileString(
+          commandPath,
+          `#!/bin/sh\nexec "${process.execPath}" "${agentPath}" "${modelsPath}"\n`,
+        );
+        yield* fileSystem.chmod(commandPath, 0o755);
+
+        const instanceId = ProviderInstanceId.make("acpRegistry_vendor_folder");
+        const { instance, session } = yield* Effect.gen(function* () {
+          const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+            cacheDir: path.join(home, "cache"),
+            toolsDir: path.join(home, "tools"),
+          });
+          const instance = yield* AcpRegistryDriver.create({
+            instanceId,
+            displayName: identity.displayName,
+            enabled: true,
+            environment: [],
+            config: decodeSettings({ source: "local", commandPath: "vendor-agent" }),
+          }).pipe(Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog));
+          const session = yield* instance.orchestrationAdapter
+            .openSession({
+              threadId: ThreadId.make("thread-vendor-folder"),
+              providerSessionId: ProviderSessionId.make("session-vendor-folder"),
+              modelSelection: { instanceId, model: "default" },
+              runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: home,
+              }),
+            })
+            .pipe(Effect.exit);
+          return { instance, session };
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, "linux"),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+          Effect.provideService(HostProcess.Environment, { HOME: home, PATH: "/usr/bin:/bin" }),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("a local CLI needs no registry")),
+          ),
+        );
+        const { installed } = yield* instance.snapshot.refresh;
+
+        // Status and sessions build their environments separately, so report both.
+        expect({ installed, session: session._tag }).toEqual({
+          installed: true,
+          session: "Success",
+        });
+      }),
   );
 
   it.effect("drops cached and session-reported models when its caches are invalidated", () =>

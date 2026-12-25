@@ -16,10 +16,12 @@ it.layer(NodeServices.layer)("detectLocalAgents", (it) => {
       const path = yield* Path.Path;
       const bin = yield* fs.makeTempDirectoryScoped({ prefix: "n9-local-agents-" });
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "n9-local-agents-home-" });
-      // `agy` sits only in a vendor install folder, which drivers search even when PATH omits it.
+      // These sit only in a vendor install folder, which drivers search even when PATH omits it.
       yield* fs.makeDirectory(path.join(home, ".local", "bin"), { recursive: true });
-      yield* fs.writeFileString(path.join(home, ".local", "bin", "agy"), "#!/bin/sh\n");
-      yield* fs.chmod(path.join(home, ".local", "bin", "agy"), 0o755);
+      for (const command of ["agy", "codebuddy"]) {
+        yield* fs.writeFileString(path.join(home, ".local", "bin", command), "#!/bin/sh\n");
+        yield* fs.chmod(path.join(home, ".local", "bin", command), 0o755);
+      }
       for (const command of ["claude", "gemini"]) {
         yield* fs.writeFileString(path.join(bin, command), "#!/bin/sh\n");
         yield* fs.chmod(path.join(bin, command), 0o755);
@@ -35,6 +37,7 @@ it.layer(NodeServices.layer)("detectLocalAgents", (it) => {
         { command: "claude", path: path.join(bin, "claude") },
         { command: "agy", path: path.join(home, ".local", "bin", "agy") },
         { command: "gemini", path: path.join(bin, "gemini") },
+        { command: "codebuddy", path: path.join(home, ".local", "bin", "codebuddy") },
       ]);
       const onlyClaude = yield* detect({
         organization: "Acme",

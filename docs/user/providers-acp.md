@@ -9,6 +9,32 @@ N9 negotiates ACP v2 preview when supported and falls back to ACP v1 automatical
 - **From the ACP Registry**: Open **Settings → Providers → Add provider → Show more**, search for an agent compatible with your server, click **Add**, and complete sign-in. Registry agents are third-party code—review an agent's source and license before adding it.
 - **Local ACP command**: Under **Show more → Local ACP command**, enter the executable path/name, literal arguments (one per row—no shell expansion; e.g., `dsh` with `--profile` and `acp`), and a display name.
 
+## WorkBuddy (CodeBuddy)
+
+Use your WorkBuddy account through Tencent's CodeBuddy CLI. The WorkBuddy desktop app alone is not enough.
+
+1. Add the CLI in **Settings → Providers**, either way:
+   - **Let N9 install it** (needs npm on the server): Open **Add provider → Show more**, search for `WorkBuddy`, and click **Add** next to **Codebuddy Code**.
+   - **Use your own install** (macOS and Linux): Run `npm install -g @tencent-ai/codebuddy-code` or `curl -fsSL https://www.codebuddy.cn/cli/install.sh | bash` on the server, refresh the providers, and add **WorkBuddy (CodeBuddy)** from the agents found there.
+2. Click **Sign in** and choose **Login with WeChat** for the China edition or **Login with Google/Github** for the international edition.
+
+To use an API key instead, add these in the instance's **Environment** settings:
+
+| Edition       | Variables                                                          |
+| ------------- | ------------------------------------------------------------------ |
+| China         | `CODEBUDDY_API_KEY` and `CODEBUDDY_INTERNET_ENVIRONMENT=internal`  |
+| International | `CODEBUDDY_API_KEY` (leave `CODEBUDDY_INTERNET_ENVIRONMENT` unset) |
+
+### Use both editions
+
+Run each edition as its own instance. If the registry already shows **Codebuddy Code** as **Added**, choose **Enter manually** and use `codebuddy-code` as the **Registry agent ID**.
+
+Give each instance its own API key variables. A browser sign-in is shared by every WorkBuddy instance on the same server, even when each has a different `CODEBUDDY_CONFIG_DIR`, so it cannot keep two accounts apart.
+
+### If a message waits for you
+
+With [Process mode](./dynamic-workflows.md#process-mode) on, WorkBuddy can ask for approval before it starts. Click **waiting for you** in the thread header to approve it, or turn Process mode off for the thread.
+
 ## Installation and updates
 
 Registry agents run on your N9 server (including when accessed remotely) and install under `<n9-home>/tools/<agent-id>/<version>/` with SHA-256 verification when provided. N9 checks for Registry updates in the background and installs them on the next provider refresh. Set **Executable override** to use your own local binary instead.
