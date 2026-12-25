@@ -37,7 +37,7 @@ describe("remote", () => {
     expect(
       resolveRemotePairingTarget({
         pairingUrl:
-          "https://app.n9.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
+          "https://n9.berserkapi.com/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%3A44342%2F#token=pairing-token",
       }),
     ).toEqual({
       credential: "pairing-token",
@@ -162,7 +162,7 @@ describe("remote embedded credentials rejection", () => {
           expectTaggedError(
             () =>
               resolveRemotePairingTarget({
-                pairingUrl: `https://app.n9.codes/pair?host=${encodeURIComponent(
+                pairingUrl: `https://n9.berserkapi.com/pair?host=${encodeURIComponent(
                   `${protocol}://${userinfo}@${host}.example.com`,
                 )}#token=pairing-token`,
               }),

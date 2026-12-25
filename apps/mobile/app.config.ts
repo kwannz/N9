@@ -112,8 +112,8 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Copied thread links open the app. app.n9.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.n9.codes";
+// Copied thread links open the app. n9.berserkapi.com/.well-known lists every variant's identifiers.
+const HOSTED_APP_HOST = "n9.berserkapi.com";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;

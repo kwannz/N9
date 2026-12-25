@@ -38,8 +38,9 @@ describe("pairing links", () => {
       e2ee: key,
     });
     expect(
-      parsePairingUrl(`https://app.n9.codes/pair?host=https%3A%2F%2Fbox.test#token=abc&e2ee=${key}`)
-        .e2ee,
+      parsePairingUrl(
+        `https://n9.berserkapi.com/pair?host=https%3A%2F%2Fbox.test#token=abc&e2ee=${key}`,
+      ).e2ee,
     ).toBe(key);
     expect(buildPairingUrl("box.test", "abc")).toBe("https://box.test/#token=abc");
   });

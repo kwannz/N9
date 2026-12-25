@@ -33,7 +33,7 @@ describe("messageLinkTarget", () => {
     expect(
       [
         "n9-thread://v2/env-there/thread-1",
-        "https://app.n9.codes/threads/env-there/thread-1",
+        "https://n9.berserkapi.com/threads/env-there/thread-1",
         "https://github.com/pingdotgg/n9code/pull/49508",
         "//example.com/docs",
         "http://localhost:3000/page",

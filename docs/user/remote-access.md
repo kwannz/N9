@@ -1,6 +1,6 @@
 # Remote access
 
-Drive N9 from your phone, browser (`app.n9.codes`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
+Drive N9 from your phone, browser, or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
 ## N9 Connect (recommended)
 
@@ -38,7 +38,7 @@ Free N9 Connect accounts can link up to **3 host machines** (phones and browsers
 
 - **Desktop host**: Enable **Settings → Sharing & access → Network access** (restarts desktop) and create a one-time pairing link.
 - **CLI host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`n9code://pair` opens directly in the desktop app).
-- **Hosted web app (`app.n9.codes`)**: Requires an HTTPS endpoint (N9 Connect or Tailscale HTTPS). For plain HTTP on a LAN, open the direct pairing URL in a local browser or pair from the desktop/mobile app. For custom CAs on Android, install the CA certificate in Android security settings.
+- **Browser**: Open the pairing URL on the other device. On Android with a custom CA, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
 
 ### Reach one machine several ways

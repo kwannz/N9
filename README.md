@@ -43,7 +43,7 @@ Codex、Claude Code、Cursor、Grok Build、Google Antigravity、OpenCode、Kiro
 
 ## 下载安装
 
-到 [Releases](../../releases/latest) 页面，在 **Assets** 里下载对应的文件：
+到 [N9 官网](https://platform.berserkapi.com/n9/) 下载，或到 [Releases](../../releases/latest) 页面，在 **Assets** 里下载对应的文件：
 
 | 系统                       | 文件                 | 安装方法                                          |
 | -------------------------- | -------------------- | ------------------------------------------------- |

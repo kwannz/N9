@@ -255,7 +255,7 @@ describe("mobile context clipboard imports", () => {
 
   it("pastes a thread link as a chip only where the destination's agent reads its machine", async () => {
     const text = [
-      "https://app.n9.codes/threads/destination/local-thread",
+      "https://n9.berserkapi.com/threads/destination/local-thread",
       "<n9-thread://v2/source/foreign-thread>",
     ].join(" ");
     const result = await importComposerContextClipboard(

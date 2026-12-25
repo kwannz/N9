@@ -13,11 +13,11 @@ Settings that `n9.json` can declare resolve in this order (first non-inherited v
 
 ## Schema reference
 
-Add `"$schema": "https://n9.codes/schema/n9.json"` for editor autocomplete and validation:
+Add `"$schema": "https://raw.githubusercontent.com/kwannz/N9/main/n9.schema.json"` for editor autocomplete and validation:
 
 ```json
 {
-  "$schema": "https://n9.codes/schema/n9.json",
+  "$schema": "https://raw.githubusercontent.com/kwannz/N9/main/n9.schema.json",
   "iconPath": "assets/logo.svg",
   "defaultThreadEnvMode": "worktree",
   "worktreeSubmodules": "top-level",

@@ -4,9 +4,11 @@ Berserk is the recommended way to get models in N9 if you don't already have an 
 
 ## Get started
 
-1. Create an account and top up on the [Berserk website](https://platform.berserkapi.com).
-2. In N9, open **Settings → Providers** and choose **Sign in or sign up in the browser** on the **Berserk account** card: N9 opens Berserk's page, you sign in there and confirm the code N9 shows, and N9 finishes on its own. The same card is under **Settings → Providers** in the mobile app, and **Sign in to Berserk** in the bottom-left corner of the sidebar takes you there.
+1. Create an API key and top up on the [Berserk website](https://platform.berserkapi.com).
+2. In N9, open **Settings → Providers**, paste the key on the **Berserk account** card, and choose **Save**. You don't need to sign in, and the address is already filled in: `https://api.berserkapi.com/v1`. The same card is under **Settings → Providers** in the mobile app, where the button is **Use API key**.
 3. Start a new thread: it already uses `deepseek-v4.1-flash` through Berserk.
+
+Prefer an account? Switch the card to **Account** and choose **Sign in or sign up in the browser**: N9 opens Berserk's page, you sign in there and confirm the code N9 shows, and N9 finishes on its own.
 
 Berserk has a single model group, so N9 adds one **Berserk · DeepSeek** [Claude Code](./providers-claude.md) instance with the gateway's models already listed. It sends requests to `https://api.berserkapi.com/anthropic`, uses `deepseek-v4.1-flash` for every model Claude Code picks on its own (including subagents), runs at **max** effort, and compacts at 786,432 tokens. To change effort or the compaction point, edit `CLAUDE_CODE_EFFORT_LEVEL` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the instance's environment variables; signing in again keeps your values. Claude Code comes with N9, so there is nothing else to install.
 
@@ -19,7 +21,7 @@ Signing in also makes a Berserk model the default for new threads, and for any r
 While the Berserk website asks for a human check (captcha) at sign-in, password sign-in from N9 fails and the card says so instead of reporting a wrong password. Sign in through the browser instead: N9 opens Berserk's page, you sign in there, confirm the code N9 shows, and N9 finishes on its own. If Berserk is briefly unreachable while N9 waits, it keeps trying until the code expires. If browser sign-in isn't available, use an API key:
 
 1. On the Berserk website, create an API key.
-2. On the **Berserk account** card, switch to **API key**, paste the key, and sign in.
+2. On the **Berserk account** card, switch to **API key**, paste the key, and choose **Save**.
 
 N9 lists the models that key can use and adds a **Berserk · API key** provider, set up the same way as a sign-in. A pasted key sits next to the groups from a password sign-in; pasting a different key later replaces the previous one. If Berserk rejects the key, nothing is changed.
 

@@ -1,4 +1,5 @@
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
+import { N9_HOSTED_SERVICES_ENABLED } from "./personalBuild.ts";
 import { trimMessageText } from "./model.ts";
 import { parseUrl } from "./url.ts";
 
@@ -230,14 +231,17 @@ export function buildNewThreadLink(input: {
   return shareableAppLink(`${url.pathname}${url.search}`, input.origin);
 }
 
+/** Without a hosted app no web page can open a link, so shared links open the installed app. */
+export const DEFAULT_SHARE_ORIGIN = N9_HOSTED_SERVICES_ENABLED ? DEFAULT_HOSTED_APP_URL : "n9://";
+
 /**
- * A link anyone can open to `webPath` on `origin` (the hosted app by default). Desktop serves its
+ * A link anyone can open to `webPath` on `origin` (the hosted app, when this build has one). Desktop serves its
  * page from `n9code://app`, which no recipient can open, so a non-web origin gets the `n9://` app
  * link to `appPath` instead: the app's in-app path, which differs from the web path for threads.
  */
 export function shareableAppLink(
   webPath: string,
-  origin: string = DEFAULT_HOSTED_APP_URL,
+  origin: string = DEFAULT_SHARE_ORIGIN,
   appPath: string = webPath,
 ): string {
   const base = parseUrl(origin);

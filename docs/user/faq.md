@@ -4,7 +4,7 @@
 
 No. A harness turns an LLM into an agent (tools, execution loop, and results)—like Claude Code's Agent SDK or Codex App Server. N9 drives those harnesses through one fast interface; it does not work without at least one installed agent.
 
-Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers). (Longer read: [What is a harness?](https://n9.gg/blog/post/what-is-a-harness))
+Bring your own: Claude Code, Codex, Grok Build, OpenCode, Google Antigravity, Kiro, Pi, Muse Code, fx, or any [ACP agent](./providers-acp.md). See [Provider setup](./install.md#providers).
 
 ## Why use N9 instead of Claude Code or the Codex app?
 
@@ -35,7 +35,7 @@ Since v0.1.7, Claude in N9 drains your 5-hour limit at the same rate as Claude C
 
 ## How do I use N9 remotely?
 
-Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 up` on that machine and connect via N9 Connect, LAN, Tailscale, or [app.n9.codes](https://app.n9.codes). See [Remote access](./remote-access.md).
+Your agents run wherever the N9 server runs (desktop, server, or VPS). Run `n9 up` on that machine and connect via LAN or Tailscale. See [Remote access](./remote-access.md).
 
 ## How do I use N9 on my phone?
 

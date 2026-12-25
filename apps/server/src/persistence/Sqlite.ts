@@ -15,7 +15,7 @@ import {
   isDatabaseBusy,
   runMigrations,
 } from "./Migrations.ts";
-import { hasPendingForkMigrations } from "./ForkMigrations.ts";
+import { checkForkMigrations, hasPendingForkMigrations } from "./ForkMigrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -77,6 +77,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
+      yield* checkForkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{
