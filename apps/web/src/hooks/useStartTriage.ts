@@ -6,6 +6,7 @@ import {
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@n9tools/contracts";
+import { TRIAGE_CLI_COMMAND } from "@n9tools/shared/triagePrompt";
 import { useRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 
@@ -18,8 +19,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { writeTextToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useScratchProject } from "./useScratchProject";
-
-export const TRIAGE_CLI_COMMAND = "npx n9 triage";
 
 const copyTriageCliCommand = () =>
   writeTextToClipboard(TRIAGE_CLI_COMMAND, {

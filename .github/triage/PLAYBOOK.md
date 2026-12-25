@@ -24,9 +24,9 @@ the database.
 
 Its triage CLI version (called "Installed version" in older context files) is only
 the version of the `n9` that ran `n9 triage`. It is often not the build the bug
-happened on: `npx n9 triage` runs whatever `n9` npm resolves, while the user may
-run the desktop app, the background service, or a nightly. The server process line
-gives the local server's version when the server recorded one.
+happened on: `n9 triage` runs whichever `n9` comes first on `PATH`, while the user
+may run the desktop app, the background service, or a nightly. The server process
+line gives the local server's version when the server recorded one.
 
 ## 3. Check for a newer playbook
 

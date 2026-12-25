@@ -13,6 +13,8 @@ export const N9_REPOSITORY_URL = `https://github.com/${RELEASE_FEED_REPOSITORY}`
 /** Files on that repository's main branch, as raw text. */
 export const N9_REPOSITORY_RAW_URL = `https://raw.githubusercontent.com/${RELEASE_FEED_REPOSITORY}/main`;
 export const CLI_RELEASES_PAGE_URL = `${N9_REPOSITORY_URL}/releases`;
+/** Where the user guide says how to get the `n9` command. */
+export const CLI_INSTALL_GUIDE_URL = `${N9_REPOSITORY_URL}/blob/main/docs/user/install.md#command-line`;
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "N9CODE_RELEASE_BASE_URL";
 export const CLI_RELEASE_BASE_URL_ALIAS_ENV = "N9_RELEASE_BASE_URL";

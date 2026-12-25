@@ -4471,6 +4471,7 @@
   "538d8a4caf440163": "Select a connected environment.",
   "53a5d4ef64195bf9": [["environment"], " has no models to list."],
   "53aa3165c34a2082": "Copy command",
+  "3b55e3b13d14c5f7": ["How to install ", ["command"]],
   "53bd5713144c647c": "Base branch",
   "53c4c5ac161a2ca9": "Choose a thread from the sidebar or start a new task.",
   "53d01f19a9e8e793": "Chooses the repositories the new worktree holds",
