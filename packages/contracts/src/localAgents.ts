@@ -40,6 +40,13 @@ export const LOCAL_AGENT_CATALOG = [
     acpArgs: ["--acp"],
     acpAgentId: "qwen-code",
   },
+  {
+    command: "codebuddy",
+    label: "WorkBuddy (CodeBuddy)",
+    driver: "acpRegistry",
+    acpArgs: ["--acp"],
+    acpAgentId: "codebuddy-code",
+  },
 ] as const satisfies ReadonlyArray<{
   readonly command: string;
   readonly label: string;

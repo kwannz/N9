@@ -35,7 +35,10 @@ import { acpSelectionTransition } from "@n9tools/provider-core/server/selectionT
 import type { AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
 import { ProviderDriverError } from "@n9tools/provider-core/server/errors";
 import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
-import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/instanceEnvironment";
+import {
+  mergeProviderInstanceEnvironment,
+  withVendorCliInstallPath,
+} from "@n9tools/provider-core/server/instanceEnvironment";
 import {
   defaultProviderContinuationIdentity,
   type ProviderDriver,
@@ -463,12 +466,14 @@ export function buildCheckedAcpRegistrySnapshot(
 ): ServerProvider {
   const readiness = acpRegistrySnapshotReadiness(input.inspection);
   const probeFailed = input.probeError !== undefined;
-  const advertisedAuthMethod =
+  const advertisedAuthMethods =
     input.probeError?.reason === "authentication_failed"
-      ? (input.probeError.authMethods?.find(
-          (method) => method.id === input.settings.authMethodId,
-        ) ?? input.probeError.authMethods?.[0])
-      : undefined;
+      ? (input.probeError.authMethods ?? [])
+      : [];
+  // Several methods can belong to different accounts or audiences, so only the user can pick one.
+  const advertisedAuthMethod =
+    advertisedAuthMethods.find((method) => method.id === input.settings.authMethodId) ??
+    (advertisedAuthMethods.length === 1 ? advertisedAuthMethods[0] : undefined);
   const authenticationMessage = advertisedAuthMethod
     ? advertisedAuthMethod.type === "terminal" && advertisedAuthMethod.command
       ? `Sign in in provider settings using "${advertisedAuthMethod.name}". The login terminal runs on this environment.`
@@ -476,7 +481,11 @@ export function buildCheckedAcpRegistrySnapshot(
           (advertisedAuthMethod.envVarNames?.length ?? 0) > 0
         ? `Set ${advertisedAuthMethod.envVarNames!.join(", ")} under this instance's environment variables in provider settings. N9 will detect it on the next provider refresh.`
         : `Sign in in provider settings using "${advertisedAuthMethod.name}".`
-    : undefined;
+    : advertisedAuthMethods.length > 1
+      ? `Choose how to sign in in provider settings: ${advertisedAuthMethods
+          .map((method) => `"${method.name}"`)
+          .join(" or ")}.`
+      : undefined;
   return baseSnapshot({
     ...input,
     ...(input.inspection.status === "ready" && input.inspection.documentationUrl
@@ -671,9 +680,8 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       continuationKey: continuationIdentity.continuationKey,
     };
     const effectiveConfig = { ...config, enabled } satisfies AcpRegistrySettings;
-    const processEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      hostEnvironment,
+    const processEnvironment = yield* withVendorCliInstallPath(
+      yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
     );
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,

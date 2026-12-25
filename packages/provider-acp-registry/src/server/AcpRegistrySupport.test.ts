@@ -884,6 +884,11 @@ describe("AcpRegistrySupport", () => {
       name: "Other Agent",
       description: "An adapter for Codex workflows",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
+    const aliased = {
+      ...makeAgent({ npx: { package: "@example/codebuddy@1.2.3" } }),
+      id: "codebuddy-code",
+      name: "Codebuddy Code",
+    } satisfies AcpRegistrySupport.AcpRegistryAgent;
     const incompatible = {
       ...makeAgent({
         binary: {
@@ -920,6 +925,10 @@ describe("AcpRegistrySupport", () => {
         integrity: "registry",
         license: "Apache-2.0",
       });
+      for (const query of ["workbuddy", "WorkBuddy", "workb"]) {
+        const { agents } = yield* resolver.search({ query });
+        expect(agents, query).toMatchObject([{ id: "codebuddy-code", name: "Codebuddy Code" }]);
+      }
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -930,7 +939,7 @@ describe("AcpRegistrySupport", () => {
               new Response(
                 JSON.stringify({
                   version: "1.0.0",
-                  agents: [descriptionMatch, incompatible, exact],
+                  agents: [descriptionMatch, incompatible, aliased, exact],
                 }),
               ),
             ),
