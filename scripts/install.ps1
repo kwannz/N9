@@ -1,7 +1,7 @@
 # Installs the N9 CLI from N9's Cloudflare R2 mirror (with GitHub Releases fallback) or an
 # explicit trusted HTTPS update feed on Windows. Needs only PowerShell 5.1+; no Node, npm, or compiler.
 #
-#   irm https://n9.codes/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 #
 # Environment (each N9_ name also accepts its N9CODE_ spelling):
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview

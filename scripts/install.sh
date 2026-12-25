@@ -3,7 +3,7 @@
 # explicit trusted HTTPS update feed. Needs only sh, tar, sha256sum or shasum, and curl or wget;
 # no Node, npm, or compiler.
 #
-#   curl -fsSL https://n9.codes/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh
 #
 # Environment (each N9_ name also accepts its N9CODE_ spelling):
 #   N9_CHANNEL           release train to follow: stable, nightly, or preview

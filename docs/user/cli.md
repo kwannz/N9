@@ -2,7 +2,7 @@
 
 The `n9` command runs and manages N9 servers, background services, remote access, threads, workflows, and diagnostics. Run `n9 --help` or `n9 <command> --help` for full flags.
 
-See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://n9.codes/install.sh | sh`, `irm https://n9.codes/install.ps1 | iex`, or `npx n9@latest`).
+See [Install N9](./install.md#command-line) for installation (`curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh`, `irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex`, or `npx n9@latest`).
 
 ## Running and connecting
 

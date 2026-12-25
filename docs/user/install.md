@@ -1,7 +1,7 @@
 # Install N9
 
-> This is a personal build. The hosted installers, package-manager taps, and store listings
-> below install the official app, not this checkout. Build from source instead.
+> This is a personal build. The package-manager taps and store listings below install the
+> official app, not this checkout. Use the install script or GitHub Releases instead.
 
 N9 runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install N9 on the machine where your agents will run first.
 
@@ -15,12 +15,12 @@ Install the `n9` command to `~/.local/bin`:
 
 ```bash
 # macOS / Linux
-curl -fsSL https://n9.codes/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | sh
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://n9.codes/install.ps1 | iex
+irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 ```
 
 Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx n9@latest` (requires Node.js; always runs the latest stable release).
