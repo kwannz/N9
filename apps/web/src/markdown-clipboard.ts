@@ -29,6 +29,11 @@ export interface MarkdownClipboardPayload {
   html: string;
 }
 
+const isElementNode = (node: Node | null | undefined): node is Element =>
+  node != null && node.nodeType === Node.ELEMENT_NODE;
+const isTextNode = (node: Node | null | undefined): node is Text =>
+  node != null && node.nodeType === Node.TEXT_NODE;
+
 function isSkippedElement(element: Element): boolean {
   if (SKIPPED_TAGS.has(element.tagName) || element.localName === "svg") return true;
   if (element.getAttribute("aria-hidden") === "true") return true;
@@ -339,11 +344,11 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   );
   for (let node = nodes.nextNode(); node; node = nodes.nextNode()) {
     const inheritsHidden = node.parentElement !== null && invisible.has(node.parentElement);
-    if (node instanceof Text) {
+    if (isTextNode(node)) {
       if (inheritsHidden) node.remove();
-    } else if (node instanceof Element) {
-      const visibility =
-        node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
+    } else if (isElementNode(node)) {
+      const style = (node as { readonly style?: { readonly visibility?: string } }).style;
+      const visibility = typeof style?.visibility === "string" ? style.visibility : "";
       if (
         visibility === "hidden" ||
         visibility === "collapse" ||
@@ -1025,27 +1030,29 @@ export function serializeTableElementToHtml(table: Element): string {
   return lines.length > 0 ? [open, ...lines, "</table>"].join("\n") : "";
 }
 
-function mermaidSourceHtml(source: string) {
-  const pre = document.createElement("pre");
-  const code = document.createElement("code");
+function mermaidSourceHtml(source: string, ownerDocument: Document = document) {
+  const pre = ownerDocument.createElement("pre");
+  const code = ownerDocument.createElement("code");
   code.textContent = source.trim();
   pre.appendChild(code);
   return pre;
 }
 
 function mathSourceElement(wrapper: Element): Element {
-  const code = document.createElement("code");
+  const ownerDocument = wrapper.ownerDocument ?? document;
+  const code = ownerDocument.createElement("code");
   code.textContent = wrapper.getAttribute("data-markdown-copy")?.trim() ?? "";
   if (wrapper.getAttribute("data-markdown-math") !== "display") return code;
-  const pre = document.createElement("pre");
+  const pre = ownerDocument.createElement("pre");
   pre.append(code);
   return pre;
 }
 
 function sanitizedHtmlFrom(container: Element): string {
+  const ownerDocument = container.ownerDocument ?? document;
   for (const diagram of container.querySelectorAll("[data-markdown-mermaid]")) {
     const source = diagram.getAttribute("data-markdown-copy");
-    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source));
+    if (source !== null) diagram.replaceChildren(mermaidSourceHtml(source, ownerDocument));
   }
   for (const wrapper of container.querySelectorAll(MATH_SELECTOR)) {
     wrapper.replaceWith(mathSourceElement(wrapper));
@@ -1067,16 +1074,16 @@ function sanitizedHtmlFrom(container: Element): string {
 
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
-function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
-  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+function isList(node: Node | null): node is HTMLOListElement | HTMLUListElement {
+  return isElementNode(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
 function enclosingWrappers(node: Node): Element[] {
-  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  const ref = (isElementNode(node) ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
   if (isList(node))
     return node.parentElement?.hasAttribute("data-footnotes") ? [node, node.parentElement] : [node];
-  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  if (!isElementNode(node) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
@@ -1098,15 +1105,15 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
-  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+  if (isTextNode(node) && offset !== (side === "start" ? node.length : 0)) return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
-      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (isTextNode(sibling) && !sibling.data.trim()) continue;
       if (
-        sibling instanceof Element &&
+        isElementNode(sibling) &&
         isSkippedElement(sibling) &&
         !sibling.hasAttribute("data-markdown-copy") &&
         !sibling.hasAttribute("data-markdown-details")
@@ -1115,12 +1122,12 @@ function emptyListBoundary(
       }
       return boundary;
     }
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (isElementNode(node) && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     } else if (
-      node instanceof Element &&
+      isElementNode(node) &&
       ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
         ? hasTableContent(node)
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
@@ -1168,9 +1175,9 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   const rowPadding: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (!isElementNode(clone) || !isElementNode(source)) continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (source.tagName === "TR" && firstCopied instanceof Element) {
+    if (source.tagName === "TR" && isElementNode(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
@@ -1213,7 +1220,12 @@ export function chatMarkdownClipboardPayload(
   for (let index = 0; index < selection.rangeCount; index += 1) {
     const range = selection.getRangeAt(index);
     if (range.collapsed) continue;
-    const container = document.createElement("div");
+    const anchor = range.commonAncestorContainer;
+    const ownerDocument =
+      anchor.nodeType === Node.DOCUMENT_NODE
+        ? (anchor as Document)
+        : (anchor.ownerDocument ?? document);
+    const container = ownerDocument.createElement("div");
     cloneWithListMarkers(range, container);
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
@@ -1229,7 +1241,7 @@ export function chatMarkdownClipboardPayload(
       const text = diagramSource.trim();
       if (!text) continue;
       texts.push(text);
-      container.replaceChildren(mermaidSourceHtml(diagramSource));
+      container.replaceChildren(mermaidSourceHtml(diagramSource, ownerDocument));
       htmls.push(sanitizedHtmlFrom(container));
       continue;
     }
