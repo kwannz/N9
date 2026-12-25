@@ -554,6 +554,8 @@ export function resolveComposerProviderSelection(input: {
   candidateInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined>;
   lockedProvider: ProviderDriverKind | null;
   lockedInstanceId: ProviderInstanceId | null | undefined;
+  /** Not implied by `lockedProvider`: a started thread that can hand off has no lock. */
+  threadStarted: boolean;
 }) {
   const requestedInstanceId = input.candidateInstanceIds.find(
     (candidate) => candidate != null && candidate !== NO_PROVIDER_MODEL_SELECTION.instanceId,
@@ -587,9 +589,7 @@ export function resolveComposerProviderSelection(input: {
   const selectedProviderEntry =
     // The remembered pick is shared by every computer, so a new thread skips an agent this one
     // does not have. A started thread keeps its agent; the send is blocked until it is installed.
-    candidates.find(
-      (entry) => input.lockedProvider !== null || !isProviderKnownMissing(entry.snapshot),
-    ) ??
+    candidates.find((entry) => input.threadStarted || !isProviderKnownMissing(entry.snapshot)) ??
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,

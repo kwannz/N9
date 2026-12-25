@@ -325,6 +325,7 @@ describe("resolveComposerProviderSelection", () => {
           candidateInstanceIds: [thread.modelSelection.instanceId],
           lockedProvider,
           lockedInstanceId: thread.modelSelection.instanceId,
+          threadStarted: true,
         }).selectedProviderEntry?.instanceId,
       ).toBe(importedEntry.instanceId);
     },
@@ -363,6 +364,7 @@ describe("resolveComposerProviderSelection", () => {
       candidateInstanceIds: [signedOutEntry.instanceId],
       lockedProvider: null,
       lockedInstanceId: null,
+      threadStarted: false,
     });
 
     expect(selection.selectedProviderEntry?.instanceId).toBe(signedOutEntry.instanceId);
@@ -372,7 +374,7 @@ describe("resolveComposerProviderSelection", () => {
   });
 
   // Every computer shares the remembered pick, so it can name an agent this one does not have.
-  it("∀ remembered picks: a new thread never lands on a missing agent while another works", () => {
+  it("∀ picks: only a new thread skips a missing agent, and only while another works", () => {
     const states = {
       ready: {},
       checking: { installed: false, status: "warning", auth: { status: "unknown" } },
@@ -388,8 +390,8 @@ describe("resolveComposerProviderSelection", () => {
       fc.property(
         fc.tuple(...drivers.map(() => fc.constantFrom("ready", "checking", "missing" as const))),
         fc.array(fc.constantFrom(...drivers), { maxLength: 4 }),
-        fc.boolean(),
-        (kinds, picks, started) => {
+        fc.constantFrom("new", "locked", "handoff" as const),
+        (kinds, picks, thread) => {
           const entries = drivers.map((driver, index) =>
             entry(driver, driver, states[kinds[index]!]),
           );
@@ -397,12 +399,16 @@ describe("resolveComposerProviderSelection", () => {
           const selected = resolveComposerProviderSelection({
             entries,
             candidateInstanceIds: picks.map((pick) => ProviderInstanceId.make(pick)),
-            lockedProvider: started && picks[0] ? ProviderDriverKind.make(picks[0]) : null,
-            lockedInstanceId: started && picks[0] ? ProviderInstanceId.make(picks[0]) : null,
+            // A started thread that can hand off to another agent has no driver lock.
+            lockedProvider:
+              thread === "locked" && picks[0] ? ProviderDriverKind.make(picks[0]) : null,
+            lockedInstanceId:
+              thread !== "new" && picks[0] ? ProviderInstanceId.make(picks[0]) : null,
+            threadStarted: thread !== "new",
           }).selectedProviderEntry;
-          if (started && picks[0]) {
+          if (thread !== "new" && picks[0]) {
             // A started thread is never moved to another agent, only blocked.
-            if (stateOf(picks[0]) === "missing") expect(selected?.instanceId).toBe(picks[0]);
+            expect(selected?.instanceId).toBe(picks[0]);
           } else {
             const usable = picks.find((pick) => stateOf(pick) !== "missing");
             if (usable) expect(selected?.instanceId).toBe(usable);
@@ -417,9 +423,10 @@ describe("resolveComposerProviderSelection", () => {
       ),
       {
         examples: [
-          [["missing", "ready", "ready", "ready"], ["pi"], false],
-          [["missing", "ready", "ready", "ready"], ["pi"], true],
-          [["missing", "missing", "missing", "missing"], ["pi"], false],
+          [["missing", "ready", "ready", "ready"], ["pi"], "new"],
+          [["missing", "ready", "ready", "ready"], ["pi"], "locked"],
+          [["missing", "ready", "ready", "ready"], ["pi"], "handoff"],
+          [["missing", "missing", "missing", "missing"], ["pi"], "new"],
         ],
       },
     );
@@ -432,6 +439,7 @@ describe("resolveComposerProviderSelection", () => {
       candidateInstanceIds: [missingInstanceId],
       lockedProvider: ProviderDriverKind.make("antigravity"),
       lockedInstanceId: missingInstanceId,
+      threadStarted: true,
     });
 
     expect(selection.selectedProviderEntry).toBeUndefined();
