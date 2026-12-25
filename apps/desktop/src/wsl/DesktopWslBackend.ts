@@ -128,7 +128,7 @@ export const layer = Layer.effect(
             failure.kind === "incompatible-database" ? recordRefusal(failure.reason) : Effect.void,
           onStateDirOwned: () =>
             recordRefusal(
-              "Another N9 server is using this distro's N9 home, or an older background service is set up for it. Stop that server or pair with it, or try `n9 update` in the distro. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI in the distro. Use `npx n9@latest` if `n9` is missing or outdated, and pass `--base-dir` with the service's N9 home to each command.",
+              "Another N9 server is using this distro's N9 home, or an older background service is set up for it. Stop that server or pair with it, or try `n9 update` in the distro. If the older launcher cannot update, run `n9 service uninstall` and optionally reinstall with `n9 service install` from a current CLI in the distro. Pass `--base-dir` with the service's N9 home to each command.",
             ),
           onReady: () =>
             Ref.set(refusedInstanceRef, Option.none()).pipe(

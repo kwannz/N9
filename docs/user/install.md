@@ -23,7 +23,7 @@ curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh |
 irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex
 ```
 
-Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version. To try once without installing, run `npx n9@latest` (requires Node.js; always runs the latest stable release).
+Set `N9_CHANNEL=nightly` for nightly builds or `N9_VERSION=<ver>` to pin a version.
 
 | Task                          | Command                                                                 |
 | ----------------------------- | ----------------------------------------------------------------------- |

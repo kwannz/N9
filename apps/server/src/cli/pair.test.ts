@@ -475,7 +475,7 @@ describe("n9 pair", () => {
           if (Exit.isFailure(exit)) {
             assert.include(
               String(Cause.squash(exit.cause)),
-              `n9@0.0.45 pair --base-dir ${baseDir}`,
+              `a CLI from N9 0.0.45 instead: \`n9 pair --base-dir ${baseDir}\``,
             );
           }
         }),
