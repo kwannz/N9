@@ -14,10 +14,12 @@ import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeyAddress,
   gatewayKeysUrl,
+  gatewaySiteOrigin,
   gatewaySiteUrl,
   gatewayTopUpUrl,
-  GatewayOrigin,
+  parseGatewayAddress,
   gatewayInstancePrefix,
   hasGatewayAccount,
   type GatewayAccountId,
@@ -47,7 +49,6 @@ import { ActionRow, ConfirmRow, TextBlock } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
 const isNoexpLoginError = Schema.is(NoexpLoginError);
-const isGatewayOrigin = Schema.is(GatewayOrigin);
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
 const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
 
@@ -97,8 +98,16 @@ export function GatewayAccountSection(props: {
   );
   const account = signedIn ? (AsyncResult.getOrElse(status, () => null)?.account ?? null) : null;
   // Until edited here, the address follows the one the account last signed in with.
-  const origin = originDraft ?? account?.origin ?? info.origin;
-  const originInput = origin === info.origin ? {} : { origin };
+  const keyFirst = !accountOnly && info.apiOrigin !== undefined;
+  const typedOrigin = originDraft ?? account?.origin;
+  const address = keyFirst
+    ? gatewayKeyAddress(gateway, typedOrigin)
+    : gatewaySiteOrigin(gateway, typedOrigin);
+  const keyOrigin = parseGatewayAddress(address) ?? info.origin;
+  const keyOriginInput = keyOrigin === info.origin ? {} : { origin: keyOrigin };
+  // The API host has no sign-in, so an account signs in on the gateway's site.
+  const siteOrigin = gatewaySiteOrigin(gateway, typedOrigin);
+  const originInput = siteOrigin === info.origin ? {} : { origin: siteOrigin };
 
   const failureText = (failure: unknown, withKey: boolean) => {
     if (isNoexpLoginError(failure)) {
@@ -262,7 +271,7 @@ export function GatewayAccountSection(props: {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.gatewayKeyLogin,
-      { environmentId, input: { gateway, ...originInput, apiKey: Redacted.make(apiKey) } },
+      { environmentId, input: { gateway, ...keyOriginInput, apiKey: Redacted.make(apiKey) } },
       COMMAND_OPTIONS,
     );
     setPending(false);
@@ -273,13 +282,14 @@ export function GatewayAccountSection(props: {
   const editOrigin = async () => {
     const value = await prompt({
       title: m(msg("Gateway address")),
-      initialValue: origin,
+      initialValue: address,
       confirmText: m(msg("Save")),
     });
     if (value === undefined) return;
-    const next = value.trim().replace(/\/+$/u, "") || info.origin;
-    if (!isGatewayOrigin(next)) {
-      setError(m(msg`Enter an address like ${{ example: info.origin }}.`));
+    const next = value.trim() === "" ? info.origin : parseGatewayAddress(value);
+    if (next === undefined) {
+      const example = keyFirst ? gatewayKeyAddress(gateway) : info.origin;
+      setError(m(msg`Enter an address like ${{ example }}.`));
       return;
     }
     setError(null);
@@ -329,12 +339,23 @@ export function GatewayAccountSection(props: {
     );
   };
 
+  const keyRow = accountOnly ? null : (
+    <ActionRow
+      icon="key"
+      {...(keyFirst ? { leading: <ProviderIcon driver={gateway} size={22} /> } : {})}
+      title={m(msg("Use API key"))}
+      busy={pending}
+      onPress={() => void signInWithKey()}
+    />
+  );
+
   return (
     <GroupedSection title={m(msg`${{ label }} account`)}>
+      {keyFirst ? keyRow : null}
       {device === null ? (
         <ActionRow
           icon="safari"
-          leading={<ProviderIcon driver={gateway} size={22} />}
+          {...(keyFirst ? {} : { leading: <ProviderIcon driver={gateway} size={22} /> })}
           title={m(msg("Sign in or sign up in the browser"))}
           busyTitle={m(msg("Signing in…"))}
           busy={pending}
@@ -374,22 +395,15 @@ export function GatewayAccountSection(props: {
           title={m(msg("Forgot password?"))}
           chevron
           onPress={() =>
-            openUrl(gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? origin))
+            openUrl(gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? siteOrigin))
           }
         />
       ) : null}
-      {accountOnly ? null : (
-        <ActionRow
-          icon="key"
-          title={m(msg("Use API key"))}
-          busy={pending}
-          onPress={() => void signInWithKey()}
-        />
-      )}
+      {keyFirst ? null : keyRow}
       <GroupedRow
         icon="network"
         title={m(msg("Gateway address"))}
-        subtitle={origin}
+        subtitle={address}
         chevron
         disabled={pending}
         onPress={() => void editOrigin()}
