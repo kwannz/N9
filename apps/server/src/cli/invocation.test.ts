@@ -36,13 +36,14 @@ it.layer(NodeServices.layer)("root CLI commands", (it) => {
 
   it.effect("keeps a user-installed Node reachable when the command runs under sudo", () =>
     Effect.gen(function* () {
+      // A runner's cache is never named: the n9 package on npm is not this project's.
       const npx = "/home/theo/.npm/_npx/abc/node_modules/n9/dist/bin.mjs";
       expect(yield* rootCommand({ node: "/usr/bin/node", entry: npx })).toBe(
-        "sudo npx n9 browser setup",
+        "sudo n9 browser setup",
       );
       expect(
         yield* rootCommand({ node: "/home/theo/.nvm/versions/node/v24/bin/node", entry: npx }),
-      ).toBe('sudo env "PATH=$PATH" npx n9 browser setup');
+      ).toBe('sudo env "PATH=$PATH" n9 browser setup');
       expect(
         yield* rootCommand({
           node: "/home/theo/.local/node/bin/node",

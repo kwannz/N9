@@ -16,8 +16,8 @@ import { recordPinnedRuntimeLauncher, syncCliLaunchers } from "../cloud/pinnedRu
 import {
   detectCliRunner,
   hostShellWord,
-  resolveCliCommand,
   resolveEntryPath,
+  resolveHostCliCommand,
 } from "./invocation.ts";
 
 export class CliInstallError extends Schema.TaggedError<CliInstallError>()("CliInstallError", {
@@ -64,7 +64,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   // cmd.exe expands `%` and reads the shim in the OEM code page, so such a path would not run.
   if (windows && /[%\u0080-\uffff]/.test(executable)) {
     return yield* new CliInstallError({
-      reason: `An n9.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Keep using npx n9.`,
+      reason: `An n9.cmd cannot run ${executable}, because the path has % or non-ASCII characters. Run it by its full path instead.`,
     });
   }
   // Absolute, so the PATH hint never adds a folder that changes with the working directory.
@@ -244,7 +244,7 @@ const isForegroundPs = (output: string) => {
 };
 
 /**
- * A background job (`npx n9 serve &`) that reads the terminal is stopped by the shell, so only
+ * A background job (`n9 serve &`) that reads the terminal is stopped by the shell, so only
  * the terminal's foreground process group may prompt. Unknown counts as background.
  */
 export const inTerminalForeground = Effect.gen(function* () {
@@ -326,7 +326,7 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
   if (declined.trim() === minor) return true;
   if (!(yield* input.foreground)) return true;
 
-  const installHint = `Run \`${yield* resolveCliCommand("install")}\` any time.`;
+  const installHint = `Run \`${(yield* resolveHostCliCommand("install")).command}\` any time.`;
   const saveDecline = fs.writeFileString(declinedFile, `${minor}\n`).pipe(Effect.ignore);
   const answer = yield* input.confirm.pipe(Effect.timeoutOption(PROMPT_TIMEOUT));
   if (Option.isNone(answer)) {
