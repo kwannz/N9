@@ -137,6 +137,7 @@ it.effect("does not write appContext when the Labs gate rejects the turn", () =>
     const agentDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-harness-appctx-gate-" });
     const directory = appContextDirectory(agentDir, path);
     const session = {
+      instanceId: "n9",
       providerSessionId: "provider-session",
       startTurn: () => Effect.void,
       ensureThread: () => Effect.succeed({} as never),

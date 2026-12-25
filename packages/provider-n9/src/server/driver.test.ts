@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@n9tools/contracts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
@@ -321,6 +322,7 @@ it.layer(layerTest)("N9HarnessDriver snapshot", (it) => {
           }),
         );
         assert.instanceOf(error, ProviderAdapter.ProviderAdapterOpenSessionError);
+        assert.include(makeProviderFailure({ cause: error }).message, "Settings → Labs");
       }),
     ),
   );
@@ -841,6 +843,7 @@ describe("N9 Harness Labs gate on an open session", () => {
 
   const fakeSession = (calls: Array<string>) =>
     ({
+      instanceId: ProviderInstanceId.make("n9"),
       startTurn: () =>
         Effect.sync(() => {
           calls.push("startTurn");
