@@ -765,6 +765,22 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
   });
+
+  it("logs a model change on a custom endpoint without the --settings env values", () => {
+    const env = {
+      ANTHROPIC_BASE_URL: "https://relay.example.test/anthropic",
+      ANTHROPIC_AUTH_TOKEN: "secret-relay-token",
+    };
+    const flag = ClaudeAdapterV2.claudeLiveSelectionFlagSettings(
+      { options: { settings: { env } }, launchArgSettings: { env } },
+      compileClaudeModelSelection(CLAUDE_TEST_MODEL_SELECTION),
+    );
+    assert.include(JSON.stringify(flag), "secret-relay-token");
+    const logged = ClaudeAdapterV2.loggedClaudeFlagSettings(flag);
+    assert.notInclude(JSON.stringify(logged), "secret-relay-token");
+    assert.include(JSON.stringify(logged), "ANTHROPIC_AUTH_TOKEN");
+    assert.equal(logged.fastMode, flag.fastMode);
+  });
 });
 
 describe("ClaudeAdapterV2 N9 tool instructions", () => {
