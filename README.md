@@ -39,7 +39,7 @@ Claude Code、Codex、OpenCode 这类编程智能体，各有各的命令行和�
 
 Codex、Claude Code、Cursor、Grok Build、Google Antigravity、OpenCode、Kiro、Pi、Muse Code、fx，以及任何支持 [ACP](./docs/user/providers-acp.md) 协议的智能体。也可以给 [Claude Code](./docs/user/providers-claude.md) 填自己的 API 地址和密钥。
 
-没有订阅也能用：在 N9 里登录 [Berserk](./docs/user/berserk.md) 或 [NOEXP](./docs/user/noexp.md)，两者都是预付费的模型服务，此时请求会经过对应的服务商。
+没有订阅也能用：在“设置 → 智能体提供方”的 Berserk 卡片里直接粘贴 [Berserk](./docs/user/berserk.md) 的 API Key，不用在 N9 里登录；也可以登录 [NOEXP](./docs/user/noexp.md)。两者都是预付费的模型服务，此时请求会经过对应的服务商。
 
 ## 下载安装
 
