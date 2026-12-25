@@ -17,7 +17,7 @@ import { DynamicWorkflowToolkit } from "./tools.ts";
  */
 export const DYNAMIC_WORKFLOW_HANDLER_ERROR_MESSAGES = {
   unavailable:
-    "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows, and an N9 Harness model that passed the C11 admission test.",
+    "Dynamic workflows are unavailable in this thread. They need Settings → Labs → Workflows.",
   resumeFromAnotherThread:
     "A resume can only continue a run started from the same thread; pass `thread` for that thread.",
   resultFromAnotherThread: "A result can only be read from the thread that started the run.",

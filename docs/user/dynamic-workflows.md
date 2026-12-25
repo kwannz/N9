@@ -4,8 +4,6 @@ A dynamic workflow is a small JavaScript file that a model writes for one task. 
 
 Turn the feature on in **Settings → Labs → Workflows**. While it is off, new runs are refused; runs already in progress keep going.
 
-Models reached through an N9 Harness instance also need to pass the C11 authoring check. Run **Check workflow authoring (C11)** in that instance's **Model admission** section under **Settings → Providers**. Until it passes, the thread does not see the dynamic workflow tool; a new result applies without a restart. The check spends tokens on the instance's API key.
-
 ## Starting a run
 
 From a terminal against a running N9 server:

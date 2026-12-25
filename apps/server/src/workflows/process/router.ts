@@ -119,75 +119,23 @@ export const readRoute = (raw: unknown): ProcessRoute | undefined => {
   return undefined;
 };
 
-/** 与 harness-core 的 ConformanceTier 同形；路由层不依赖 harness-core 包。 */
-export type ProcessModeTier = "A" | "B" | "C";
-
-export type ProcessAdmission =
-  | { readonly admitted: true }
-  | { readonly admitted: false; readonly reason: string };
-
-/**
- * 准入拦截：只有明确为 C 档的模型被拒绝。没有画像（tier 缺失）的模型与
- * 非 N9 Harness provider 不受拦截；C 档仍可普通对话，但不能启动流程。
- */
-export const admitProcessModel = (tier: ProcessModeTier | undefined): ProcessAdmission => {
-  if (tier !== "C") return { admitted: true };
-  return {
-    admitted: false,
-    reason:
-      "Conformance tier C: this model is unreliable at tool calls, structured submission, or clean aborts. Process mode is unavailable; use a different model or re-run the admission test.",
-  };
-};
-
 export type RouteDecision =
   | { readonly kind: "explicit"; readonly route: ProcessRoute; readonly task: string }
   | { readonly kind: "classified"; readonly route: ProcessRoute; readonly task: string }
-  | {
-      readonly kind: "rejected";
-      readonly route: ProcessRoute;
-      readonly task: string;
-      readonly reason: string;
-    }
   | { readonly kind: "ask-human"; readonly task: string; readonly reason: string };
-
-const routeAdmitted = (
-  decision: {
-    readonly kind: "explicit" | "classified";
-    readonly route: ProcessRoute;
-    readonly task: string;
-  },
-  tier: ProcessModeTier | undefined,
-): RouteDecision => {
-  // direct 不启动流程，C 档模型仍可走普通对话。
-  if (decision.route === "direct") return decision;
-  const admission = admitProcessModel(tier);
-  return admission.admitted
-    ? decision
-    : { ...decision, kind: "rejected", reason: admission.reason };
-};
 
 /** Ultracode 画像开启时 `avoidDirect` 为 true：实质任务不取 direct；`disallowDirect` 下 direct 始终非法。 */
 export interface RouteOptions {
   readonly avoidDirect?: boolean;
   readonly disallowDirect?: boolean;
-  readonly tier?: ProcessModeTier;
 }
 
-const routeOptionsOf = (options?: RouteOptions | ProcessModeTier): RouteOptions =>
-  typeof options === "string" ? { tier: options } : (options ?? {});
-
 /** 显式命令优先；没有命令时返回 undefined，交给分类。 */
-const routeExplicitCommand = (
-  task: string,
-  options?: RouteOptions | ProcessModeTier,
-): RouteDecision | undefined => {
+const routeExplicitCommand = (task: string): RouteDecision | undefined => {
   const explicit = parseProcessCommand(task);
   return explicit === undefined
     ? undefined
-    : routeAdmitted(
-        { kind: "explicit", route: explicit.route, task: explicit.task },
-        routeOptionsOf(options).tier,
-      );
+    : { kind: "explicit", route: explicit.route, task: explicit.task };
 };
 
 /**
@@ -198,29 +146,24 @@ const routeExplicitCommand = (
 export const routeReadAttempt = (
   task: string,
   raw: unknown,
-  options?: RouteOptions | ProcessModeTier,
+  options: RouteOptions = {},
   finalAttempt = false,
 ): RouteDecision | undefined => {
-  const routeOptions = routeOptionsOf(options);
   const route = readRoute(raw);
   if (route === undefined) return undefined;
-  if (route === "direct" && routeOptions.disallowDirect === true) return undefined;
-  if (routeOptions.avoidDirect === true && route === "direct" && !finalAttempt) return undefined;
-  return routeAdmitted({ kind: "classified", route, task }, routeOptions.tier);
+  if (route === "direct" && options.disallowDirect === true) return undefined;
+  if (options.avoidDirect === true && route === "direct" && !finalAttempt) return undefined;
+  return { kind: "classified", route, task };
 };
 
 export type AskHumanDecision = Extract<RouteDecision, { readonly kind: "ask-human" }>;
 
 /** 两次都没有合法枚举时停下问人，不猜流程。 */
-export const routeAskHuman = (
-  task: string,
-  options?: RouteOptions | ProcessModeTier,
-): AskHumanDecision => {
-  const routeOptions = routeOptionsOf(options);
+export const routeAskHuman = (task: string, options: RouteOptions = {}): AskHumanDecision => {
   const reason =
-    routeOptions.disallowDirect === true
+    options.disallowDirect === true
       ? `Direct routing is not allowed for this task. The task could not be routed to one of: ${FORCED_PROCESS_ROUTES.join(", ")}.`
-      : routeOptions.avoidDirect === true
+      : options.avoidDirect === true
         ? `Ultracode does not route a substantive task direct. The task could not be routed to one of: ${FORCED_PROCESS_ROUTES.join(", ")}.`
         : `The task could not be routed to one of: ${PROCESS_ROUTES.join(", ")}.`;
   return { kind: "ask-human", task, reason };
@@ -228,18 +171,16 @@ export const routeAskHuman = (
 
 /**
  * 一次分类尝试返回 unknown；非法枚举或抛错都算无效，第二次仍无效就问人。
- * `tier` 是该线程当前模型的准入档位；C 档在路由到任何流程时被拒绝。
  * `avoidDirect` 下第一次 direct 算无效，重试后仍取 direct 则按普通回合放行。
  * `disallowDirect` 下 direct 始终无效，两次都失败就问人。
  */
 export const routeTask = (
   text: string,
   classify: (attempt: 1 | 2) => unknown,
-  options?: RouteOptions | ProcessModeTier,
+  options: RouteOptions = {},
 ): RouteDecision => {
   const task = text.trim();
-  const routeOptions = routeOptionsOf(options);
-  const explicit = routeExplicitCommand(task, routeOptions);
+  const explicit = routeExplicitCommand(task);
   if (explicit !== undefined) return explicit;
   for (const attempt of [1, 2] as const) {
     let raw: unknown;
@@ -248,10 +189,10 @@ export const routeTask = (
     } catch {
       raw = undefined;
     }
-    const decision = routeReadAttempt(task, raw, routeOptions, attempt === 2);
+    const decision = routeReadAttempt(task, raw, options, attempt === 2);
     if (decision !== undefined) return decision;
   }
-  return routeAskHuman(task, routeOptions);
+  return routeAskHuman(task, options);
 };
 
 /** 分类由设置里 `judgment and prose` 角色的模型执行；没有配置时回退到固定顺序。 */

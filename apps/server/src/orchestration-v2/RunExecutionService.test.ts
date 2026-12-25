@@ -5,13 +5,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { MessageId, ProviderDriverKind } from "@n9tools/contracts";
 import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
-import { escapeEnvelopeBody } from "@n9tools/harness-core/compaction";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as fc from "fast-check";
 
 import {
   acceptsAppContext,
+  escapeEnvelopeBody,
   NATIVE_APP_CONTEXT_DRIVERS,
   planAppContextDelivery,
   planRootTurnMessage,
@@ -68,7 +68,6 @@ describe("RunExecutionService appContext delivery", () => {
       "codex",
       "acp",
       "acpRegistry",
-      "n9",
       "pi",
       "cursor",
       "opencode",

@@ -1,7 +1,7 @@
 // 职责：流程启动的唯一服务端富化/准入管线；WebSocket、MCP 与 CLI 都走这一条路。
-// 边界：依赖线程壳、项目壳、实例快照、设置与 conformance 缓存；不执行流程。
+// 边界：依赖线程壳、项目壳、实例快照与设置；不执行流程。
 // 核心不变量：process-* 读不到线程壳或设置即 fail-closed；客户端字段一律覆盖或删除；
-// 发起模型与升级模型都只有通过准入才进入流程。
+// 角色模型与升级模型都必须落在启用且可用的实例上。
 
 import {
   isUnconfiguredDefaultInstanceEnabled,
@@ -13,12 +13,6 @@ import {
   type ServerSettings as ServerSettingsData,
   ThreadId,
 } from "@n9tools/contracts";
-import {
-  readN9HarnessConformanceReport,
-  n9HarnessConformanceCachePath,
-  n9HarnessEndpointIdentity,
-} from "@n9tools/provider-n9/server";
-import { N9_HARNESS_DRIVER_KIND, N9HarnessSettings } from "@n9tools/provider-n9/settings";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -27,15 +21,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import * as NodeServices from "@effect/platform-node/NodeServices";
 
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
-import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import { dynamicWorkflowModelKey } from "../../mcp/toolkits/dynamicWorkflow/admission.ts";
-import { admitProcessModel, type ProcessModeTier } from "./router.ts";
 import { UNKNOWN_VENDOR } from "./gates.ts";
 import {
   fallbackStrongerModel,
@@ -51,8 +41,6 @@ import {
   withServerUltracode,
 } from "./startContext.ts";
 import { ultracodeProfile } from "./ultracode.ts";
-
-const decodeHarnessSettings = Schema.decodeUnknownOption(N9HarnessSettings);
 
 /** 流程启动被服务端拒绝；消息可直接展示给调用方。 */
 export class ProcessStartRefused extends Schema.TaggedError<ProcessStartRefused>()(
@@ -116,15 +104,7 @@ export interface ProcessStartLookup {
     threadId: string,
   ) => Effect.Effect<string | undefined>;
   readonly providerSnapshot: (instanceId: string) => Effect.Effect<ProcessStartProvider | null>;
-  readonly conformanceTier: (input: {
-    readonly instanceId: string;
-    readonly model: string;
-    readonly baseUrl: string;
-    readonly protocol: string;
-  }) => Effect.Effect<ProcessModeTier | undefined>;
 }
-
-const readerOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** 读不到（错误或服务缺陷）都按缺口处理；中断不是缺陷，仍然传播。 */
 const quietly = <A, E, R>(
@@ -137,7 +117,7 @@ const quietly = <A, E, R>(
 
 /**
  * 评审席位的厂商按模型端点判定（D17），不看驱动类型：同一 DeepSeek 端点上的
- * Pi 与 N9 Harness 席位必须是同一个厂商。已知第一方主机直接映射；其余主机先按
+ * 不同驱动的席位必须是同一个厂商。已知第一方主机直接映射；其余主机先按
  * 模型名，再按归一化主机本身；都认不出返回 unknown，绝不回退驱动名。
  */
 const VENDOR_BY_HOST: Readonly<Record<string, string>> = {
@@ -188,23 +168,9 @@ export const reviewerVendor = (endpoint: string | undefined, model: string): str
   return host ?? UNKNOWN_VENDOR;
 };
 
-/** 端点的优先级：快照认证里的 origin 最新；n9 驱动没有认证端点时读配置里的 baseUrl。 */
-const endpointOf = (
-  config: ProcessStartInstance | undefined,
-  snapshot: ProcessStartProvider | null,
-): string | undefined => {
-  const fromSnapshot = snapshot?.auth?.endpoint?.trim();
-  if (fromSnapshot !== undefined && fromSnapshot !== "") return fromSnapshot;
-  if (config?.driver !== N9_HARNESS_DRIVER_KIND) return undefined;
-  const decoded = decodeHarnessSettings(config.config);
-  if (Option.isSome(decoded)) {
-    const baseUrl = decoded.value.baseUrl.trim();
-    return baseUrl === "" ? undefined : baseUrl;
-  }
-  const raw = config.config as { readonly baseUrl?: unknown } | undefined;
-  const baseUrl = readerOf(raw?.baseUrl).trim();
-  return baseUrl === "" ? undefined : baseUrl;
-};
+/** 快照认证里的端点；没有时返回 undefined，由模型名判定厂商。 */
+const endpointOf = (snapshot: ProcessStartProvider | null): string | undefined =>
+  snapshot?.auth?.endpoint?.trim() || undefined;
 
 type ProcessStartReviewerSeat = ProcessStartModelSelection & { readonly vendor: string };
 
@@ -269,31 +235,6 @@ const reviewerSeat = (
   ...(selection.options === undefined ? {} : { options: selection.options }),
 });
 
-/**
- * 一次（实例，模型）的准入档位。缓存以配置里的裸 slug 为键，线程拿的是 provider 可见的
- * `n9-harness/<slug>`，所以这里统一去前缀；协议用解码后的默认值，与探针写入方一致。
- */
-const conformanceTierOf = (
-  lookup: ProcessStartLookup,
-  instanceId: string,
-  config: ProcessStartInstance,
-  model: string,
-): Effect.Effect<ProcessModeTier | undefined> => {
-  // Protocol 下拉未持久化时 config 里没有 protocol；读取原始 config 会得到空串而永远不命中。
-  const decoded = decodeHarnessSettings(config.config);
-  const raw = config.config as
-    | { readonly baseUrl?: unknown; readonly protocol?: unknown }
-    | undefined;
-  const baseUrl = Option.isSome(decoded) ? decoded.value.baseUrl.trim() : readerOf(raw?.baseUrl);
-  const protocol = Option.isSome(decoded) ? decoded.value.protocol : readerOf(raw?.protocol);
-  return lookup.conformanceTier({
-    instanceId,
-    model: dynamicWorkflowModelKey(model),
-    baseUrl,
-    protocol,
-  });
-};
-
 /** 角色表盖出的升级目标；形状不对就当没有，不能把伪造值送进线程启动。 */
 const resolveProcessStartModel = Effect.fnUntraced(function* (
   candidate: ProcessStartModelSelection | null | undefined,
@@ -323,10 +264,6 @@ const resolveProcessStartModel = Effect.fnUntraced(function* (
     fallbackSnapshot,
   );
   if (snapshot === null) return fallback;
-  if (config?.driver === N9_HARNESS_DRIVER_KIND) {
-    const tier = yield* conformanceTierOf(lookup, candidate.instanceId, config, candidate.model);
-    if (!admitProcessModel(tier).admitted) return fallback;
-  }
   return candidate;
 });
 
@@ -341,35 +278,18 @@ const escalationTarget = Effect.fnUntraced(function* (
   settings: ProcessStartSettings,
   lookup: ProcessStartLookup,
 ) {
-  const wanted = dynamicWorkflowModelKey(model);
   const candidates = instanceCandidates(settings)
     .filter(candidateEnabled)
     .toSorted(
       (left, right) =>
         Number(right.instanceId === ownInstanceId) - Number(left.instanceId === ownInstanceId),
     );
-  let ownFallback:
-    | {
-        readonly instanceId: string;
-        readonly model: string;
-        readonly config: ProcessStartInstance | undefined;
-        readonly unconfiguredDefault: boolean;
-      }
-    | undefined;
+  let ownFallback: ProcessStartModelSelection | undefined;
   for (const candidate of candidates) {
     const snapshot = yield* snapshotForCandidate(lookup, candidate, ownInstanceId, ownSnapshot);
     if (snapshot === null) continue;
-    const advertised = snapshot.models.find(
-      (modelCandidate) =>
-        modelCandidate.slug === model || dynamicWorkflowModelKey(modelCandidate.slug) === wanted,
-    );
-    if (advertised === undefined) continue;
-    const match = {
-      instanceId: candidate.instanceId,
-      model: advertised.slug,
-      config: candidate.config,
-      unconfiguredDefault: candidate.unconfiguredDefault,
-    };
+    if (!snapshot.models.some((modelCandidate) => modelCandidate.slug === model)) continue;
+    const match: ProcessStartModelSelection = { instanceId: candidate.instanceId, model };
     if (isUsableProviderSnapshot(snapshot)) return match;
     // Keep the caller's own ready instance as a last-resort fallback when no usable sibling advertises the model.
     if (
@@ -399,7 +319,7 @@ export const ultracodeActive = (input: {
 
 /**
  * 富化一次流程启动。非 process-* 原样返回；process-* 必须能读到线程壳，否则拒绝。
- * 顺序固定：先补齐/覆盖服务端字段，再按画像写 ultracode，最后按驱动挑评审者并做准入。
+ * 顺序固定：先补齐/覆盖服务端字段，再按画像写 ultracode，最后按驱动挑评审者。
  */
 export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   I extends ProcessStartInput,
@@ -428,7 +348,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     lookup.settingsForProject !== undefined
       ? yield* lookup.settingsForProject(shell.projectId)
       : yield* lookup.settings;
-  // 设置读不到时实例、评审者与准入都无从判断，跳过准入就是 fail-open：流程必须不启动。
+  // 设置读不到时实例与评审者都无从判断：流程必须不启动。
   if (settings === null) {
     return yield* new ProcessStartRefused({
       reason:
@@ -519,33 +439,19 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
   }
   enriched = withServerUltracode(enriched, profile.kind === "active");
 
-  // 升级阶梯也只把通过准入的模型送进流程：C 档或不属于任何启用实例的模型不盖章，转人工。
+  // 升级阶梯也只把启用实例广告的模型送进流程：不属于任何启用实例的模型不盖章，转人工。
   const roleStronger = strongerModelFromRoleModels(input.workflow, selection, settings.roleModels);
   if (roleStronger !== undefined) {
-    const target = yield* escalationTarget(
-      roleStronger.model,
-      selection?.instanceId ?? "",
-      snapshot,
-      settings,
-      lookup,
+    enriched = withResolvedStrongerModel(
+      enriched,
+      yield* escalationTarget(
+        roleStronger.model,
+        selection?.instanceId ?? "",
+        snapshot,
+        settings,
+        lookup,
+      ),
     );
-    let admitted: ProcessStartModelSelection | undefined;
-    if (target !== undefined) {
-      if (target.config !== undefined && target.config.driver === N9_HARNESS_DRIVER_KIND) {
-        const tier = yield* conformanceTierOf(
-          lookup,
-          target.instanceId,
-          target.config,
-          target.model,
-        );
-        if (admitProcessModel(tier).admitted) {
-          admitted = { instanceId: target.instanceId, model: target.model };
-        }
-      } else {
-        admitted = { instanceId: target.instanceId, model: target.model };
-      }
-    }
-    enriched = withResolvedStrongerModel(enriched, admitted);
   } else {
     enriched = withResolvedStrongerModel(
       enriched,
@@ -561,7 +467,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
         ? undefined
         : settings.providerInstances[selection.instanceId];
   const firstSeatSnapshot = interrogateModel !== undefined ? interrogateSnapshot : snapshot;
-  const firstSeatEndpoint = endpointOf(firstSeatConfig, firstSeatSnapshot);
+  const firstSeatEndpoint = endpointOf(firstSeatSnapshot);
   const reviewers: Array<ProcessStartReviewerSeat> =
     firstSeatSelection === undefined
       ? []
@@ -583,7 +489,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
       selection === undefined
         ? undefined
         : (authorConfig?.driver ?? snapshot?.driver ?? selection.instanceId);
-    const authorEndpoint = endpointOf(authorConfig, snapshot);
+    const authorEndpoint = endpointOf(snapshot);
     const isAuthor = (instanceId: string, slug: string): boolean =>
       selection !== undefined && selection.instanceId === instanceId && selection.model === slug;
     const isFirstSeat = (instanceId: string, slug: string): boolean =>
@@ -608,7 +514,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
         isAlternativeModel(candidate.instanceId, model.slug),
       );
       if (modelCandidate === undefined) continue;
-      pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
+      pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(other));
       break;
     }
     if (seats.length === 0) {
@@ -621,7 +527,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
           isAlternativeModel(candidate.instanceId, model.slug),
         );
         if (modelCandidate === undefined) continue;
-        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(other));
         break;
       }
     }
@@ -633,7 +539,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
           isAlternativeModel(candidate.instanceId, model.slug),
         );
         if (modelCandidate === undefined) continue;
-        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(candidate.config, other));
+        pushSeat(candidate.instanceId, modelCandidate.slug, endpointOf(other));
         break;
       }
     }
@@ -660,18 +566,7 @@ export const enrichProcessStart = Effect.fn("process.enrichStart")(function* <
     }
     reviewers.push(...seats);
   }
-  enriched = withServerReviewers(enriched, reviewers);
-
-  const own =
-    selection === undefined ? undefined : settings.providerInstances[selection.instanceId];
-  if (selection !== undefined && own?.driver === N9_HARNESS_DRIVER_KIND) {
-    const tier = yield* conformanceTierOf(lookup, selection.instanceId, own, selection.model);
-    const admission = admitProcessModel(tier);
-    if (!admission.admitted) {
-      return yield* new ProcessStartRefused({ reason: admission.reason });
-    }
-  }
-  return enriched;
+  return withServerReviewers(enriched, reviewers);
 });
 
 export class ProcessStartGuards extends Context.Service<
@@ -777,13 +672,12 @@ const projectResolvableSettings = (settings: ServerSettingsData): ServerSettings
   } as ServerSettingsData;
 };
 
-/** 真实查找：线程/项目/设置/实例快照来自服务，conformance 缓存从配置目录读。 */
+/** 真实查找：线程/项目/设置/实例快照来自服务。 */
 export const lookupFromServices = Effect.fnUntraced(function* () {
   const threadManagement = yield* ThreadManagement.ThreadManagementService;
   const projectService = yield* ProjectService.ProjectService;
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const config = yield* ServerConfig.ServerConfig;
   const lookup: ProcessStartLookup = {
     threadShell: (threadId) =>
       quietly(
@@ -885,23 +779,6 @@ export const lookupFromServices = Effect.fnUntraced(function* () {
           ),
         ),
         null,
-      ),
-    conformanceTier: ({ instanceId, model, baseUrl, protocol }) =>
-      quietly(
-        Effect.gen(function* () {
-          const filePath = yield* n9HarnessConformanceCachePath({
-            providerStatusCacheDir: config.providerStatusCacheDir,
-            instanceId,
-          });
-          const report = yield* readN9HarnessConformanceReport({
-            filePath,
-            instanceId,
-            endpoint: n9HarnessEndpointIdentity({ baseUrl, protocol, model }),
-            model,
-          });
-          return report?.tier;
-        }).pipe(Effect.provide(NodeServices.layer)),
-        undefined,
       ),
   };
   return lookup;

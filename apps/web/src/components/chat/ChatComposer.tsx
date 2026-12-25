@@ -1338,7 +1338,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   const selectedModelForPickerWithCustomFallback = (() => {
     const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
-    // N9 Harness threads carry `n9-harness/<slug>` while the option row holds the bare slug.
     const matched = currentOptions.find(
       (option) =>
         option.slug === selectedModelForPicker || option.aliases?.includes(selectedModelForPicker),

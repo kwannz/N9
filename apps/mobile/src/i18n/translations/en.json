@@ -3304,7 +3304,6 @@
   "3dc0cbed875782b8": "Value",
   "3dc555b1b7265a6b": "Could not link relay environment:",
   "3dc87739c7bec663": "Could not edit message",
-  "3dcc9de039b0f676": "N9 Harness",
   "3dd3065dbcc29dd1": "Open command palette",
   "3dd684fce2f7fd48": "Search transcription models",
   "3dd825618f648e2b": "Error",
@@ -5030,7 +5029,6 @@
   "5fff69737b24d87d": "Draft",
   "6000c9d9d237a5f1": "Enter a workspace path",
   "60170ec8d73e9796": "Playback speed",
-  "6017d84b2e16dc27": "Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.",
   "602d54948e55dfc7": "Scale attached images to at most 2000px on the longest edge. Turn off to keep original dimensions up to 10 MB; some providers reject oversized images in long threads.",
   "60558c23fb38674e": [
     ["environment"],
@@ -5471,7 +5469,6 @@
   "67fec35412208cff": "Checking stack…",
   "6807a49afa0a3a1a": "Sign in with",
   "680804065f42e3a9": "Thread created",
-  "681dec3ebb03ab1b": "Read by Claude Code and N9 Harness in every project on this machine.",
   "6824eba4ad58e35a": "Cancel word timing download",
   "6826ad7049c1da32": "Waiting",
   "6837963e9a802a65": "Current folder",
@@ -6095,7 +6092,6 @@
   "7237ac10d727f112": "Relay environment unlinking timed out.",
   "723b16fb581752bf": ["Update N9 on ", ["environment"]],
   "724655f2f371ad8d": "Turn diffs",
-  "724aacc37adf53f9": "Read by Codex and N9 Harness in every project on this machine.",
   "725e0b814b03df29": "Simulator input is unavailable",
   "72676bb6ee0259c2": "State",
   "726ece0c7139ce8a": "This account is no longer reporting limits on the selected environments.",
@@ -14328,5 +14324,7 @@
     "This removes the Accessibility and Screen Recording permissions of N9 Computer Use on ",
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
-  ]
+  ],
+  "e0c1bb14dd2d4ded": "Read by Codex in every project on this machine.",
+  "46b305c567c66432": "Read by Claude Code in every project on this machine."
 }

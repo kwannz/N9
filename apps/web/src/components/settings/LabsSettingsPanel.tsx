@@ -83,7 +83,6 @@ export function LabsSettingsPanel() {
         <RoomsRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
-        <N9HarnessRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
       </SettingsSection>
@@ -138,29 +137,6 @@ function ThreadPopoutWindowsRow() {
 }
 
 /** Signed out of N9 Connect, the row offers to sign in instead of its switch. */
-function N9HarnessRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("n9-harness")}
-      settingKeys={["n9HarnessEnabled"]}
-      description={gt`Run an OpenAI-compatible or Anthropic-compatible endpoint as a provider on Pi. Add endpoints under Providers after enabling this.`}
-      control={
-        <ScopedSwitch
-          settingKeys={["n9HarnessEnabled"]}
-          checked={settings.n9HarnessEnabled}
-          onCheckedChange={(checked) => updateSettings({ n9HarnessEnabled: Boolean(checked) })}
-          aria-label={gt`N9 Harness`}
-        />
-      }
-    />
-  );
-}
-
 function GuestLinksRowWithSignIn() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();

@@ -57,12 +57,11 @@ const RESERVED_HEADERS = new Set([
 
 const ANTHROPIC_BEARER_FALLBACK_STATUSES: ReadonlySet<number> = new Set([401, 403]);
 
-const N9RelayInstanceSettings = Schema.Struct({
+const RetiredHarnessSettings = Schema.Struct({
   baseUrl: Schema.optionalKey(Schema.String),
   apiKey: Schema.optionalKey(Schema.Unknown),
 });
-
-const decodeN9RelayInstanceSettings = Schema.decodeUnknownOption(N9RelayInstanceSettings);
+const decodeRetiredHarnessSettings = Schema.decodeUnknownOption(RetiredHarnessSettings);
 const decodeJsonBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
 export interface RelayModelsEndpoint {
@@ -212,7 +211,7 @@ const isAwsIpv6Metadata = (hextets: ReadonlyArray<number>): boolean =>
   hextets.length === AWS_IPV6_METADATA_HEXTETS.length &&
   AWS_IPV6_METADATA_HEXTETS.every((part, index) => hextets[index] === part);
 
-export const isBlockedMetadataHost = (rawHostname: string): boolean => {
+const isBlockedMetadataHost = (rawHostname: string): boolean => {
   const withoutTrailingDots = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   if (withoutTrailingDots === "metadata.google.internal") return true;
   const ipv4 = ipv4FromEmbeddedIpv6(withoutTrailingDots) ?? withoutTrailingDots;
@@ -254,7 +253,7 @@ const normalizeLookupResult = (result: unknown): ReadonlyArray<ResolvedAddress> 
 export type PinnedAddressErrorReason = "lookup_failed" | "no_addresses" | "blocked_address";
 
 // oxlint-disable-next-line effecttsgo/extends-native-error -- 共享给非 Effect 适配边界的解析错误，调用方会映射到各自失败类型。
-export class PinnedAddressError extends Error {
+class PinnedAddressError extends Error {
   readonly reason: PinnedAddressErrorReason;
 
   constructor(
@@ -274,7 +273,7 @@ export interface ResolvePinnedAddressesInput {
 }
 
 /** 解析域名并校验全部答案：任何元数据/链路本地/未指定地址都拒绝，失败抛 PinnedAddressError。 */
-export const resolvePinnedAddresses = async (
+const resolvePinnedAddresses = async (
   input: ResolvePinnedAddressesInput,
 ): Promise<ReadonlyArray<ResolvedAddress>> => {
   const lookupFn = input.lookup ?? NodeDnsPromises.lookup;
@@ -346,23 +345,7 @@ const makePinnedFetch = (addresses: ReadonlyArray<ResolvedAddress>): PinnedFetch
   };
 };
 
-/** 在执行期内注入 pinned fetch，并在成功、失败或中断时都释放 Agent。 */
-export const withPinnedFetch = <A, E, R>(
-  addresses: ReadonlyArray<ResolvedAddress>,
-  use: (fetch: typeof globalThis.fetch) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Effect.suspend(() => {
-    const pinned = makePinnedFetch(addresses);
-    return use(pinned.fetch).pipe(
-      Effect.ensuring(
-        Effect.promise(async () => {
-          await pinned.destroy();
-        }),
-      ),
-    );
-  });
-
-export const isIpLiteralHostname = (rawHostname: string): boolean => {
+const isIpLiteralHostname = (rawHostname: string): boolean => {
   const host = unbracketHostname(rawHostname).replace(/\.+$/u, "");
   return parseIpv4(host) !== undefined || parseIpv6Hextets(host) !== undefined;
 };
@@ -370,7 +353,7 @@ export const isIpLiteralHostname = (rawHostname: string): boolean => {
 /**
  * 归一化端点并推导 `/models` 地址；只收无 query 的 http(s) 地址。
  * Anthropic 会自己补 `/v1/messages`，所以其 `normalizedBaseUrl` 剥掉尾部 `/v1`，
- * 与 `normalizeN9HarnessBaseUrl` 保持同一套端点身份，且三种协议均严格幂等。
+ * 三种协议均严格幂等。
  */
 export function resolveRelayModelsEndpoint(
   baseUrl: string,
@@ -465,7 +448,7 @@ const causeDescription = (cause: unknown): string => {
   return "the request failed before the endpoint answered";
 };
 
-/** 实例上可用的凭证来源：n9 读 config，claudeAgent/codex 读环境变量。 */
+/** 实例上可用的凭证来源：claudeAgent/codex 读环境变量，已移除的 n9 读 config。 */
 interface RelayInstanceCredentialSource {
   readonly baseUrl: string | undefined;
   readonly apiKey: string | SecretReference | undefined;
@@ -503,17 +486,14 @@ export function relayInstanceCredentialSource(
   instance: ProviderInstanceConfig,
 ): RelayInstanceCredentialSource {
   switch (String(instance.driver)) {
+    // Removed driver: gateway accounts signed in while it existed keep their address and key here.
     case "n9": {
-      const decoded = decodeN9RelayInstanceSettings(instance.config);
+      const decoded = decodeRetiredHarnessSettings(instance.config);
       if (Option.isNone(decoded)) return { baseUrl: undefined, apiKey: undefined };
       const apiKey = decoded.value.apiKey;
       return {
         baseUrl: decoded.value.baseUrl?.trim() || undefined,
-        apiKey: isSecretReference(apiKey)
-          ? apiKey
-          : typeof apiKey === "string"
-            ? apiKey
-            : undefined,
+        apiKey: isSecretReference(apiKey) || typeof apiKey === "string" ? apiKey : undefined,
       };
     }
     case "claudeAgent":

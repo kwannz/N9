@@ -1,6 +1,6 @@
 // 职责：按驱动 settingsSchema 派生并渲染提供方设置表单字段，处理密钥引用与命令参数草稿。
 // 边界：只依赖 contracts 表单注解、provider-core 定义与本地 UI 基础组件，不读写实例或发请求。
-// 不变量：字段顺序由 schema 注解稳定决定；excludeKeys 仅按 key 过滤且不影响其余字段的派生结果。
+// 不变量：字段顺序由 schema 注解稳定决定。
 import { useState, type ReactNode } from "react";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -259,57 +259,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Agent Platform (Vertex AI)", msg("Agent Platform (Vertex AI)")],
   ["ACP Registry", msg("ACP Registry")],
   ["Local command", msg("Local command")],
-  ["Endpoint URL", msg("Endpoint URL")],
-  [
-    "Base URL of the API endpoint, for example https://api.deepseek.com.",
-    msg("Base URL of the API endpoint, for example https://api.deepseek.com."),
-  ],
-  ["Protocol", msg("Protocol")],
-  [
-    "Wire protocol the endpoint speaks. Only recorded protocols are offered.",
-    msg("Wire protocol the endpoint speaks. Only recorded protocols are offered."),
-  ],
-  ["Relay endpoint URL", msg("Relay endpoint URL")],
-  [
-    "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
-    msg(
-      "Base URL of the relay or custom API endpoint, for example https://api.deepseek.com/v1. Model discovery derives its /models address from it.",
-    ),
-  ],
-  ["https://api.example.com/v1", msg("https://api.example.com/v1")],
-  [
-    "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
-    msg(
-      "Wire protocol the relay speaks. Pick the one its documentation lists; only recorded protocols are offered.",
-    ),
-  ],
-  ["Relay API key", msg("Relay API key")],
-  [
-    "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
-    msg(
-      "Stored separately on the host and sent only to the endpoint URL it was saved for. Leave empty for a relay that needs no key.",
-    ),
-  ],
-  ["Pi binary path", msg("Pi binary path")],
-  [
-    "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
-    msg(
-      "Path to the Pi binary that runs this endpoint. Leave empty to use the pi on the server's PATH.",
-    ),
-  ],
-  ["pi", msg("pi")],
-  [
-    "Path to the Pi coding agent binary that runs this endpoint.",
-    msg("Path to the Pi coding agent binary that runs this endpoint."),
-  ],
-  [
-    "Stored separately on the host and sent only to the endpoint URL it was saved for.",
-    msg("Stored separately on the host and sent only to the endpoint URL it was saved for."),
-  ],
-  ["OpenAI Chat Completions", msg("OpenAI Chat Completions")],
-  ["Anthropic Messages", msg("Anthropic Messages")],
-  ["OpenAI Responses", msg("OpenAI Responses")],
-  ["Google Generative AI", msg("Google Generative AI")],
 ]);
 
 function packageFieldText(text: string, resolve: MessageResolver): string {
@@ -340,7 +289,6 @@ export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
   value?: unknown,
   resolve: MessageResolver = m,
-  excludeKeys?: ReadonlySet<string>,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
   const resolveFallbackLabel = (key: string): string => {
     const titleized = titleizeFieldKey(key);
@@ -364,7 +312,6 @@ export function deriveProviderSettingsFields(
       );
     })
     .flatMap(({ key }) => {
-      if (excludeKeys?.has(key)) return [];
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
@@ -637,7 +584,6 @@ interface ProviderSettingsFormProps {
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
-  readonly excludeKeys?: ReadonlySet<string> | undefined;
 }
 
 function SecretSettingsControl({
@@ -1028,10 +974,9 @@ export function ProviderSettingsForm({
   onChange,
   managed,
   environmentId,
-  excludeKeys,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve, excludeKeys);
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

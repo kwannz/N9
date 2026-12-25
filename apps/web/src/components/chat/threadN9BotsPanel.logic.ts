@@ -79,7 +79,7 @@ export interface BotModelHint {
 }
 
 const HINT_MATCHES: Readonly<Record<string, ReadonlyArray<string>>> = {
-  pi: ["n9", "pi", "n9-harness"],
+  pi: ["pi"],
   claude: ["claudeAgent", "claude"],
   codex: ["codex"],
   antigravity: ["antigravity"],
@@ -90,34 +90,10 @@ function choiceMatchesAgentHint(choice: BotModelChoice, hint: string): boolean {
   return aliases.includes(choice.driverKind) || aliases.includes(choice.instanceId);
 }
 
-const N9_HARNESS_MODEL_PREFIX = "n9-harness/";
-
-function expandModelNames(model: string, aliases: ReadonlyArray<string> = []): ReadonlySet<string> {
-  const names = new Set<string>();
-  const add = (raw: string) => {
-    const trimmed = raw.trim();
-    if (trimmed.length === 0) return;
-    names.add(trimmed);
-    const prefixed = trimmed.startsWith(N9_HARNESS_MODEL_PREFIX);
-    const bare = prefixed ? trimmed.slice(N9_HARNESS_MODEL_PREFIX.length) : trimmed;
-    if (bare.length === 0) return;
-    if (prefixed) names.add(bare);
-    else names.add(`${N9_HARNESS_MODEL_PREFIX}${bare}`);
-  };
-  add(model);
-  for (const alias of aliases) add(alias);
-  return names;
-}
-
 function choiceMatchesModel(choice: BotModelChoice, model: string): boolean {
   const target = model.trim();
   if (target.length === 0) return false;
-  if (choice.model === target) return true;
-  const choiceNames = expandModelNames(choice.model, choice.aliases);
-  for (const variant of expandModelNames(target)) {
-    if (choiceNames.has(variant)) return true;
-  }
-  return false;
+  return choice.model === target || choice.aliases?.includes(target) === true;
 }
 
 function findChoiceForSelection(

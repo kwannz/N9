@@ -1,50 +1,20 @@
-// 职责：守住角色表/需求模型到分类端点的解析、N9 Harness 与通用 Provider 分类适配器。
-// 边界：纯解析测试与假 fetch/假文本生成测试，不触真实网络；分类调用本身由 autoRoute 注入假分类器覆盖。
-// 不变量：解析不到就不路由，绝不把任务发给未登记的端点或模型；强制模式始终使用 ROUTE_SYSTEM_FORCED。
+// 职责：守住角色表/需求模型到分类（实例，模型）的解析与通用 Provider 分类适配器。
+// 边界：纯解析测试与假文本生成测试，不触真实网络；分类调用本身由 autoRoute 注入假分类器覆盖。
+// 不变量：解析不到就不路由，绝不把任务发给未登记的实例或模型；强制模式始终使用 ROUTE_SYSTEM_FORCED。
 
-import type { ServerSettings } from "@n9tools/contracts";
 import { ProviderDriverKind, ProviderInstanceId } from "@n9tools/contracts";
-import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 
 import {
-  classifierTargetFor,
   makeFallbackProcessClassifier,
-  makeProcessClassifier,
   ProcessClassifierError,
   resolveProcessClassifierTarget,
   type ProcessClassifierTargetSettings,
 } from "./classifier.ts";
 import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED, routePrompt } from "./router.ts";
-
-const model = "deepseek-flash";
-const harnessConfig = {
-  enabled: true,
-  baseUrl: "https://api.deepseek.com",
-  protocol: "openai-chat",
-  apiKey: "secret-key",
-  customModels: [model],
-} as const;
-
-const settings = (input: {
-  readonly roleModels?: string;
-  readonly n9HarnessEnabled?: boolean;
-  readonly driver?: ProviderDriverKind;
-  readonly config?: unknown;
-}): Pick<ServerSettings, "roleModels" | "n9HarnessEnabled" | "providerInstances"> => ({
-  roleModels: input.roleModels ?? `judgment and prose: ${model}`,
-  n9HarnessEnabled: input.n9HarnessEnabled ?? true,
-  providerInstances: {
-    [ProviderInstanceId.make("harness")]: {
-      driver: input.driver ?? N9_HARNESS_DRIVER_KIND,
-      enabled: true,
-      config: input.config ?? harnessConfig,
-    },
-  },
-});
 
 const targetSettings = (input: {
   readonly roleModels?: string;
@@ -62,7 +32,7 @@ const targetSettings = (input: {
   const providerInstances = Object.fromEntries(
     Object.entries(
       input.providerInstances ?? {
-        harness: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+        harness: { driver: "pi", enabled: true },
         codex: { driver: "codex", enabled: true },
       },
     ).map(([instanceId, config]) => [
@@ -79,113 +49,7 @@ const targetSettings = (input: {
   } as ProcessClassifierTargetSettings;
 };
 
-describe("process classifier target", () => {
-  it("resolves the judgment model on an enabled N9 Harness instance", () => {
-    const resolved = classifierTargetFor(settings({}), model);
-    expect(resolved?.instanceId).toBe("harness");
-    expect(resolved?.target).toMatchObject({
-      baseUrl: "https://api.deepseek.com",
-      protocol: "openai-chat",
-      model,
-      apiKey: "secret-key",
-    });
-    expect(makeProcessClassifier(settings({}))?.model).toBe(model);
-  });
-
-  it("prefers the thread's own instance when both serve the model", () => {
-    const base = settings({});
-    const both = {
-      ...base,
-      providerInstances: {
-        other: {
-          driver: N9_HARNESS_DRIVER_KIND,
-          enabled: true,
-          config: harnessConfig,
-        },
-        ...base.providerInstances,
-      },
-    };
-    expect(classifierTargetFor(both, model, ProviderInstanceId.make("other"))?.instanceId).toBe(
-      "other",
-    );
-  });
-
-  it("refuses when the Labs toggle is off, the model is absent, or the role is empty", () => {
-    expect(classifierTargetFor(settings({ n9HarnessEnabled: false }), model)).toBeUndefined();
-    expect(classifierTargetFor(settings({}), "another-model")).toBeUndefined();
-    expect(
-      classifierTargetFor(settings({ driver: ProviderDriverKind.make("codex") }), model),
-    ).toBeUndefined();
-    expect(makeProcessClassifier(settings({ roleModels: "" }))).toBeUndefined();
-  });
-});
-
 describe("process classifier adapters", () => {
-  effectIt.effect("switches makeProcessClassifier to the forced system prompt", () =>
-    Effect.gen(function* () {
-      const bodies: Array<Record<string, unknown>> = [];
-      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
-        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
-        return Response.json({
-          choices: [{ message: { content: "feature" } }],
-          usage: { total_tokens: 4 },
-        });
-      });
-      vi.stubGlobal("fetch", upstream);
-      try {
-        const classifier = makeProcessClassifier(settings({}));
-        expect(classifier).toBeDefined();
-        if (classifier === undefined) return yield* Effect.die("classifier missing");
-
-        const forced = yield* classifier.classify("ship the login fix", {
-          disallowDirect: true,
-        });
-        expect(forced).toBe("feature");
-        expect(bodies[0]).toMatchObject({
-          model,
-          max_tokens: 16,
-          messages: [
-            { role: "system", content: ROUTE_SYSTEM_FORCED },
-            { role: "user", content: routePrompt("ship the login fix") },
-          ],
-        });
-
-        const normal = yield* classifier.classify("ship the login fix");
-        expect(normal).toBe("feature");
-        expect(bodies[1]).toMatchObject({
-          messages: [
-            { role: "system", content: ROUTE_SYSTEM },
-            { role: "user", content: routePrompt("ship the login fix") },
-          ],
-        });
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    }),
-  );
-
-  effectIt.effect("makeProcessClassifier honors the constructor disallowDirect flag", () =>
-    Effect.gen(function* () {
-      const systems: Array<string> = [];
-      const upstream = vi.fn<typeof fetch>(async (_url, init) => {
-        const body = JSON.parse(String(init?.body)) as {
-          readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>;
-        };
-        systems.push(body.messages.find((message) => message.role === "system")?.content ?? "");
-        return Response.json({ choices: [{ message: { content: "bug-fix" } }] });
-      });
-      vi.stubGlobal("fetch", upstream);
-      try {
-        const classifier = makeProcessClassifier(settings({}), undefined, true);
-        if (classifier === undefined) return yield* Effect.die("classifier missing");
-        expect(yield* classifier.classify("fix it")).toBe("bug-fix");
-        expect(systems[0]).toBe(ROUTE_SYSTEM_FORCED);
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    }),
-  );
-
   effectIt.effect("makeFallbackProcessClassifier picks the prompt and forwards text args", () =>
     Effect.gen(function* () {
       const calls: Array<{
@@ -271,7 +135,7 @@ describe("resolveProcessClassifierTarget", () => {
           requirementsModelSelection: { instanceId: "disabled", model: "req-model" },
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            harness: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+            harness: { driver: "pi", enabled: true },
           },
           roleModels: "judgment and prose: judge-a",
         }),
@@ -287,7 +151,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
             first: { driver: "codex", enabled: true },
-            thread: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+            thread: { driver: "pi", enabled: true },
           },
         }),
         { instanceId: "thread", model: "thread-model" },
@@ -300,7 +164,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            second: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+            second: { driver: "pi", enabled: true },
           },
         }),
         { instanceId: "disabled", model: "thread-model" },
@@ -315,7 +179,7 @@ describe("resolveProcessClassifierTarget", () => {
           roleModels: "",
           providerInstances: {
             disabled: { driver: "codex", enabled: false },
-            thread: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+            thread: { driver: "pi", enabled: true },
           },
         }),
         { instanceId: "thread", model: "thread-model" },
@@ -366,7 +230,7 @@ describe("resolveProcessClassifierTarget", () => {
         targetSettings({
           roleModels: "judgment and prose: judge-a",
           providerInstances: {
-            configured: { driver: N9_HARNESS_DRIVER_KIND, enabled: true },
+            configured: { driver: "pi", enabled: true },
           },
         }),
       ),

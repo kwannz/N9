@@ -237,8 +237,6 @@ const compactionItem = (afterTokenCount?: number) => ({
   },
 });
 
-const n9Harness = ProviderInstanceId.make("n9-harness");
-
 const customModelSettings = (contextWindow: number): Pick<ServerSettings, "providerInstances"> =>
   ({
     providerInstances: {
@@ -337,37 +335,6 @@ describe("context window model configuration and missing measurements", () => {
     });
     expect(compactionWithKnown?.compactsAutomatically).toBe(false);
     expect(compactionWithKnown?.usageSource).toBe("compaction");
-  });
-
-  it("∀ n9-harness custom models: bare and prefixed model slugs resolve the configured window", () => {
-    fc.assert(
-      fc.property(
-        fc.stringMatching(/^[a-z][a-z0-9_-]{0,12}$/u),
-        fc.integer({ min: 1, max: 1_000_000 }),
-        (slug, contextWindow) => {
-          const settings = {
-            providerInstances: {
-              [n9Harness]: {
-                driver: ProviderDriverKind.make("n9"),
-                config: {
-                  customModels: [{ slug, contextWindow }],
-                },
-              },
-            },
-          } as Pick<ServerSettings, "providerInstances">;
-          expect(customModelContextWindow(settings, n9Harness, slug)).toBe(contextWindow);
-          expect(customModelContextWindow(settings, n9Harness, `n9-harness/${slug}`)).toBe(
-            contextWindow,
-          );
-          expect(
-            customModelContextWindow(settings, n9Harness, `n9-harness/${slug}-other`),
-          ).toBeNull();
-          expect(customModelContextWindow(settings, n9Harness, `unprefixed-${slug}`)).toBeNull();
-          expect(customModelContextWindow(settings, codex, `n9-harness/${slug}`)).toBeNull();
-        },
-      ),
-      { numRuns: 100 },
-    );
   });
 
   it("∀ measurements: percentages, remaining tokens and custom-window priority stay consistent", () => {

@@ -21,7 +21,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 /**
  * 可见性只读请求 fiber 上的调用范围：范围里的 dynamicWorkflows 已由 /mcp 按
- * Labs、驱动类型与 C11 结论算好。发现与调用都走这一条判断。
+ * Labs 开关与驱动类型算好。发现与调用都走这一条判断。
  */
 export const dynamicWorkflowToolVisible = (): boolean => {
   const fiber = Fiber.getCurrent();

@@ -407,7 +407,7 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge N9 reads, so N9 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
-    /** True: Labs → Workflows is on and the thread passed C11, so N9 lists n9_dynamic_workflow. */
+    /** True: Labs → Workflows is on, so N9 lists n9_dynamic_workflow. */
     dynamicWorkflows: Schema.optional(Schema.Boolean),
     /** True: agent computer use is on, as it is by default in N9, so the computer_* tools are listed. */
     computer: Schema.optional(Schema.Boolean),
@@ -626,7 +626,7 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // N9 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
-// N9 lists the dynamic workflow tool where Labs is on, the provider is known, and N9 Harness passed C11.
+// N9 lists the dynamic workflow tool where Labs → Workflows is on and the provider is known.
 const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
 // N9 lists the desktop app tools unless the user turned agent computer use off. Cases opt in with
 // `setup.computer`, so the others keep running without them.
@@ -798,7 +798,7 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, N9 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
-    /** True: Labs → Workflows is on and this thread passed C11. */
+    /** True: Labs → Workflows is on. */
     readonly dynamicWorkflows?: boolean;
     /** True: agent computer use is on, so N9 lists the desktop app tools. */
     readonly computer?: boolean;
@@ -914,7 +914,7 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, N9 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
-    /** True: Labs → Workflows is on and this thread passed C11. */
+    /** True: Labs → Workflows is on. */
     readonly dynamicWorkflows?: boolean;
     /** True: agent computer use is on, so N9 lists the desktop app tools. */
     readonly computer?: boolean;

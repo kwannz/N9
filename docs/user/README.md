@@ -88,7 +88,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 ### Providers
 
-- [Berserk](./berserk.md) — Recommended prepaid models: sign in once and N9 sets up Claude Code, Codex, and N9 Harness per group.
+- [Berserk](./berserk.md) — Recommended prepaid models: sign in once and N9 sets up your providers.
 - [NOEXP](./noexp.md) — An alternative prepaid gateway you can use next to Berserk.
 - [Codex](./providers-codex.md) — ChatGPT sign-in, CLI/shadow-home multi-account, image generation, async questions, Daybreak.
 - [Claude](./providers-claude.md) — Multi-account `CLAUDE_CONFIG_DIR`, idle compaction, skills, MCP OAuth, Claude in Chrome, OpenRouter.
@@ -97,7 +97,6 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [OpenCode](./providers-opencode.md) — OpenCode 1.x/2.x, local vs. external servers, compaction, and approvals.
 - [Kiro](./providers-kiro.md) — Kiro CLI V3, custom agents, and permissions.
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
-- [N9 Harness](./providers-n9.md) — Run a custom OpenAI- or Anthropic-compatible endpoint on the Pi runtime (Labs).
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.

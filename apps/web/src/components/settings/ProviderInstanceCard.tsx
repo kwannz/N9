@@ -26,7 +26,6 @@ import {
   AuthProvidersManageScope,
   isGatewayInstanceId,
   isProviderDriverKind,
-  isSecretReference,
   resolveProviderInstanceEnabled,
   type DiscoveredRelayModel,
   type ProviderInstanceConfig,
@@ -66,9 +65,8 @@ import {
   providerDriverDiscoveryProtocol,
   readCliRelayEnvironment,
   relayPresetModelMetadata,
-  relayPresetSelectedModels,
   codexRelayPresets,
-  relayPresetsForRuntime,
+  RELAY_STATION_PRESETS,
   type RelayStationPreset,
 } from "./providerRelay.logic";
 import { applyRelayPresetBaseUrl } from "./AddProviderInstanceDialog.logic";
@@ -112,8 +110,6 @@ import {
   type CustomModelWithWindow,
 } from "./customModelEditor.logic";
 import { getProviderRestartNotice } from "../ProviderUpdateLaunchNotification.logic";
-import { N9HarnessConformanceSection } from "./N9HarnessConformanceSection";
-import { showsN9HarnessConformance } from "./N9HarnessConformanceSection.logic";
 import {
   getProviderReinstallCommand,
   getProviderVersionAdvisoryPresentation,
@@ -937,37 +933,27 @@ function ProviderRelayModelSync(props: {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
   readonly protocol: ProviderRelayDiscoveryProtocol;
-  readonly baseUrl: string;
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable> | undefined;
   readonly customModels: ReadonlyArray<CustomModelWithWindow>;
   readonly onSyncRelay: (patch: {
     readonly customModels: ReadonlyArray<CustomModelWithWindow>;
     readonly environment?: ReadonlyArray<ProviderInstanceEnvironmentVariable> | null;
   }) => Promise<boolean>;
-  readonly onUpdateConfigKey: (key: string, value: unknown) => Promise<boolean>;
   readonly onUpdateEnvironment: (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
   ) => Promise<boolean>;
   readonly disabled: boolean;
   readonly managedReason?: string | undefined;
-  readonly usesSecretReference?: boolean | undefined;
   /** 实例当前实际请求的端点（如来自 ~/.claude/settings.json），未保存 Base URL 时用于拉取模型。 */
   readonly inheritedEndpoint?: string | undefined;
 }) {
   const gt = useGT();
   const canManageProviders = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  const apiKeyId = useId();
   const cliBaseUrlId = useId();
   const cliApiKeyId = useId();
-  const isCliRelay = props.driverKind === "claudeAgent" || props.driverKind === "codex";
-  const storedCliRelay = isCliRelay
-    ? readCliRelayEnvironment(props.driverKind, props.environment)
-    : { baseUrl: "", hasApiKey: false };
+  const storedCliRelay = readCliRelayEnvironment(props.driverKind, props.environment);
 
-  const [open, setOpen] = useState(
-    props.driverKind === "n9" || (isCliRelay && storedCliRelay.baseUrl.length > 0),
-  );
-  const [temporaryApiKey, setTemporaryApiKey] = useState("");
+  const [open, setOpen] = useState(storedCliRelay.baseUrl.length > 0);
   const [cliBaseUrlDraft, setCliBaseUrlDraft] = useState(storedCliRelay.baseUrl);
   const [cliApiKeyDraft, setCliApiKeyDraft] = useState("");
   const [clearSavedCliKey, setClearSavedCliKey] = useState(false);
@@ -983,24 +969,20 @@ function ProviderRelayModelSync(props: {
   const [manualDraft, setManualDraft] = useState("");
   const [applyingModels, setApplyingModels] = useState(false);
 
-  if (isCliRelay && seenCliBaseUrl !== storedCliRelay.baseUrl) {
+  if (seenCliBaseUrl !== storedCliRelay.baseUrl) {
     setSeenCliBaseUrl(storedCliRelay.baseUrl);
     setCliBaseUrlDraft(storedCliRelay.baseUrl);
   }
-  if (isCliRelay && seenCliHasApiKey !== storedCliRelay.hasApiKey) {
+  if (seenCliHasApiKey !== storedCliRelay.hasApiKey) {
     setSeenCliHasApiKey(storedCliRelay.hasApiKey);
     setClearSavedCliKey(false);
   }
   if (modelDraft.key !== storedSlugsKey) {
     setModelDraft({ key: storedSlugsKey, slugs: storedSlugs });
   }
-  const cliBaseUrlError = isCliRelay ? cliRelayBaseUrlError(cliBaseUrlDraft) : null;
+  const cliBaseUrlError = cliRelayBaseUrlError(cliBaseUrlDraft);
 
   const draftSlugs = modelDraft.key === storedSlugsKey ? modelDraft.slugs : storedSlugs;
-  const effectiveDraftSlugs = mergeCustomRelayModels(
-    draftSlugs,
-    parseManualRelayModelInput(manualDraft),
-  );
   const editingDisabled = props.disabled || !canManageProviders;
   const managedNotice = !canManageProviders
     ? gt`You do not have permission to manage providers on this environment.`
@@ -1020,7 +1002,7 @@ function ProviderRelayModelSync(props: {
 
   const cliRelayPresets =
     props.driverKind === "claudeAgent"
-      ? relayPresetsForRuntime("claudeAgent")
+      ? RELAY_STATION_PRESETS
       : props.driverKind === "codex"
         ? codexRelayPresets()
         : [];
@@ -1034,8 +1016,8 @@ function ProviderRelayModelSync(props: {
       setManualDraft("");
       return;
     }
-    setCliBaseUrlDraft(applyRelayPresetBaseUrl(cliBaseUrlDraft, preset, "claudeAgent"));
-    const presetModels = relayPresetSelectedModels(preset, "claudeAgent");
+    setCliBaseUrlDraft(applyRelayPresetBaseUrl(cliBaseUrlDraft, preset));
+    const presetModels = preset.claudeDefaultModels;
     setModelDraft({
       key: storedSlugsKey,
       slugs: mergeCustomRelayModels([], presetModels),
@@ -1076,15 +1058,14 @@ function ProviderRelayModelSync(props: {
       apiKey.length > 0 ||
       storedCliRelay.baseUrl.length > 0 ||
       storedCliRelay.hasApiKey;
-    const nextEnvironment =
-      isCliRelay && hasRelayInput
-        ? applyCliRelayEnvironment(props.driverKind, props.environment, {
-            baseUrl,
-            apiKey,
-            keepExistingSecret: storedCliRelay.hasApiKey && !clearSavedCliKey,
-            models: effectiveSlugs,
-          })
-        : null;
+    const nextEnvironment = hasRelayInput
+      ? applyCliRelayEnvironment(props.driverKind, props.environment, {
+          baseUrl,
+          apiKey,
+          keepExistingSecret: storedCliRelay.hasApiKey && !clearSavedCliKey,
+          models: effectiveSlugs,
+        })
+      : null;
     setApplyingModels(true);
     const saved = await props.onSyncRelay({
       customModels: nextModels,
@@ -1104,34 +1085,23 @@ function ProviderRelayModelSync(props: {
 
   const handleNormalizedBaseUrl = (url: string) => {
     if (editingDisabled || !canManageProviders) return;
-    if (isCliRelay) {
-      const nextEnvironment = applyCliRelayEnvironment(props.driverKind, props.environment, {
-        baseUrl: url,
-        apiKey: "",
-        keepExistingSecret: true,
-      });
-      setCliBaseUrlDraft(url);
-      void props.onUpdateEnvironment(nextEnvironment);
-      return;
-    }
-    void props.onUpdateConfigKey("baseUrl", url);
+    const nextEnvironment = applyCliRelayEnvironment(props.driverKind, props.environment, {
+      baseUrl: url,
+      apiKey: "",
+      keepExistingSecret: true,
+    });
+    setCliBaseUrlDraft(url);
+    void props.onUpdateEnvironment(nextEnvironment);
   };
 
-  const ownBaseUrl = (isCliRelay ? cliBaseUrlDraft : props.baseUrl).trim();
+  const ownBaseUrl = cliBaseUrlDraft.trim();
   const inheritedEndpoint = props.inheritedEndpoint?.trim() ?? "";
   // 仅在实例没有任何自有 Base URL 时借用继承端点拉取；归一化结果不写回，避免把继承配置静默固化为中转。
-  const usesInheritedEndpoint =
-    ownBaseUrl.length === 0 && (!isCliRelay || storedCliRelay.baseUrl.length === 0);
+  const usesInheritedEndpoint = ownBaseUrl.length === 0 && storedCliRelay.baseUrl.length === 0;
   const borrowedEndpoint = usesInheritedEndpoint ? inheritedEndpoint : "";
   const discoveryBaseUrl = borrowedEndpoint || ownBaseUrl;
-  const endpointHostname = hostnameOf(props.baseUrl.trim() || inheritedEndpoint);
-  const discoveryApiKey = isCliRelay
-    ? cliApiKeyDraft.trim().length > 0
-      ? cliApiKeyDraft
-      : undefined
-    : temporaryApiKey.trim().length > 0
-      ? temporaryApiKey
-      : undefined;
+  const endpointHostname = hostnameOf(storedCliRelay.baseUrl || inheritedEndpoint);
+  const discoveryApiKey = cliApiKeyDraft.trim().length > 0 ? cliApiKeyDraft : undefined;
 
   return (
     <div className="mb-3 rounded-lg border border-border/70">
@@ -1166,122 +1136,88 @@ function ProviderRelayModelSync(props: {
         </CollapsibleTrigger>
         <CollapsiblePanel>
           <div className="grid gap-3 border-t border-border/70 p-3">
-            {isCliRelay ? (
-              <>
-                {cliRelayPresets.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {cliRelayPresets.map((preset) => (
-                      <Button
-                        key={preset.id}
-                        type="button"
-                        size="xs"
-                        variant="outline"
-                        disabled={editingDisabled}
-                        onClick={() => handleApplyCliPreset(preset)}
-                      >
-                        {preset.displayName}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-                <div className="grid gap-1">
-                  <label htmlFor={cliBaseUrlId} className="text-xs font-medium text-foreground">
-                    <T>Base URL</T>
-                  </label>
-                  <Input
-                    id={cliBaseUrlId}
-                    size="sm"
-                    value={cliBaseUrlDraft}
+            {cliRelayPresets.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5">
+                {cliRelayPresets.map((preset) => (
+                  <Button
+                    key={preset.id}
+                    type="button"
+                    size="xs"
+                    variant="outline"
                     disabled={editingDisabled}
-                    onChange={(event) => setCliBaseUrlDraft(event.target.value)}
-                    placeholder={
-                      borrowedEndpoint ||
-                      (props.protocol === "anthropic"
-                        ? gt`https://api.deepseek.com/anthropic`
-                        : gt`https://api.example.com/v1`)
-                    }
-                    spellCheck={false}
-                    aria-invalid={cliBaseUrlError !== null || undefined}
-                  />
-                  {cliBaseUrlError === null ? null : (
-                    <CliRelayBaseUrlErrorMessage error={cliBaseUrlError} />
-                  )}
-                </div>
-                <div className="grid gap-1">
-                  <label htmlFor={cliApiKeyId} className="text-xs font-medium text-foreground">
-                    <T>API key</T>
-                  </label>
-                  <SecretInput
-                    id={cliApiKeyId}
-                    size="sm"
-                    value={cliApiKeyDraft}
-                    disabled={editingDisabled}
-                    onChange={(event) => setCliApiKeyDraft(event.target.value)}
-                    placeholder={
-                      storedCliRelay.hasApiKey && !clearSavedCliKey
-                        ? gt`Saved API key kept`
-                        : gt`Optional`
-                    }
-                  />
-                  {storedCliRelay.hasApiKey ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-2xs text-muted-foreground">
-                        {clearSavedCliKey ? (
-                          <T>The saved API key will be removed when you save.</T>
-                        ) : (
-                          <T>Leave the API key empty to keep the saved one.</T>
-                        )}
-                      </p>
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost-destructive"
-                        disabled={editingDisabled}
-                        onClick={() => setClearSavedCliKey((clear) => !clear)}
-                      >
-                        {clearSavedCliKey ? <T>Keep saved API key</T> : <T>Clear saved API key</T>}
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-              </>
-            ) : (
-              <>
-                <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                  {props.baseUrl.trim().length > 0 ? (
-                    gt`Endpoint: ${{ url: props.baseUrl }}`
-                  ) : (
-                    <T>No endpoint URL is saved on this instance yet.</T>
-                  )}
-                </p>
-                <div className="grid gap-1">
-                  <label htmlFor={apiKeyId} className="text-xs font-medium text-foreground">
-                    <T>Temporary API key</T>
-                  </label>
-                  <SecretInput
-                    id={apiKeyId}
-                    size="sm"
-                    value={temporaryApiKey}
-                    disabled={editingDisabled}
-                    onChange={(event) => setTemporaryApiKey(event.target.value)}
-                    placeholder={gt`Optional temporary API key`}
-                  />
+                    onClick={() => handleApplyCliPreset(preset)}
+                  >
+                    {preset.displayName}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
+            <div className="grid gap-1">
+              <label htmlFor={cliBaseUrlId} className="text-xs font-medium text-foreground">
+                <T>Base URL</T>
+              </label>
+              <Input
+                id={cliBaseUrlId}
+                size="sm"
+                value={cliBaseUrlDraft}
+                disabled={editingDisabled}
+                onChange={(event) => setCliBaseUrlDraft(event.target.value)}
+                placeholder={
+                  borrowedEndpoint ||
+                  (props.protocol === "anthropic"
+                    ? gt`https://api.deepseek.com/anthropic`
+                    : gt`https://api.example.com/v1`)
+                }
+                spellCheck={false}
+                aria-invalid={cliBaseUrlError !== null || undefined}
+              />
+              {cliBaseUrlError === null ? null : (
+                <CliRelayBaseUrlErrorMessage error={cliBaseUrlError} />
+              )}
+            </div>
+            <div className="grid gap-1">
+              <label htmlFor={cliApiKeyId} className="text-xs font-medium text-foreground">
+                <T>API key</T>
+              </label>
+              <SecretInput
+                id={cliApiKeyId}
+                size="sm"
+                value={cliApiKeyDraft}
+                disabled={editingDisabled}
+                onChange={(event) => setCliApiKeyDraft(event.target.value)}
+                placeholder={
+                  storedCliRelay.hasApiKey && !clearSavedCliKey
+                    ? gt`Saved API key kept`
+                    : gt`Optional`
+                }
+              />
+              {storedCliRelay.hasApiKey ? (
+                <div className="flex flex-wrap items-center gap-2">
                   <p className="text-2xs text-muted-foreground">
-                    <T>
-                      Used only for this fetch and not saved. Leave empty to use the instance's
-                      saved API key.
-                    </T>
+                    {clearSavedCliKey ? (
+                      <T>The saved API key will be removed when you save.</T>
+                    ) : (
+                      <T>Leave the API key empty to keep the saved one.</T>
+                    )}
                   </p>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost-destructive"
+                    disabled={editingDisabled}
+                    onClick={() => setClearSavedCliKey((clear) => !clear)}
+                  >
+                    {clearSavedCliKey ? <T>Keep saved API key</T> : <T>Clear saved API key</T>}
+                  </Button>
                 </div>
-              </>
-            )}
+              ) : null}
+            </div>
             <RelayModelDiscoverySection
               environmentId={props.environmentId}
               protocol={props.protocol}
               baseUrl={discoveryBaseUrl}
               apiKey={discoveryApiKey}
               instanceId={props.instanceId}
-              usesSecretReference={props.usesSecretReference}
               selectedModels={draftSlugs}
               onChangeSelectedModels={handleSelectedModelsChange}
               onDiscoveredModelsChange={handleDiscoveredModelsChange}
@@ -1297,13 +1233,7 @@ function ProviderRelayModelSync(props: {
                 onClick={() => void handleApplySelectedModels()}
               >
                 {applyingModels ? <Spinner /> : null}
-                {isCliRelay ? (
-                  <T>Save</T>
-                ) : (
-                  <T>
-                    Apply selected models (<Var>{effectiveDraftSlugs.length}</Var>)
-                  </T>
-                )}
+                <T>Save</T>
               </Button>
             </div>
           </div>
@@ -1475,14 +1405,7 @@ export function ProviderInstanceCard({
     liveModels: liveProvider?.models,
     customModels,
   });
-  const relayDiscoveryProtocol = providerDriverDiscoveryProtocol(
-    driverKind,
-    readConfigString(instance.config, "protocol") ?? undefined,
-  );
-  const relayDiscoveryBaseUrl =
-    driverKind === "n9"
-      ? (readConfigString(instance.config, "baseUrl") ?? "")
-      : readCliRelayEnvironment(driverKind, instance.environment).baseUrl;
+  const relayDiscoveryProtocol = providerDriverDiscoveryProtocol(driverKind);
   const relayEnvironmentNames =
     driverKind === "claudeAgent"
       ? CLAUDE_MANAGED_RELAY_ENVIRONMENT_NAMES
@@ -1493,9 +1416,7 @@ export function ProviderInstanceCard({
     instanceLocks?.wholeEnvironment === true ||
     relayEnvironmentNames.some((name) => instanceLocks?.environmentNames.has(name) === true);
   const relayLocked =
-    instanceLocks?.configKeys.has("customModels") === true ||
-    (driverKind === "n9" && instanceLocks?.configKeys.has("baseUrl") === true) ||
-    relayEnvironmentLocked;
+    instanceLocks?.configKeys.has("customModels") === true || relayEnvironmentLocked;
   const relayManagedReason = relayLocked ? instanceLocks?.reason : undefined;
   const updateDisplayName = (value: string) => {
     const trimmed = value.trim();
@@ -1967,14 +1888,6 @@ export function ProviderInstanceCard({
             }
           />
         ) : null}
-        {showsN9HarnessConformance(instance) ? (
-          <N9HarnessConformanceSection
-            instanceId={instanceId}
-            config={instance.config}
-            environmentId={environmentId}
-            readOnly={readOnly}
-          />
-        ) : null}
         <SettingsRow
           title={gt`Display name`}
           control={
@@ -2148,21 +2061,9 @@ export function ProviderInstanceCard({
                 instanceId={instanceId}
                 driverKind={driverKind}
                 protocol={relayDiscoveryProtocol}
-                baseUrl={relayDiscoveryBaseUrl}
                 environment={instance.environment}
-                usesSecretReference={
-                  driverKind === "n9" &&
-                  isSecretReference(
-                    instance.config !== null && typeof instance.config === "object"
-                      ? (instance.config as Record<string, unknown>).apiKey
-                      : undefined,
-                  )
-                }
                 customModels={customModels}
                 onSyncRelay={saveCustomModelsRelaySync}
-                onUpdateConfigKey={(key, value) =>
-                  updateConfig(nextConfigBlobWithValue(instance.config, key, value))
-                }
                 onUpdateEnvironment={updateEnvironment}
                 disabled={readOnly || relayLocked}
                 managedReason={relayManagedReason}

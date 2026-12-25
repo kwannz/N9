@@ -2,7 +2,6 @@
 // 边界：不读模型解释；脚本只经 packages/dynamic-workflow 的预检与隔离运行时执行。
 // 不变量：语法错误、零代理、未跑完、结构不符任一出现即判失败；替身值只按 schema 生成。
 
-import type { C11Observation } from "../../packages/harness-core/src/conformance/dynamicWorkflow.ts";
 import type { AgentPort, JsonValue } from "../../packages/dynamic-workflow/src/hooks.ts";
 import { preflight } from "../../packages/dynamic-workflow/src/preflight.ts";
 import { runWorkflow } from "../../packages/dynamic-workflow/src/runtime.ts";
@@ -70,19 +69,25 @@ const includesAll = (value: JsonValue | undefined, needles: ReadonlyArray<string
   return needles.every((needle) => text.includes(needle));
 };
 
+interface AuthoringObservation {
+  readonly preflightOk: boolean;
+  /** 预检失败时脚本里最短的原因。 */
+  readonly preflightReason?: string | undefined;
+  readonly agentCallCount: number;
+  readonly completed: boolean;
+  readonly resultStructureOk: boolean;
+}
+
 export interface AuthoringGrade {
-  /** C11 观察；没有成功预检时 agentCallCount 为 0。 */
-  readonly observation: C11Observation;
+  /** 没有成功预检时 agentCallCount 为 0。 */
+  readonly observation: AuthoringObservation;
   readonly passed: boolean;
   readonly reasons: ReadonlyArray<string>;
   readonly phases: number;
   readonly value?: JsonValue | undefined;
 }
 
-/**
- * 判分：预检 → 隔离运行时 + 替身代理 → 结构检查。C11 的通过条件与这里完全一致，
- * 因此一次评测结果可以直接作为 C11 证据。
- */
+/** 判分：预检 → 隔离运行时 + 替身代理 → 结构检查。 */
 export async function gradeAuthoringScript(
   script: string,
   testCase: AuthoringCase,

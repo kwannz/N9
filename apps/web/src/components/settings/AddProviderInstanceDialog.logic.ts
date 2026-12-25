@@ -17,9 +17,7 @@ import {
   RELAY_STATION_PRESETS,
   applyCliRelayEnvironment,
   mergeRelayCustomModels,
-  relayPresetBaseUrl,
   type RelayStationPreset,
-  type ThirdPartyRelayRuntime,
 } from "./providerRelay.logic";
 
 export type WizardNavigation =
@@ -31,14 +29,8 @@ const ACP_REGISTRY_IDENTITY_STEP = 1;
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const CLAUDE_AGENT_DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
 const CODEX_DRIVER_KIND = ProviderDriverKind.make("codex");
-const N9_HARNESS_DRIVER_KIND = ProviderDriverKind.make("n9");
 const PRESET_DISPLAY_NAMES: ReadonlySet<string> = new Set(
   RELAY_STATION_PRESETS.map((preset) => preset.displayName),
-);
-const PRESET_DEFAULT_BASE_URLS: ReadonlySet<string> = new Set(
-  RELAY_STATION_PRESETS.flatMap((preset) =>
-    preset.defaultBaseUrl !== null ? [preset.defaultBaseUrl] : [],
-  ),
 );
 const PRESET_CLAUDE_BASE_URLS: ReadonlySet<string> = new Set(
   RELAY_STATION_PRESETS.flatMap((preset) =>
@@ -201,71 +193,14 @@ export function resolveAddProviderDriverSelection<
     : null;
 }
 
-/** 新建 n9 实例时若 Labs 开关尚未开启，随创建一并打开。 */
-export function shouldEnableN9HarnessOnCreate(
-  driver: ProviderDriverKind,
-  n9HarnessEnabled: boolean | undefined,
-): boolean {
-  return driver === N9_HARNESS_DRIVER_KIND && n9HarnessEnabled !== true;
-}
-
-export interface RelayPresetSelectionState {
-  readonly selectedModelsByDriver: Readonly<Record<string, ReadonlyArray<string>>>;
-  readonly relayDraftByDriver: Readonly<Record<string, string>>;
-}
-
-/** 切换中转站预设时丢弃当前驱动残留的已选模型与手动草稿，避免旧端点模型跨预设保留。 */
-export function resetRelaySelectionForPresetSwitch(
-  state: RelayPresetSelectionState,
-  driver: string,
-): {
-  readonly selectedModelsByDriver: Record<string, ReadonlyArray<string>>;
-  readonly relayDraftByDriver: Record<string, string>;
-} {
-  return {
-    selectedModelsByDriver: { ...state.selectedModelsByDriver, [driver]: [] },
-    relayDraftByDriver: { ...state.relayDraftByDriver, [driver]: "" },
-  };
-}
-
-/** 把中转站预设写入配置草稿：n9 写协议/端点，claudeAgent 保持现有配置不改写自动压缩窗口。 */
-export function applyRelayStationPreset(
-  existingConfig: Readonly<Record<string, unknown>> | undefined,
-  preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime = "n9",
-): Record<string, unknown> {
-  const next: Record<string, unknown> = { ...existingConfig };
-  if (runtime === "claudeAgent") return next;
-  next.binaryPath = preset.binaryPath;
-  next.protocol = preset.protocol;
-  if (preset.defaultBaseUrl !== null) {
-    next.baseUrl = preset.defaultBaseUrl;
-  } else if (
-    typeof next.baseUrl === "string" &&
-    (next.baseUrl.trim().length === 0 || PRESET_DEFAULT_BASE_URLS.has(next.baseUrl.trim()))
-  ) {
-    delete next.baseUrl;
-  }
-  return next;
-}
-
-export function relayRuntimeForDriver(driver: ProviderDriverKind): ThirdPartyRelayRuntime | null {
-  if (driver === CLAUDE_AGENT_DRIVER_KIND) return "claudeAgent";
-  if (driver === N9_HARNESS_DRIVER_KIND) return "n9";
-  return null;
-}
-
 /** 切换预设时预填官方端点；无固定端点的预设清掉上个预设写入的官方地址，保留用户自填地址。 */
 export function applyRelayPresetBaseUrl(
   currentBaseUrl: string,
   preset: RelayStationPreset,
-  runtime: ThirdPartyRelayRuntime,
 ): string {
-  const presetUrl = relayPresetBaseUrl(preset, runtime);
-  if (presetUrl !== null) return presetUrl;
+  if (preset.claudeBaseUrl !== null) return preset.claudeBaseUrl;
   const trimmed = currentBaseUrl.trim();
-  const presetUrls = runtime === "claudeAgent" ? PRESET_CLAUDE_BASE_URLS : PRESET_DEFAULT_BASE_URLS;
-  return trimmed.length === 0 || presetUrls.has(trimmed) ? "" : currentBaseUrl;
+  return trimmed.length === 0 || PRESET_CLAUDE_BASE_URLS.has(trimmed) ? "" : currentBaseUrl;
 }
 
 /** 从 Base URL 主机名推导显示名，用于未手动命名时自动预填（如 DeepSeek / OpenRouter）。 */
@@ -341,21 +276,12 @@ export function buildCreateProviderInstanceConfig(
   const next: Record<string, unknown> = { ...config };
   let hasConfig = config !== undefined && Object.keys(config).length > 0;
 
-  if (driver === N9_HARNESS_DRIVER_KIND) {
-    const binaryPath = next.binaryPath;
-    if (typeof binaryPath !== "string" || binaryPath.trim().length === 0) {
-      next.binaryPath = "pi";
-      hasConfig = true;
-    }
-  } else if (driver === CODEX_DRIVER_KIND) {
+  if (driver === CODEX_DRIVER_KIND) {
     next.setupMode = "existing";
     hasConfig = true;
   }
 
-  const takesRelayModels =
-    driver === N9_HARNESS_DRIVER_KIND ||
-    driver === CLAUDE_AGENT_DRIVER_KIND ||
-    driver === CODEX_DRIVER_KIND;
+  const takesRelayModels = driver === CLAUDE_AGENT_DRIVER_KIND || driver === CODEX_DRIVER_KIND;
   const selectedSlugs: string[] = [];
   const explicitModels: CustomModelSetting[] = [];
   for (const model of selectedModels) {

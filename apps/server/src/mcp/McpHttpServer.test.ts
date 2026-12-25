@@ -1,13 +1,11 @@
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { describe, expect, it } from "@effect/vitest";
-import * as fc from "fast-check";
+import { expect, it } from "@effect/vitest";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  DEFAULT_SERVER_SETTINGS,
   DeviceId,
   EnvironmentId,
   OrchestratorMcpFailure,
@@ -57,8 +55,6 @@ import * as ServerHttp from "../http.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
-import { dynamicWorkflowInstanceConfigDigest } from "./toolkits/dynamicWorkflow/admission.ts";
-import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowService.ts";
@@ -2100,107 +2096,6 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-// P76：一分钟的可见性缓存必须把开关与实例配置算进键里，否则关 Labs 或改配置后还会
-// 命中旧结论。全称规约：键相等当且仅当线程、版本、选择、开关与配置摘要都相等。
-describe("dynamic workflow visibility cache key", () => {
-  const config = fc.dictionary(fc.stringMatching(/^[a-z][a-z0-9_]{0,9}$/u), fc.jsonValue(), {
-    maxKeys: 4,
-  });
-  const keyInput = fc.record({
-    threadId: fc.uuid(),
-    revision: fc.nat({ max: 1_000 }),
-    instanceId: fc.stringMatching(/^[a-z][a-z0-9_-]{0,9}$/u),
-    model: fc.stringMatching(/^[a-z][a-z0-9._-]{0,11}$/u),
-    workflowsEnabled: fc.boolean(),
-    instanceConfig: config,
-  });
-
-  it("is stable for equal inputs and separates every field", () => {
-    fc.assert(
-      fc.property(keyInput, keyInput, (left, right) => {
-        const keyOf = (value: typeof left) =>
-          McpHttpServer.dynamicWorkflowVisibilityCacheKey({
-            threadId: ThreadId.make(value.threadId),
-            revision: value.revision,
-            selection: { instanceId: value.instanceId, model: value.model },
-            workflowsEnabled: value.workflowsEnabled,
-            instanceConfig: value.instanceConfig,
-          });
-        const same =
-          left.threadId === right.threadId &&
-          left.revision === right.revision &&
-          left.instanceId === right.instanceId &&
-          left.model === right.model &&
-          left.workflowsEnabled === right.workflowsEnabled &&
-          dynamicWorkflowInstanceConfigDigest(left.instanceConfig) ===
-            dynamicWorkflowInstanceConfigDigest(right.instanceConfig);
-        expect(keyOf(left) === keyOf(right)).toBe(same);
-        expect(keyOf(left)).toBe(keyOf(left));
-      }),
-      { numRuns: 150, seed: 0x40de_12b7 },
-    );
-  });
-
-  it("changes when Labs is turned off or on", () => {
-    fc.assert(
-      fc.property(keyInput, (value) => {
-        const keyOf = (workflowsEnabled: boolean) =>
-          McpHttpServer.dynamicWorkflowVisibilityCacheKey({
-            threadId: ThreadId.make(value.threadId),
-            revision: value.revision,
-            selection: { instanceId: value.instanceId, model: value.model },
-            workflowsEnabled,
-            instanceConfig: value.instanceConfig,
-          });
-        expect(keyOf(true)).not.toBe(keyOf(false));
-      }),
-      { numRuns: 60, seed: 0x7c2f_90a1 },
-    );
-  });
-
-  it("changes when an instance config value changes", () => {
-    fc.assert(
-      fc.property(
-        keyInput,
-        fc.string({ minLength: 1 }),
-        fc.string({ minLength: 1 }),
-        (value, before, after) => {
-          fc.pre(before !== after);
-          const keyOf = (configValue: unknown) =>
-            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
-              threadId: ThreadId.make(value.threadId),
-              revision: value.revision,
-              selection: { instanceId: value.instanceId, model: value.model },
-              workflowsEnabled: value.workflowsEnabled,
-              instanceConfig: configValue,
-            });
-          const base = { ...value.instanceConfig, harness: { model: "deepseek-flash" } };
-          expect(keyOf({ ...base, apiKey: before })).not.toBe(keyOf({ ...base, apiKey: after }));
-          // A selection change (switching model) must also re-decide at once.
-          expect(
-            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
-              threadId: ThreadId.make(value.threadId),
-              revision: value.revision,
-              selection: { instanceId: value.instanceId, model: value.model },
-              workflowsEnabled: value.workflowsEnabled,
-              instanceConfig: base,
-            }),
-          ).not.toBe(
-            McpHttpServer.dynamicWorkflowVisibilityCacheKey({
-              threadId: ThreadId.make(value.threadId),
-              revision: value.revision,
-              selection: { instanceId: value.instanceId, model: `${value.model}-other` },
-              workflowsEnabled: value.workflowsEnabled,
-              instanceConfig: base,
-            }),
-          );
-        },
-      ),
-      { numRuns: 60, seed: 0x2d81_5cea },
-    );
-  });
-});
-
 // P76：工具可见性走真实 HTTP 路径：空 settings.providerInstances 时，内置默认驱动（这里是
 // Codex）仍列出 n9_dynamic_workflow；未知实例不列出。
 it.effect(
@@ -2299,55 +2194,3 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
-
-// P76：内置默认实例（Claude/Codex/Pi）通常不写进 settings.providerInstances，`/mcp` 仍要按
-// 默认实例规则解析驱动；未知实例与没有默认实例的驱动（n9、acpRegistry）仍不可见。
-describe("dynamic workflow visibility with built-in default instances", () => {
-  const settings = {
-    ...DEFAULT_SERVER_SETTINGS,
-    workflowsEnabled: true,
-    providerInstances: {},
-  };
-  const defaultDrivers = new Set(
-    BUILT_IN_DRIVERS.filter((driver) => driver.metadata.hasDefaultInstance !== false).map(
-      (driver) => driver.driverKind as string,
-    ),
-  );
-  const driverIds = BUILT_IN_DRIVERS.map((driver) => driver.driverKind as string);
-  const visibleFor = (instanceId: string) =>
-    McpHttpServer.dynamicWorkflowVisibleFor({
-      settings,
-      thread: {
-        providerInstanceId: ProviderInstanceId.make(instanceId),
-        modelSelection: { model: "claude-opus-5-5" },
-      },
-      providerStatusCacheDir: undefined,
-    }).pipe(Effect.provide(NodeServices.layer));
-
-  it.effect("lists the tool for the defaults settings never stored, and refuses unknown ids", () =>
-    Effect.gen(function* () {
-      expect(Object.keys(settings.providerInstances)).toEqual([]);
-      for (const instanceId of ["claudeAgent", "codex", "pi"]) {
-        expect(yield* visibleFor(instanceId)).toBe(true);
-      }
-      for (const instanceId of ["unknown-instance", "n9", "acpRegistry"]) {
-        expect(yield* visibleFor(instanceId)).toBe(false);
-      }
-    }),
-  );
-
-  it.effect("matches the default-instance rule for every instance id", () =>
-    Effect.gen(function* () {
-      const cases = fc.sample(
-        fc.oneof(
-          fc.constantFrom(...driverIds, "unknown-instance"),
-          fc.stringMatching(/^[A-Za-z][A-Za-z0-9_-]{0,20}$/u),
-        ),
-        { numRuns: 60, seed: 0x6c17_e4a2 },
-      );
-      for (const instanceId of cases) {
-        expect(yield* visibleFor(instanceId), instanceId).toBe(defaultDrivers.has(instanceId));
-      }
-    }),
-  );
-});

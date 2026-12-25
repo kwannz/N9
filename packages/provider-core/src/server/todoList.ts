@@ -1,4 +1,4 @@
-// 职责：把 TodoWrite 形态的待办输入（Claude TodoWrite、N9 Harness todo_write）映射成 todo_list 计划步骤与状态。
+// 职责：把 TodoWrite 形态的待办输入映射成 todo_list 计划步骤与状态。
 // 边界与依赖：纯函数，只依赖 contracts 类型；事件投影留在各适配器。
 // 核心不变量：步骤 id 由输入下标决定（同一下标始终同一 id）；计划为 completed 当且仅当全部步骤 completed。
 
@@ -10,11 +10,6 @@ function todosOf(input: unknown): unknown {
       ? Reflect.get(input, "value")
       : input;
   return typeof value === "object" && value !== null ? Reflect.get(value, "todos") : undefined;
-}
-
-/** Whether the input carries a todos array at all; malformed calls must not clear a shown list. */
-export function hasTodoList(input: unknown): boolean {
-  return Array.isArray(todosOf(input));
 }
 
 /** Steps from `{ todos: [{ content, status }] }`, also wrapped as `{ type: "record", value }`. */

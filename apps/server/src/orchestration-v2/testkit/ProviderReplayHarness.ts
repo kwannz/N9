@@ -446,8 +446,7 @@ export function layerWithRegistry<Error>(
     }),
   ).pipe(
     Layer.provideMerge(layerReplayRuntime),
-    // The daemon inherits this layer's context, so host services must be provided here too:
-    // a driver that writes per-turn files (N9 Harness appContext) needs FileSystem inside a turn.
+    // The daemon inherits this layer's context, so host services must be provided here too.
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.provide(layerStartupRecovery),
   );

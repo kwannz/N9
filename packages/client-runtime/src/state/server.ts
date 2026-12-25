@@ -2139,16 +2139,6 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:provider:install-remove",
       tag: WS_METHODS.providerInstallRemove,
     }),
-    // Admission probes for one N9 Harness model; two clicks on the same selection share a run.
-    runN9HarnessConformance: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:provider:n9-harness-conformance",
-      tag: WS_METHODS.n9HarnessConformanceRun,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.instanceId, input.model, input.probes ?? "all"]),
-      },
-    }),
     // Probing an endpoint's /models; the same endpoint form asks once per edit.
     discoverProviderModels: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:provider:discover-models",

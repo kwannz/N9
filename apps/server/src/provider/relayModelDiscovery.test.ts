@@ -140,19 +140,20 @@ const instance = (input: {
   ...(input.environment === undefined ? {} : { environment: input.environment }),
 });
 
-const n9Instance = (input: {
+const relayInstance = (input: {
   readonly baseUrl?: string;
   readonly apiKey?: string | SecretReference;
 }) =>
   instance({
-    driver: "n9",
-    config: {
-      enabled: true,
-      protocol: "openai-chat",
-      baseUrl: input.baseUrl ?? "",
-      apiKey: input.apiKey ?? "",
-      customModels: [],
-    },
+    driver: "claudeAgent",
+    environment: [
+      ...(input.baseUrl === undefined
+        ? []
+        : [literalEnvironment("ANTHROPIC_BASE_URL", input.baseUrl)]),
+      ...(input.apiKey === undefined
+        ? []
+        : [secretReferenceEnvironment("ANTHROPIC_AUTH_TOKEN", input.apiKey)]),
+    ],
   });
 
 const settingsLayer = (providerInstances: ProviderInstanceConfigMap = {}) =>
@@ -180,16 +181,11 @@ const testLayer = (
 
 /** 按驱动的真实存储位置写入已存密钥与（可选的）已存 Base URL。 */
 const storedCredentialInstance = (input: {
-  readonly driver: "n9" | "claudeAgent" | "codex";
+  readonly driver: "claudeAgent" | "codex";
   readonly savedBaseUrl: string | undefined;
   readonly credential: string | SecretReference;
 }): ProviderInstanceConfig => {
   switch (input.driver) {
-    case "n9":
-      return n9Instance({
-        baseUrl: input.savedBaseUrl ?? "",
-        apiKey: input.credential,
-      });
     case "claudeAgent":
       return instance({
         driver: "claudeAgent",
@@ -598,7 +594,7 @@ describe("relay model discovery credentials", () => {
       // 实例保存的是另一个 origin：若读到设置就会 origin_mismatch，成功则证明根本没读。
       const layer = testLayer(
         {
-          [instanceId]: n9Instance({
+          [instanceId]: relayInstance({
             baseUrl: "https://saved.example.com/v1",
             apiKey: secretReference,
           }),
@@ -627,7 +623,7 @@ describe("relay model discovery credentials", () => {
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const layer = testLayer(
         {
-          [instanceId]: n9Instance({
+          [instanceId]: relayInstance({
             baseUrl: "https://api.deepseek.com/v1",
             apiKey: secretReference,
           }),
@@ -658,7 +654,7 @@ describe("relay model discovery credentials", () => {
         { fetch },
         testLayer(
           {
-            [instanceId]: n9Instance({
+            [instanceId]: relayInstance({
               baseUrl: "https://api.deepseek.com",
               apiKey: secretReference,
             }),
@@ -682,7 +678,7 @@ describe("relay model discovery credentials", () => {
         { fetch },
         testLayer(
           {
-            [instanceId]: n9Instance({ baseUrl: "api.deepseek.com", apiKey: "sk-literal" }),
+            [instanceId]: relayInstance({ baseUrl: "api.deepseek.com", apiKey: "sk-literal" }),
           },
           {},
         ),
@@ -697,7 +693,7 @@ describe("relay model discovery credentials", () => {
       const recorded: Array<RecordedRequest> = [];
       const reads: Array<ReadonlyArray<SecretReference>> = [];
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
-      for (const driver of ["n9", "claudeAgent", "codex"] as const) {
+      for (const driver of ["claudeAgent", "codex"] as const) {
         const instanceId = ProviderInstanceId.make(`no-base-url-${driver}`);
         const layer = testLayer(
           {
@@ -752,7 +748,7 @@ describe("relay model discovery credentials", () => {
       "https://relay.example.com:9443/v1",
     );
     const scenario = fc.tuple(
-      fc.constantFrom<"n9" | "claudeAgent" | "codex">("n9", "claudeAgent", "codex"),
+      fc.constantFrom<"claudeAgent" | "codex">("claudeAgent", "codex"),
       savedBaseUrl,
       fc.constantFrom<string>("secret", "literal"),
       request,
@@ -804,7 +800,7 @@ describe("relay model discovery credentials", () => {
       const fetch = makeFetch(() => jsonResponse(modelsBody(["m1"])), recorded);
       const unknown = ProviderInstanceId.make("missing-instance");
       const empty = ProviderInstanceId.make("n9-empty");
-      const layer = testLayer({ [empty]: n9Instance({ baseUrl: "https://api.deepseek.com" }) });
+      const layer = testLayer({ [empty]: relayInstance({ baseUrl: "https://api.deepseek.com" }) });
       for (const instanceId of [unknown, empty, undefined]) {
         const error = yield* runFlip(
           {
@@ -940,7 +936,7 @@ describe("relay model discovery credentials", () => {
         { protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", instanceId },
         { fetch },
         testLayer({
-          [instanceId]: n9Instance({
+          [instanceId]: relayInstance({
             baseUrl: "https://api.deepseek.com",
             apiKey: secretReference,
           }),
@@ -954,10 +950,10 @@ describe("relay model discovery credentials", () => {
   it("extracts credential sources per driver without guessing", () => {
     expect(
       relayInstanceCredentialSource(
-        n9Instance({ baseUrl: " https://api.deepseek.com/v1 ", apiKey: " sk-literal " }),
+        relayInstance({ baseUrl: " https://api.deepseek.com/v1 ", apiKey: " sk-literal " }),
       ),
-    ).toEqual({ baseUrl: "https://api.deepseek.com/v1", apiKey: " sk-literal " });
-    expect(relayInstanceCredentialSource(n9Instance({ apiKey: secretReference }))).toEqual({
+    ).toEqual({ baseUrl: "https://api.deepseek.com/v1", apiKey: "sk-literal" });
+    expect(relayInstanceCredentialSource(relayInstance({ apiKey: secretReference }))).toEqual({
       baseUrl: undefined,
       apiKey: secretReference,
     });
@@ -1008,9 +1004,6 @@ describe("relay model discovery credentials", () => {
     ).toEqual({ baseUrl: "https://relay.example.com", apiKey: "sk-codex" });
     expect(
       relayInstanceCredentialSource(instance({ driver: "antigravity", config: { apiKey: "x" } })),
-    ).toEqual({ baseUrl: undefined, apiKey: undefined });
-    expect(
-      relayInstanceCredentialSource(instance({ driver: "n9", config: "not a config" })),
     ).toEqual({ baseUrl: undefined, apiKey: undefined });
   });
 });

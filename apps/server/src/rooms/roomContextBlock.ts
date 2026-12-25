@@ -98,7 +98,7 @@ export interface RoomContextBlock {
   readonly fixedBytes: number;
   readonly incrementalText: string;
   readonly incrementalBytes: number;
-  /** The identity section alone; N9 Harness freezes it into the static system prefix. */
+  /** The identity section alone, carried in `RoomContextBlockPayload`. */
   readonly identityText: string;
   /** FNV-1a of `text`; the appContext entry resends only when this changes. */
   readonly blockHash: string;
@@ -463,13 +463,12 @@ export function renderRoomContextBlock(input: RoomContextBlockInput): RoomContex
   };
 }
 
-/** Drivers known to consume the thread-level appContext channel (Claude, Codex, ACP, N9 Harness). */
+/** Drivers known to consume the thread-level appContext channel (Claude, Codex, ACP). */
 const ROOM_CONTEXT_APPCONTEXT_DRIVERS: ReadonlySet<string> = new Set([
   "claudeAgent",
   "codex",
   "acp",
   "acpRegistry",
-  "n9",
 ]);
 
 export type RoomContextChannel = "appContext" | "inline";

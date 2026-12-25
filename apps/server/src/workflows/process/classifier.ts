@@ -1,5 +1,5 @@
-// 职责：把角色表/需求模型解析成分类端点，并提供 N9 Harness 与通用 Provider 两种分类适配器。
-// 边界：只复用既有角色表解析、provider-n9 端点客户端与调用方注入的文本生成，不新建模型客户端。
+// 职责：把角色表/需求模型解析成分类用的（实例，模型），并提供通用 Provider 分类适配器。
+// 边界：只复用既有角色表解析与调用方注入的文本生成，不新建模型客户端。
 // 不变量：模型必须落在启用实例里；解析不到就不路由；分类错误原样交给路由层回退。
 
 import {
@@ -8,13 +8,9 @@ import {
   providerInstanceConfigEnabledFlag,
   type ServerSettings,
 } from "@n9tools/contracts";
-import { requestN9HarnessModelText } from "@n9tools/provider-n9/server";
-import { N9_HARNESS_DRIVER_KIND } from "@n9tools/provider-n9/settings";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
 
-import { resolveN9HarnessProbeTarget } from "../../provider/n9HarnessConformance.ts";
 import { ROUTE_SYSTEM, ROUTE_SYSTEM_FORCED, classifierModel, routePrompt } from "./router.ts";
 import type { ProcessStartModelSelection } from "./startContext.ts";
 
@@ -35,17 +31,6 @@ export interface ProcessClassifier {
     task: string,
     options?: ProcessClassifierOptions,
   ) => Effect.Effect<unknown, ProcessClassifierError>;
-}
-
-export interface ClassifierTarget {
-  readonly instanceId: ProviderInstanceId;
-  readonly model: string;
-  readonly target: {
-    readonly baseUrl: string;
-    readonly protocol: string;
-    readonly model: string;
-    readonly apiKey: string | undefined;
-  };
 }
 
 export type ProcessClassifierTargetSource = "requirements" | "roleModels" | "thread";
@@ -87,73 +72,7 @@ export interface FallbackProcessClassifierInput {
   readonly disallowDirect?: boolean;
 }
 
-/**
- * 判断模型能落在哪个 N9 Harness 实例上。优先线程自己的实例（换工作模型不改变路由，
- * 但同一模型出现在多台实例时仍用它熟悉的端点），其余按设置顺序。
- */
-export const classifierTargetFor = (
-  settings: Pick<ServerSettings, "n9HarnessEnabled" | "providerInstances">,
-  model: string,
-  preferredInstanceId?: ProviderInstanceId,
-): ClassifierTarget | undefined => {
-  const instanceIds = Object.keys(settings.providerInstances);
-  const ordered =
-    preferredInstanceId !== undefined && instanceIds.includes(preferredInstanceId)
-      ? [preferredInstanceId, ...instanceIds.filter((id) => id !== preferredInstanceId)]
-      : instanceIds;
-  for (const instanceId of ordered) {
-    const instance = settings.providerInstances[instanceId as ProviderInstanceId];
-    if (instance?.driver !== N9_HARNESS_DRIVER_KIND) continue;
-    const resolved = resolveN9HarnessProbeTarget({
-      settings,
-      instanceId: instanceId as ProviderInstanceId,
-      model,
-    });
-    if (!resolved.ok) continue;
-    return {
-      instanceId: instanceId as ProviderInstanceId,
-      model,
-      target: resolved.target,
-    };
-  }
-  return undefined;
-};
-
-/**
- * 用设置里的角色表与线程实例构造分类器；没有角色、没有可用 N9 Harness 端点时为 undefined。
- * `classify` 只发一次分类请求，重试由路由层决定。
- */
-export const makeProcessClassifier = (
-  settings: Pick<ServerSettings, "roleModels" | "n9HarnessEnabled" | "providerInstances">,
-  preferredInstanceId?: ProviderInstanceId,
-  disallowDirect = false,
-): ProcessClassifier | undefined => {
-  const configured = classifierModel(settings.roleModels);
-  if (configured === undefined) return undefined;
-  const resolved = classifierTargetFor(settings, configured, preferredInstanceId);
-  if (resolved === undefined) return undefined;
-  return {
-    model: configured,
-    classify: (task, options) =>
-      requestN9HarnessModelText({
-        target: resolved.target,
-        system: (options?.disallowDirect ?? disallowDirect) ? ROUTE_SYSTEM_FORCED : ROUTE_SYSTEM,
-        prompt: routePrompt(task),
-        maxTokens: 16,
-      }).pipe(
-        Effect.map((reply) => reply.text),
-        Effect.mapError(
-          (cause) =>
-            new ProcessClassifierError({
-              message: cause instanceof Error ? cause.message : String(cause),
-            }),
-        ),
-        Effect.provide(FetchHttpClient.layer),
-      ),
-  };
-};
-
-/** 通用跨 Provider 分类适配器：由调用方注入文本生成，不依赖 N9 Harness。 */
+/** 通用跨 Provider 分类适配器：由调用方注入文本生成。 */
 export const makeFallbackProcessClassifier = (
   input: FallbackProcessClassifierInput,
 ): ProcessClassifier => ({

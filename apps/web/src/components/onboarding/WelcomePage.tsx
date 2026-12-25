@@ -759,7 +759,7 @@ function AgentsSection({
         }
       />
       <div className="mt-10 border-t border-border/60">
-        {/* Gateway accounts lead: one sign-in and the server sets up Claude Code, Codex, and N9 Harness. */}
+        {/* Gateway accounts lead: one sign-in and the server sets up its providers. */}
         {GATEWAY_ACCOUNT_IDS.map((id) => {
           const { label } = GATEWAY_ACCOUNTS[id];
           return (

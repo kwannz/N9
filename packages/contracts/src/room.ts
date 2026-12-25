@@ -531,7 +531,7 @@ export const RoomContextBlockPayload = Schema.Struct({
   fixedBytes: NonNegativeInt,
   /** Byte length of the unfinished-work, note and pointer part, never above its budget. */
   incrementalBytes: NonNegativeInt,
-  /** The identity section alone, frozen into N9 Harness's static prefix. */
+  /** The identity section alone. Stored blocks and older clients require it. */
   identityText: Schema.String,
   /** FNV-1a hash of `text`; adapters resend an appContext entry only when this changes. */
   blockHash: TrimmedNonEmptyString,

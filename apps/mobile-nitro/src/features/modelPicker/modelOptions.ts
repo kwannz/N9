@@ -68,20 +68,6 @@ export function findModelOption(
 }
 
 /**
- * A new selection may only offer an N9 Harness endpoint while Labs enables it; a thread already on
- * one keeps it, so hiding the provider never rewrites a conversation.
- */
-export function isProviderOffered(input: {
-  readonly driver: string;
-  readonly instanceId: string;
-  readonly n9HarnessEnabled: boolean;
-  readonly currentInstanceId?: string | undefined;
-}): boolean {
-  if (input.driver !== "n9" || input.n9HarnessEnabled) return true;
-  return input.instanceId === input.currentInstanceId;
-}
-
-/**
  * The models a thread may switch to, as apps/mobile's buildModelOptions lists them: providers the
  * policy allows, enabled for the project, installed and signed in; hidden models left out unless
  * selected; each provider's saved order. The current selection is always listed.
@@ -127,19 +113,8 @@ function computeModelOptions(
     provider.auth.status !== "unauthenticated" &&
     !(provider.driver === "antigravity" && provider.availability === "unavailable");
 
-  const n9HarnessEnabled = config?.settings?.n9HarnessEnabled === true;
   for (const provider of config?.providers ?? []) {
     if (!usable(provider)) continue;
-    if (
-      !isProviderOffered({
-        driver: provider.driver,
-        instanceId: provider.instanceId,
-        n9HarnessEnabled,
-        ...(current === null ? {} : { currentInstanceId: current.instanceId }),
-      })
-    ) {
-      continue;
-    }
     const providerLabel = resolveProviderInstanceDisplayName({
       instanceId: provider.instanceId,
       driver: provider.driver,

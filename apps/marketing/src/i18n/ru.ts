@@ -41,7 +41,7 @@ export const ru: Messages = {
     readPost: "Читать пост {handle} в X",
     harnessTitle: "Своя подписка или Berserk",
     harnessBody:
-      "Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Нет подписки? Войдите в Berserk прямо в N9, и он сам настроит Claude Code, Codex и N9 Harness.",
+      "Подключайте Claude Code, Codex, Antigravity, OpenCode, Grok Build или Muse Code с учётными данными, которые у вас уже есть. Нет подписки? Войдите в Berserk прямо в N9, и он сам настроит Claude Code и Codex.",
     googleSignIn: "Вход через Google",
     harnessPoints: [
       "Ваш тариф или предоплаченный баланс Berserk.",
@@ -154,7 +154,7 @@ export const ru: Messages = {
         items: [
           {
             q: "Что такое Berserk?",
-            a: `Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на ${BERSERK_HOST}. Войдите в Settings → Providers, и N9 настроит Claude Code, Codex и N9 Harness для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.`,
+            a: `Рекомендуемый способ получить модели в N9: предоплаченный шлюз моделей на ${BERSERK_HOST}. Войдите в Settings → Providers, и N9 настроит Claude Code и Codex для каждой группы вашего аккаунта и будет использовать Berserk в новых тредах. Пополнения и оплату обслуживает Berserk.`,
           },
           {
             q: "Можно использовать подписку Claude Code или Codex?",

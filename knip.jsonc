@@ -26,7 +26,6 @@
         "process-phases/cases/*.ts",
         "process-routing/cases/*.ts",
         "adversarial-review/cases/*.ts",
-        "harness-prompt/cases/*.ts",
       ],
     },
     "scripts": {
@@ -67,17 +66,6 @@
       // The extension is bundled by scripts/build-pi-extension.ts, not imported at runtime.
       "entry": ["src/extension/index.ts"],
     },
-    "packages/provider-n9": {
-      // The harness extension modules are bundled by scripts/build-pi-extension.ts by
-      // path, not imported at runtime.
-      "entry": [
-        "src/extension/compaction.ts",
-        "src/extension/contextEntry.ts",
-        "src/extension/permissions.ts",
-        "src/extension/toolContract.ts",
-        "src/extension/todo.ts",
-      ],
-    },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
       "entry": [
@@ -87,7 +75,6 @@
         "scripts/cli.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
-        "scripts/record-n9-harness-replay-fixture.ts",
         "scripts/update-test-shard-weights.ts",
         "scripts/verify-background-live.ts",
         "src/provider/testFixtures/*.mjs",

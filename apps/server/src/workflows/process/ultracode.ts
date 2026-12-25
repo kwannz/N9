@@ -12,7 +12,7 @@ import type {
 import type { Gate, PhaseDefinition } from "./phase.ts";
 import type { RouteOptions } from "./router.ts";
 
-/** 与 Claude 模型能力、N9 Harness 能力、shared/model 的旧档位兼容逻辑共用同一个 id。 */
+/** 与 Claude 模型能力、shared/model 的旧档位兼容逻辑共用同一个 id。 */
 export const ULTRACODE_OPTION_ID = "ultracode";
 
 /** 会产出代码提交的阶段 id：Ultracode 把它们改名为 arena/swarm 真跑并行候选。 */
