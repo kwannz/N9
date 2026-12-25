@@ -9,6 +9,7 @@ import { environmentUpdateStatesAtom } from "~/state/server";
 import { useServerUpdate } from "../ServerUpdateAction";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { RefreshIcon } from "../ui/refresh-icon";
 import {
   describeUpdateCapsule,
   formatUpdateElapsed,
@@ -80,6 +81,7 @@ export function SidebarUpdateCapsule({
   current,
   local,
   icon,
+  popupSide,
   onRestart,
 }: {
   readonly run: UpdateEverythingRun;
@@ -87,6 +89,7 @@ export function SidebarUpdateCapsule({
   readonly current: ReadonlyArray<UpdateEverythingMachine>;
   readonly local: UpdateRunLocalState;
   readonly icon: ReactNode;
+  readonly popupSide: "top" | "bottom";
   readonly onRestart?: () => Promise<void>;
 }) {
   const machines = useUpdateRunMachineViews(run, current);
@@ -179,10 +182,16 @@ export function SidebarUpdateCapsule({
               "rounded-full text-xs font-medium tabular-nums ring-1 ring-current/22 ring-inset",
           )}
         >
-          {restartSeconds !== null ? m(msg`${{ seconds: restartSeconds }}s`) : icon}
+          {restartSeconds !== null ? (
+            m(msg`${{ seconds: restartSeconds }}s`)
+          ) : hasActiveMachine ? (
+            <RefreshIcon size="md" refreshing />
+          ) : (
+            icon
+          )}
         </span>
       </div>
-      <PopoverPopup side="top" align="end" padding="compact" width="sm">
+      <PopoverPopup side={popupSide} align="end" padding="compact" width="sm">
         <div className="flex flex-col gap-1 text-xs">
           {run.localVersion !== null ? (
             <div className="flex items-center justify-between gap-3">
