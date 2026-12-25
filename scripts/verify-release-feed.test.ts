@@ -1,6 +1,30 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { appUpdateYmlProblem } from "./verify-release-feed.ts";
+import { appUpdateYmlProblem, gatewaySettingsProblem } from "./verify-release-feed.ts";
+
+describe("gatewaySettingsProblem", () => {
+  it.each([
+    [
+      "the live sign-in API",
+      200,
+      '{"code":0,"data":{"registration_enabled":true,"turnstile_required":true},"message":"ok"}',
+      null,
+    ],
+    ["an entry whose upstream is down", 504, "<html>504 Gateway Time-out</html>", /HTTP 504/],
+    [
+      "the API-only host",
+      401,
+      '{"error":{"message":"Authentication Fails (missing key)"}}',
+      /HTTP 401/,
+    ],
+    ["a page served for any path", 200, "<!doctype html><html></html>", /not the sign-in API/],
+    ["an error envelope", 200, '{"code":500,"message":"busy"}', /not the sign-in API/],
+  ])("judges %s", (_case, status, body, problem) => {
+    const found = gatewaySettingsProblem(status, body);
+    if (problem === null) expect(found).toBeNull();
+    else expect(found).toMatch(problem);
+  });
+});
 
 describe("appUpdateYmlProblem", () => {
   it.each([

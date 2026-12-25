@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 职责：发布门禁。发布前核对成品内 app-update.yml 的更新地址形态，发布后核对线上 latest*.yml 可解析且版本一致。
+// 职责：发布门禁。发布前核对成品内 app-update.yml 的更新地址形态与内置 Berserk 网关在线，发布后核对线上 latest*.yml 可解析且版本一致。
 // 边界：只读成品与公开 Feed；不改写产物，不发布。规则在此独立陈述，不复用构建脚本的归一化函数，以免同错同过。
 // 不变量：GitHub Feed 必须是 /releases/latest/download；取不到 app-update.yml 或清单不可解析时一律失败。
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -14,6 +14,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@n9tools/shared/schemaYaml";
+
+import { BERSERK_GATEWAY_ORIGIN } from "../packages/contracts/src/berserkOrigin.ts";
 
 const APP_UPDATE_FILE = "app-update.yml";
 const LIVE_MANIFESTS = ["latest.yml", "latest-mac.yml", "latest-linux.yml"] as const;
@@ -156,6 +158,56 @@ const verifyLiveFeed = Effect.fn("verifyReleaseFeed.verifyLiveFeed")(function* (
   });
 });
 
+const decodeGatewaySettings = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      code: Schema.Literal(0),
+      data: Schema.Struct({ registration_enabled: Schema.Boolean }),
+    }),
+  ),
+);
+
+/** Why this answer to `/api/v1/settings/public` is not the Berserk sign-in API, or null when it is. */
+export const gatewaySettingsProblem = (status: number, body: string): string | null => {
+  if (status !== 200) return `answered HTTP ${status}`;
+  return decodeGatewaySettings(body)._tag === "Some" ? null : "is not the sign-in API's settings";
+};
+
+// 0.3.4 to 0.5.0 each shipped a default gateway that stopped answering, and nothing noticed
+// until users could not sign in. A release now needs the address it bakes in to answer.
+const verifyGateway = Effect.fn("verifyReleaseFeed.verifyGateway")(function* (origin: string) {
+  const read = (path: string) =>
+    HttpClient.get(`${origin}${path}`).pipe(
+      Effect.flatMap((response) =>
+        Effect.map(response.text, (text) => ({ status: response.status, text })),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new DesktopUpdateFeedError({
+            subject: `${origin}${path}`,
+            problem: "could not be reached",
+            cause,
+          }),
+      ),
+    );
+  const settings = yield* read("/api/v1/settings/public");
+  const problem = gatewaySettingsProblem(settings.status, settings.text);
+  if (problem !== null) {
+    return yield* new DesktopUpdateFeedError({
+      subject: `${origin}/api/v1/settings/public`,
+      problem,
+    });
+  }
+  const page = yield* read("/device");
+  if (page.status !== 200) {
+    return yield* new DesktopUpdateFeedError({
+      subject: `${origin}/device`,
+      problem: `answered HTTP ${page.status}, so browser sign-in has no page`,
+    });
+  }
+  yield* Console.log(`${origin}: sign-in API and browser sign-in page answer`);
+});
+
 const artifacts = Command.make(
   "artifacts",
   { directory: Argument.String("directory") },
@@ -173,9 +225,20 @@ const live = Command.make(
     ),
 ).pipe(Command.withDescription("Check that the published manifests parse and offer a version."));
 
+const gateway = Command.make(
+  "gateway",
+  { origin: Flag.String("origin").pipe(Flag.withDefault(BERSERK_GATEWAY_ORIGIN)) },
+  ({ origin }) =>
+    // A restart on Berserk's side should not fail a release; an address that is gone should.
+    verifyGateway(origin).pipe(
+      Effect.tapError((error) => Console.warn(error.message)),
+      Effect.retry({ schedule: Schedule.spaced("10 seconds"), times: 6 }),
+    ),
+).pipe(Command.withDescription("Check that the Berserk gateway this build signs in to answers."));
+
 const command = Command.make("verify-release-feed").pipe(
   Command.withDescription("Release gate for the desktop app's update feed."),
-  Command.withSubcommands([artifacts, live]),
+  Command.withSubcommands([artifacts, live, gateway]),
 );
 
 if (import.meta.main) {
