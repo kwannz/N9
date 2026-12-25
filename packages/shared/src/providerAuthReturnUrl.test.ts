@@ -12,13 +12,15 @@ describe("provider auth return destinations", () => {
   });
   it("returns to the hosted web app, keeping the instance and stripping the code", () => {
     expect(
-      providerAuthReturnUrl("https://app.n9.codes/welcome?code=secret#agents:machine-id"),
-    ).toBe("https://app.n9.codes/welcome#agents:machine-id");
+      providerAuthReturnUrl("https://n9.berserkapi.com/welcome?code=secret#agents:machine-id"),
+    ).toBe("https://n9.berserkapi.com/welcome#agents:machine-id");
     expect(
-      providerAuthReturnUrl("https://app.n9.codes/settings/providers?instanceId=work&code=secret"),
-    ).toBe("https://app.n9.codes/settings/providers?instanceId=work");
+      providerAuthReturnUrl(
+        "https://n9.berserkapi.com/settings/providers?instanceId=work&code=secret",
+      ),
+    ).toBe("https://n9.berserkapi.com/settings/providers?instanceId=work");
     // A look-alike origin is not the hosted app.
-    expect(providerAuthReturnUrl("https://app.n9.codes.example/welcome")).toBeUndefined();
+    expect(providerAuthReturnUrl("https://n9.berserkapi.com.example/welcome")).toBeUndefined();
   });
   it.each([
     "n9code://attacker/welcome",

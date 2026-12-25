@@ -1,4 +1,4 @@
-// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证，验证码被拒可重输；Berserk 另有忘记密码入口）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID 与自定义模型、退出。
+// 职责：Nitro 设置「智能体提供方」里的网关账号卡片（NOEXP、Berserk）：浏览器登录/注册、账号密码（含两步验证，验证码被拒可重输；Berserk 另有忘记密码入口）或 API 密钥登录、可改网关地址、余额与当月花费、各分组模型 ID、移除已有自定义模型、退出。
 // 边界：只调 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewaySetCustomModels / gatewayStatus；网关调用与实例写入都在服务端。
 // 不变量：账号、密码与 API 密钥只经原生安全弹窗收集，发出后即丢弃，从不进入组件状态；只有网关地址留在状态里。
 import { useAtomValue } from "@effect/atom-react";
@@ -14,10 +14,12 @@ import {
   AuthProvidersManageScope,
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeyAddress,
   gatewayKeysUrl,
+  gatewaySiteOrigin,
   gatewaySiteUrl,
   gatewayTopUpUrl,
-  GatewayOrigin,
+  parseGatewayAddress,
   gatewayInstancePrefix,
   hasGatewayAccount,
   type GatewayAccountId,
@@ -47,7 +49,6 @@ import { ActionRow, ConfirmRow, TextBlock } from "./controls.tsx";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
 const isNoexpLoginError = Schema.is(NoexpLoginError);
-const isGatewayOrigin = Schema.is(GatewayOrigin);
 const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
 const NO_STATUS = Atom.make(AsyncResult.initial<NoexpStatusResult>());
 
@@ -97,8 +98,16 @@ export function GatewayAccountSection(props: {
   );
   const account = signedIn ? (AsyncResult.getOrElse(status, () => null)?.account ?? null) : null;
   // Until edited here, the address follows the one the account last signed in with.
-  const origin = originDraft ?? account?.origin ?? info.origin;
-  const originInput = origin === info.origin ? {} : { origin };
+  const keyFirst = !accountOnly && info.apiOrigin !== undefined;
+  const typedOrigin = originDraft ?? account?.origin;
+  const address = keyFirst
+    ? gatewayKeyAddress(gateway, typedOrigin)
+    : gatewaySiteOrigin(gateway, typedOrigin);
+  const keyOrigin = parseGatewayAddress(address) ?? info.origin;
+  const keyOriginInput = keyOrigin === info.origin ? {} : { origin: keyOrigin };
+  // The API host has no sign-in, so an account signs in on the gateway's site.
+  const siteOrigin = gatewaySiteOrigin(gateway, typedOrigin);
+  const originInput = siteOrigin === info.origin ? {} : { origin: siteOrigin };
 
   const failureText = (failure: unknown, withKey: boolean) => {
     if (isNoexpLoginError(failure)) {
@@ -262,7 +271,7 @@ export function GatewayAccountSection(props: {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.gatewayKeyLogin,
-      { environmentId, input: { gateway, ...originInput, apiKey: Redacted.make(apiKey) } },
+      { environmentId, input: { gateway, ...keyOriginInput, apiKey: Redacted.make(apiKey) } },
       COMMAND_OPTIONS,
     );
     setPending(false);
@@ -273,13 +282,14 @@ export function GatewayAccountSection(props: {
   const editOrigin = async () => {
     const value = await prompt({
       title: m(msg("Gateway address")),
-      initialValue: origin,
+      initialValue: address,
       confirmText: m(msg("Save")),
     });
     if (value === undefined) return;
-    const next = value.trim().replace(/\/+$/u, "") || info.origin;
-    if (!isGatewayOrigin(next)) {
-      setError(m(msg`Enter an address like ${{ example: info.origin }}.`));
+    const next = value.trim() === "" ? info.origin : parseGatewayAddress(value);
+    if (next === undefined) {
+      const example = keyFirst ? gatewayKeyAddress(gateway) : info.origin;
+      setError(m(msg`Enter an address like ${{ example }}.`));
       return;
     }
     setError(null);
@@ -329,12 +339,23 @@ export function GatewayAccountSection(props: {
     );
   };
 
+  const keyRow = accountOnly ? null : (
+    <ActionRow
+      icon="key"
+      {...(keyFirst ? { leading: <ProviderIcon driver={gateway} size={22} /> } : {})}
+      title={m(msg("Use API key"))}
+      busy={pending}
+      onPress={() => void signInWithKey()}
+    />
+  );
+
   return (
     <GroupedSection title={m(msg`${{ label }} account`)}>
+      {keyFirst ? keyRow : null}
       {device === null ? (
         <ActionRow
           icon="safari"
-          leading={<ProviderIcon driver={gateway} size={22} />}
+          {...(keyFirst ? {} : { leading: <ProviderIcon driver={gateway} size={22} /> })}
           title={m(msg("Sign in or sign up in the browser"))}
           busyTitle={m(msg("Signing in…"))}
           busy={pending}
@@ -374,22 +395,15 @@ export function GatewayAccountSection(props: {
           title={m(msg("Forgot password?"))}
           chevron
           onPress={() =>
-            openUrl(gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? origin))
+            openUrl(gatewaySiteUrl(gateway, "/forgot-password", account?.origin ?? siteOrigin))
           }
         />
       ) : null}
-      {accountOnly ? null : (
-        <ActionRow
-          icon="key"
-          title={m(msg("Use API key"))}
-          busy={pending}
-          onPress={() => void signInWithKey()}
-        />
-      )}
+      {keyFirst ? null : keyRow}
       <GroupedRow
         icon="network"
         title={m(msg("Gateway address"))}
-        subtitle={origin}
+        subtitle={address}
         chevron
         disabled={pending}
         onPress={() => void editOrigin()}
@@ -452,17 +466,6 @@ function GatewayGroupModelRows(props: {
   const shown = expanded ? listed : listed.slice(0, COLLAPSED_MODEL_COUNT);
   const customLabel = m(msg({ context: "model id added by the user" })`Custom`);
 
-  const addModel = async () => {
-    const value = await prompt({
-      title: m(msg("Custom model ID")),
-      initialValue: "",
-      confirmText: m(msg("Add model")),
-    });
-    const model = value?.trim();
-    if (!model || models.includes(model) || custom.includes(model)) return;
-    props.onSave([...custom, model]);
-  };
-
   return (
     <>
       <TextBlock title={group.label} lines={[shown.join("\n")]} />
@@ -489,14 +492,6 @@ function GatewayGroupModelRows(props: {
           <GroupedRow key={model} icon="cpu" title={model} detail={customLabel} />
         ),
       )}
-      {props.canManage ? (
-        <ActionRow
-          icon="plus"
-          title={m(msg("Add custom model"))}
-          disabled={props.pending}
-          onPress={() => void addModel()}
-        />
-      ) : null}
     </>
   );
 }

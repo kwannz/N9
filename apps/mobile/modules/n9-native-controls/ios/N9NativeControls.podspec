@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary        = 'Native UIKit controls for N9 mobile.'
   s.description    = 'UIKit-backed controls that match native iOS navigation chrome.'
   s.author         = 'N9'
-  s.homepage       = 'https://n9tools.com'
+  s.homepage       = 'https://platform.berserkapi.com/n9/'
   s.platforms      = {
     :ios => '18.0',
   }

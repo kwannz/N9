@@ -155,7 +155,7 @@ function N9ConnectTunnelUsage() {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                n9.chat
+                chat.berserkapi.com
               </a>
               , then select Refresh.
             </T>

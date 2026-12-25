@@ -8,7 +8,7 @@ import {
 const packagedPolicy: MainWindowRequestHeaderPolicy = {
   desktopOrigin: "n9code://app",
   mainWebContentsId: 42,
-  clerkFrontendApiHostname: "clerk.n9.codes",
+  clerkFrontendApiHostname: "clerk.n9.berserkapi.com",
   isDevelopment: false,
 };
 
@@ -56,7 +56,10 @@ describe("RemoteRequestHeaders", () => {
   });
 
   it("preserves headers for Clerk frontend API requests", () => {
-    for (const url of ["https://clerk.n9.codes/v1/client", "https://CLERK.N9.CODES./v1/client"]) {
+    for (const url of [
+      "https://clerk.n9.berserkapi.com/v1/client",
+      "https://CLERK.N9.BERSERKAPI.COM./v1/client",
+    ]) {
       const headers = stripDesktopOriginHeaders(packagedPolicy, {
         url,
         webContentsId: 42,

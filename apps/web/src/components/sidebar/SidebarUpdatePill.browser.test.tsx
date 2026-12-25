@@ -259,4 +259,49 @@ describe("SidebarUpdatePill live state", () => {
     await userEvent.click(screen.getByRole("button", { name: /open the download page/ }));
     expect(downloadUpdate).toHaveBeenCalledOnce();
   });
+
+  it("announces a new version with its notes once, until the user settles it", async () => {
+    localStorage.removeItem("n9:settled-update-version");
+    const manual: DesktopUpdateState = {
+      ...nightlyUpdate([
+        { version: "0.0.50-nightly.2", items: ["**Berserk** works with a key"], totalItems: 1 },
+      ]),
+      manualInstall: true,
+    };
+    const downloadUpdate = vi.fn(async () => ({ accepted: true, completed: false, state: manual }));
+    const { bridge, push } = desktopUpdateBridge(idle, { downloadUpdate });
+    using _bridge = stubGlobal("desktopBridge", bridge);
+    setup();
+    const card = () => page.getByRole("dialog", { name: "Update release notes" });
+    {
+      await using _screen = await render(pill());
+      await expect.element(card()).not.toBeInTheDocument();
+      push(manual);
+      await expect.element(card().getByText("0.0.50-nightly.2", { exact: true })).toBeVisible();
+      await expect
+        .element(card().getByRole("listitem"))
+        .toHaveTextContent("Berserk works with a key");
+      // A click elsewhere in the app is not an answer.
+      await userEvent.click(document.body);
+      await expect.element(card()).toBeVisible();
+      await userEvent.click(card().getByRole("button", { name: "Later" }));
+      await expect.element(card()).not.toBeInTheDocument();
+    }
+    {
+      await using _screen = await render(pill());
+      push(manual);
+      await expect
+        .element(page.getByRole("button", { name: /open the download page/ }))
+        .toBeVisible();
+      await expect.element(card()).not.toBeInTheDocument();
+      // Outdated agents turn the pill into Update everything, which cannot update this app.
+      mocks.hasUpdates = true;
+      // The feed may carry no notes; the version alone is still worth announcing.
+      push({ ...manual, availableVersion: "0.0.50-nightly.3", releaseNotes: [] });
+      await expect.element(card().getByText("0.0.50-nightly.3", { exact: true })).toBeVisible();
+      await userEvent.click(card().getByRole("button", { name: "Open download page" }));
+      expect(downloadUpdate).toHaveBeenCalledOnce();
+      await expect.element(card()).not.toBeInTheDocument();
+    }
+  });
 });

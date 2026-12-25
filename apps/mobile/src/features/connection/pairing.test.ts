@@ -48,7 +48,7 @@ describe("parsePairingUrl", () => {
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(
-        "https://app.n9.codes/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
+        "https://n9.berserkapi.com/pair?host=https%3A%2F%2Fdesktop.tailnet.ts.net%2F#token=pairing-token",
       ),
     ).toEqual({
       host: "https://desktop.tailnet.ts.net",
@@ -68,7 +68,7 @@ describe("host E2EE key", () => {
     });
     expect(
       parsePairingUrl(
-        `https://app.n9.codes/pair?host=https%3A%2F%2Fdesktop.example.com%2F#token=abc&e2ee=${key}`,
+        `https://n9.berserkapi.com/pair?host=https%3A%2F%2Fdesktop.example.com%2F#token=abc&e2ee=${key}`,
       ),
     ).toEqual({ host: "https://desktop.example.com", code: "abc", hostE2eeKey: key });
   });

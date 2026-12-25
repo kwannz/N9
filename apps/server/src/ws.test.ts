@@ -2352,7 +2352,7 @@ it.live("enforces loopback open access and session boundaries on HTTP and socket
         })),
       fc
         .tuple(
-          fc.constantFrom("box.example.ts.net", "app.n9.codes", "203.0.113.7"),
+          fc.constantFrom("box.example.ts.net", "n9.berserkapi.com", "203.0.113.7"),
           fc.integer({ min: 1, max: 65_535 }),
         )
         .map(([hostname, port]) => ({

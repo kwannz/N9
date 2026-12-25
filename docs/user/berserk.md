@@ -4,9 +4,11 @@ Berserk is the recommended way to get models in N9 if you don't already have an 
 
 ## Get started
 
-1. Create an account and top up on the [Berserk website](https://platform.berserkapi.com).
-2. In N9, open **Settings → Providers** and choose **Sign in or sign up in the browser** on the **Berserk account** card: N9 opens Berserk's page, you sign in there and confirm the code N9 shows, and N9 finishes on its own. The same card is under **Settings → Providers** in the mobile app, and **Sign in to Berserk** in the bottom-left corner of the sidebar takes you there.
+1. Create an API key and top up on the [Berserk website](https://platform.berserkapi.com).
+2. In N9, open **Settings → Providers**, paste the key on the **Berserk account** card, and choose **Save**. You don't need to sign in, and the address is already filled in: `https://api.berserkapi.com/v1`. The same card is under **Settings → Providers** in the mobile app, where the button is **Use API key**.
 3. Start a new thread: it already uses `deepseek-v4.1-flash` through Berserk.
+
+Prefer an account? Switch the card to **Account** and choose **Sign in or sign up in the browser**: N9 opens Berserk's page, you sign in there and confirm the code N9 shows, and N9 finishes on its own.
 
 Berserk has a single model group, so N9 adds one **Berserk · DeepSeek** [N9 Harness](./providers-n9.md) instance with the gateway's models already listed. N9 Harness is turned on in Labs for you.
 
@@ -17,7 +19,7 @@ Signing in also makes a Berserk model the default for new threads, and for any r
 While the Berserk website asks for a human check (captcha) at sign-in, password sign-in from N9 fails and the card says so instead of reporting a wrong password. Sign in through the browser instead: N9 opens Berserk's page, you sign in there, confirm the code N9 shows, and N9 finishes on its own. If Berserk is briefly unreachable while N9 waits, it keeps trying until the code expires. If browser sign-in isn't available, use an API key:
 
 1. On the Berserk website, create an API key.
-2. On the **Berserk account** card, switch to **API key**, paste the key, and sign in.
+2. On the **Berserk account** card, switch to **API key**, paste the key, and choose **Save**.
 
 N9 lists the models that key can use and adds a **Berserk · API key** provider: Claude Code when the key only offers Claude models, Codex when it offers GPT models, and N9 Harness in every case. A pasted key sits next to the groups from a password sign-in; pasting a different key later replaces the previous one. If Berserk rejects the key, nothing is changed.
 
@@ -33,7 +35,7 @@ When the 402 says the **API key's own quota** is used up, topping up doesn't hel
 
 ## Custom models
 
-The **Berserk account** card lists the model ids of each group. If Berserk offers a model that isn't listed yet, add its id to the group on the card and it appears in the model picker for that group's instances.
+The **Berserk account** card lists the model ids of each group. If Berserk offers a model that isn't listed yet, add its id to a Berserk instance under **Settings → Providers → Models** (web and desktop). Ids you added on the card in an earlier version stay there until you remove them.
 
 ## Sign out
 

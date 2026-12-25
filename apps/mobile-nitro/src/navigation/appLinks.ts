@@ -113,7 +113,7 @@ export type SettingsLinkScreen =
  * `n9code*`) and hosted universal links.
  */
 const APP_SCHEME = /^(?:n9nitro(?:-dev)?|(?:n9|n9code)(?:-dev|-preview)?):\/*/i;
-const HOSTED_UNIVERSAL_LINK = /^https:\/\/app\.n9\.codes(?:\/|$|\?|#)/i;
+const HOSTED_UNIVERSAL_LINK = /^https:\/\/n9\.berserkapi\.com(?:\/|$|\?|#)/i;
 const IGNORED_LIFECYCLE_LINK =
   /:\/\/(?:expo-development-client|expo-sharing|incoming-share)(?:\/|$|\?|#)/i;
 
@@ -173,7 +173,7 @@ function withHost<A extends object>(link: A, host: string | null): A & { readonl
 }
 
 /**
- * The screen `href` opens: an `n9nitro://`, `n9://`, `n9code://`, or `https://app.n9.codes/...` URL, or an
+ * The screen `href` opens: an `n9nitro://`, `n9://`, `n9code://`, or `https://n9.berserkapi.com/...` URL, or an
  * app path such as a notification's `/threads/<environmentId>/<threadId>`. `null` for unsupported URLs.
  */
 export function parseAppLink(href: string): AppLink | null {
@@ -185,7 +185,7 @@ export function parseAppLink(href: string): AppLink | null {
   if (APP_SCHEME.test(trimmed)) {
     rest = trimmed.replace(APP_SCHEME, "");
   } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
-    rest = trimmed.replace(/^https:\/\/app\.n9\.codes\/?/i, "");
+    rest = trimmed.replace(/^https:\/\/n9\.berserkapi\.com\/?/i, "");
   } else if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
     rest = trimmed.slice(1);
   } else {

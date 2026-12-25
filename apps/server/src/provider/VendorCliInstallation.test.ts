@@ -13,7 +13,11 @@ import {
   npmShimExecutable,
   resolveCommandPath,
 } from "@n9tools/shared/shell";
-import { BUNDLED_PI_ENTRY, type VendorCliInstallDriver } from "@n9tools/shared/vendorCliInstall";
+import {
+  BUNDLED_PI_ENTRY,
+  BUNDLED_PI_ENTRY_ENV,
+  type VendorCliInstallDriver,
+} from "@n9tools/shared/vendorCliInstall";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
@@ -425,7 +429,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("VendorCliInsta
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-bundled-pi-" });
         const resourcesPath = `${root}/it's N9`;
         yield* fs.makeDirectory(resourcesPath);
-        yield* fs.writeFileString(`${resourcesPath}/pi.asar`, "");
+        yield* fs.makeDirectory(`${resourcesPath}/pi.asar`);
+        yield* fs.writeFileString(`${resourcesPath}/pi.asar/${BUNDLED_PI_ENTRY}`, "");
         yield* fs.makeDirectory(`${root}/user`);
         const host: NodeJS.ProcessEnv = { HOME: root, PATH: `${root}/user` };
         const prepare = (resources: string | undefined) =>
@@ -509,6 +514,7 @@ describe("Windows bundled Pi launcher", () => {
     toNamespacedPath: NodePath.win32.toNamespacedPath,
   });
 
+  // Electron's fs.access finds the files inside an asar but not the archive itself.
   const makeMemoryFs = (existingPaths: Iterable<string>) => {
     const files = new Map<string, string>();
     const existing = new Set<string>(existingPaths);
@@ -575,7 +581,7 @@ describe("Windows bundled Pi launcher", () => {
       const entry = `${archive}\\${BUNDLED_PI_ENTRY}`;
       const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
       const host: NodeJS.ProcessEnv = {};
-      const memory = makeMemoryFs([archive]);
+      const memory = makeMemoryFs([entry]);
 
       yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
 
@@ -583,9 +589,9 @@ describe("Windows bundled Pi launcher", () => {
         ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV,
         "N9CODE_BUNDLED_PI_EXECUTABLE",
       );
-      assert.strictEqual(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV, "N9CODE_BUNDLED_PI_ENTRY");
+      assert.strictEqual(BUNDLED_PI_ENTRY_ENV, "N9CODE_BUNDLED_PI_ENTRY");
       assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
-      assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+      assert.strictEqual(host[BUNDLED_PI_ENTRY_ENV], entry);
 
       const script = memory.files.get(launcher);
       assert.isDefined(script);
@@ -595,13 +601,10 @@ describe("Windows bundled Pi launcher", () => {
         script!,
         `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
       );
+      assert.include(script!, `if not exist "%${BUNDLED_PI_ENTRY_ENV}%" goto :fallback`);
       assert.include(
         script!,
-        `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
-      );
-      assert.include(
-        script!,
-        `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+        `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${BUNDLED_PI_ENTRY_ENV}%" %*`,
       );
       assert.include(
         script!,
@@ -622,16 +625,16 @@ describe("Windows bundled Pi launcher", () => {
         const entry = `${archive}\\${BUNDLED_PI_ENTRY}`;
         const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
         const host: NodeJS.ProcessEnv = {};
-        const memory = makeMemoryFs([archive]);
+        const memory = makeMemoryFs([entry]);
 
         yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
 
         assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
-        assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+        assert.strictEqual(host[BUNDLED_PI_ENTRY_ENV], entry);
         const script = memory.files.get(launcher)!;
         const fallbackIndex = script.indexOf("\r\n:fallback\r\n");
         const envRunIndex = script.indexOf(
-          `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+          `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${BUNDLED_PI_ENTRY_ENV}%" %*`,
         );
         const saveCpIndex = script.indexOf(
           'for /f "tokens=2 delims=:." %%c in (\'chcp 2^>nul\') do set "n9_cp=%%c"',
@@ -647,24 +650,21 @@ describe("Windows bundled Pi launcher", () => {
           script,
           `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
         );
-        assert.include(
-          script,
-          `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
-        );
+        assert.include(script, `if not exist "%${BUNDLED_PI_ENTRY_ENV}%" goto :fallback`);
         assert.include(script, `"${executable}" "${entry}" %*`);
 
-        memory.existing.delete(archive);
+        memory.existing.delete(entry);
         yield* runPrepare({ baseDir, resourcesPath, executable, host, memory });
 
         assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
-        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+        assert.isFalse(BUNDLED_PI_ENTRY_ENV in host);
         assert.isFalse(memory.files.has(launcher));
 
         host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV] = executable;
-        host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV] = entry;
+        host[BUNDLED_PI_ENTRY_ENV] = entry;
         yield* runPrepare({ baseDir, resourcesPath: undefined, executable, host, memory });
         assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
-        assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+        assert.isFalse(BUNDLED_PI_ENTRY_ENV in host);
         assert.isFalse(memory.files.has(launcher));
       }),
   );
@@ -689,9 +689,9 @@ describe("Windows bundled Pi launcher", () => {
           const launcher = `${baseDir}\\tools\\bin\\pi.cmd`;
           const host: NodeJS.ProcessEnv = {
             [ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV]: "stale-exe",
-            [ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV]: "stale-entry",
+            [BUNDLED_PI_ENTRY_ENV]: "stale-entry",
           };
-          const memory = makeMemoryFs(sample.hasArchive ? [archive] : []);
+          const memory = makeMemoryFs(sample.hasArchive ? [entry] : []);
 
           // oxlint-disable-next-line n9code/no-manual-effect-runtime-in-tests -- fast-check owns the async case loop; each sample runs against an in-memory FileSystem and win32 Path.
           await Effect.runPromise(
@@ -706,13 +706,13 @@ describe("Windows bundled Pi launcher", () => {
 
           if (!sample.hasArchive) {
             assert.isFalse(ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV in host);
-            assert.isFalse(ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV in host);
+            assert.isFalse(BUNDLED_PI_ENTRY_ENV in host);
             assert.isFalse(memory.files.has(launcher));
             return;
           }
 
           assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV], executable);
-          assert.strictEqual(host[ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV], entry);
+          assert.strictEqual(host[BUNDLED_PI_ENTRY_ENV], entry);
           const script = memory.files.get(launcher)!;
           assert.include(script, "DisableDelayedExpansion");
           assert.include(script, 'set "ELECTRON_RUN_AS_NODE=1"');
@@ -721,10 +721,7 @@ describe("Windows bundled Pi launcher", () => {
             script,
             `if not exist "%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" goto :fallback`,
           );
-          assert.include(
-            script,
-            `if not exist "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" goto :fallback`,
-          );
+          assert.include(script, `if not exist "%${BUNDLED_PI_ENTRY_ENV}%" goto :fallback`);
 
           const directory = `${baseDir}\\tools\\bin`;
           const relExe = NodePath.win32.relative(directory, executable);
@@ -739,7 +736,7 @@ describe("Windows bundled Pi launcher", () => {
 
           const fallbackIndex = script.indexOf("\r\n:fallback\r\n");
           const envRunIndex = script.indexOf(
-            `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${ManagedCliDirectory.BUNDLED_PI_ENTRY_ENV}%" %*`,
+            `"%${ManagedCliDirectory.BUNDLED_PI_EXECUTABLE_ENV}%" "%${BUNDLED_PI_ENTRY_ENV}%" %*`,
           );
           assert.isAbove(envRunIndex, -1);
           assert.isAbove(fallbackIndex, envRunIndex);

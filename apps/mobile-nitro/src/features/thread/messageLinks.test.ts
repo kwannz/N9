@@ -33,7 +33,7 @@ describe("messageLinkTarget", () => {
     expect(
       [
         "n9-thread://v2/env-there/thread-1",
-        "https://app.n9.codes/threads/env-there/thread-1",
+        "https://n9.berserkapi.com/threads/env-there/thread-1",
         "https://github.com/pingdotgg/n9code/pull/49508",
         "//example.com/docs",
         "http://localhost:3000/page",
@@ -70,6 +70,13 @@ describe("messageLinkTarget", () => {
       "workflowRun env-there run-1",
       "none",
     ]);
+  });
+
+  it("opens a prompt link in the app, and a plain thread link as its thread", () => {
+    for (const url of ["n9://new?prompt=Fix%20it", "n9://threads/env-1/thread-1?prompt=Hi"]) {
+      expect(messageLinkTarget(url)).toEqual({ kind: "prompt", url });
+    }
+    expect(messageLinkTarget("n9://threads/env-1/thread-1")).toMatchObject({ kind: "thread" });
   });
 
   it("opens a localhost page as a web link when the preview tunnel is off", () => {

@@ -66,7 +66,7 @@ describe("thread links", () => {
   });
 
   it("rejects other links and an empty id", () => {
-    expect(parseThreadLinkHref("https://n9.codes")).toBeNull();
+    expect(parseThreadLinkHref("https://berserkapi.com")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v1/")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v1/ ")).toBeNull();
     expect(parseThreadLinkHref("n9-thread://v2/env-1")).toBeNull();
@@ -295,14 +295,17 @@ describe("hosted thread links", () => {
 
   it("escapes every id character a sentence or path could claim, and reads it back", () => {
     const thread = ref("env.1", "thread:delegated/mcp%3A1.");
-    const link = hostedThreadLink(thread);
-    expect(link).toBe("https://app.n9.codes/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
-    expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
-    expect(hostedThreadLink(thread, "https://preview.n9.codes/")).toMatch(
-      /^https:\/\/preview\.n9\.codes\/threads\//,
+    const hosted = "https://n9.berserkapi.com";
+    const link = hostedThreadLink(thread, hosted);
+    expect(link).toBe(
+      "https://n9.berserkapi.com/threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E",
     );
-    // Desktop's own origin opens nowhere else, so its links are the app link N9 routes.
-    for (const origin of ["n9code://app", "null"]) {
+    expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
+    expect(hostedThreadLink(thread, "https://preview.example.com/")).toMatch(
+      /^https:\/\/preview\.example\.com\/threads\//,
+    );
+    // Without a hosted app, and from desktop's own origin, links are the app link N9 routes.
+    for (const origin of [undefined, "n9code://app", "null"]) {
       const appLink = hostedThreadLink(thread, origin);
       expect(appLink).toBe("n9://threads/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
       expect(promptLinkAppPath(appLink)).toBe("/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
@@ -316,8 +319,8 @@ describe("hosted thread links", () => {
     expect(promptLinkAppPath(devLink)).toBe("/env%2E1/thread%3Adelegated%2Fmcp%253A1%2E");
 
     const literal = ref("local", "task%3A1");
-    const literalUrl = hostedThreadLink(literal);
-    expect(literalUrl).toBe("https://app.n9.codes/threads/local/task%253A1");
+    const literalUrl = hostedThreadLink(literal, hosted);
+    expect(literalUrl).toBe("https://n9.berserkapi.com/threads/local/task%253A1");
     expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
     expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);
     expect(relabelThreadLinks(literalUrl, local, titlesIn({ local: { "task:1": "Other" } }))).toBe(
@@ -333,19 +336,23 @@ describe("hosted thread links", () => {
   });
 
   it("reads only a bare thread path on the hosted app", () => {
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/env-1/thread-1")).toEqual({
+    expect(parseThreadLinkHref("https://n9.berserkapi.com/threads/env-1/thread-1")).toEqual({
       ...ref("env-1", "thread-1"),
       hosted: true,
     });
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/env.1/task.foo")).toEqual({
+    expect(parseThreadLinkHref("https://n9.berserkapi.com/threads/env.1/task.foo")).toEqual({
       ...ref("env.1", "task.foo"),
       hosted: true,
     });
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/local/task.")).toBeNull();
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/env-1/thread-1?prompt=go")).toBeNull();
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/env-1/thread-1/extra")).toBeNull();
-    expect(parseThreadLinkHref("https://app.n9.codes/threads/env-1")).toBeNull();
-    expect(parseThreadLinkHref("https://app.n9.codes/env-1/thread-1")).toBeNull();
+    expect(parseThreadLinkHref("https://n9.berserkapi.com/threads/local/task.")).toBeNull();
+    expect(
+      parseThreadLinkHref("https://n9.berserkapi.com/threads/env-1/thread-1?prompt=go"),
+    ).toBeNull();
+    expect(
+      parseThreadLinkHref("https://n9.berserkapi.com/threads/env-1/thread-1/extra"),
+    ).toBeNull();
+    expect(parseThreadLinkHref("https://n9.berserkapi.com/threads/env-1")).toBeNull();
+    expect(parseThreadLinkHref("https://n9.berserkapi.com/env-1/thread-1")).toBeNull();
     expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
   });
 
@@ -354,23 +361,23 @@ describe("hosted thread links", () => {
     expect(
       relabelThreadLinks(
         [
-          "See https://app.n9.codes/threads/there/t1.",
-          "See https://app.n9.codes/threads/local/task.foo.",
-          "Did you check https://app.n9.codes/threads/there/t1?",
-          "(https://app.n9.codes/threads/there/t1?)",
-          "https://app.n9.codes/threads/there/t1?.x",
-          "[old](https://app.n9.codes/threads/there/t1)",
-          "<https://app.n9.codes/threads/there/t1>",
-          "`https://app.n9.codes/threads/there/t1`",
-          "https://app.n9.codes/threads/there/t1?prompt=go",
-          "https://app.n9.codes/threads/local/task.foo?prompt=go",
-          "https://app.n9.codes/threads/local/task.foo/extra",
-          "https://app.n9.codes/threads/local/mcp:launch:1234",
-          "https://app.n9.codes/threads/there/t1+extra https://app.n9.codes/threads/there/t1&a=1",
-          "https://app.n9.codes/threads/there/t1;v=2 https://app.n9.codes/threads/there/t1!v2",
-          "[https://app.n9.codes/threads/there/t1] https://app.n9.codes/threads/there/t1。",
-          'https://app.n9.codes/threads/there/t1&amp; https://app.n9.codes/threads/there/t1<a title="https://app.n9.codes/threads/there/t1">x</a>',
-          "“https://app.n9.codes/threads/there/t1” https://app.n9.codes/threads/there/t1’s https://app.n9.codes/threads/there/t1… https://app.n9.codes/threads/there/t1🎉",
+          "See https://n9.berserkapi.com/threads/there/t1.",
+          "See https://n9.berserkapi.com/threads/local/task.foo.",
+          "Did you check https://n9.berserkapi.com/threads/there/t1?",
+          "(https://n9.berserkapi.com/threads/there/t1?)",
+          "https://n9.berserkapi.com/threads/there/t1?.x",
+          "[old](https://n9.berserkapi.com/threads/there/t1)",
+          "<https://n9.berserkapi.com/threads/there/t1>",
+          "`https://n9.berserkapi.com/threads/there/t1`",
+          "https://n9.berserkapi.com/threads/there/t1?prompt=go",
+          "https://n9.berserkapi.com/threads/local/task.foo?prompt=go",
+          "https://n9.berserkapi.com/threads/local/task.foo/extra",
+          "https://n9.berserkapi.com/threads/local/mcp:launch:1234",
+          "https://n9.berserkapi.com/threads/there/t1+extra https://n9.berserkapi.com/threads/there/t1&a=1",
+          "https://n9.berserkapi.com/threads/there/t1;v=2 https://n9.berserkapi.com/threads/there/t1!v2",
+          "[https://n9.berserkapi.com/threads/there/t1] https://n9.berserkapi.com/threads/there/t1。",
+          'https://n9.berserkapi.com/threads/there/t1&amp; https://n9.berserkapi.com/threads/there/t1<a title="https://n9.berserkapi.com/threads/there/t1">x</a>',
+          "“https://n9.berserkapi.com/threads/there/t1” https://n9.berserkapi.com/threads/there/t1’s https://n9.berserkapi.com/threads/there/t1… https://n9.berserkapi.com/threads/there/t1🎉",
         ].join("\n"),
         local,
         title,
@@ -381,35 +388,35 @@ describe("hosted thread links", () => {
         "See [Dotted](n9-thread://v2/local/task.foo).",
         "Did you check [There](n9-thread://v2/there/t1)?",
         "([There](n9-thread://v2/there/t1)?)",
-        "https://app.n9.codes/threads/there/t1?.x",
+        "https://n9.berserkapi.com/threads/there/t1?.x",
         "[There](n9-thread://v2/there/t1)",
         "[There](n9-thread://v2/there/t1)",
-        "`https://app.n9.codes/threads/there/t1`",
-        "https://app.n9.codes/threads/there/t1?prompt=go",
-        "https://app.n9.codes/threads/local/task.foo?prompt=go",
-        "https://app.n9.codes/threads/local/task.foo/extra",
-        "https://app.n9.codes/threads/local/mcp:launch:1234",
-        "https://app.n9.codes/threads/there/t1+extra https://app.n9.codes/threads/there/t1&a=1",
-        "https://app.n9.codes/threads/there/t1;v=2 https://app.n9.codes/threads/there/t1!v2",
+        "`https://n9.berserkapi.com/threads/there/t1`",
+        "https://n9.berserkapi.com/threads/there/t1?prompt=go",
+        "https://n9.berserkapi.com/threads/local/task.foo?prompt=go",
+        "https://n9.berserkapi.com/threads/local/task.foo/extra",
+        "https://n9.berserkapi.com/threads/local/mcp:launch:1234",
+        "https://n9.berserkapi.com/threads/there/t1+extra https://n9.berserkapi.com/threads/there/t1&a=1",
+        "https://n9.berserkapi.com/threads/there/t1;v=2 https://n9.berserkapi.com/threads/there/t1!v2",
         "[[There](n9-thread://v2/there/t1)] [There](n9-thread://v2/there/t1)。",
-        '[There](n9-thread://v2/there/t1)&amp; [There](n9-thread://v2/there/t1)<a title="https://app.n9.codes/threads/there/t1">x</a>',
+        '[There](n9-thread://v2/there/t1)&amp; [There](n9-thread://v2/there/t1)<a title="https://n9.berserkapi.com/threads/there/t1">x</a>',
         "“[There](n9-thread://v2/there/t1)” [There](n9-thread://v2/there/t1)’s [There](n9-thread://v2/there/t1)… [There](n9-thread://v2/there/t1)🎉",
       ].join("\n"),
     );
     expect(
-      relabelThreadLinks("https://app.n9.codes/threads/there/t1", local, () => undefined),
+      relabelThreadLinks("https://n9.berserkapi.com/threads/there/t1", local, () => undefined),
     ).toBe("Thread on another machine");
-    expect(threadLinkRefs("Open https://app.n9.codes/threads/there/t%3A1", local)).toEqual([
+    expect(threadLinkRefs("Open https://n9.berserkapi.com/threads/there/t%3A1", local)).toEqual([
       ref("there", "t:1"),
     ]);
-    expect(threadLinkRefs("https://app.n9.codes/threads/local/task.foo", local)).toEqual([
+    expect(threadLinkRefs("https://n9.berserkapi.com/threads/local/task.foo", local)).toEqual([
       ref("local", "task.foo"),
     ]);
-    expect(threadLinkRefs("|a|\n|-|\n|https://app.n9.codes/threads/local/t1|", local)).toEqual([
-      ref("local", "t1"),
-    ]);
-    expect(threadLinkRefs("https://app.n9.codes/threads/local/task.foo?prompt=go", local)).toEqual(
-      [],
+    expect(threadLinkRefs("|a|\n|-|\n|https://n9.berserkapi.com/threads/local/t1|", local)).toEqual(
+      [ref("local", "t1")],
     );
+    expect(
+      threadLinkRefs("https://n9.berserkapi.com/threads/local/task.foo?prompt=go", local),
+    ).toEqual([]);
   });
 });

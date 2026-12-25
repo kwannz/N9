@@ -22,7 +22,7 @@ Install the `n9` CLI first ([Command line](./install.md#command-line)), then run
 
 ## Local network access
 
-New services bind to localhost only. Run `n9 up --lan` (writes `N9CODE_LAN=true` to `service.env`; `N9_LAN` is accepted there too and wins) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `n9 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `N9_HOST` overrides `N9_LAN`. Hosted `app.n9.codes` always uses N9 Connect.
+New services bind to localhost only. Run `n9 up --lan` (writes `N9CODE_LAN=true` to `service.env`; `N9_LAN` is accepted there too and wins) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `n9 up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `N9_HOST` overrides `N9_LAN`.
 
 ## Configure the service environment
 

@@ -9742,7 +9742,6 @@
   "ad03131bb7d27eb4": "Collapse description",
   "ad0ab5d36745a22b": [["name"], ": installed ", ["installed"], "; required ", ["required"], "."],
   "ad14937d0c6903d6": "Edit",
-  "ad1802573ba5e116": "Custom model ID",
   "ad23f0f364e5ddc1": ["Failed to connect. Reconnecting... Reason: ", ["error"]],
   "ad271893f311ae30": "This archive contains more than 2,048 entries.",
   "ad363313c369fced": "Bluetooth",
@@ -12207,7 +12206,6 @@
     ]
   ],
   "da7dbb06eb0521bc": "Up to date",
-  "da82f21d1959a5dc": "Add custom model",
   "da9545147ae03cfb": ["Couldn’t reach ", ["label"], ". Try again."],
   "daa3a3fe99993cdb": "Turn it back on from web or desktop, or choose another model.",
   "daa8d4e15cd5e730": "Cancel worktree setup",
@@ -12948,7 +12946,6 @@
   "e659068c7ee0070c": ["Loading ", ["name"]],
   "e65bbe9fcd576a10": "OK",
   "e67d305ddecc3b56": ["Use ", ["name"], " template"],
-  "e67fe0f46b00a2a3": "Add model",
   "e680f3baa388d993": "Search issues",
   "e69cef7d18483f7d": "Custom font size",
   "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],

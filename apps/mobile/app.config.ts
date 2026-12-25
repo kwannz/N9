@@ -77,7 +77,7 @@ const VARIANT_CONFIG = {
     scheme: ["n9-dev", "n9code-dev"],
     iosBundleIdentifier: "com.n9tools.n9.dev",
     androidPackage: "com.n9tools.n9.dev",
-    relyingParty: "clerk.n9.codes",
+    relyingParty: "clerk.n9.berserkapi.com",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
@@ -85,7 +85,7 @@ const VARIANT_CONFIG = {
     scheme: ["n9-preview", "n9code-preview"],
     iosBundleIdentifier: "com.n9tools.n9.preview",
     androidPackage: "com.n9tools.n9.preview",
-    relyingParty: "clerk.n9.codes",
+    relyingParty: "clerk.n9.berserkapi.com",
     assets: PREVIEW_ASSETS,
   },
   production: {
@@ -93,7 +93,7 @@ const VARIANT_CONFIG = {
     scheme: ["n9", "n9code"],
     iosBundleIdentifier: "com.n9tools.n9",
     androidPackage: "com.n9tools.n9",
-    relyingParty: "clerk.n9.codes",
+    relyingParty: "clerk.n9.berserkapi.com",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -112,8 +112,8 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Copied thread links open the app. app.n9.codes/.well-known lists every variant's identifiers.
-const HOSTED_APP_HOST = "app.n9.codes";
+// Copied thread links open the app. n9.berserkapi.com/.well-known lists every variant's identifiers.
+const HOSTED_APP_HOST = "n9.berserkapi.com";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -233,6 +233,9 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
+// Whoever owns this Expo project can push code to installed apps, so there is no default.
+const easProjectId = repoEnv.N9CODE_EAS_PROJECT_ID?.trim() || undefined;
+
 const config: ExpoConfig = {
   name: variant.appName,
   slug: "n9-code",
@@ -248,8 +251,8 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: repoEnv.N9CODE_MOBILE_UPDATES_ENABLED !== "0",
-    url: "https://u.expo.dev/d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+    enabled: easProjectId !== undefined && repoEnv.N9CODE_MOBILE_UPDATES_ENABLED !== "0",
+    ...(easProjectId === undefined ? {} : { url: `https://u.expo.dev/${easProjectId}` }),
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },
@@ -499,11 +502,11 @@ const config: ExpoConfig = {
       tracesToken: repoEnv.EXPO_PUBLIC_OTLP_TRACES_TOKEN ?? null,
     },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
+      ...(easProjectId === undefined ? {} : { projectId: easProjectId }),
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
+  ...(repoEnv.N9CODE_EXPO_OWNER ? { owner: repoEnv.N9CODE_EXPO_OWNER } : {}),
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

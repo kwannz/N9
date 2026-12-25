@@ -1,4 +1,4 @@
-// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥、可改网关地址、余额与当月花费、各分组模型 id 与自定义模型、配置结果、退出。
+// 职责：智能体提供方设置顶部的网关账号卡片（Berserk、NOEXP）：浏览器登录/注册（设备授权，网关不支持时退回账号密码与按需两步验证）、邮箱注册（验证码冷却，网关要人机验证时改开它自己的注册页）或粘贴 API 密钥（有接口域名的网关默认先给这一项）、可改网关地址、余额与当月花费、各分组模型 id、移除已有自定义模型、配置结果、退出。
 // 边界：只调用 serverEnvironment.gatewayDeviceStart / gatewayDevicePoll / gatewayRegisterOptions / gatewaySendVerifyCode / gatewayRegister / gatewayLogin / gatewayKeyLogin / gatewayLogout / gatewayStatus / gatewaySetCustomModels；网关、密钥与实例写入全在服务端。
 // 不变量：密码与 API 密钥只在内存表单中、以 Redacted 提交，成功或退出后立即清空，从不落盘。
 import { useAtomValue } from "@effect/atom-react";
@@ -9,10 +9,12 @@ import {
   resolveProviderInstanceEnabled,
   GATEWAY_ACCOUNTS,
   GATEWAY_SECOND_FACTOR_PATTERN,
+  gatewayKeyAddress,
   gatewayKeysUrl,
+  gatewaySiteOrigin,
   gatewaySiteUrl,
   gatewayTopUpUrl,
-  GatewayOrigin,
+  parseGatewayAddress,
   gatewayInstancePrefix,
   type EnvironmentId,
   type GatewayAccountId,
@@ -27,7 +29,6 @@ import {
 import { formatGatewayAccountBalance } from "@n9tools/shared/usageFormat";
 import * as Cause from "effect/Cause";
 import * as Redacted from "effect/Redacted";
-import * as Schema from "effect/Schema";
 import { plural, useGT, useLocale } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -45,8 +46,6 @@ import { Spinner } from "../ui/spinner";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { GatewayGroupModels } from "./GatewayGroupModels";
 import { SettingsGroup } from "./SettingsGroup";
-
-const isGatewayOrigin = Schema.is(GatewayOrigin);
 
 const loginError = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause);
@@ -206,7 +205,7 @@ export function GatewayAccountCard({
   readonly accountOnly?: boolean;
 }) {
   const gt = useGT();
-  const { label, origin: defaultOrigin } = GATEWAY_ACCOUNTS[gateway];
+  const { label, origin: defaultOrigin, apiOrigin } = GATEWAY_ACCOUNTS[gateway];
   const { active, account, status } = useGatewayAccount(environmentId, gateway);
   const login = useAtomCommand(serverEnvironment.gatewayLogin, { reportFailure: false });
   const keyLogin = useAtomCommand(serverEnvironment.gatewayKeyLogin, { reportFailure: false });
@@ -221,14 +220,16 @@ export function GatewayAccountCard({
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- stops polling the gateway when the card unmounts
   useEffect(() => () => deviceAbort.current?.abort(), []);
   const logout = useAtomCommand(serverEnvironment.gatewayLogout, { reportFailure: false });
-  const [modeChoice, setMode] = useState<SignInMode>("account");
+  const [modeChoice, setMode] = useState<SignInMode>(apiOrigin === undefined ? "account" : "key");
   const mode = accountOnly && modeChoice === "key" ? "account" : modeChoice;
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [apiKey, setApiKey] = useState("");
   // Untouched, the address follows the one the account last signed in with.
   const [originDraft, setOriginDraft] = useState<string | null>(null);
-  const origin = originDraft ?? account?.origin ?? defaultOrigin;
+  const addressOf = (current?: string) =>
+    mode === "key" ? gatewayKeyAddress(gateway, current) : gatewaySiteOrigin(gateway, current);
+  const address = originDraft ?? addressOf(account?.origin);
   const [totpCode, setTotpCode] = useState("");
   const recoveryCodes = GATEWAY_ACCOUNTS[gateway].protocol === "controlplane";
   /** The key page to clean up on, kept from sign-out since the account's address goes with it. */
@@ -241,10 +242,13 @@ export function GatewayAccountCard({
   const [reopened, setReopened] = useState(false);
   const showForms = accountOnly || !active || reopened;
 
-  const normalizedOrigin = origin.trim().replace(/\/+$/u, "");
-  const originValid = isGatewayOrigin(normalizedOrigin);
-  const originInput = normalizedOrigin === defaultOrigin ? {} : { origin: normalizedOrigin };
-  const pageOrigin = account?.origin ?? (originValid ? normalizedOrigin : defaultOrigin);
+  const typedOrigin = parseGatewayAddress(address);
+  const originValid = typedOrigin !== undefined;
+  // The API host has no sign-in, so an account signs in on the gateway's site.
+  const origin =
+    mode === "key" ? (typedOrigin ?? defaultOrigin) : gatewaySiteOrigin(gateway, typedOrigin);
+  const originInput = origin === defaultOrigin ? {} : { origin };
+  const pageOrigin = account?.origin ?? origin;
   const keysUrl = gatewayKeysUrl(gateway, pageOrigin);
 
   const errorText = (reason: NoexpLoginFailureReason | null, retryAfter?: number) => {
@@ -479,20 +483,25 @@ export function GatewayAccountCard({
                 setError(null);
               }}
             >
+              {accountOnly || apiOrigin === undefined ? null : (
+                <Toggle value="key">{gt`API key`}</Toggle>
+              )}
               <Toggle value="account">{gt({ context: "sign-in method" })`Account`}</Toggle>
               <Toggle value="register">{gt({ context: "sign-in method" })`Sign up`}</Toggle>
-              {accountOnly ? null : <Toggle value="key">{gt`API key`}</Toggle>}
+              {accountOnly || apiOrigin !== undefined ? null : (
+                <Toggle value="key">{gt`API key`}</Toggle>
+              )}
             </ToggleGroup>
             <Input
               className="min-w-48 flex-1"
               size="sm"
-              placeholder={defaultOrigin}
+              placeholder={addressOf()}
               aria-label={gt`Gateway address`}
               aria-invalid={!originValid}
               autoComplete="url"
               inputMode="url"
               spellCheck={false}
-              value={origin}
+              value={address}
               onChange={(event) => {
                 setOriginDraft(event.target.value);
                 setTempToken(null);
@@ -502,7 +511,9 @@ export function GatewayAccountCard({
           </div>
           {!originValid ? (
             <div className="text-xs text-destructive">
-              {gt`Enter a gateway address like ${{ example: defaultOrigin }}, without a path.`}
+              {mode === "key"
+                ? gt`Enter a gateway address like ${{ example: addressOf() }}.`
+                : gt`Enter a gateway address like ${{ example: defaultOrigin }}, without a path.`}
             </div>
           ) : null}
           {mode === "account" && !passwordForm ? (
@@ -558,7 +569,7 @@ export function GatewayAccountCard({
               environmentId={environmentId}
               gateway={gateway}
               target={originValid ? { gateway, ...originInput } : null}
-              registerUrl={gatewaySiteUrl(gateway, "/register", normalizedOrigin)}
+              registerUrl={gatewaySiteUrl(gateway, "/register", origin)}
               onDone={finish}
               onSignIn={() => {
                 setMode("account");
@@ -640,7 +651,13 @@ export function GatewayAccountCard({
                 </>
               )}
               <Button type="submit" size="sm" disabled={!canSubmit}>
-                {busy ? gt`Signing in…` : gt`Sign in`}
+                {mode === "key"
+                  ? busy
+                    ? gt`Saving…`
+                    : gt`Save`
+                  : busy
+                    ? gt`Signing in…`
+                    : gt`Sign in`}
               </Button>
               {mode === "account" && recoveryCodes ? (
                 <Button

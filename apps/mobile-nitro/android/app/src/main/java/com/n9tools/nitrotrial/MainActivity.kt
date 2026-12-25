@@ -76,7 +76,7 @@ class MainActivity : NitroActivity() {
       }
       if (
         APP_LINK_SCHEMES.any { url.startsWith("$it://") } ||
-        url.startsWith("https://app.n9.codes")
+        url.startsWith("https://n9.berserkapi.com")
       ) {
         HybridN9Platform.handleOpenURL(url)
         consumed = true

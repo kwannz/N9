@@ -188,7 +188,7 @@ export const layer = Api.make(
       ),
     );
     const n9ChatBaseUrl = yield* Config.String("N9CHAT_URL").pipe(
-      Config.withDefault("https://n9.chat"),
+      Config.withDefault("https://chat.berserkapi.com"),
     );
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;

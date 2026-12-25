@@ -10,4 +10,4 @@ Choose **N9** in **System Settings → Desktop & Dock → Default web browser** 
 
 - If the active thread has its browser panel open, the link opens as a new tab there; otherwise N9 opens a new no-project thread with the browser panel maximized so you can ask an agent about the page right away.
 - Pull request links for connected projects open in the PR view (when **Open pull requests in N9** is enabled).
-- [Prompt links](./prompt-links.md) to `app.n9.codes` open as a draft.
+- [Prompt links](./prompt-links.md) (`n9://new`) open as a draft.

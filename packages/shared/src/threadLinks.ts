@@ -8,7 +8,7 @@ import { unified, type Processor } from "unified";
 
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
-import { shareableAppLink } from "./promptLinks.ts";
+import { DEFAULT_SHARE_ORIGIN, shareableAppLink } from "./promptLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
 import { parseUrl } from "./url.ts";
 
@@ -194,7 +194,7 @@ const hostedSegment = (id: string) =>
   );
 
 /** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
-export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_SHARE_ORIGIN): string {
   const path = `/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
   return shareableAppLink(`/threads${path}`, origin, path);
 }

@@ -224,6 +224,7 @@ jobs:
             /apps/server/src/persistence/Migrations
             /package.json
             /docs/releases
+            /scripts/feed-release-notes.ts
           sparse-checkout-cone-mode: false
 
       - name: Download desktop artifacts
@@ -278,6 +279,8 @@ jobs:
               exit 1
             fi
           done
+          # The app's new-version card shows these; without them it has only the version number.
+          node scripts/feed-release-notes.ts "docs/releases/${VERSION}.md" release-feed
           find release-feed -maxdepth 3 -type f | sort
 
       - name: Upload Generic HTTPS feed directory

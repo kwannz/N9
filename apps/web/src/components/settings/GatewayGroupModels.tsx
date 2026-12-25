@@ -13,13 +13,10 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
-import { Input } from "../ui/input";
 
 const COLLAPSED_MODEL_COUNT = 8;
-const MAX_CUSTOM_MODELS = 100;
-const MAX_MODEL_ID_LENGTH = 200;
 
-/** Model ids each signed-in group offers, with the user's own ids added or removed per group. */
+/** Model ids each signed-in group offers, with ids the user added earlier removable per group. */
 export function GatewayGroupModels({
   environmentId,
   gateway,
@@ -74,26 +71,18 @@ function GatewayGroupRow({
   const setCustomModels = useAtomCommand(serverEnvironment.gatewaySetCustomModels, {
     reportFailure: false,
   });
-  const [draft, setDraft] = useState("");
   const [expanded, setExpanded] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const custom = group.customModels ?? [];
   const customSet = new Set(custom);
-  // Custom ids lead and never collapse, so one just added is always in view.
+  // Custom ids lead and never collapse, so each stays removable.
   const listed = (group.models ?? []).filter((model) => !customSet.has(model));
   const models = [...custom, ...listed];
   // Until the re-queried status lands, `custom` is stale and a second save would drop the first.
   const busy = pending || refreshing;
   const visible = expanded ? models : models.slice(0, custom.length + COLLAPSED_MODEL_COUNT);
-  const trimmed = draft.trim();
-  const canAdd =
-    !busy &&
-    trimmed !== "" &&
-    !models.includes(trimmed) &&
-    !custom.includes(trimmed) &&
-    custom.length < MAX_CUSTOM_MODELS;
 
   const save = async (next: ReadonlyArray<string>) => {
     setPending(true);
@@ -105,15 +94,9 @@ function GatewayGroupRow({
     setPending(false);
     if (result._tag !== "Success") {
       setError(gt`Couldn't update the custom models. Try again.`);
-      return false;
+      return;
     }
     onChanged();
-    return true;
-  };
-
-  const add = async () => {
-    if (!canAdd) return;
-    if (await save([...custom, trimmed])) setDraft("");
   };
 
   return (
@@ -185,34 +168,6 @@ function GatewayGroupRow({
           ) : null}
         </ul>
       )}
-      {canEdit ? (
-        <form
-          className="flex flex-wrap items-center gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void add();
-          }}
-        >
-          <Input
-            className="min-w-40 flex-1"
-            size="sm"
-            placeholder={gt`Custom model id`}
-            aria-label={gt`Custom model id for ${{ group: group.label }}`}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={MAX_MODEL_ID_LENGTH}
-            value={draft}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setError(null);
-            }}
-            disabled={busy}
-          />
-          <Button type="submit" size="sm" variant="outline" disabled={!canAdd}>
-            {pending ? gt`Saving…` : gt({ context: "add a custom model id" })`Add`}
-          </Button>
-        </form>
-      ) : null}
       {error ? <div className="text-destructive">{error}</div> : null}
     </li>
   );

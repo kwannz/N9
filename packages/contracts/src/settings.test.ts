@@ -102,10 +102,10 @@ describe("harness switch defaults", () => {
 });
 
 describe("process mode settings", () => {
-  it("defaults routing on and keeps no per-thread overrides", () => {
+  it("defaults routing off and keeps no per-thread overrides", () => {
     const settings = decodeServerSettings({});
-    expect(settings.processModeDefault).toBe(true);
-    expect(DEFAULT_SERVER_SETTINGS.processModeDefault).toBe(true);
+    expect(settings.processModeDefault).toBe(false);
+    expect(DEFAULT_SERVER_SETTINGS.processModeDefault).toBe(false);
     expect(settings.processModeByThread).toEqual({});
     expect(DEFAULT_SERVER_SETTINGS.processModeByThread).toEqual({});
     expect(settings.roleModels).toBe("");

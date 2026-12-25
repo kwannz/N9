@@ -513,7 +513,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     <ChatMarkdown
       cwd={undefined}
       text={[
-        "- [Hosted](https://app.n9.codes/threads/env-1/thread-1)",
+        "- [Hosted](https://n9.berserkapi.com/threads/env-1/thread-1)",
         `- [Short](${origin}/env-1/thread-1)`,
         `- [Canonical](${origin}/threads/env-1/thread-1)`,
         `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
@@ -525,6 +525,17 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
     (anchor) => anchor.textContent,
   );
   expect(webLinks).toEqual(["Elsewhere"]);
+});
+
+it("opens a prompt link as a draft in this app", async () => {
+  setup();
+  await using screen = await render(
+    <ChatMarkdown cwd={undefined} text="[Try it](n9://new?prompt=Fix%20the%20build)" />,
+  );
+  await userEvent.click(screen.getByRole("link", { name: "Try it" }));
+  await vi.waitFor(() => {
+    expect(screen.router?.history.location.href).toBe("/new?prompt=Fix%20the%20build");
+  });
 });
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {

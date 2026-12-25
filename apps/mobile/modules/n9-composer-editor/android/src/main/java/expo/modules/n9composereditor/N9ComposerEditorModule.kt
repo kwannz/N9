@@ -11,7 +11,9 @@ import org.json.JSONArray
 internal object N9ComposerClipboard {
   // Pasted thread links become chips in JS; packages/shared/src/threadLinks.ts parses them.
   fun hasThreadLink(text: String): Boolean =
-    text.contains("n9-thread://v2/") || text.contains("https://app.n9.codes/threads/")
+    text.contains("n9-thread://v2/") ||
+      text.contains("n9://threads/") ||
+      text.contains("https://n9.berserkapi.com/threads/")
 
   // Clipboard bridges can echo our text back without its HTML context metadata.
   private var copiedContext: Pair<String, String>? = null

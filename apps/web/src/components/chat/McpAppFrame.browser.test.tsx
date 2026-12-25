@@ -190,7 +190,7 @@ describe("McpAppFrame", () => {
   });
 
   it("opens a same-environment thread link in N9 instead of a browser tab", async () => {
-    const target = "https://app.n9.codes/threads/environment/other-thread";
+    const target = "https://n9.berserkapi.com/threads/environment/other-thread";
     setup(
       injectMcpAppDocumentBootstrap(
         `<script>
