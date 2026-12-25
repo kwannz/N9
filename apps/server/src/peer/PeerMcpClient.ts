@@ -142,6 +142,13 @@ const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
     "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
 });
 
+/** Mostly a peer from before this tool existed: remote servers outlive this one's releases. */
+const toolMissingThere = (label: string, tool: string) =>
+  new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `N9 on "${label}" has no ${tool}, so nothing ran there. It is most likely an older version: tell the user to update N9 on that machine, then try again.`,
+  });
+
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
   contentType?.includes("text/event-stream") === true
@@ -336,6 +343,9 @@ const make = Effect.gen(function* () {
         ),
       );
       if (body.error !== undefined) {
+        if (body.error.message === `Tool '${input.tool}' not found`) {
+          return Result.fail(toolMissingThere(resolved.link.label, input.tool));
+        }
         return Result.fail(
           new OrchestratorMcpFailure({ code: "invalid_request", message: body.error.message }),
         );

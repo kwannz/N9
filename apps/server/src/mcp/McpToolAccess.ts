@@ -390,6 +390,68 @@ export const writesEnvironment = <P, A, E, R>(
   );
 };
 
+const TERMINAL_TOOL = "n9_terminal_run";
+
+/**
+ * A command is not held to any mode once it runs, so only full access in the default mode may
+ * start one, after a link's approved access and an administrator's ceiling have narrowed it.
+ */
+const assertMayRunCommands = Effect.fnUntraced(function* ({ limits, scope }: Caller) {
+  const refuse = (message: string) =>
+    new OrchestratorMcpFailure({ code: "capability_denied", message: `Nothing ran. ${message}` });
+  const delegate = "Use delegate_task with that machine as target.environmentId";
+  const link = scope.client;
+  if (link !== undefined && link.access !== "full-access") {
+    return yield* refuse(
+      `That machine was linked with ${link.access} access, and commands need full access. ${
+        link.access === "read-only" ? "" : `${delegate}: its agent works within that access. `
+      }For commands, the user has to link that machine again with full access, in Settings → Environments → Linked environments.`,
+    );
+  }
+  const ceiling = scope.runtimeModeCeiling;
+  if (ceiling !== undefined && ceiling !== "full-access") {
+    return yield* refuse(
+      `An administrator limits agents to ${ceiling}, and commands on a linked machine need full access. ${delegate} instead.`,
+    );
+  }
+  if (limits.runtimeMode !== "full-access" || limits.interactionMode !== "default") {
+    return yield* refuse(
+      `The calling thread is in ${limits.runtimeMode}/${limits.interactionMode} mode, and commands on a linked machine need full-access/default. ${delegate}, which keeps this thread's modes, or ask the user to change this thread's mode.`,
+    );
+  }
+});
+
+/**
+ * Runs a command on a linked machine for a thread's agent. The machine that sends the call checks
+ * its own thread, and the one that receives it checks the link again, so neither has to trust the
+ * other. It never runs for the thread's own machine, where the agent has its own shell.
+ */
+export const runsLinkedCommand = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const caller = yield* readCaller();
+        if (caller.scope.client?.linked !== true) {
+          yield* McpInvocationContext.requireThreadScope(caller.scope, TERMINAL_TOOL);
+          return yield* new OrchestratorMcpFailure({
+            code: "target_required",
+            message: `${TERMINAL_TOOL} runs on a linked machine. Pass its environmentId from n9_environment_links, or use your own shell for this machine.`,
+          });
+        }
+        yield* assertMayRunCommands(caller);
+        return yield* handle(params);
+      }),
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        yield* McpInvocationContext.requireThreadScope(scope, TERMINAL_TOOL);
+        const caller = yield* readCaller();
+        yield* assertLiveCaller(caller);
+        yield* assertNotLinked(caller, "run commands on this environment's linked machines");
+        yield* assertMayRunCommands(caller);
+      }),
+  );
+
 type CheckServices = Effect.Services<typeof orchestratingCaller>;
 
 type Declarations<Handlers> = {

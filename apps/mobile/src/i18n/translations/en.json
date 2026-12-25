@@ -14331,5 +14331,40 @@
     "This removes the Accessibility and Screen Recording permissions of N9 Computer Use on ",
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
-  ]
+  ],
+  "5722555e9e3b5aea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ran ", ["count"], " command on a linked machine"],
+        "other": ["Ran ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "aaceb486d8b211c9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to run ", ["count"], " command on a linked machine"],
+        "other": ["Tried to run ", ["count"], " commands on a linked machine"]
+      }
+    ]
+  ],
+  "280792193ed1db89": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Ran a command on a linked machine",
+        "declined": "Declined to run a command on a linked machine",
+        "failed": "Failed to run a command on a linked machine",
+        "inProgress": "Running a command on a linked machine",
+        "other": "Running a command on a linked machine",
+        "stopped": "Stopped running a command on a linked machine"
+      }
+    ]
+  ],
+  "5460814064ad10b2": "Run a command on a linked machine"
 }

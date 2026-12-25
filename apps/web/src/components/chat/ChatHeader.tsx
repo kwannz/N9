@@ -33,6 +33,7 @@ import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
 import { useProjects } from "../../state/entities";
+import { useThreadMachineName } from "../../state/peerLinks";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -121,6 +122,7 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+  const machineName = useThreadMachineName(activeThreadEnvironmentId);
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -445,6 +447,14 @@ export const ChatHeader = memo(function ChatHeader({
               threadId={processRun.threadId}
               fallback={processRun.fallback}
             />
+          ) : null}
+          {renamingTitle === null && machineName !== null ? (
+            <SharedTooltipTrigger
+              render={<Badge variant="outline" size="sm" />}
+              label={gt`On ${{ labels: machineName }}`}
+            >
+              <span className="max-w-32 truncate">{machineName}</span>
+            </SharedTooltipTrigger>
           ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger

@@ -107,6 +107,7 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Close a preview tab", msg("Close a preview tab")],
   ["Read environment preferences", msg("Read environment preferences")],
   ["List linked environments", msg("List linked environments")],
+  ["Run a command on a linked machine", msg("Run a command on a linked machine")],
   ["Ask to link an environment", msg("Ask to link an environment")],
   ["Forget a linked environment", msg("Forget a linked environment")],
   ["Update environment preferences", msg("Update environment preferences")],

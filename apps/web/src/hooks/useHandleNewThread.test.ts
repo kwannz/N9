@@ -326,6 +326,22 @@ describe.each([
       startFromOrigin: false,
     });
   });
+
+  it("keeps a draft for a project just added over SSH on that host", async () => {
+    testState.reset(draft);
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { environmentPicked: true },
+    );
+
+    // Load balancing leaves only a "manual" draft where it is.
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenLastCalledWith(
+      "remote-project",
+      { environmentId: "environment-ssh", projectId: "project-remote" },
+      opened?.draftId,
+      expect.objectContaining({ environmentSelection: "manual", loadBalancedEnvironmentId: null }),
+    );
+  });
 });
 
 describe("useNewThreadHandler", () => {

@@ -39,6 +39,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   layout command still runs only with a person's approval of its text, and for an agent only from
   a thread in Full access, both checked in
   [`TaskFolders`](../../apps/server/src/workspace/TaskFolders.ts) at every run.
+- **Commands need full access on both sides.** `n9_terminal_run` has no mode of its own once a
+  process starts, so the sending side checks its thread and the receiving side checks the link and
+  `N9-Mode-Limit` again before it spawns. The receiving side serves it to linked callers only.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
