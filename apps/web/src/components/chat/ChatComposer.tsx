@@ -314,6 +314,7 @@ import {
   type ComposerPromptHistory,
   type ComposerPromptHistoryPosition,
 } from "./composerPromptHistory";
+import { OpenDraftReveal } from "./OpenDraftReveal";
 import { usePendingUserInputDraft } from "./usePendingThreadRequests";
 import type { PendingApproval, PendingUserInput } from "../../session-logic";
 import {
@@ -5180,6 +5181,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
           </div>
+          {draftId === null ? null : (
+            <OpenDraftReveal draftId={draftId} focusComposer={focusComposer} />
+          )}
         </div>
       </div>
     </form>
