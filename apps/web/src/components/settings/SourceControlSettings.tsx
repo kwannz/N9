@@ -473,7 +473,10 @@ export function SourceControlSettingsPanel() {
     useMessages(),
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
-  const hasVersionControlSystems = result.versionControlSystems.length > 0;
+  const visibleVersionControlSystems = result.versionControlSystems.filter(
+    (item) => !isVcsNotReady(item),
+  );
+  const hasVersionControlSystems = visibleVersionControlSystems.length > 0;
   const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;
   const isInitialScanPending = discovery.isPending && discovery.data === null;
   const handleScan = () => {
@@ -603,7 +606,7 @@ export function SourceControlSettingsPanel() {
               title={`${gt`Version Control`}${environmentSuffix}`}
               headerAction={scanButton}
             >
-              {result.versionControlSystems.map((item) => (
+              {visibleVersionControlSystems.map((item) => (
                 <DiscoveryItemRow key={`vcs:${item.kind}`} item={item} />
               ))}
             </SettingsSection>

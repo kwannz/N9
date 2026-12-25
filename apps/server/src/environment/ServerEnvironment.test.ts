@@ -173,6 +173,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }),
   );
   it.effect.each([
+    { label: "unconfigured", env: {}, advertised: undefined },
+    {
+      label: "disabled by env",
+      env: {
+        N9CODE_TELEMETRY_HOST: "https://ingest.example.test",
+        N9CODE_TELEMETRY_KEY: "phc_test",
+        N9CODE_TELEMETRY_ENABLED: "false",
+      },
+      advertised: undefined,
+    },
+    {
+      label: "configured and enabled",
+      env: {
+        N9CODE_TELEMETRY_HOST: "https://ingest.example.test",
+        N9CODE_TELEMETRY_KEY: "phc_test",
+      },
+      advertised: true,
+    },
+  ])(
+    "advertises productAnalytics capability only when telemetry is $label",
+    ({ env, advertised }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* makeServerConfig(baseDir);
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        const descriptor = yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* environment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layer(config)),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, env),
+        );
+        expect(descriptor.capabilities.productAnalytics).toBe(advertised);
+      }),
+  );
+  it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
     { platform: "linux", architecture: "x64", libc: "musl", supported: false },
     { platform: "win32", architecture: "arm64", supported: false },

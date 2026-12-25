@@ -13,6 +13,10 @@ export function ShareUsageDataSettingsRow() {
   const updateSettings = useUpdateScopedSettings();
   const { connectedEnvironments } = useSettingsScope();
   const gt = useGT();
+  const hasProductAnalytics = connectedEnvironments.some(
+    (environment) => environment.serverConfig?.environment.capabilities.productAnalytics === true,
+  );
+  if (!hasProductAnalytics) return null;
   const telemetryDenial = firstManagedDenial(
     connectedEnvironments.map((environment) => environment.serverConfig?.managedPolicy),
     (policy) =>

@@ -38,7 +38,6 @@ import {
 } from "@n9tools/client-runtime/contract-labels";
 import { desktopUpdateChannelOf } from "@n9tools/shared/cliRelease";
 import { createModelSelection, pickModelSelection } from "@n9tools/shared/model";
-import { resolvePastedPath } from "@n9tools/shared/path";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
@@ -68,6 +67,7 @@ import {
 import {
   useScopedSettings,
   useScopedSettingsMixed,
+  useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
@@ -75,7 +75,9 @@ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeConte
 import { scopedIdleCompaction } from "./scopedSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
-import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
+import { SnoozePresetsRow } from "./SnoozePresetsSettings";
+import { persistClientSettingsPatch, useClientSettings } from "../../hooks/useSettings";
+import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
 import { checkForDesktopUpdate } from "../../components/desktopUpdate.toast";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
@@ -86,23 +88,10 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
-import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
-import {
-  isDefaultThreadDetailsOrder,
-  isDefaultThreadDetailsVisibility,
-  resolveThreadDetailsOrder,
-  resolveThreadDetailsVisibility,
-  RESET_THREAD_DETAILS_ITEMS,
-} from "../chat/threadDetailsItems";
 import { isMacPlatform } from "../../lib/utils";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../../state/environments";
+import { useEnvironmentProviders, useEnvironments } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
-import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -113,15 +102,16 @@ import {
   autoSettleDaysField,
   cancelAutoSettleDaysField,
   commitAutoSettleDaysField,
+  DEVICE_DEFAULT_SETTINGS_PATCH,
   editAutoSettleDaysField,
   failAutoSettleDaysField,
-  getChangedBrowserSettingLabels,
-  getChangedTypographySettingLabels,
-  hasChangedBackgroundActivitySettings,
+  getChangedDeviceSettingLabels,
+  getChangedServerEnvironmentSettingLabels,
   isProjectGroupingEnabled,
   projectGroupingModeFromToggle,
   readLastEnabledProjectGroupingMode,
   rememberEnabledProjectGroupingMode,
+  SERVER_ENVIRONMENT_DEFAULT_SETTINGS_PATCH,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 import {
@@ -704,6 +694,8 @@ export function useSettingsRestore(onRestored?: () => void) {
   const gt = useGT();
   const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const [resizeImageAttachments, setResizeImageAttachments] = useResizeImageAttachments();
+  const roomsEnabled = useRoomsLabsEnabled();
+  const setRoomsEnabled = useSetRoomsLabsEnabled();
   const {
     theme,
     setTheme,
@@ -713,206 +705,28 @@ export function useSettingsRestore(onRestored?: () => void) {
     clearThemeHalves,
     themeHalves,
   } = useTheme();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
+  const clientSettings = useClientSettings();
 
-  const isTextGenerationModelDirty = !Equal.equals(
-    settings.textGenerationModelSelection ?? null,
-    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
+  const changedSettingLabels = getChangedDeviceSettingLabels(
+    {
+      settings: clientSettings,
+      hiddenNavigationEntries,
+      resizeImageAttachments,
+      roomsEnabled,
+      theme,
+      followSystem,
+      themeHalves,
+    },
+    messages,
   );
-  const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
-
-  const changedSettingLabels = [
-    ...(hiddenNavigationEntries.length > 0 ? [gt`Navigation entries`] : []),
-    ...(theme !== "system" ? [gt`Theme`] : []),
-    ...(!followSystem ? [gt`Follow system`] : []),
-    ...(themeHalves !== null ? [gt`Theme mix`] : []),
-    ...(settings.appearanceContrast !== DEFAULT_UNIFIED_SETTINGS.appearanceContrast
-      ? [gt`Contrast`]
-      : []),
-    ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? [gt`Glass opacity`] : []),
-    ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
-      ? [gt`Diff colors`]
-      : []),
-    ...(settings.chatWidth !== DEFAULT_UNIFIED_SETTINGS.chatWidth ? [gt`Chat width`] : []),
-    ...(settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth
-      ? [gt`HTML preview width`]
-      : []),
-    ...(settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay
-      ? [gt`Effort display`]
-      : []),
-    ...(settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled
-      ? [gt`Render math`]
-      : []),
-    ...(settings.panelAnimationDurationMs !== DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs
-      ? [gt`Panel animations`]
-      : []),
-    ...(settings.environmentIdentificationMode !==
-    DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode
-      ? [gt`Environment identification`]
-      : []),
-    ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
-    ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
-    ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
-      ? [gt`Time format`]
-      : []),
-    ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
-      ? [gt`Thread notifications`]
-      : []),
-    ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
-      ? [gt`In-app notifications`]
-      : []),
-    ...(settings.sidebarProjectGroupingMode !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode
-      ? [gt`Project Grouping`]
-      : []),
-    ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
-      ? [gt`Project order`]
-      : []),
-    ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
-      ? [gt`Working section`]
-      : []),
-    ...(settings.sidebarGroupByProject !== DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject
-      ? [gt`Group by project`]
-      : []),
-    ...(settings.boringSidebarMultilineRows !== DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows
-      ? [gt`Two-line folder rows`]
-      : []),
-    ...(settings.sidebarShowEmptyProjects !== DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects
-      ? [gt`Show empty projects`]
-      : []),
-    ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
-      ? [gt`Auto-settle inactive threads`]
-      : []),
-    ...(settings.sidebarAutoSettleKeepPullRequests !==
-    DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests
-      ? [gt`Keep threads with a PR`]
-      : []),
-    ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
-      ? [gt`Auto-settle merged threads`]
-      : []),
-    ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
-      ? [gt`Resume after usage limits`]
-      : []),
-    ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
-      ? [gt`Snooze until limits reset`]
-      : []),
-    ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
-      ? [gt`Snooze options`]
-      : []),
-    ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt`Word wrap`] : []),
-    ...(settings.persistComposerContextStrip !==
-    DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip
-      ? [gt`Composer context`]
-      : []),
-    ...getChangedTypographySettingLabels(settings, messages),
-    ...(!isDefaultSidebarRowLayout(resolveSidebarRowLayout(settings.sidebarRowLayout))
-      ? [gt`Sidebar thread rows`]
-      : []),
-    ...(!isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(settings)) ||
-    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
-      ? [gt`Thread details`]
-      : []),
-    ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
-      ? [gt`Default diff file state`]
-      : []),
-    ...(settings.diffIgnoreWhitespace !== DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace
-      ? [gt`Diff whitespace changes`]
-      : []),
-    ...(settings.diffLayout !== DEFAULT_UNIFIED_SETTINGS.diffLayout ? [gt`Diff layout`] : []),
-    ...(settings.proactivePanelsEnabled !== DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled
-      ? [gt`Open subagents, pull requests, and changes panels proactively`]
-      : []),
-    ...(settings.showSkillsInSlashMenu !== DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu
-      ? [gt`Show skills in slash menu`]
-      : []),
-    ...(settings.composerRichTextEnabled !== DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled
-      ? [gt`Rich text composer`]
-      : []),
-    ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
-    ...(resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
-      ? [gt`Resize image attachments`]
-      : []),
-    ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
-      ? [gt`Follow-up behavior`]
-      : []),
-    ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
-      ? [gt`Open subagents and side chats in`]
-      : []),
-    ...(settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility
-      ? [gt`Tool calls in chat`]
-      : []),
-    ...(settings.screenReaderAnnouncements !== DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements
-      ? [gt`Screen reader announcements`]
-      : []),
-    ...(settings.screenReaderWindowTitle !== DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle
-      ? [gt`Screen reader window title`]
-      : []),
-    ...(settings.responseStreamingMode !== DEFAULT_UNIFIED_SETTINGS.responseStreamingMode
-      ? [gt`Response streaming`]
-      : []),
-    ...(settings.enableProviderUpdateChecks !== DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks
-      ? [gt`Provider update checks`]
-      : []),
-    ...(settings.automaticProviderUpdates !== DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates
-      ? [gt`Update providers automatically`]
-      : []),
-    ...(settings.installAgentsOnFirstRun !== DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun
-      ? [gt`Install agents on first run`]
-      : []),
-    ...(settings.continueThreadsAfterServerUpdate !==
-    DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate
-      ? [gt`Continue threads after restarts`]
-      : []),
-    ...(isBackgroundActivityDirty ? [gt`Background activity`] : []),
-    ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork
-      ? [gt`Keep awake while agents work`]
-      : []),
-    ...(settings.defaultThreadEnvMode !== DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode
-      ? [gt`New thread mode`]
-      : []),
-    ...(settings.newWorktreesStartFromOrigin !==
-    DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin
-      ? [gt`New worktrees start from remote`]
-      : []),
-    ...(settings.addProjectBaseDirectory !== DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory
-      ? [gt`Add project base directory`]
-      : []),
-    ...(settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout
-      ? [gt`Clone into host folders`]
-      : []),
-    ...(settings.confirmThreadUnpin !== DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin
-      ? [gt`Unpin confirmation`]
-      : []),
-    ...(settings.confirmThreadArchive !== DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive
-      ? [gt`Archive confirmation`]
-      : []),
-    ...(settings.confirmTerminalClose !== DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose
-      ? [gt`Terminal close confirmation`]
-      : []),
-    ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
-      ? [gt`Delete confirmation`]
-      : []),
-    ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
-    ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
-    ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
-      ? [gt`Thread title instructions`]
-      : []),
-    ...getChangedBrowserSettingLabels(settings, messages),
-    ...(settings.enableAgentBrowserAccess !== DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess
-      ? [gt`Agent browser access`]
-      : []),
-    ...(settings.enableAgentComputerUse !== DEFAULT_UNIFIED_SETTINGS.enableAgentComputerUse
-      ? [gt`Agent computer use`]
-      : []),
-  ];
 
   const restoreDefaults = async () => {
     if (changedSettingLabels.length === 0) return;
     const api = readLocalApi();
     const confirmed = await (api ?? ensureLocalApi()).dialogs.confirm(
       [
-        gt`Restore default settings?`,
-        gt`This will reset: ${{ settings: changedSettingLabels.join(", ") }}.`,
+        gt`Restore device defaults?`,
+        gt`This will reset on this device: ${{ settings: changedSettingLabels.join(", ") }}.`,
       ].join("\n"),
       { variant: "destructive" },
     );
@@ -958,95 +772,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       notifyThemeRestoreFailure();
       return;
     }
-    updateSettings({
-      appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
-      diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
-      chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
-      htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth,
-      effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay,
-      mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
-      language: DEFAULT_UNIFIED_SETTINGS.language,
-      usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
-      timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
-      notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
-      inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
-      wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
-      persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
-      diffFilesCollapsed: DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed,
-      diffIgnoreWhitespace: DEFAULT_UNIFIED_SETTINGS.diffIgnoreWhitespace,
-      diffLayout: DEFAULT_UNIFIED_SETTINGS.diffLayout,
-      proactivePanelsEnabled: DEFAULT_UNIFIED_SETTINGS.proactivePanelsEnabled,
-      showSkillsInSlashMenu: DEFAULT_UNIFIED_SETTINGS.showSkillsInSlashMenu,
-      composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
-      sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
-      followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
-      sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
-      toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
-      screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
-      screenReaderWindowTitle: DEFAULT_UNIFIED_SETTINGS.screenReaderWindowTitle,
-      environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
-      glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
-      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
-      sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
-      sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
-      sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
-      sidebarGroupByProject: DEFAULT_UNIFIED_SETTINGS.sidebarGroupByProject,
-      boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
-      sidebarShowEmptyProjects: DEFAULT_UNIFIED_SETTINGS.sidebarShowEmptyProjects,
-      sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
-      sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
-      sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
-      autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
-      snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
-      snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
-      responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
-      enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-      automaticProviderUpdates: DEFAULT_UNIFIED_SETTINGS.automaticProviderUpdates,
-      installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
-      continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
-      backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-      keepAwakeWhileAgentsWork: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileAgentsWork,
-      backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
-      automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
-      providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
-      defaultThreadEnvMode: DEFAULT_UNIFIED_SETTINGS.defaultThreadEnvMode,
-      newWorktreesStartFromOrigin: DEFAULT_UNIFIED_SETTINGS.newWorktreesStartFromOrigin,
-      addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
-      ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout,
-      confirmThreadArchive: DEFAULT_UNIFIED_SETTINGS.confirmThreadArchive,
-      confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
-      confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
-      confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
-      confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
-      textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
-      threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
-      sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
-      ...RESET_THREAD_DETAILS_ITEMS,
-      fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
-      fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
-      fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
-      fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
-      fontSizeInterface: DEFAULT_UNIFIED_SETTINGS.fontSizeInterface,
-      fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
-      fontSizeCode: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
-      fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
-      fontSmoothing: DEFAULT_UNIFIED_SETTINGS.fontSmoothing,
-      browserDefaultViewport: DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
-      browserDefaultZoomFactor: DEFAULT_UNIFIED_SETTINGS.browserDefaultZoomFactor,
-      browserDefaultAppearance: DEFAULT_UNIFIED_SETTINGS.browserDefaultAppearance,
-      browserRecordingFrameRate: DEFAULT_UNIFIED_SETTINGS.browserRecordingFrameRate,
-      browserRecordingShowKeyPresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowKeyPresses,
-      browserRecordingShowMousePresses: DEFAULT_UNIFIED_SETTINGS.browserRecordingShowMousePresses,
-      browserLinkTarget: DEFAULT_UNIFIED_SETTINGS.browserLinkTarget,
-      browserSearchEngine: DEFAULT_UNIFIED_SETTINGS.browserSearchEngine,
-      browserCustomSearchUrl: DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl,
-      browserAutoShowFloatingPreview: DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview,
-      pullRequestLinksOpenInApp: DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp,
-      enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
-      enableAgentComputerUse: DEFAULT_UNIFIED_SETTINGS.enableAgentComputerUse,
-    });
+    await persistClientSettingsPatch(DEVICE_DEFAULT_SETTINGS_PATCH);
     setHiddenNavigationEntries([]);
     setResizeImageAttachments(DEFAULT_RESIZE_IMAGE_ATTACHMENTS);
+    if (!roomsEnabled) setRoomsEnabled(true);
     onRestored?.();
   };
 
@@ -1115,6 +844,8 @@ export function GeneralSettingsPanel() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const roomsEnabled = useRoomsLabsEnabled();
+  const setRoomsEnabled = useSetRoomsLabsEnabled();
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
   );
@@ -1146,6 +877,31 @@ export function GeneralSettingsPanel() {
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
         <SidebarNavigationSettings />
+        <SettingsRow
+          {...setting("rooms-labs")}
+          devicePreference
+          description={
+            <T>
+              Show the Rooms entry in the sidebar to gather multiple agent threads on one shared
+              timeline. Saved on this device.
+            </T>
+          }
+          resetAction={
+            !roomsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Rooms to default`}
+                onClick={() => setRoomsEnabled(true)}
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={roomsEnabled}
+              onCheckedChange={(checked) => setRoomsEnabled(Boolean(checked))}
+              aria-label={gt`Rooms`}
+            />
+          }
+        />
         <SettingsRow
           {...setting("project-grouping")}
           description={<T>Combine matching repositories across environments.</T>}
@@ -1329,9 +1085,15 @@ export function GeneralSettingsPanel() {
               section.
             </T>
           }
+          status={
+            settings.sidebarGroupByProject
+              ? gt`Unavailable while Group by project is on.`
+              : undefined
+          }
           resetAction={
+            !settings.sidebarGroupByProject &&
             settings.sidebarWorkingShelfEnabled !==
-            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
+              DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (
               <SettingResetButton
                 ariaLabel={gt`Reset working section to default`}
                 onClick={() =>
@@ -1344,6 +1106,7 @@ export function GeneralSettingsPanel() {
           }
           control={
             <Switch
+              disabled={settings.sidebarGroupByProject}
               checked={settings.sidebarWorkingShelfEnabled}
               onCheckedChange={(checked) =>
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
@@ -2409,69 +2172,10 @@ export function ThreadsSettingsPanel() {
     textGenerationModelInstanceEntries,
     true,
   );
-  const mixedAddProjectBaseDirectory = useScopedSettingsMixed(["addProjectBaseDirectory"]);
   const mixedTextGenerationModel = useScopedSettingsMixed(["textGenerationModelSelection"]);
 
   return (
     <SettingsPageContainer>
-      <SettingsSection id="new-projects" title={gt`New projects`}>
-        <SettingsRow
-          serverScoped
-          settingKeys={["addProjectBaseDirectory"]}
-          {...setting("add-project-starts-in")}
-          description={gt`Leave empty to use "~/" when the Add Project browser opens.`}
-          resetAction={
-            settings.addProjectBaseDirectory !==
-            DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset add project base directory to default`}
-                onClick={() =>
-                  updateSettings({
-                    addProjectBaseDirectory: DEFAULT_UNIFIED_SETTINGS.addProjectBaseDirectory,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <DraftInput
-              size="sm"
-              className="w-full sm:w-72"
-              value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}
-              onCommit={(next) => updateSettings({ addProjectBaseDirectory: next })}
-              normalizeDraft={resolvePastedPath}
-              placeholder={mixedAddProjectBaseDirectory ? gt`Mixed` : "~/"}
-              spellCheck={false}
-              aria-label={gt`Add project base directory`}
-            />
-          }
-        />
-        <SettingsRow
-          serverScoped
-          settingKeys={["ghqCloneLayout"]}
-          {...setting("ghq-clone-layout")}
-          description={gt`Clones go to github.com/owner/repo under the folder above, like ghq.`}
-          resetAction={
-            settings.ghqCloneLayout !== DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset clone into host folders to default`}
-                onClick={() =>
-                  updateSettings({ ghqCloneLayout: DEFAULT_UNIFIED_SETTINGS.ghqCloneLayout })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["ghqCloneLayout"]}
-              checked={settings.ghqCloneLayout}
-              onCheckedChange={(checked) => updateSettings({ ghqCloneLayout: Boolean(checked) })}
-              aria-label={gt`Clone into host folders`}
-            />
-          }
-        />
-      </SettingsSection>
-
       <ProjectDefaultsSettings category="general" />
 
       {!isProjectScope ? (
@@ -2859,35 +2563,6 @@ export function MaintenanceSettingsPanel() {
           }
         />
         <SettingsRow
-          serverScoped
-          settingKeys={["installAgentsOnFirstRun"]}
-          {...setting("install-agents-on-first-run")}
-          description={gt`The desktop app installs Claude Code and Codex on its own computer the first time it runs, when they are missing. It never installs one again after you remove it.`}
-          resetAction={
-            settings.installAgentsOnFirstRun !==
-            DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset installing agents on first run to default`}
-                onClick={() =>
-                  updateSettings({
-                    installAgentsOnFirstRun: DEFAULT_UNIFIED_SETTINGS.installAgentsOnFirstRun,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <ScopedSwitch
-              settingKeys={["installAgentsOnFirstRun"]}
-              checked={settings.installAgentsOnFirstRun}
-              onCheckedChange={(checked) =>
-                updateSettings({ installAgentsOnFirstRun: Boolean(checked) })
-              }
-              aria-label={gt`Install agents on first run`}
-            />
-          }
-        />
-        <SettingsRow
           {...setting("continue-threads-after-server-update")}
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
@@ -2983,16 +2658,81 @@ export function MaintenanceSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      <SettingsSection id="reset-environment" title={gt`Environment defaults`}>
+        <ResetEnvironmentDefaultsRow />
+      </SettingsSection>
     </SettingsPageContainer>
   );
 }
 
-export function AboutSettingsPanel() {
+function ResetEnvironmentDefaultsRow() {
   const setting = useSearchableSetting();
+  const messages = useMessages();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const canWriteSettings = useScopedSettingsWriteAllowed();
+  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const isSingleEnvironmentScope =
+    !isProjectScope &&
+    scope.environmentIds.length === 1 &&
+    environment !== null &&
+    connectedEnvironments.length === 1;
+  const changedLabels = isSingleEnvironmentScope
+    ? getChangedServerEnvironmentSettingLabels(settings, messages)
+    : [];
+  const status = isProjectScope
+    ? gt`Switch to an environment scope above to reset its server defaults.`
+    : scope.environmentIds.length > 1
+      ? gt`Select a single environment above to reset its server defaults.`
+      : connectedEnvironments.length === 0
+        ? gt`Connect an environment to reset its server defaults.`
+        : undefined;
+  const canReset = isSingleEnvironmentScope && canWriteSettings && changedLabels.length > 0;
+
+  const resetEnvironmentDefaults = async () => {
+    if (!canReset || environment === null) return;
+    const api = readLocalApi();
+    const confirmed = await (api ?? ensureLocalApi()).dialogs.confirm(
+      [
+        gt`Reset server defaults for ${{ environment: environment.label }}?`,
+        gt`This will reset: ${{ settings: changedLabels.join(", ") }}.`,
+      ].join("\n"),
+      { variant: "destructive" },
+    );
+    if (!confirmed) return;
+    updateSettings(SERVER_ENVIRONMENT_DEFAULT_SETTINGS_PATCH);
+  };
+
+  return (
+    <SettingsRow
+      serverScoped
+      {...setting("reset-environment-defaults")}
+      description={
+        isSingleEnvironmentScope && environment !== null
+          ? gt`Reset server settings on ${{ environment: environment.label }} back to their defaults without affecting other environments or this device.`
+          : gt`Reset server settings for the selected environment back to their defaults without affecting other environments or this device.`
+      }
+      status={status}
+      control={
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!canReset}
+          onClick={() => void resetEnvironmentDefaults()}
+        >
+          <T>Reset defaults</T>
+        </Button>
+      }
+    />
+  );
+}
+
+export function AboutSettingsPanel() {
   const gt = useGT();
   const primaryPolicy = usePrimaryManagedPolicy();
-  // The Welcome page sets up this computer, so it needs one.
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
   return (
     <SettingsPageContainer>
       <SettingsSection id="about" title={gt`App`}>
@@ -3016,22 +2756,6 @@ export function AboutSettingsPanel() {
           />
         ) : null}
         {isElectron || HOSTED_APP_CHANNEL ? <AboutVersionSection /> : <WebAboutVersionSection />}
-        {primaryEnvironmentId === null ? null : (
-          <SettingsRow
-            {...setting("welcome-page")}
-            description={gt`See your agents, import projects, and set up your phone.`}
-            control={
-              // The agents hash opens setup itself, past the first-run sign-in step.
-              <Button
-                size="sm"
-                variant="outline"
-                render={<Link to="/welcome" hash={`agents:${primaryEnvironmentId}`} />}
-              >
-                <T context="verb, opens a page">Open</T>
-              </Button>
-            }
-          />
-        )}
       </SettingsSection>
     </SettingsPageContainer>
   );

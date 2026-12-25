@@ -1,6 +1,7 @@
 import { useMessages } from "gt-react";
 import { hasFeatureFlag } from "@n9tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@n9tools/contracts";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
@@ -53,11 +54,11 @@ export function useAvailableSettingsSearchItems() {
         environment.connection.phase === "connected" &&
         environment.serverConfig?.environment.capabilities.fastWorktreeCheckout === true,
     ) === true;
-  const hasAgentFeedbackEnvironment =
+  const hasProductAnalyticsEnvironment =
     environments.some(
       (environment) =>
         environment.connection.phase === "connected" &&
-        environment.serverConfig?.environment.capabilities.agentFeedback === true,
+        environment.serverConfig?.environment.capabilities.productAnalytics === true,
     ) === true;
   const hasTextGeneratorsEnvironment =
     environments.some(
@@ -83,7 +84,7 @@ export function useAvailableSettingsSearchItems() {
     isElectron && canManageLocalBackend ? desktopWslStateAtom : null,
     useMessages(),
   );
-  const cloudPublicConfig = hasCloudPublicConfig() === true;
+  const cloudPublicConfig = N9_HOSTED_SERVICES_ENABLED && hasCloudPublicConfig() === true;
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
@@ -98,9 +99,8 @@ export function useAvailableSettingsSearchItems() {
     managedTunnelActive,
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
-    hasAgentFeedbackEnvironment,
+    hasProductAnalyticsEnvironment,
     hasTextGeneratorsEnvironment,
-    hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
   });

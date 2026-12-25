@@ -1,6 +1,7 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
+import { N9_HOSTED_SERVICES_ENABLED } from "@n9tools/shared/personalBuild";
 import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@n9tools/contracts";
 import type { EnvironmentId } from "@n9tools/contracts";
 import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
@@ -71,12 +72,11 @@ export interface SettingsSearchItem {
   readonly providerSettingsOnly?: boolean;
   readonly localBackendManagementOnly?: boolean;
   readonly localEnvironmentOnly?: boolean;
-  readonly primaryEnvironmentOnly?: boolean;
   readonly wslAvailableOnly?: boolean;
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
-  readonly agentFeedbackOnly?: boolean;
+  readonly productAnalyticsOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -93,10 +93,9 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
-  readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasProductAnalyticsEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
-  readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
 }
@@ -185,15 +184,16 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
 ];
 
 /**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools only when some environment has the Labs MCP gateway on.
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers,
+ * Tools only when some environment has the Labs MCP gateway on, and SnapShots only on desktop.
  */
 export function settingsNavGroups(
   hasSecretProvidersEnvironment: boolean,
   hasMcpGatewayEnvironment: boolean,
+  includeDesktopOnly: boolean = isElectron,
 ) {
   return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
+    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}${includeDesktopOnly ? 1 : 0}`
   ]!;
 }
 
@@ -205,10 +205,14 @@ const navGroupsWithout = (hidden: ReadonlySet<string>) =>
 
 /** Built once per combination, so the sidebar gets a stable list. */
 const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "111": navGroupsWithout(new Set()),
+  "101": navGroupsWithout(new Set(["/settings/tools"])),
+  "011": navGroupsWithout(new Set(["/settings/secrets"])),
+  "001": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
+  "110": navGroupsWithout(new Set(["/settings/snap-shot"])),
+  "100": navGroupsWithout(new Set(["/settings/tools", "/settings/snap-shot"])),
+  "010": navGroupsWithout(new Set(["/settings/secrets", "/settings/snap-shot"])),
+  "000": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools", "/settings/snap-shot"])),
 };
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -533,6 +537,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide show sidebar tabs pull requests issues usage")],
   },
   {
+    id: "rooms-labs",
+    title: msg("Rooms"),
+    to: "/settings/general",
+    searchTerms: [msg("rooms sidebar entry multi-agent collaboration timeline 房间")],
+  },
+  {
     id: "project-order",
     title: msg("Project order"),
     to: "/settings/general",
@@ -629,13 +639,6 @@ const SETTINGS_SEARCH_ITEMS = [
         "accessibility a11y screen reader nvda jaws voiceover orca narrator window title tab title alt tab taskbar thread status order working approval",
       ),
     ],
-  },
-  {
-    id: "guest-links",
-    title: msg("Guest links"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta share guest invite link teammate watch n9 connect tunnel")],
   },
   {
     id: "workflows-beta",
@@ -1053,13 +1056,6 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
-    id: "install-agents-on-first-run",
-    title: msg("Install agents on first run"),
-    to: "/settings/maintenance",
-    searchTerms: [msg("automatic install claude code codex cli setup download")],
-    scope: "environment-defaults",
-  },
-  {
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "/settings/maintenance",
@@ -1118,14 +1114,14 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
-    to: "/settings/threads",
+    to: "/settings/projects",
     scope: "environment-defaults",
     searchTerms: [msg("New projects"), msg("base directory folder browser path home")],
   },
   {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
-    to: "/settings/threads",
+    to: "/settings/projects",
     scope: "environment-defaults",
     searchTerms: [
       msg("New projects"),
@@ -1218,13 +1214,6 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
-    id: "welcome-page",
-    title: msg("Welcome page"),
-    to: "/settings/about",
-    primaryEnvironmentOnly: true,
-    searchTerms: [msg("onboarding setup first run getting started agents import projects")],
-  },
-  {
     id: "diagnostics",
     title: msg("Diagnostics"),
     to: "/settings/maintenance",
@@ -1247,7 +1236,16 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Share usage data"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
+    productAnalyticsOnly: true,
     searchTerms: [msg("telemetry analytics anonymous usage statistics privacy tracking opt in")],
+  },
+  {
+    id: "reset-environment-defaults",
+    title: msg("Reset environment defaults"),
+    to: "/settings/maintenance",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [msg("restore reset server environment settings defaults factory")],
   },
   {
     id: "keybindings",
@@ -1261,12 +1259,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("SnapShots"),
     searchTerms: [msg("window capture screenshot")],
     to: "/settings/snap-shot",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-accessibility",
     title: msg("Include app text"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+    desktopOnly: true,
     searchTerms: [
       msg("capture accessibility data text UI structure elements privacy omit agent context"),
     ],
@@ -1276,24 +1276,28 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Capture shortcut"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-sound",
     title: msg("Capture sound"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-flash",
     title: msg("Capture flash"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+    desktopOnly: true,
   },
   {
     id: "snap-shot-animations",
     title: msg("Capture animations"),
     to: "/settings/snap-shot",
     targetId: "snap-shot-enabled",
+    desktopOnly: true,
   },
   {
     id: "providers",
@@ -1332,11 +1336,13 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "provider-health-check-interval",
     title: msg("Health check interval"),
-    to: "/settings/providers",
+    to: "/settings/maintenance",
+    targetId: "background-activity",
     searchTerms: [
       msg("refresh availability versions auth state models background probes seconds off"),
     ],
-    providerSettingsOnly: true,
+    environmentOnly: true,
+    scope: "environment-defaults",
   },
   {
     id: "global-instructions",
@@ -1751,7 +1757,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "remote-environments",
     title: msg("Environments"),
     to: "/settings/connections",
-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved n9 connect")],
+    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved")],
   },
   {
     id: "load-balancing",
@@ -1836,6 +1842,9 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/labs",
+  "/settings/threads",
+  "/settings/providers",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
@@ -1867,7 +1876,6 @@ export function getSettingsSearchTargetScope(targetId: string) {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
-        ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
       }
     : null;
 }
@@ -1948,19 +1956,18 @@ export function filterAvailableSettingsSearchItems(
   const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
   return items.filter(
     (item) =>
-      (!item.cloudOnly || availability.hasCloudPublicConfig) &&
+      (!item.cloudOnly || (N9_HOSTED_SERVICES_ENABLED && availability.hasCloudPublicConfig)) &&
       (!item.environmentOnly || availability.hasEnvironment) &&
       (!item.providerSettingsOnly || availability.hasProviderSettingsEnvironment) &&
       (!item.localBackendManagementOnly || availability.canManageLocalBackend) &&
       (!item.localEnvironmentOnly || !availability.localEnvironmentDisabled) &&
-      (!item.primaryEnvironmentOnly || availability.hasPrimaryEnvironment === true) &&
       (!item.wslAvailableOnly || availability.isWslSettingsRowVisible) &&
       (!item.requiresThreadAutoSettlement || availability.hasThreadAutoSettlement) &&
       (!item.managedTunnelOnly || availability.managedTunnelActive === true) &&
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
-      (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
+      (!item.productAnalyticsOnly || availability.hasProductAnalyticsEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
@@ -1974,6 +1981,7 @@ export function settingsForThisPlatform(
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   return items.filter(
     (item) =>
+      (!item.cloudOnly || N9_HOSTED_SERVICES_ENABLED) &&
       (isElectron || item.desktopOnly !== true) &&
       (!item.releaseChannelOnly || isElectron || HOSTED_APP_CHANNEL !== null) &&
       (!item.macOnly || isMacPlatform(platform)) &&

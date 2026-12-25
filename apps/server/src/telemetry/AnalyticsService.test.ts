@@ -102,4 +102,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       assert.deepEqual(sent, []);
     }),
   );
+
+  it.effect("detects whether product analytics has an enabled ingest target", () =>
+    Effect.sync(() => {
+      assert.isFalse(AnalyticsService.isProductAnalyticsConfigured({}));
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({
+          N9CODE_TELEMETRY_HOST: "https://ingest.example.test",
+        }),
+      );
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({
+          ...INGEST_ENV,
+          N9CODE_TELEMETRY_ENABLED: "false",
+        }),
+      );
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({
+          ...INGEST_ENV,
+          DO_NOT_TRACK: "1",
+        }),
+      );
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({
+          ...INGEST_ENV,
+          CI: "true",
+        }),
+      );
+      assert.isTrue(AnalyticsService.isProductAnalyticsConfigured(INGEST_ENV));
+      assert.isTrue(
+        AnalyticsService.isProductAnalyticsConfigured({
+          ...INGEST_ENV,
+          CI: "true",
+          N9CODE_TELEMETRY_ENABLED: "true",
+        }),
+      );
+    }),
+  );
 });

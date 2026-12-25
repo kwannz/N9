@@ -116,6 +116,7 @@ import {
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { ComputerUseSettings } from "./ComputerUseSettings";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -1679,17 +1680,57 @@ export function BrowserSettingsPanel() {
   const desktopOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
 
+  if (desktopOnly) {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
+          <AgentBrowserAccessSetting />
+        </SettingsSection>
+        <SettingsSection id="browser" title={gt`Browsing`}>
+          {/* Not desktop-only: web clients search from server-run browser tabs too. */}
+          <BrowserSearchEngineSetting />
+        </SettingsSection>
+        <FoldedSettingsSection
+          id="browser-desktop-only"
+          targetIds={[
+            searchableSetting("browser-profiles").id,
+            searchableSetting("browser-default-profile").id,
+            searchableSetting("browser-link-target").id,
+            searchableSetting("browser-auto-show-floating-preview").id,
+            searchableSetting("browser-default-viewport").id,
+            searchableSetting("browser-default-zoom").id,
+            searchableSetting("browser-default-appearance").id,
+            searchableSetting("browser-recording-frame-rate").id,
+            searchableSetting("browser-recording-key-presses").id,
+            searchableSetting("browser-recording-mouse-presses").id,
+          ]}
+          title={gt`Desktop browser settings`}
+          summary={gt`Only available in the desktop app.`}
+        >
+          <SettingsUnavailableGroup message={desktopOnlyMessage}>
+            <BrowserProfilesSetting disabled />
+            <BrowserLinkTargetSetting disabled />
+            <BrowserAutoShowFloatingPreviewSetting disabled />
+            <BrowserViewportSetting disabled />
+            <BrowserZoomSetting disabled />
+            <BrowserAppearanceSetting disabled />
+            <BrowserRecordingFrameRateSetting disabled />
+            <BrowserRecordingInputSettings disabled />
+          </SettingsUnavailableGroup>
+        </FoldedSettingsSection>
+      </SettingsPageContainer>
+    );
+  }
+
   return (
     <SettingsPageContainer>
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
       <SettingsSection id="browser" title={gt`Browsing`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserProfilesSetting disabled={desktopOnly} />
-          <BrowserLinkTargetSetting disabled={desktopOnly} />
-          <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
+        <BrowserProfilesSetting disabled={false} />
+        <BrowserLinkTargetSetting disabled={false} />
+        <BrowserAutoShowFloatingPreviewSetting disabled={false} />
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
         <BrowserSearchEngineSetting />
         <AdvancedSettings
@@ -1699,18 +1740,14 @@ export function BrowserSettingsPanel() {
             searchableSetting("browser-default-appearance").id,
           ]}
         >
-          <SettingsUnavailableGroup message={desktopOnlyMessage}>
-            <BrowserViewportSetting disabled={desktopOnly} />
-            <BrowserZoomSetting disabled={desktopOnly} />
-            <BrowserAppearanceSetting disabled={desktopOnly} />
-          </SettingsUnavailableGroup>
+          <BrowserViewportSetting disabled={false} />
+          <BrowserZoomSetting disabled={false} />
+          <BrowserAppearanceSetting disabled={false} />
         </AdvancedSettings>
       </SettingsSection>
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
-          <BrowserRecordingInputSettings disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
+        <BrowserRecordingFrameRateSetting disabled={false} />
+        <BrowserRecordingInputSettings disabled={false} />
       </SettingsSection>
     </SettingsPageContainer>
   );

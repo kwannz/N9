@@ -78,6 +78,25 @@ const BUILD_TELEMETRY_HOST =
 const BUILD_TELEMETRY_KEY =
   typeof __N9CODE_BUILD_TELEMETRY_KEY__ === "undefined" ? "" : __N9CODE_BUILD_TELEMETRY_KEY__;
 
+/** Whether product analytics has an ingest target and is not disabled by environment flags. */
+export function isProductAnalyticsConfigured(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  if (!N9_PRODUCT_ANALYTICS_ENABLED) return false;
+  const ingestHost = (env.N9CODE_TELEMETRY_HOST ?? BUILD_TELEMETRY_HOST).trim();
+  const ingestKey = (env.N9CODE_TELEMETRY_KEY ?? BUILD_TELEMETRY_KEY).trim();
+  if (ingestHost === "" || ingestKey === "") return false;
+  if (isDoNotTrackSet(env)) return false;
+  const rawEnabled = env.N9CODE_TELEMETRY_ENABLED?.trim().toLowerCase();
+  if (rawEnabled === "false" || rawEnabled === "0" || rawEnabled === "no" || rawEnabled === "off") {
+    return false;
+  }
+  if (rawEnabled === undefined || rawEnabled === "") {
+    return !isCiEnvironment(env);
+  }
+  return true;
+}
+
 const TelemetryEnvConfig = Config.all({
   ingestKey: Config.String("N9CODE_TELEMETRY_KEY").pipe(Config.withDefault(BUILD_TELEMETRY_KEY)),
   ingestHost: Config.String("N9CODE_TELEMETRY_HOST").pipe(Config.withDefault(BUILD_TELEMETRY_HOST)),

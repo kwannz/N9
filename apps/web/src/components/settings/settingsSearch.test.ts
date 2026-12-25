@@ -8,6 +8,7 @@ import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
+  movedSettingsPath,
   searchSettings,
   settingsNavGroups,
   SETTINGS_NAV_LABELS,
@@ -167,9 +168,116 @@ describe("searchSettings", () => {
       "auto-settle-merged-threads",
       "days-before-auto-settle",
       "linked-environments",
-      "agent-feedback",
+      "share-usage-data",
+      "reset-environment-defaults",
     ]);
     expect(available.map((item) => item.id).filter((id) => gatedIds.has(id))).toEqual([]);
+  });
+
+  it("hides SnapShots in web nav/search, hides dead/cloud items, and exposes Rooms, telemetry, and moved anchors", () => {
+    const webNavPaths = settingsNavGroups(false, true, false).flatMap((group) => group.paths);
+    const desktopNavPaths = settingsNavGroups(false, true, true).flatMap((group) => group.paths);
+    expect(webNavPaths).not.toContain("/settings/snap-shot");
+    expect(desktopNavPaths).toContain("/settings/snap-shot");
+
+    // In jsdom/non-Electron test environment, SnapShots items are desktopOnly and excluded from search.
+    expect(searchSettings("snapshots").some((item) => item.to === "/settings/snap-shot")).toBe(
+      false,
+    );
+
+    // Dead / removed items are absent from search.
+    expect(searchSettings("guest links").some((item) => item.id === "guest-links")).toBe(false);
+    expect(
+      searchSettings("install agents on first run").some(
+        (item) => item.id === "install-agents-on-first-run",
+      ),
+    ).toBe(false);
+    expect(searchSettings("welcome page").some((item) => item.id === "welcome-page")).toBe(false);
+
+    // Hosted N9 Connect cloud relay items stay hidden in personal builds even if hasCloudPublicConfig is true.
+    const withCloudFlag = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: true,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: true,
+      managedTunnelActive: true,
+    });
+    expect(
+      withCloudFlag.some((item) =>
+        [
+          "n9-connect",
+          "connect-device-approval",
+          "hold-webhooks-while-offline",
+          "publish-agent-activity",
+        ].includes(item.id),
+      ),
+    ).toBe(false);
+    expect(searchSettings("n9 connect", withCloudFlag)).toEqual([]);
+
+    // Rooms lives in General > Sidebar and is searchable by both English and Chinese ("房间").
+    expect(searchSettings("rooms")[0]).toMatchObject({
+      id: "rooms-labs",
+      to: "/settings/general",
+    });
+    expect(searchSettings("房间")[0]).toMatchObject({
+      id: "rooms-labs",
+      to: "/settings/general",
+    });
+    expect(movedSettingsPath("/settings/labs", "rooms-labs")).toBe("/settings/general");
+
+    // Share usage data is gated by productAnalytics capability.
+    const withoutTelemetry = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasProductAnalyticsEnvironment: false,
+    });
+    const withTelemetry = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasProductAnalyticsEnvironment: true,
+    });
+    expect(withoutTelemetry.some((item) => item.id === "share-usage-data")).toBe(false);
+    expect(withTelemetry.some((item) => item.id === "share-usage-data")).toBe(true);
+
+    // Health check interval points to Maintenance > Background activity.
+    expect(searchSettings("health check interval")[0]).toMatchObject({
+      id: "provider-health-check-interval",
+      to: "/settings/maintenance",
+      targetId: "background-activity",
+    });
+    expect(movedSettingsPath("/settings/providers", "provider-health-check-interval")).toBe(
+      "/settings/maintenance",
+    );
+
+    // New projects settings moved from Threads to Projects.
+    expect(searchSettings("add project starts in")[0]).toMatchObject({
+      id: "add-project-starts-in",
+      to: "/settings/projects",
+    });
+    expect(searchSettings("clone into host folders")[0]).toMatchObject({
+      id: "ghq-clone-layout",
+      to: "/settings/projects",
+    });
+    expect(movedSettingsPath("/settings/threads", "add-project-starts-in")).toBe(
+      "/settings/projects",
+    );
+
+    // Reset environment defaults lives on Maintenance under single environment scope.
+    expect(searchSettings("reset environment defaults")[0]).toMatchObject({
+      id: "reset-environment-defaults",
+      to: "/settings/maintenance",
+      scope: "environment",
+    });
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {
@@ -190,11 +298,10 @@ describe("searchSettings", () => {
       canManageLocalBackend: true,
       isWslSettingsRowVisible: true,
       hasThreadAutoSettlement: true,
-      hasPrimaryEnvironment: true,
       managedTunnelActive: true,
       hasPeerLinkHost: true,
       hasFastWorktreeCheckoutEnvironment: true,
-      hasAgentFeedbackEnvironment: true,
+      hasProductAnalyticsEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
       hasMcpGatewayEnvironment: true,
