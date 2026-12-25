@@ -2502,7 +2502,12 @@ export function MaintenanceSettingsPanel() {
   const hasServerTargets = connectedEnvironments.length > 0;
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer
+      searchTargetFallbacks={{
+        "provider-health-check-interval": "background-activity",
+        "git-fetch-interval": "background-activity",
+      }}
+    >
       <SettingsSection id="updates" title={gt`Updates`}>
         <SettingsRow
           serverScoped

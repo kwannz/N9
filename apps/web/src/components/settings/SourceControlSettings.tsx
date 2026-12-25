@@ -81,6 +81,12 @@ function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryIt
   return !isProviderDiscoveryItem(item) && !item.implemented;
 }
 
+export function filterReadyVersionControlSystems(
+  items: ReadonlyArray<VcsDiscoveryItem>,
+): ReadonlyArray<VcsDiscoveryItem> {
+  return items.filter((item) => !isVcsNotReady(item));
+}
+
 function authPresentation(
   auth: SourceControlProviderAuth,
   resolve: MessageResolver = m,
@@ -473,8 +479,8 @@ export function SourceControlSettingsPanel() {
     useMessages(),
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
-  const visibleVersionControlSystems = result.versionControlSystems.filter(
-    (item) => !isVcsNotReady(item),
+  const visibleVersionControlSystems = filterReadyVersionControlSystems(
+    result.versionControlSystems,
   );
   const hasVersionControlSystems = visibleVersionControlSystems.length > 0;
   const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;

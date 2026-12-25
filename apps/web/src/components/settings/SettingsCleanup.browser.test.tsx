@@ -1,5 +1,5 @@
 import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -105,6 +105,32 @@ describe("settings cleanup UI regressions", () => {
     await expect.element(foldTrigger).toHaveAttribute("aria-expanded", "true");
     await expect.element(page.getByText("Browser profiles")).toBeVisible();
     await expect.element(page.getByText("Browser recording frame rate")).toBeVisible();
+  });
+
+  it("P2-1: web search jump to #browser-profiles and #browser-default-profile auto-expands the F3 fold", async () => {
+    for (const hash of ["browser-profiles", "browser-default-profile"]) {
+      await using screen = await render(
+        <SettingsScopeProvider search={{}} onChange={noop}>
+          <BrowserSettingsPanel />
+        </SettingsScopeProvider>,
+        { router: `/settings/browser#${hash}` },
+      );
+      const foldTrigger = page.getByRole("button", { name: /Desktop browser settings/ });
+      await expect.element(foldTrigger).toHaveAttribute("aria-expanded", "true");
+      await expect.element(page.getByText("Browser profiles")).toBeVisible();
+      await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe(""));
+    }
+  });
+
+  it("P2-2: redirected #provider-health-check-interval resolves to #background-activity on Maintenance", async () => {
+    await using screen = await render(
+      <SettingsScopeProvider search={{}} onChange={noop}>
+        <MaintenanceSettingsPanel />
+      </SettingsScopeProvider>,
+      { router: "/settings/maintenance#provider-health-check-interval" },
+    );
+    await vi.waitFor(() => expect(document.activeElement?.id).toBe("background-activity"));
+    await vi.waitFor(() => expect(screen.router?.state.location.hash).toBe(""));
   });
 
   it("M5: shows New projects settings on Projects page in global scope", async () => {

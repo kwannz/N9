@@ -1682,7 +1682,11 @@ export function BrowserSettingsPanel() {
 
   if (desktopOnly) {
     return (
-      <SettingsPageContainer>
+      <SettingsPageContainer
+        searchTargetFallbacks={{
+          "browser-default-profile": "browser-profiles",
+        }}
+      >
         <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
           <AgentBrowserAccessSetting />
         </SettingsSection>

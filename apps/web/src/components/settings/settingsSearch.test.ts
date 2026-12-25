@@ -1,11 +1,21 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@n9tools/contracts";
+import * as Option from "effect/Option";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
 
+import zhCatalog from "../../i18n/translations/zh.json";
+import zhHantCatalog from "../../i18n/translations/zh-Hant.json";
 import { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.logic";
+import { filterReadyVersionControlSystems } from "./SourceControlSettings";
 import {
   filterAvailableSettingsSearchItems,
+  getProductAnalyticsSearchAvailability,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
@@ -271,13 +281,115 @@ describe("searchSettings", () => {
     expect(movedSettingsPath("/settings/threads", "add-project-starts-in")).toBe(
       "/settings/projects",
     );
+    expect(movedSettingsPath("/settings/threads", "new-projects")).toBe("/settings/projects");
 
-    // Reset environment defaults lives on Maintenance under single environment scope.
+    // Reset environment defaults lives on Maintenance under environment-defaults scope.
     expect(searchSettings("reset environment defaults")[0]).toMatchObject({
       id: "reset-environment-defaults",
       to: "/settings/maintenance",
-      scope: "environment",
+      scope: "environment-defaults",
     });
+
+    // Browser profiles targets its own row id so Web F3 fold auto-expands instead of stopping at #browser.
+    const browserProfilesItem = searchSettings("browser profiles")[0];
+    expect(browserProfilesItem).toMatchObject({
+      id: "browser-profiles",
+      to: "/settings/browser",
+    });
+    expect(browserProfilesItem?.targetId).toBeUndefined();
+    expect(searchSettings("default browser profile")[0]).toMatchObject({
+      id: "browser-default-profile",
+      to: "/settings/browser",
+      targetId: "browser-profiles",
+    });
+
+    // Multi-environment telemetry search boundary reports eligible environments when current scope lacks productAnalytics.
+    const envWithTelemetry = EnvironmentId.make("env-telemetry");
+    const envWithoutTelemetry = EnvironmentId.make("env-plain");
+    const telemetryTarget = getSettingsSearchTargetScope("share-usage-data");
+    expect(telemetryTarget).toMatchObject({
+      scope: "environment-defaults",
+      productAnalyticsOnly: true,
+    });
+    const mixedEnvs = [
+      {
+        environmentId: envWithTelemetry,
+        connection: { phase: "connected" as const },
+        serverConfig: { environment: { capabilities: { productAnalytics: true } } },
+      },
+      {
+        environmentId: envWithoutTelemetry,
+        connection: { phase: "connected" as const },
+        serverConfig: { environment: { capabilities: {} } },
+      },
+    ];
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "environment",
+        environmentIds: [envWithoutTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: false,
+    });
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "environment",
+        environmentIds: [envWithTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: true,
+    });
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "all",
+        environmentIds: [envWithTelemetry, envWithoutTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: true,
+    });
+
+    // B3 Chinese translations have no stray spaces after terminology normalization.
+    expect(zhCatalog["04fd2d6964a523ac"]).toBe("动态工作流关键词");
+    expect(zhCatalog["ff048f1d7f147743"]).toBe("动态工作流规模建议");
+    expect(zhCatalog["cf6b871479751d7b"]).toBe(
+      "提示 agent 规划的动态工作流的规模。这只是给模型的建议，不是上限。",
+    );
+    expect(zhCatalog["6098c24bf1ab71d1"]).toBe("无法加载议题跟踪器");
+    expect(zhHantCatalog["04fd2d6964a523ac"]).toBe("動態工作流關鍵詞");
+    expect(zhHantCatalog["ff048f1d7f147743"]).toBe("動態工作流規模建議");
+    expect(zhHantCatalog["cf6b871479751d7b"]).toBe(
+      "提示 agent 規劃的動態工作流的規模。這只是給模型的建議，不是上限。",
+    );
+    expect(zhHantCatalog["6098c24bf1ab71d1"]).toBe("無法加載議題跟蹤器");
+
+    // Source control filters out unimplemented VCS placeholders such as Jujutsu.
+    expect(
+      filterReadyVersionControlSystems([
+        {
+          kind: "git",
+          label: "Git",
+          executable: "git",
+          implemented: true,
+          status: "available",
+          version: Option.some("2.45.0"),
+          installHint: "git",
+          detail: Option.none(),
+        },
+        {
+          kind: "jj",
+          label: "Jujutsu",
+          executable: "jj",
+          implemented: false,
+          status: "missing",
+          version: Option.none(),
+          installHint: "jj",
+          detail: Option.none(),
+        },
+      ]).map((item) => item.kind),
+    ).toEqual(["git"]);
   });
 
   it("finds keybinding commands by label, command id, and default key", () => {

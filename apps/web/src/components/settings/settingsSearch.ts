@@ -1243,7 +1243,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "reset-environment-defaults",
     title: msg("Reset environment defaults"),
     to: "/settings/maintenance",
-    scope: "environment",
+    scope: "environment-defaults",
     environmentOnly: true,
     searchTerms: [msg("restore reset server environment settings defaults factory")],
   },
@@ -1422,7 +1422,6 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
-    targetId: "browser",
     searchTerms: [msg("Browsing")],
   },
   {
@@ -1851,6 +1850,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
 const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
   ["authorized-clients", "/settings/access"],
   ["text-generation", "/settings/threads"],
+  ["new-projects", "/settings/projects"],
   ["about", "/settings/about"],
 ]);
 
@@ -1876,8 +1876,43 @@ export function getSettingsSearchTargetScope(targetId: string) {
         title: item.title,
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
+        ...(item.productAnalyticsOnly ? { productAnalyticsOnly: true } : {}),
       }
     : null;
+}
+
+interface ProductAnalyticsSearchEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: {
+    readonly environment: {
+      readonly capabilities: {
+        readonly productAnalytics?: boolean | undefined;
+      };
+    };
+  } | null;
+}
+
+export function getProductAnalyticsSearchAvailability(
+  environments: readonly ProductAnalyticsSearchEnvironment[],
+  scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+) {
+  const eligibleEnvironmentIds = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.productAnalytics === true,
+    )
+    .map((environment) => environment.environmentId);
+  const eligible = new Set(eligibleEnvironmentIds);
+  const selectedIds = scope?.environmentIds ?? [];
+  return {
+    eligibleEnvironmentIds,
+    isTargetAvailable:
+      scope !== undefined &&
+      scope.kind !== "unavailable" &&
+      selectedIds.some((environmentId) => eligible.has(environmentId)),
+  };
 }
 
 interface AutoSettlementSearchEnvironment {
