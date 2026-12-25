@@ -68,6 +68,13 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `n9-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
+/** The install script's one-liner for exactly `version`: PowerShell on Windows, sh elsewhere. */
+export function cliInstallVersionCommand(version: string, windows = false): string {
+  return windows
+    ? `$env:N9_VERSION='${version}'; irm ${N9_REPOSITORY_RAW_URL}/scripts/install.ps1 | iex`
+    : `curl -fsSL ${N9_REPOSITORY_RAW_URL}/scripts/install.sh | N9_VERSION=${version} sh`;
+}
+
 const CLI_RELEASE_DEFAULT_BASE_URL = DEFAULT_RELEASE_FEED_URL;
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */

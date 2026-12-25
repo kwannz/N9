@@ -1,10 +1,12 @@
 import type {
   EnvironmentId,
+  ExecutionEnvironmentPlatformOs,
   ServerConfig,
   ServerInstallation,
   ServerSelfUpdateCapability,
 } from "@n9tools/contracts";
 import type { ServerUpdateState } from "@n9tools/client-runtime/state/server";
+import { cliInstallVersionCommand } from "@n9tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@n9tools/shared/semver";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
@@ -101,21 +103,21 @@ export function supportsDesktopAppUpdate(
   return serverConfig?.environment.capabilities.desktopAppUpdate === true;
 }
 
+/**
+ * Only this project's own launcher or install script: the `n9` package on npm belongs to someone
+ * else, so an npm or package-runner install is never updated through npm.
+ */
 export function manualServerUpdateCommand(
   targetVersion: string,
   installation?: ServerInstallation,
+  os?: ExecutionEnvironmentPlatformOs,
 ): string {
-  const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-  if (installation?.kind === "npm-global") {
-    return `npm install --global --prefix ${quote(installation.prefix)} n9@${targetVersion}`;
-  }
   if (installation?.kind === "n9-launcher") {
+    const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
     // An inherited N9CODE_HOME would otherwise send the update to a home the launcher is not in.
     return `${quote(installation.launcher)} update --base-dir ${quote(installation.baseDir)} ${targetVersion}`;
   }
-  const runner =
-    installation?.kind === "pnpm-dlx" ? "pnpm dlx" : installation?.kind === "bunx" ? "bunx" : "npx";
-  return `${runner} n9@${targetVersion}`;
+  return cliInstallVersionCommand(targetVersion, os === "windows");
 }
 
 export function buildVersionMismatchDismissalKey(

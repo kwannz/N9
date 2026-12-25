@@ -7,6 +7,7 @@ import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type {
   AuthSessionState,
   EnvironmentId,
+  ExecutionEnvironmentPlatformOs,
   ManagedPolicySummary,
   ServerInstallation,
   ServerSelfUpdateCapability,
@@ -103,6 +104,7 @@ export interface PrimaryServerUpdateTarget {
   readonly serverLabel: string;
   readonly selfUpdate: ServerSelfUpdateCapability | null;
   readonly installation?: ServerInstallation | undefined;
+  readonly os?: ExecutionEnvironmentPlatformOs | undefined;
   readonly desktopAppUpdate: boolean;
   readonly targetVersion: string;
   readonly canMaintain: boolean;
@@ -193,6 +195,7 @@ export function useAppVersionStatusCore(
           selfUpdate: resolveServerSelfUpdateCapability(primaryEnvironment.serverConfig),
           installation:
             primaryEnvironment.serverConfig?.environment.capabilities.serverInstallation,
+          os: primaryEnvironment.serverConfig?.environment.platform.os,
           desktopAppUpdate: supportsDesktopAppUpdate(primaryEnvironment.serverConfig),
           targetVersion: status.availableVersion.trim().replace(/^[vV]+/u, ""),
           canMaintain: input.canMaintainPrimary === true,

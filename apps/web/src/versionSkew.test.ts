@@ -7,13 +7,22 @@ import { manualServerUpdateCommand, resolveVersionMismatch } from "./versionSkew
 const MISMATCH_HINT = "Version mismatch. Try syncing the client and server to the same N9 version.";
 
 describe("versionSkew", () => {
-  it("updates only the proven install and safely quotes its paths", () => {
-    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node" })).toBe(
-      "npm install --global --prefix '/opt/node' n9@0.0.45",
+  it("updates through the launcher or the install script, never npm", () => {
+    const script =
+      "curl -fsSL https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.sh | N9_VERSION=0.0.45 sh";
+    for (const installation of [
+      undefined,
+      { kind: "npx" },
+      { kind: "pnpm-dlx" },
+      { kind: "bunx" },
+      { kind: "npm-global", prefix: "/opt/node" },
+    ] as const) {
+      expect(manualServerUpdateCommand("0.0.45", installation, "linux")).toBe(script);
+    }
+    expect(manualServerUpdateCommand("0.0.45")).toBe(script);
+    expect(manualServerUpdateCommand("0.0.45", undefined, "windows")).toBe(
+      "$env:N9_VERSION='0.0.45'; irm https://raw.githubusercontent.com/kwannz/N9/main/scripts/install.ps1 | iex",
     );
-    expect(
-      manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
-    ).toBe("npm install --global --prefix '/opt/maria'\\''s node' n9@0.0.45");
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "n9-launcher",

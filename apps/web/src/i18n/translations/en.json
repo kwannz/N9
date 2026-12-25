@@ -7982,8 +7982,6 @@
   "31ad0586f34589da": ["Reconnected on N9 ", ["version"], "."],
   "90d7f42565532a9d": "Clipboard API is unavailable while copying update command.",
   "a44c52a5872e5f6a": "Failed to copy update command to the clipboard.",
-  "d301890d58e8e79d": "Clipboard API is unavailable while copying relaunch command.",
-  "2bf4d5fc40e2f0fa": "Failed to copy relaunch command to the clipboard.",
   "cc9d5dc15bd80a71": [
     "Update the N9 desktop apps on ",
     ["servers"],
@@ -7991,20 +7989,12 @@
   ],
   "4b615738deb70c94": "Update all",
   "fcd997c4fbc229c5": "Update command copied",
-  "8b21f11b7c0996f8": "Relaunch command copied",
   "aba2a1684b201d3b": [
     "Run `",
     ["command"],
     "` on ",
     ["serverLabel"],
     ", then restart N9 with your usual options."
-  ],
-  "ed1164feb818b852": [
-    "Stop N9 on ",
-    ["serverLabel"],
-    ", then relaunch with `",
-    ["command"],
-    "` using the same subcommand and options. This does not update an installed n9 command."
   ],
   "bb3c0629dd10fa7b": "Could not copy update command",
   "fc60613b613ab2a3": [
@@ -8013,7 +8003,6 @@
     "? It will close and relaunch on that machine."
   ],
   "791034d8f578b489": "Copy update command",
-  "e57d9acafee56822": "Copy relaunch command",
   "bbcecf4812943489": "Update",
   "0f653542ff9c0cae": [["action"], " for ", ["serverLabel"]],
   "f8725d62bc72896d": "Switch tracks in About → Update track",

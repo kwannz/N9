@@ -97,6 +97,7 @@ export function SidebarVersionControlView({
       ? manualServerUpdateCommand(
           primaryServerTarget.targetVersion,
           primaryServerTarget.installation,
+          primaryServerTarget.os,
         )
       : null;
 
