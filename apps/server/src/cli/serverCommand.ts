@@ -41,12 +41,7 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 export const refuseIncompatibleDatabase = <A, E, R>(run: Effect.Effect<A, E, R>) =>
   Effect.catchCause(run, (cause): Effect.Effect<never, E | IncompatibleDatabaseError> => {
     const error = Cause.squash(cause);
-    const refused =
-      error instanceof Migrator.MigrationError
-        ? error.kind === "BadState"
-        : // ForkMigrations.ts reports a mismatched fork ledger as a defect, known only by its message.
-          error instanceof Error && error.message.startsWith("分支迁移账本");
-    return refused
+    return error instanceof Migrator.MigrationError && error.kind === "BadState"
       ? Effect.fail(new IncompatibleDatabaseError({ cause: error }))
       : Effect.failCause(cause);
   });

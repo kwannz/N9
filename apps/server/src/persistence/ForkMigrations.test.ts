@@ -92,7 +92,7 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("property: any renamed or removed non-terminal ledger row fails closed", () =>
+  it.effect("property: any renamed, removed or unknown newer ledger row fails closed", () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
@@ -101,7 +101,7 @@ describe("fork migrations", () => {
         fc.array(
           fc.record({
             index: fc.integer({ min: 0, max: baselineRows.length - 2 }),
-            mutation: fc.constantFrom("rename" as const, "delete" as const),
+            mutation: fc.constantFrom("rename" as const, "delete" as const, "newer" as const),
           }),
           { minLength: 1, maxLength: 3 },
         ),
@@ -110,15 +110,22 @@ describe("fork migrations", () => {
       for (const sample of samples) {
         const renamed = new Map<number, string>();
         const removed = new Set<number>();
+        const newer = new Map<number, string>();
         for (const operation of sample) {
           const [id, name] = baselineRows[operation.index]!;
-          if (operation.mutation === "rename") renamed.set(id, `${name}_moved`);
+          if (operation.mutation === "newer") {
+            const newerId = baselineRows.length + id;
+            newer.set(newerId, `F${String(newerId).padStart(3, "0")}_Newer`);
+          } else if (operation.mutation === "rename") renamed.set(id, `${name}_moved`);
           else removed.add(id);
         }
         yield* sql`DELETE FROM fork_sql_migrations`;
         for (const [id, name] of baselineRows) {
           if (removed.has(id)) continue;
           yield* sql`INSERT INTO fork_sql_migrations (migration_id, name) VALUES (${id}, ${renamed.get(id) ?? name})`;
+        }
+        for (const [id, name] of newer) {
+          yield* sql`INSERT INTO fork_sql_migrations (migration_id, name) VALUES (${id}, ${name})`;
         }
         const outcome = yield* hasPendingForkMigrations().pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(outcome), JSON.stringify(sample));

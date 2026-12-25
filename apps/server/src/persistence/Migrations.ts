@@ -16,6 +16,7 @@ import {
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
 import {
+  checkForkMigrations,
   hasPendingForkMigrations,
   preloadForkMigrations,
   preloadMigration,
@@ -535,6 +536,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
   }
+  yield* checkForkMigrations();
   const divergent = result.history.flatMap(({ id, name }) => {
     const expected = manifestNames.get(id);
     return expected === name ? [] : [`${id}:${name} (this build: ${expected ?? "unknown"})`];
