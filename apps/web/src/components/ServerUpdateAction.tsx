@@ -41,6 +41,7 @@ import { ManagedControl } from "./ManagedPolicy";
 import { manualServerUpdateCommand } from "~/versionSkew";
 import { crossesReleaseTrack } from "@n9tools/shared/cliRelease";
 import { Button } from "./ui/button";
+import { updateSshServerNow } from "./SshServerUpdateNotice";
 import { toastManager } from "./ui/toast";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -271,6 +272,25 @@ export function ServerUpdateProgress({
       <span className="size-1.5 shrink-0 rounded-full bg-foreground" aria-hidden="true" />
       <span>{serverUpdateStageLabel(state.stage, messages)}</span>
     </div>
+  );
+}
+
+/** Updates an SSH host whose update waits for running work. */
+export function SshServerUpdateAction({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  return (
+    <Button
+      size="xs"
+      variant="outline"
+      onClick={() => void updateSshServerNow(environmentId, label)}
+    >
+      <T>Update now</T>
+    </Button>
   );
 }
 

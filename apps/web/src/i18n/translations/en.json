@@ -24328,5 +24328,16 @@
     ["environment"],
     " is not connected. Reconnect it or choose another machine."
   ],
-  "0442b0be13f4904f": "This app has no connection to that machine. Add it in Settings or choose another machine."
+  "0442b0be13f4904f": "This app has no connection to that machine. Add it in Settings or choose another machine.",
+  "f95d848d6edec4ef": "Update now",
+  "a771f8d3d248d80d": [
+    "Update N9 on ",
+    ["label"],
+    " now? Threads and terminal commands running there will be interrupted."
+  ],
+  "202cffb4db76f003": ["Could not update N9 on ", ["label"]],
+  "d1e6c18296e7c155": ["N9 update waiting on ", ["label"]],
+  "526711b0e70e3caa": "Threads or terminal commands are still running there, so the older version keeps running. It updates the next time you connect after they finish.",
+  "aa5528183693e4e3": "N9 could not check whether work is still running there, so the older version keeps running. If this notice keeps coming back, update it now.",
+  "045832306c700df7": "Update waiting"
 }

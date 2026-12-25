@@ -443,6 +443,8 @@ export interface DesktopSshEnvironmentBootstrap {
   tunnelClaim?: string;
   remotePort?: number;
   remoteServerKind?: "external" | "managed";
+  /** The host still runs an older server, which works ("busy") or may work ("unknown"). */
+  serverUpdateWaiting?: "busy" | "unknown";
 }
 
 export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
@@ -453,6 +455,7 @@ export const DesktopSshEnvironmentBootstrapSchema = Schema.Struct({
   tunnelClaim: Schema.optionalKey(Schema.String),
   remotePort: Schema.optionalKey(Schema.Number),
   remoteServerKind: Schema.optionalKey(Schema.Literals(["external", "managed"])),
+  serverUpdateWaiting: Schema.optionalKey(Schema.Literals(["busy", "unknown"])),
 });
 
 export interface DesktopSshPasswordPromptRequest {

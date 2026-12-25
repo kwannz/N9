@@ -980,7 +980,7 @@ function subprocessSnapshotPollDelayMs(
   );
 }
 
-function parsePosixProcessTable(stdout: string): TerminalProcessTableSnapshot {
+export function parsePosixProcessTable(stdout: string): TerminalProcessTableSnapshot {
   const childrenByParent = new Map<number, number[]>();
   const commandById = new Map<number, string>();
   for (const line of stdout.split(/\r?\n/g)) {
@@ -1028,7 +1028,7 @@ const INTERACTIVE_SHELL_NAMES = new Set([
   "nu",
 ]);
 
-function deriveSubprocessInspectResult(
+export function deriveSubprocessInspectResult(
   snapshot: TerminalProcessTableSnapshot,
   terminalPid: number,
   shell: string | null,

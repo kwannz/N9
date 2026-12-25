@@ -5,7 +5,7 @@ import { ConnectionTraceId } from "./ConnectionTraceId";
 import { useAuth } from "@clerk/expo";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
-  hasSavedBearerRoute,
+  canRetryUnsupported,
   type EnvironmentConnectionPhase,
 } from "@n9tools/client-runtime/connection";
 import {
@@ -198,7 +198,7 @@ function ConnectedCloudEnvironmentRow(props: {
   const presentation = useAtomValue(
     environmentPresentations.presentationAtom(props.environment.environmentId),
   );
-  const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
+  const canRetry = presentation !== null && canRetryUnsupported(presentation.entry);
   const enabled = props.environment.isEnabled && !unsupported;
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const [lastDescriptor, setLastDescriptor] = useState(props.descriptor);

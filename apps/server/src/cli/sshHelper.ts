@@ -1,9 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- port probes are Promise helpers over raw node:net sockets and a node:http request
 // oxlint-disable effecttsgo/global-timers -- wait-ready polls in a plain async loop that sleeps between probes
 // oxlint-disable effecttsgo/global-date-in-effect -- the wait-ready deadline is tracked inside a plain async loop wrapped in Effect.promise
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
+import * as NodeUtil from "node:util";
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -149,17 +153,18 @@ const decodeRunningServer = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, serverVersion: Schema.String })),
 );
 
-/** True when the runtime file names `pid` and a server version at or above `ownVersion`. */
-export const keepsRunningServer = (runtimeJson: string, pid: number, ownVersion: string) =>
+/** "same" or "newer" when the runtime file names `pid` and such a version, else null. */
+export const keptServerVersion = (runtimeJson: string, pid: number, ownVersion: string) =>
   Option.match(decodeRunningServer(runtimeJson), {
-    onNone: () => false,
-    onSome: (runtime) =>
-      runtime.pid === pid &&
-      isExactServiceVersion(runtime.serverVersion) &&
-      compareExactServiceVersions(runtime.serverVersion, ownVersion) >= 0,
+    onNone: () => null,
+    onSome: (runtime) => {
+      if (runtime.pid !== pid || !isExactServiceVersion(runtime.serverVersion)) return null;
+      const order = compareExactServiceVersions(runtime.serverVersion, ownVersion);
+      return order < 0 ? null : order === 0 ? "same" : "newer";
+    },
   });
 
-/** Exits 0 when the managed server `pid` runs this version or a newer one, else 1. */
+/** Prints "same" or "newer" when the managed server `pid` runs such a version, or exits 1. */
 const keepServer = Command.make("keep-server", {
   runtimeFile: Argument.String("runtime-file"),
   pid: Argument.Int("pid"),
@@ -169,7 +174,88 @@ const keepServer = Command.make("keep-server", {
       const runtimeJson = NodeFS.existsSync(runtimeFile)
         ? NodeFS.readFileSync(runtimeFile, "utf8")
         : "";
-      if (!keepsRunningServer(runtimeJson, pid, packageJson.version)) process.exitCode = 1;
+      const kept = keptServerVersion(runtimeJson, pid, packageJson.version);
+      if (kept === null) process.exitCode = 1;
+      else process.stdout.write(kept);
+    }),
+  ),
+);
+
+// Work a server's exit ends. Queued runs and pull request watches survive a restart. Only columns
+// every V2 database has, because the server that owns this one can be older than this helper.
+const RUNNING_WORK_SQL = `
+  SELECT (
+    EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs
+      WHERE status IN ('preparing', 'starting', 'running', 'waiting')
+    )
+    OR EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_provider_threads
+      WHERE CASE WHEN json_valid(payload_json)
+        THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+        ELSE 0 END
+    )
+  ) AS running`;
+
+const hasRunningAgentWork = (databasePath: string) => {
+  const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    return db.prepare(RUNNING_WORK_SQL).get()?.running !== 0;
+  } finally {
+    db.close();
+  }
+};
+
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+/** Whether a terminal of server `pid` runs a command. An idle shell reopens with its history. */
+const hasRunningTerminalWork = async (pid: number) => {
+  const { stdout } = await execFile("ps", ["-eo", "pid=,ppid=,tpgid=,comm="], {
+    timeout: 10_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  const foregroundGroups = new Map<number, number>();
+  const table = stdout.replace(
+    /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+/gmu,
+    (_match, childPid: string, parentPid: string, group: string) => {
+      foregroundGroups.set(Number(childPid), Number(group));
+      return `${childPid} ${parentPid} `;
+    },
+  );
+  if (!foregroundGroups.has(pid)) throw new Error(`ps does not list the server ${pid}.`);
+  // Loaded here because every other helper runs without the terminal stack.
+  const { deriveSubprocessInspectResult, parsePosixProcessTable } =
+    await import("../terminal/Manager.ts");
+  const snapshot = parsePosixProcessTable(table);
+  return (snapshot.childrenByParent.get(pid) ?? []).some((child) => {
+    // Agents talk over pipes; only a terminal's process has a terminal of its own.
+    const group = foregroundGroups.get(child) ?? 0;
+    // `ps` means a POSIX host, and those are all read alike.
+    return (
+      group > 0 &&
+      deriveSubprocessInspectResult(snapshot, child, "sh", "linux", group).hasRunningSubprocess
+    );
+  });
+};
+
+export const serverHasRunningWork = async (baseDir: string, pid: number) =>
+  hasRunningAgentWork(NodePath.join(baseDir, "userdata", "statev2.sqlite")) ||
+  (await hasRunningTerminalWork(pid));
+
+/** Exits 0 when server `pid` runs nothing and 3 when it does; any other exit means unknown. */
+const serverIdle = Command.make("server-idle", {
+  baseDir: Argument.String("base-dir"),
+  pid: Argument.Int("pid"),
+}).pipe(
+  Command.withHandler(({ baseDir, pid }) =>
+    Effect.promise(async () => {
+      try {
+        if (await serverHasRunningWork(baseDir, pid)) process.exitCode = 3;
+      } catch (error) {
+        process.stderr.write(`${String(error)}\n`);
+        process.exitCode = 1;
+      }
     }),
   ),
 );
@@ -211,5 +297,6 @@ export const sshHelperCommand = Command.make("__ssh-helper").pipe(
     updateRemaining,
     homeOwned,
     keepServer,
+    serverIdle,
   ]),
 );
