@@ -43,6 +43,7 @@ import {
   type ThreadAccessResolution,
 } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -169,6 +170,13 @@ const makeRuntimePolicyLayer = () => {
   };
 
   return RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(
+      Layer.succeed(FolderTrust.FolderTrust, {
+        read: (cwd) => Effect.succeed({ folder: cwd, state: "trusted", files: [] }),
+        isTrusted: () => Effect.succeed(true),
+        keepSeparate: () => Effect.void,
+      }),
+    ),
     Layer.provide(ServerSettings.layerTest({})),
     Layer.provide(workspaceFoldersLayer),
     Layer.provide(

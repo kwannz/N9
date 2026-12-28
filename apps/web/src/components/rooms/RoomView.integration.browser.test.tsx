@@ -164,13 +164,13 @@ vi.mock(
         selector?.({ timestampFormat: "relative" }),
     }) as never,
 );
-vi.mock(
-  import("../../state/shell"),
-  () =>
-    ({
-      environmentSnapshotAtom: () => Atom.make({ projects: [], threads: [], archivedThreads: [] }),
-    }) as never,
-);
+vi.mock(import("../../state/shell"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentSnapshotAtom: () => Atom.make({ projects: [], threads: [], archivedThreads: [] }),
+  } as never;
+});
 vi.mock(
   import("./RoomScheduledTasksSection"),
   () =>

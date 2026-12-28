@@ -173,22 +173,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }),
   );
   it.effect.each([
-    { label: "unconfigured", env: {}, advertised: false },
+    { label: "allowed by default", env: {}, advertised: true },
     {
       label: "disabled by env",
-      env: {
-        N9CODE_TELEMETRY_HOST: "https://ingest.example.test",
-        N9CODE_TELEMETRY_KEY: "phc_test",
-        N9CODE_TELEMETRY_ENABLED: "false",
-      },
+      env: { N9CODE_TELEMETRY_ENABLED: "false" },
       advertised: false,
     },
     {
-      label: "configured and enabled",
-      env: {
-        N9CODE_TELEMETRY_HOST: "https://ingest.example.test",
-        N9CODE_TELEMETRY_KEY: "phc_test",
-      },
+      label: "disabled by DO_NOT_TRACK",
+      env: { DO_NOT_TRACK: "1" },
+      advertised: false,
+    },
+    {
+      label: "disabled in CI",
+      env: { CI: "true" },
+      advertised: false,
+    },
+    {
+      label: "deferred during desktop shell discovery",
+      env: { N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" },
+      advertised: false,
+    },
+    {
+      label: "explicitly enabled in CI",
+      env: { CI: "true", N9CODE_TELEMETRY_ENABLED: "true" },
       advertised: true,
     },
   ])(

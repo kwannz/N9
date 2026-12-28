@@ -64,10 +64,13 @@ const state = vi.hoisted(() => ({
   managedPolicy: undefined as ManagedPolicySummary | undefined,
 }));
 
-vi.mock(
-  import("../../state/shell"),
-  () => ({ environmentSnapshotAtom: () => Atom.make({ projects: state.projects }) }) as never,
-);
+vi.mock(import("../../state/shell"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentSnapshotAtom: () => Atom.make({ projects: state.projects }),
+  } as never;
+});
 
 vi.mock(
   import("./roomAtoms"),
@@ -79,18 +82,19 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(
-  import("../../state/projects"),
-  () =>
-    ({
-      projectEnvironment: {
-        createNew: {
-          __key: "createProject",
-          permissionAtom: () => Atom.make(state.canCreateProject),
-        },
+vi.mock(import("../../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      createNew: {
+        __key: "createProject",
+        permissionAtom: () => Atom.make(state.canCreateProject),
       },
-    }) as never,
-);
+    },
+  } as never;
+});
 
 vi.mock(
   import("../../state/use-atom-command"),
@@ -144,10 +148,13 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(import("../../state/server"), async () => {
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original();
   const { Atom: AtomModule } = await import("effect/reactivity");
   return {
+    ...actual,
     serverEnvironment: {
+      ...actual.serverEnvironment,
       providersValueAtom: () => AtomModule.make(state.providers),
       configValueAtom: () => AtomModule.make(state.config),
       refreshProviders: {
