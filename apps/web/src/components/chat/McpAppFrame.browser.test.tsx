@@ -284,3 +284,31 @@ describe("McpApp document link", () => {
     }
   });
 });
+
+it("connects to an app drawn in a thread pop-out", async () => {
+  const popout = window.open("", "", "width=400,height=300");
+  if (popout === null) throw new Error("The pop-out window did not open.");
+  // oxlint-disable-next-line react/iframe-missing-sandbox -- DOM createElement on the pop-out document, not React.createElement; sandbox is set on the next line.
+  const frame = popout.document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  const deliver = vi.fn();
+  const stop = vi.fn();
+  const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+  try {
+    // What the served app document does: hand over a port, then answer its probes.
+    frame.srcdoc = `<script>
+      const channel = new MessageChannel();
+      channel.port1.onmessage = (event) => {
+        if (event.data.alive !== undefined) channel.port1.postMessage({ alive: event.data.alive });
+      };
+      parent.postMessage(${JSON.stringify({ n9: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF })}, "*", [channel.port2]);
+      parent.postMessage("from the app", "*");
+    </script>`;
+    popout.document.body.append(frame);
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith("from the app"));
+    expect(stop).not.toHaveBeenCalled();
+  } finally {
+    link.dispose();
+    popout.close();
+  }
+});
