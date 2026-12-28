@@ -377,6 +377,11 @@ it.effect(
     ),
 );
 
+const localTime = (iso: string) => {
+  const at = DateTime.toParts(DateTime.setZone(DateTime.makeUnsafe(iso), DateTime.zoneMakeLocal()));
+  return [at.hour, at.minute].map((part) => String(part).padStart(2, "0")).join(":");
+};
+
 it.effect(
   "a gate script that cannot finish counts; a night the server slept through does not",
   () =>
@@ -384,9 +389,11 @@ it.effect(
       Effect.gen(function* () {
         yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
         const world = yield* makeWorld;
+        // Twelve hours from the start wherever this runs, so the server sleeps through every slot.
+        const timeOfDay = localTime("2026-07-01T21:00:00.000Z");
         const daily = {
           ...world.task(),
-          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+          schedule: { type: "fixed_time", timeOfDay },
         } as const;
         yield* world.server((service) => service.upsert(daily));
         for (let day = 0; day < 7; day += 1) {

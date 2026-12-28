@@ -2403,6 +2403,8 @@ it("blocks rapid repeat approval decisions and renders a fresh impact frame nonc
   const fixture = makeStreamingTimelineFixture();
   const requestId = RuntimeRequestId.make("approval-hitstop");
   const onRespondToApproval = vi.fn(async () => ({ _tag: "Success" as const, value: undefined }));
+  // The mounted row reads the clock, and faking it later would restart it at zero.
+  using _timers = fakeTimers();
   await using screen = await renderElement(
     <MessagesTimeline
       {...baseProps()}
@@ -2420,7 +2422,6 @@ it("blocks rapid repeat approval decisions and renders a fresh impact frame nonc
       onRespondToApproval={onRespondToApproval}
     />,
   );
-  using _timers = fakeTimers();
   const approve = screen.button("Approve");
   await act(async () => {
     approve.click();
