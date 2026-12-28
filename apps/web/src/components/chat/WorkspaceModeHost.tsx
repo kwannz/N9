@@ -113,6 +113,7 @@ export function WorkspaceModeHost({
             <EmbeddedRoomsPage
               environmentId={selection?.environmentId ?? threadRef.environmentId}
               projectId={projectId}
+              selectedRoomId={selection?.kind === "room" ? selection.roomId : undefined}
             />
           </Suspense>
         </div>

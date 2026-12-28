@@ -15730,7 +15730,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : undefined;
           // Last before the open, which removes the folder this makes when it fails.
           const isolation =
-            turnInput.runtimePolicy.untrustedFolder === undefined || effectiveTurnCwd === null
+            isolatedReadOnly !== undefined ||
+            turnInput.runtimePolicy.untrustedFolder === undefined ||
+            effectiveTurnCwd === null
               ? undefined
               : yield* isolateFolder(effectiveTurnCwd);
           const configRoot = isolation?.configRoot;

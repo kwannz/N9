@@ -7756,7 +7756,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       JOIN room_instance_threads t
         ON t.room_id = r.room_id AND t.instance_id = m.instance_id AND t.binding_status = 'active'
       JOIN orchestration_v2_projection_runs run
-        ON run.thread_id = t.thread_id AND run.status = 'queued'
+        ON run.thread_id = t.thread_id
+        AND run.status = 'queued'
+        AND json_extract(run.payload_json, '$.queueHeld') IS 1
       WHERE r.archived_at IS NULL AND r.paused = 0 AND r.project_binding = 'project'
     `.pipe(Effect.mapError(toRoomError("list rooms with held queues")));
     for (const row of heldRooms) {

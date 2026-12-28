@@ -447,6 +447,7 @@ function ConnectedRooms(props: {
   readonly sidebarCompact: boolean;
   readonly sidebarOpen: boolean;
   readonly setSidebarOpen: (open: boolean) => void;
+  readonly showListWhenEmpty?: boolean | undefined;
 }) {
   const navigate = useNavigate();
   const [creatingRoomState, setCreatingRoomState] = useState(false);
@@ -544,27 +545,31 @@ function ConnectedRooms(props: {
         </p>
       </div>
     ) : selectedRoom === null ? (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-        {rooms.length === 0 ? (
-          <>
-            <p className="font-medium">
-              <T>No N9 Bots rooms yet.</T>
-            </p>
-            <p className="max-w-sm text-muted-foreground text-sm">
-              <T>Or create one and invite N9 Bots to work together.</T>
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="font-medium">
-              <T>Pick an N9 Bots room</T>
-            </p>
-            <p className="max-w-sm text-muted-foreground text-sm">
-              <T>Or create one and invite N9 Bots to work together.</T>
-            </p>
-          </>
-        )}
-      </div>
+      props.sidebarCompact && props.showListWhenEmpty === true ? (
+        <RoomsSidebar {...sidebarProps} wide={false} />
+      ) : (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+          {rooms.length === 0 ? (
+            <>
+              <p className="font-medium">
+                <T>No N9 Bots rooms yet.</T>
+              </p>
+              <p className="max-w-sm text-muted-foreground text-sm">
+                <T>Or create one and invite N9 Bots to work together.</T>
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-medium">
+                <T>Pick an N9 Bots room</T>
+              </p>
+              <p className="max-w-sm text-muted-foreground text-sm">
+                <T>Or create one and invite N9 Bots to work together.</T>
+              </p>
+            </>
+          )}
+        </div>
+      )
     ) : memberSettingsId !== null && memberSettingsMember !== null && selectedMemberId === null ? (
       <RoomView
         key={`${selectedRoom.room.id}:settings:${memberSettingsId}`}
@@ -840,7 +845,9 @@ export function RoomContentPage() {
 export function EmbeddedRoomsPage(props: {
   readonly environmentId: EnvironmentIdType;
   readonly projectId: ProjectId | null;
+  readonly selectedRoomId?: string | undefined;
 }) {
+  const gt = useGT();
   const labsEnabled = useRoomsLabsEnabled();
   const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
     ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
@@ -866,6 +873,23 @@ export function EmbeddedRoomsPage(props: {
   }
   return (
     <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {isConnected && sidebarCompact ? (
+        <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5">
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            aria-label={gt`Rooms`}
+            aria-expanded={sidebarOpen}
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            <PanelLeftIcon aria-hidden />
+            <span>
+              <T>Rooms</T>
+            </span>
+          </Button>
+        </div>
+      ) : null}
       {!isConnected ? (
         <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
           <p className="font-medium">
@@ -883,10 +907,11 @@ export function EmbeddedRoomsPage(props: {
             env: props.environmentId,
             ...(props.projectId === null ? {} : { project: props.projectId }),
           }}
-          routeRoomId={undefined}
+          routeRoomId={props.selectedRoomId}
           sidebarCompact={sidebarCompact}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
+          showListWhenEmpty
         />
       )}
     </div>

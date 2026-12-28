@@ -17,9 +17,9 @@ import { useSidebarHasBackdrop } from "../SidebarStageBackdrop";
 import {
   buildGithubDiagnosticsIssueUrl,
   installRecentRuntimeErrorCapture,
-  reportGithubIssueViaServer,
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
+import { reportGithubIssueWithPreview } from "../../githubReportPreview";
 import { openBotCreateDialog } from "../rooms/botCreateDialogStore";
 import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
@@ -108,6 +108,9 @@ export function SidebarFunctionCardView(props: {
             title: gt`Matching issue already uploaded`,
             actionProps: { children: gt`View issue`, onClick: () => openUrl(issueUrl) },
           });
+          return;
+        }
+        if (result.reason === "cancelled") {
           return;
         }
         openUrl(result.fallbackUrl);
@@ -218,7 +221,7 @@ function ConnectedSidebarFunctionCard(props: {
           : null
       }
       buildReportUrl={() => buildGithubDiagnosticsIssueUrl(report)}
-      onUploadReport={() => reportGithubIssueViaServer(report)}
+      onUploadReport={() => reportGithubIssueWithPreview(report)}
     />
   );
 }

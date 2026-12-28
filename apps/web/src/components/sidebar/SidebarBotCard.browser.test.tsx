@@ -8,6 +8,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { SidebarBotCardView } from "./SidebarBotCard";
 import type { SidebarBotCardModel, SidebarRoomRowModel } from "./sidebarBotCards.logic";
+import { toastManager } from "../ui/toast";
 import { SidebarFunctionCardView } from "./SidebarFunctionCard";
 
 const card = (overrides: Partial<SidebarBotCardModel>): SidebarBotCardModel => ({
@@ -163,5 +164,34 @@ describe("SidebarFunctionCardView", () => {
     await expect
       .element(page.getByRole("button", { name: "Report error to GitHub" }))
       .toBeVisible();
+  });
+
+  it("returns quietly without opening fallback URL or warning toast when preview upload is cancelled", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const toastSpy = vi.spyOn(toastManager, "add");
+    try {
+      const onUploadReport = vi.fn().mockResolvedValue({
+        uploaded: false,
+        reason: "cancelled" as const,
+        fallbackUrl: "https://github.com/example/fallback",
+        collectedServerFailures: 0,
+      });
+      await using _screen = await render(
+        <SidebarFunctionCardView {...functions} onUploadReport={onUploadReport} />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Report error to GitHub" }));
+      await vi.waitFor(() => {
+        expect(onUploadReport).toHaveBeenCalledOnce();
+      });
+      // Wait for the microtask chain (.then/.finally) to finish re-enabling the button.
+      await expect
+        .element(page.getByRole("button", { name: "Report error to GitHub" }))
+        .toBeEnabled();
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+      toastSpy.mockRestore();
+    }
   });
 });
