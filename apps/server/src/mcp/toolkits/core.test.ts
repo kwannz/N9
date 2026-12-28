@@ -247,7 +247,7 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
         );
     const localImagePages = [
       '<img src="/n9-missing-dir/private.png">',
-      '<p title="<head>">"/n9-missing-dir/private.png"</p>',
+      '<p title="<head>"><img src="/n9-missing-dir/private.png"></p>',
     ];
     for (const name of ["html_preview", "html_render"]) {
       for (const html of localImagePages) {
