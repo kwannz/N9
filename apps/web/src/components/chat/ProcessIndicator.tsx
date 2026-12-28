@@ -3,6 +3,8 @@
 // 反向状态：改路由先取消当前运行再启动新 playbook；关闭即取消当前运行；开关持久化 processModeByThread[threadId]。
 // 不变量：Workflows 关闭时不显示模式开关；显示值只来自服务端已投影的运行数据与设置。
 
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import {
@@ -30,6 +32,9 @@ export interface ThreadProcessRun {
   readonly workflow: string;
   readonly step: string;
 }
+
+// On a phone the header's room goes to the thread title; the tooltip and screen readers keep this.
+const BADGE_TEXT_CLASS = "sr-only @md/mode-header:not-sr-only";
 
 /** 线程头部的紧凑流程徽标；点击打开该运行的运行页，旁边的菜单改路由或关闭流程。 */
 export function ProcessIndicator({
@@ -95,7 +100,7 @@ export function ProcessIndicator({
     toastManager.add({
       type: "error",
       title: gt`Could not start the process`,
-      description: error instanceof Error ? error.message : gt`An error occurred.`,
+      description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
     });
   };
   const changeRoute = (route: string) => {
@@ -137,7 +142,7 @@ export function ProcessIndicator({
       toastManager.add({
         type: "error",
         title: gt`Could not change process mode`,
-        description: error instanceof Error ? error.message : gt`An error occurred.`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     });
   };
@@ -180,15 +185,17 @@ export function ProcessIndicator({
           <Badge variant="info" size="sm">
             <span className="inline-flex items-center gap-1">
               <WorkflowIcon aria-hidden className="size-3" />
-              {waitingForPerson ? (
-                <T>
-                  Process: <Var>{shown.workflow}</Var> · waiting for you
-                </T>
-              ) : (
-                <T>
-                  Process: <Var>{shown.workflow}</Var>
-                </T>
-              )}
+              <span className={BADGE_TEXT_CLASS}>
+                {waitingForPerson ? (
+                  <T>
+                    Process: <Var>{shown.workflow}</Var> · waiting for you
+                  </T>
+                ) : (
+                  <T>
+                    Process: <Var>{shown.workflow}</Var>
+                  </T>
+                )}
+              </span>
             </span>
           </Badge>
         </SharedTooltipTrigger>
@@ -243,7 +250,9 @@ export function ProcessIndicator({
           <Badge variant={processModeOn ? "info" : "outline"} size="sm">
             <span className="inline-flex items-center gap-1">
               <WorkflowIcon aria-hidden className="size-3" />
-              {processModeOn ? <T>Process mode: on</T> : <T>Process mode: off</T>}
+              <span className={BADGE_TEXT_CLASS}>
+                {processModeOn ? <T>Process mode: on</T> : <T>Process mode: off</T>}
+              </span>
             </span>
           </Badge>
         </SharedTooltipTrigger>

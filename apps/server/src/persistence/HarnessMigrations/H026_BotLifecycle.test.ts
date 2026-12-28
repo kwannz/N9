@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
-import { runForkMigrations } from "../ForkMigrations.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 
 const specJson = JSON.stringify({
   persona: "Engineer",
@@ -151,14 +151,14 @@ describe("F026 Bot lifecycle migration", () => {
           '["room.read_timeline"]', NULL, NULL, ${now}, NULL, NULL, ${now}, ${now}
         )
       `;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 26`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 26`;
       yield* sql`DROP INDEX IF EXISTS idx_room_member_instances_source_bot`;
       yield* sql`DROP INDEX IF EXISTS idx_room_member_instances_source_bot_lookup`;
       yield* sql`ALTER TABLE room_member_instances DROP COLUMN source_bot_id`;
       yield* sql`DROP TABLE bot_threads`;
       yield* sql`DROP TABLE bot_memory_notes`;
       yield* sql`DROP TABLE bots`;
-      yield* runForkMigrations();
+      yield* runHarnessMigrations();
       const columns = yield* sql<{ readonly name: string }>`
         SELECT name FROM pragma_table_info('room_member_instances')
       `;

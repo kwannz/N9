@@ -24,6 +24,11 @@ import type { SourceControlProcessInput } from "@n9tools/source-control-core/ser
 
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import {
+  gitSubcommand,
+  makeRepositoryProgramCheck,
+  withoutDiffPrograms,
+} from "./repositoryPrograms.ts";
 
 export interface VcsProcessInput {
   readonly operation: string;
@@ -65,6 +70,8 @@ export class VcsProcess extends Context.Service<
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
+// `git ls-files --stage` of a very large repository.
+export const REPOSITORY_LISTING_MAX_BYTES = 256 * 1024 * 1024;
 const VCS_PROCESS_CONCURRENCY = 8;
 // Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
 const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
@@ -158,9 +165,62 @@ const SERVER_GIT_CONFIG = [
   ["gc.auto", "0"],
 ] as const;
 
-export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
+// Both name programs a copied repository's own config can set, and `git show` starts either one.
+const REPOSITORY_PROGRAMS_OFF = [
+  ["core.fsmonitor", "false"],
+  ["log.showSignature", "false"],
+] as const;
+
+/** Git 2.55's per-event switches also cover hooks that only a later include defines. */
+const HOOKS_OFF = [
+  ["core.hooksPath", "/dev/null"],
+  ["hook.post-index-change.enabled", "false"],
+  ["hook.reference-transaction.enabled", "false"],
+  ["hook.post-checkout.enabled", "false"],
+] as const;
+
+/**
+ * Git actions a person asks for, whose hooks are theirs to expect. With any other subcommand N9 only
+ * looks at the repository or keeps its own index, refs and checkpoints, so no hook runs.
+ */
+const HOOKED_SUBCOMMANDS = new Set([
+  "am",
+  "branch",
+  "checkout",
+  "cherry-pick",
+  "clone",
+  "commit",
+  "fetch",
+  // Starts one hook by name, for a worktree N9 made without `git worktree add`.
+  "hook",
+  "merge",
+  "pull",
+  "push",
+  "rebase",
+  "revert",
+  "stash",
+  "submodule",
+  "switch",
+  "tag",
+  "worktree",
+  // These say where the hooks are.
+  "config",
+  "rev-parse",
+]);
+
+export const serverGitConfigEnv = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  args: ReadonlyArray<string>,
+) => {
   const added: NodeJS.ProcessEnv = {};
-  for (const [key, value] of SERVER_GIT_CONFIG) {
+  const subcommand = gitSubcommand(args);
+  const hooksOff = subcommand !== undefined && !HOOKED_SUBCOMMANDS.has(subcommand);
+  for (const [key, value] of [
+    ...SERVER_GIT_CONFIG,
+    ...REPOSITORY_PROGRAMS_OFF,
+    ...(hooksOff ? HOOKS_OFF : []),
+  ]) {
     Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
   }
   return added;
@@ -239,6 +299,7 @@ const canRetryFullFsync = (stderr: string) =>
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
+  const checkRepositoryPrograms = yield* makeRepositoryProgramCheck;
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
   const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
   const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
@@ -260,7 +321,7 @@ export const make = Effect.gen(function* () {
     const execution = processRunner
       .run({
         command: input.command,
-        args: input.args,
+        args: input.command === "git" ? withoutDiffPrograms(input.args) : input.args,
         cwd: input.cwd,
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
@@ -274,7 +335,12 @@ export const make = Effect.gen(function* () {
           // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
           ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           ...input.env,
-          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
+          // Forge CLIs start Git themselves, so they take the same settings.
+          ...serverGitConfigEnv(
+            { ...process.env, ...input.env },
+            hostPlatform,
+            input.command === "git" ? input.args : [],
+          ),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
@@ -410,7 +476,49 @@ export const make = Effect.gen(function* () {
     } satisfies VcsProcessOutput;
   });
 
+  const refuseUntrustedPrograms = Effect.fnUntraced(function* (input: VcsProcessInput) {
+    const context = {
+      operation: input.operation,
+      command: input.command,
+      cwd: input.cwd,
+      argumentCount: input.args.length,
+    };
+    const refusal = yield* checkRepositoryPrograms(
+      { cwd: input.cwd, args: input.args, env: input.env ?? {} },
+      ({ cwd, args, nested }) =>
+        spawn(
+          {
+            operation: "VcsProcess.repositoryPrograms",
+            command: "git",
+            cwd,
+            args,
+            env: {
+              ...input.env,
+              ...(nested ? unsetInheritedRepositoryEnv(input.env ?? {}, hostPlatform) : {}),
+              GIT_CONFIG: undefined,
+            },
+            maxOutputBytes: REPOSITORY_LISTING_MAX_BYTES,
+            outputMode: "error",
+          },
+          context,
+        ).pipe(
+          Effect.map(({ code, stdout }) =>
+            code === 0 || (code === 1 && stdout === "") ? stdout : null,
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+    );
+    if (refusal === null) return;
+    return yield* new VcsProcessExitError({
+      ...context,
+      exitCode: 128,
+      detail: refusal,
+      failureKind: "command-failed",
+    });
+  });
+
   const run = Effect.fn("VcsProcess.run")(function* (input: VcsProcessInput) {
+    if (input.command === "git") yield* refuseUntrustedPrograms(input);
     const bounded = vcsProcesses.withPermits(1)(runUnbounded(input));
     if (
       input.command === "git" &&

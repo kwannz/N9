@@ -1,6 +1,7 @@
 import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
+  AuthEnvironmentScope,
   AuthFilesystemReadScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -36,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 
 import {
+  localUrlsToProbe,
   RPC_REQUIRED_SCOPES,
   requiredScopeForRpcMethod,
   requiredScopeForDeviceList,
@@ -149,6 +151,14 @@ it("requires operate permission for tool updates even alongside a read-only chec
     AuthOrchestrationOperateScope,
   );
   expect(requiredScopeForDeviceList({ updateTool: "hub" })).toBe(AuthOrchestrationOperateScope);
+});
+
+it("probes a caller's local URLs only for a session that can act on this host", () => {
+  const urls = ["http://127.0.0.1:4999/admin/reset"];
+  const acting = ["preview:operate", "orchestration:operate", "terminal:operate"];
+  for (const scope of AuthEnvironmentScope.literals) {
+    expect(localUrlsToProbe([scope], urls), scope).toEqual(acting.includes(scope) ? urls : []);
+  }
 });
 
 describe("RPC scope middleware", () => {

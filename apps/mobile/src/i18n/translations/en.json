@@ -1,4 +1,5 @@
 {
+  "f82afe8f2fe3059d": ["N9 could not set up ", ["host"], " over SSH"],
   "000365af57580164": "Confusing",
   "0014ce0aaf1bd68a": "Read-only",
   "0014fd338f658c7e": "Quit the browser first so its cookie database can be read.",
@@ -3948,6 +3949,27 @@
   "499860ca38e0c4e4": "Privacy",
   "4999654db9f660b2": "Back to document",
   "499d4cb718be8538": "Usage limit reached",
+  "33f26ea7b031bbfb": "none",
+  "17ede0ea6f71c1d8": "Provider turn failed.",
+  "55701c8a200013d1": "Provider turn failed to start",
+  "e7bb9555dc4e98ef": "Cancelled because the server restarted before the provider work completed.",
+  "c89d03ca6e331752": "Cancelled because the server shut down before the provider work completed.",
+  "100183e87c4804c4": "Workspace preparation failed",
+  "06f602f35d194ed2": "The server stopped before the worktree was ready. Retry to set it up.",
+  "35e878cc631ba370": "N9 restarted and resumed this turn",
+  "3dc146635610f3cf": "N9 restarted and stopped background work",
+  "8ff8d6c544d1bcf7": "The agent runtime exited and stopped background work",
+  "0d99f6e2c6900126": "Background activity updated",
+  "76771f5e67eaabb8": "Resumed thread",
+  "80779979a4bb275b": "Stop hook asked Claude to continue",
+  "1a6ead0d11aacdfa": "Text generation failed in generateBranchName: No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
+  "967edd3d638d5354": "git checkout failed",
+  "ea185da54229c059": "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.",
+  "f864719f851ba190": "Git index is locked. Status will resume when the index lock is removed.",
+  "e2dc5cf7a7da680d": "Git's index is locked. Wait for other Git operations to finish, then try again.",
+  "14eeb79cde570d4b": "The remote has commits this branch doesn't have. Pull or rebase, then push again.",
+  "be708d37b22dab19": "The remote rejected the push. Push this branch from a terminal to see the server's message.",
+  "61b116fe3a57e744": ["Could not rename the worktree branch, so it stays ", ["branch"], "."],
   "49b406b255637447": "Preview limited to files under 50 MB.",
   "49bca132e5515463": "Rewriting guide",
   "49be54dbb30869ff": [["hours"], "h ", ["seconds"], "s"],
@@ -4761,7 +4783,6 @@
   "5a190a1ff9c1bfeb": "Headings",
   "5a1f61c9b646f88c": ["Send microphone audio to ", ["environment"], "?"],
   "5a260e8fb05a491b": ["Failed to read '", ["name"], "'."],
-  "5a49f24cae1f5d78": "Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.",
   "5a5b5cef22274c05": "Convert to draft",
   "5a6566c6fd40da9c": "You do not have permission to manage providers on this environment.",
   "5a6ecd53c23f1ef1": [["address"], " · paired directly"],
@@ -5137,6 +5158,11 @@
     "Remote environment endpoint returned an invalid response from ",
     ["url"],
     "."
+  ],
+  "bc78404bd41f6593": [
+    "Could not reach ",
+    ["origin"],
+    ". Check the address, and that N9 is running there."
   ],
   "621572aad5273a78": "The thread could not be pinned.",
   "62180f6d3648fd2f": "No messages waiting in this queue.",
@@ -11564,6 +11590,7 @@
   "d088fc4cfe27790b": ["Restart agent ", ["title"]],
   "d08ab04f7b784240": "Cached environments",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
+  "0b847d8f59e2e9be": "This was interrupted before it finished. Check whether it went through, then try again.",
   "d0a56145cb89b208": "Waiting on a subagent",
   "d0a666fc240c218c": "Next Wednesday",
   "d0afd5296ea5b685": ["Failed ", ["program"]],
@@ -14393,5 +14420,44 @@
       }
     ]
   ],
-  "5460814064ad10b2": "Run a command on a linked machine"
+  "5460814064ad10b2": "Run a command on a linked machine",
+  "3ff5fd20b1c79acb": "Sends usage data to your Berserk gateway, linked to your account: version, OS, feature names, durations, error kinds and request ids. Never prompts, replies, code, file paths, repository names or commands.",
+  "5ea671b718c8311f": ["Expand ", ["name"]],
+  "9af1bc483925f286": ["Collapse ", ["name"]],
+  "d410bd202b803e05": "Favorites",
+  "4aba6b8ab9dc0484": "Light",
+  "cfa1cbe98de1978a": "Dark",
+  "609b78511d296e2e": "This environment was paired over an encrypted address, and plain http would send its sign-in unencrypted. Use an https address, or pair again at the new one.",
+  "3ca0cf6b7c7f975b": [
+    "Waiting for ",
+    ["machine"],
+    " to confirm that the thread arrived. If it stays offline, fork the thread to go on here."
+  ],
+  "a90c3e2fea86a3bb": ["Another N9 install answers at ", ["host"], "'s address"],
+  "c5a2c91a59b070a9": [
+    "Check that this address still belongs to ",
+    ["host"],
+    ". It can change hands, for example on another network."
+  ],
+  "d22b463431957747": [
+    "If N9 was reinstalled on ",
+    ["host"],
+    ", remove it from this device and add it again."
+  ],
+  "badc265f7b73acab": [
+    "Paused: the agent is signed out or out of credit. Fix that, then resume. Last error: ",
+    ["error"]
+  ],
+  "6d361b5c9340a476": [
+    "Paused after ",
+    ["failures"],
+    " failed runs in a row. Last error: ",
+    ["error"]
+  ],
+  "8b51b6500a815b76": [
+    "This folder is not trusted, so the agent ran without the settings it brings: ",
+    ["files"],
+    ". To load them, trust the folder in the project's settings in the web or desktop app."
+  ],
+  "ff5d16b9be6f60e9": "Until then, your own Claude hooks run in an empty folder, not in the project."
 }

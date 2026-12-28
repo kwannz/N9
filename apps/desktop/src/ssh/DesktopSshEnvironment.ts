@@ -1,5 +1,5 @@
 // 职责：封装桌面端 SSH 远程环境发现、建连、隧道管理与运行时安装参数解析。
-// 边界：连接 Electron 窗口密码提示/电源恢复与 @n9tools/ssh；不直接发起网络下载。
+// 边界：连接 Electron 窗口密码提示与 @n9tools/ssh；不直接发起网络下载。
 // 不变量：releaseBaseUrl 通过 resolveReleaseBaseUrlEnv 解析，非空非受信值原样透传以下游 fail-closed。
 import type {
   DesktopDiscoveredSshHost,
@@ -38,7 +38,6 @@ import * as Electron from "electron";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
-import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
 
@@ -78,6 +77,7 @@ export class DesktopSshEnvironment extends Context.Service<
     readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
     readonly disconnectEnvironment: (
       target: DesktopSshEnvironmentTarget,
+      options?: { readonly revokeSessionId?: string },
     ) => Effect.Effect<void, DesktopSshEnvironmentOperationError>;
     readonly closeAllTunnels: Effect.Effect<void>;
   }
@@ -191,11 +191,6 @@ export const make = Effect.gen(function* () {
   const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
   const runtimeContext = yield* Effect.context<DesktopSshEnvironmentRuntimeServices>();
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
-  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
-  const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-  yield* powerMonitor.onSimpleEvent("resume", () => {
-    runSync(manager.markTunnelsUnverified);
-  });
 
   return DesktopSshEnvironment.of({
     discoverHosts: Effect.fn("desktop.ssh.discoverHosts")(function* (input) {
@@ -213,8 +208,8 @@ export const make = Effect.gen(function* () {
     ),
     finishTunnelClaim: manager.finishTunnelClaim,
     disconnectEnvironment: Effect.fn("desktop.ssh.disconnectEnvironment")(
-      function* (target) {
-        return yield* manager.disconnectEnvironment(target);
+      function* (target, options) {
+        return yield* manager.disconnectEnvironment(target, options);
       },
       Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
       Effect.provide(runtimeContext),

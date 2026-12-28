@@ -52,6 +52,7 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 
 - [Working with threads](./thread-sidebar.md) — Starting threads, scratch threads, pinning, settling, snoozing, archiving, and side chats.
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
+- [Canvas](./canvas.md) — Arranging images and videos on a board, ordering clips on a timeline, and asking the agent to edit them.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
 - [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
@@ -120,6 +121,6 @@ N9 is an open-source control plane for coding agents. It gives the coding agents
 - [Usage and limits](./usage.md) — Token/cost tracking, custom model pricing, pooled subscription quotas, CLIProxyAPI hubs, and HTTP quota sources.
 - [Maintenance, power, and diagnostics](./diagnostics.md) — Background activity profiles, keep awake, Diagnostics UI, and `n9 trace`.
 - [CLI reference (`n9`)](./cli.md) — Complete overview of `n9` subcommands.
-- [Data and telemetry](./telemetry.md) — Opt-in anonymous usage data, what it contains, and how to turn it off; diagnostics stay local.
+- [Data and telemetry](./telemetry.md) — What N9 sends to your Berserk gateway, what it never sends, and how to turn it off.
 - [Triage an issue](./triage.md) — Letting an agent investigate an N9 bug and draft an issue.
 - [Managed policy](./managed-policy.md) — Machine-wide enterprise configuration via JSON, macOS profiles, and Windows GPO/registry.

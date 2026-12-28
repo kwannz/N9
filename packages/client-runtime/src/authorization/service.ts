@@ -11,8 +11,10 @@ import { RelayEnvironmentConnectScope } from "@n9tools/contracts/relay";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import { withRelayClientTracing } from "@n9tools/shared/relayTracing";
 import {
+  endRemoteSession,
   exchangeRemoteDpopAccessToken,
   type RemoteEnvironmentAuthError,
+  REVOKE_CURRENT_SESSION_PATH,
   resolveDirectBearerWebSocketConnection,
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
@@ -24,7 +26,7 @@ import {
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "../connection/errors.ts";
-import { DpopConnectionCredential } from "../connection/catalog.ts";
+import { type ConnectionCredential, DpopConnectionCredential } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import {
   ConnectionBlockedError,
@@ -112,6 +114,15 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
       Extract<PreparedHttpAuthorization, { readonly _tag: "Dpop" }>,
       ConnectionAttemptError
     >;
+    /**
+     * Ends the session of a saved address on its host, for an environment being removed. Hosts
+     * that cannot do this fail like any other request.
+     */
+    readonly endDirectSession: (input: {
+      readonly expectedEnvironmentId: EnvironmentId;
+      readonly httpBaseUrl: string;
+      readonly credential: ConnectionCredential;
+    }) => Effect.Effect<void, ConnectionAttemptError>;
     readonly authorizeDpopHttp: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly rejectedAccessToken?: string;
@@ -578,6 +589,34 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const proofError = (detail: string) => () =>
     new ConnectionBlockedError({ reason: "configuration", ...translatableDetail(detail) });
 
+  const directProof = (httpBaseUrl: string, path: string, accessToken?: string) =>
+    signer
+      .createProof({
+        method: "POST",
+        url: environmentEndpointUrl(httpBaseUrl, path),
+        ...(accessToken === undefined ? {} : { accessToken }),
+      })
+      .pipe(
+        Effect.mapError(proofError(msg("Could not create the environment authorization proof."))),
+      );
+
+  const renewDirect = Effect.fnUntraced(function* (httpBaseUrl: string, accessToken: string) {
+    const access = yield* exchangeRemoteDpopAccessToken({
+      httpBaseUrl,
+      credential: accessToken,
+      credentialType: AuthAccessTokenType,
+      dpopProof: yield* directProof(httpBaseUrl, "/oauth/token"),
+    }).pipe(
+      Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.withSpan("environment.authorization.directRenewal"),
+    );
+    return new DpopConnectionCredential({
+      accessToken: access.access_token,
+      expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
+    });
+  });
+
   // Requests for the same credential share a renewal without waiting on other hosts.
   const directDpopToken = Effect.fn("clientRuntime.connection.remote.directDpopToken")(function* (
     connection: DirectDpopConnection,
@@ -598,33 +637,40 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         ) {
           return current;
         }
-        const proof = yield* signer
-          .createProof({
-            method: "POST",
-            url: environmentEndpointUrl(connection.httpBaseUrl, "/oauth/token"),
-          })
-          .pipe(
-            Effect.mapError(
-              proofError(msg("Could not create the environment authorization proof.")),
-            ),
-          );
-        const access = yield* exchangeRemoteDpopAccessToken({
-          httpBaseUrl: connection.httpBaseUrl,
-          credential: current.accessToken,
-          credentialType: AuthAccessTokenType,
-          dpopProof: proof,
-        }).pipe(
-          Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.withSpan("environment.authorization.directRenewal"),
-        );
-        const renewed = new DpopConnectionCredential({
-          accessToken: access.access_token,
-          expiresAtEpochMs: (yield* Clock.currentTimeMillis) + access.expires_in * 1_000,
-        });
+        const renewed = yield* renewDirect(connection.httpBaseUrl, current.accessToken);
         yield* credentials.put(connection.connectionId, renewed);
         return renewed;
       }),
+    );
+  });
+
+  const endDirectSession: RemoteEnvironmentAuthorization["Service"]["endDirectSession"] = Effect.fn(
+    "clientRuntime.connection.remote.endDirectSession",
+  )(function* ({ expectedEnvironmentId, httpBaseUrl, credential }) {
+    yield* verifyDirectEndpoint({
+      expectedEnvironmentId,
+      httpBaseUrl,
+      connectionMethod: "direct",
+    });
+    if (credential._tag === "BearerConnectionCredential") {
+      return yield* endRemoteSession(httpBaseUrl, {
+        authorization: `Bearer ${credential.token}`,
+      }).pipe(
+        Effect.mapError((error) => mapRemoteEnvironmentError(error, "direct")),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+      );
+    }
+    // An expired token no longer signs in, but its session could still be renewed.
+    const { accessToken } =
+      credential.expiresAtEpochMs > (yield* Clock.currentTimeMillis)
+        ? credential
+        : yield* renewDirect(httpBaseUrl, credential.accessToken);
+    yield* endRemoteSession(httpBaseUrl, {
+      authorization: `DPoP ${accessToken}`,
+      dpop: yield* directProof(httpBaseUrl, REVOKE_CURRENT_SESSION_PATH, accessToken),
+    }).pipe(
+      Effect.mapError((error) => mapRemoteDpopEnvironmentError(error, "direct")),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
     );
   });
 
@@ -816,6 +862,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       return authorizeDpop(input);
     }),
     authorizeDirectDpop,
+    endDirectSession,
     authorizeDirectDpopHttp: Effect.fn("environment.authorization.directHttp")(
       function* (connection, rejectedAccessToken) {
         const credential = yield* directDpopToken(connection, rejectedAccessToken);

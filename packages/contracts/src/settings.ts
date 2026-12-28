@@ -1480,6 +1480,9 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+/** Raise it when what N9 sends changes, so everyone is told again before anything new is sent. */
+export const TELEMETRY_NOTICE_VERSION = 1;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1509,8 +1512,10 @@ export const ServerSettings = Schema.Struct({
   automaticProviderUpdates: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The desktop app installs a missing Claude Code and Codex the first time it runs. */
   installAgentsOnFirstRun: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Opt-in anonymous usage events to the build owner's analytics project; see docs/user/telemetry.md. */
-  productAnalyticsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Usage data for the signed-in Berserk gateway, on unless turned off; see docs/user/telemetry.md. */
+  productAnalyticsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The `TELEMETRY_NOTICE_VERSION` the user has answered; nothing is sent while it is older. */
+  telemetryNoticeSeen: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),
@@ -2309,6 +2314,7 @@ export const ServerSettingsPatch = Schema.Struct({
   automaticProviderUpdates: Schema.optionalKey(Schema.Boolean),
   installAgentsOnFirstRun: Schema.optionalKey(Schema.Boolean),
   productAnalyticsEnabled: Schema.optionalKey(Schema.Boolean),
+  telemetryNoticeSeen: Schema.optionalKey(Schema.Number),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),

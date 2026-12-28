@@ -205,6 +205,8 @@ export interface McpInvocationScope {
   readonly roomMember?: boolean;
   /** Live room member instance access resolved per MCP request. */
   readonly roomAccess?: McpRoomAccess | undefined;
+  /** True once this session has found its thread's canvas open; `/mcp` reads it per request. */
+  readonly canvasOffered?: boolean;
   /**
    * The origin this `/mcp` request reached, e.g. an N9 Connect tunnel. Hosted clients cannot
    * see the URL they were configured with, so links they must fetch carry it. Unset in-process.
@@ -321,6 +323,13 @@ export const hiddenUnlessRoomMember = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread !== undefined && scope.roomMember === true;
+};
+
+/** `McpSchema.EnabledWhen` for canvas_edit: only a thread whose canvas was open is offered it. */
+export const hiddenUnlessCanvasOffered = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread !== undefined && scope.canvasOffered === true;
 };
 
 /** `McpSchema.EnabledWhen` for thread group tools. Discovery only: the handler refuses the call too. */

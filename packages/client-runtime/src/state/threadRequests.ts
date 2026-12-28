@@ -97,6 +97,8 @@ export interface ThreadPendingApproval {
   readonly options?: ReadonlyArray<ProviderApprovalOption>;
   readonly responseCapability: "live" | "not_resumable";
   readonly supportsFeedback?: boolean;
+  /** The request's timeline card is missing, so what the agent said about the request is unknown. */
+  readonly unexplained?: true;
 }
 
 /** @public */
@@ -120,6 +122,8 @@ export function canStopAskingInThread(input: {
     (!supportedRuntimeModes?.length || supportedRuntimeModes.includes("full-access")) &&
     input.capabilities?.stopAskingInThread === true &&
     input.approval.responseCapability === "live" &&
+    // The server refuses to stop asking without the card, which says if full access asks too.
+    input.approval.unexplained !== true &&
     isApprovalSkippedByFullAccess(input.approval) &&
     isRuntimeModeAbove("full-access", input.runtimeMode) &&
     !isRuntimeModeAbove("full-access", input.managedPolicy?.limits?.maxRuntimeMode)
@@ -608,6 +612,7 @@ export function derivePendingThreadRequests(
         ? { options: item.options }
         : {}),
       responseCapability: responseCapability === "live" ? "live" : "not_resumable",
+      ...(item === undefined ? { unexplained: true as const } : {}),
       ...(request.responseCapability.type === "live" && request.responseCapability.supportsFeedback
         ? { supportsFeedback: true }
         : {}),

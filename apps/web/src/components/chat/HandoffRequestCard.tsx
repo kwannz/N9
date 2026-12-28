@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
@@ -131,7 +132,7 @@ function PendingHandoffRequest(props: {
     });
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
+    setError(thrownErrorMessage(failure, m) ?? gt`The thread could not be moved.`);
   };
   const disabled = submitting || !canMove;
 

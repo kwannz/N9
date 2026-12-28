@@ -187,7 +187,7 @@ export const pl: Messages = {
           },
           {
             q: "Czy N9 zbiera telemetrię?",
-            a: "Ta wersja nie wysyła zdarzeń użycia, raportów awarii ani śladów połączeń.",
+            a: "Tak, dla bramki Berserk, do której się logujesz: wersja, system, nazwy funkcji, czasy, rodzaje błędów i identyfikatory żądań, powiązane z Twoim kontem. Nigdy prompty, odpowiedzi, kod, ścieżki plików ani nazwy repozytoriów. N9 najpierw o tym informuje, a wyłączysz to w powiadomieniu, w ustawieniach lub poleceniem `n9 telemetry off`.",
           },
         ],
       },
@@ -231,7 +231,7 @@ export const pl: Messages = {
       },
       {
         lead: "Twój kod zostaje lokalnie.",
-        rest: "Bez telemetrii i bez hostowanego przekaźnika w tej wersji.",
+        rest: "Dane o użyciu nigdy nie zawierają kodu i wyłączysz je jednym przełącznikiem.",
       },
       { lead: "Szybkość to funkcja.", rest: "Mierzymy ją, a zgubiona klatka to dla nas bug." },
       { lead: "Kod jest otwarty.", rest: "Nie podoba Ci się coś? Zmień to." },

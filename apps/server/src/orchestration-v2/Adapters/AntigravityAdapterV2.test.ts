@@ -417,6 +417,7 @@ describe("AntigravityAdapterV2 profile MCP wait", () => {
         const runtime = yield* flavor.makeRuntime({
           cwd: profileDirectory,
           mcpServers: [],
+          runtimePolicy: {},
         } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
         const dispatched = yield* Deferred.make<void>();
         const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
@@ -577,6 +578,7 @@ describe("AntigravityAdapterV2 plugin MCP wait", () => {
       const runtime = yield* flavor.makeRuntime({
         cwd: profileDirectory,
         mcpServers: [],
+        runtimePolicy: {},
       } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
       const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }), {
         startImmediately: true,
@@ -6004,3 +6006,76 @@ describe("AntigravityAdapterV2 mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
+  "AntigravityAdapterV2 in a folder nobody trusted",
+  (it) => {
+    it.effect("starts agy in an empty folder of its own and deletes it with the session", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const project = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-untrusted-" });
+        const started: Array<{ readonly cwd: string; readonly extraRoots: unknown }> = [];
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-untrusted-test"),
+          random: undefined as never,
+          fileSystem,
+          path,
+          host: undefined as never,
+          selfInvocation: undefined as never,
+          makeRuntime: ({ cwd, extraRoots }) =>
+            Effect.sync(() => {
+              started.push({ cwd, extraRoots });
+              return {} as AcpSessionRuntime.AcpSessionRuntime["Service"];
+            }),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const startWith = (files: ReadonlyArray<string> | undefined) =>
+          flavor.makeRuntime({
+            cwd: project,
+            extraRoots: ["/elsewhere/docs"],
+            mcpServers: [],
+            runtimePolicy: files === undefined ? {} : { untrustedFolder: { files } },
+          } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* startWith([".agents"]);
+            yield* startWith([".agents"]);
+            const [first, second] = started;
+            for (const { cwd, extraRoots } of [first!, second!]) {
+              assert.notStrictEqual(cwd, project);
+              assert.deepStrictEqual(yield* fileSystem.readDirectory(cwd), []);
+              assert.isUndefined(extraRoots);
+            }
+            // What one session leaves there would otherwise run for the next.
+            assert.notStrictEqual(first!.cwd, second!.cwd);
+          }),
+        );
+        for (const { cwd } of started) assert.isFalse(yield* fileSystem.exists(cwd));
+
+        // What the agent wrote there by mistake may be the user's only copy.
+        started.length = 0;
+        yield* Effect.scoped(
+          Effect.andThen(
+            startWith([".agents"]),
+            Effect.suspend(() =>
+              fileSystem.writeFileString(`${started[0]!.cwd}/report.md`, "work"),
+            ),
+          ),
+        );
+        const kept = started[0]!.cwd;
+        assert.strictEqual(yield* fileSystem.readFileString(`${kept}/report.md`), "work");
+        yield* fileSystem.remove(kept, { recursive: true });
+
+        started.length = 0;
+        yield* Effect.scoped(startWith(undefined));
+        assert.deepStrictEqual(
+          started.map(({ cwd }) => cwd),
+          [project],
+        );
+      }).pipe(Effect.scoped),
+    );
+  },
+);

@@ -169,6 +169,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./scheduled-task-auto-pause": {
+      "types": "./src/scheduledTaskAutoPause.ts",
+      "default": "./src/scheduledTaskAutoPause.ts"
+    },
     "./scheduled-task-destination": {
       "types": "./src/scheduledTaskDestination.ts",
       "default": "./src/scheduledTaskDestination.ts"
@@ -416,6 +420,10 @@
     "./state/peerPairingCode": {
       "types": "./src/state/peerPairingCode.ts",
       "default": "./src/state/peerPairingCode.ts"
+    },
+    "./state/canvas": {
+      "types": "./src/state/canvas.ts",
+      "default": "./src/state/canvas.ts"
     },
     "./state/preview": {
       "types": "./src/state/preview.ts",

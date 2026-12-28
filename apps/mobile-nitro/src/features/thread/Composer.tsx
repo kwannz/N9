@@ -92,6 +92,7 @@ import {
   clearComposerDraft,
   composerDraftContext,
   freshSessionAtom,
+  holdSentDraft,
   readComposerDraft,
   restoreComposerDraft,
   setComposerDraftText,
@@ -200,6 +201,7 @@ function sameTrigger(a: ComposerTrigger | null, b: ComposerTrigger | null): bool
 
 function RoundButton(props: {
   readonly icon: string;
+  readonly label: string;
   readonly onPress: () => void;
   readonly filled: boolean;
   readonly large?: boolean;
@@ -219,9 +221,9 @@ function RoundButton(props: {
   const iconSize = props.large ? 20 : 18;
   return (
     <Pressable
-      onPress={() => {
-        if (enabled) props.onPress();
-      }}
+      accessibilityLabel={props.label}
+      disabled={!enabled}
+      onPress={props.onPress}
       layout={{
         width: props.filled && props.large ? 52 : BUTTON,
         height: BUTTON,
@@ -287,6 +289,7 @@ function SendButton(props: {
   return (
     <RoundButton
       icon={presentation.icon}
+      label={presentation.label}
       onPress={() => props.onSend()}
       filled
       large={props.large}
@@ -295,7 +298,7 @@ function SendButton(props: {
       menu={
         props.enabled && props.busy !== true && presentation.alternate !== null ? (
           <MenuOverlay
-            accessibilityTitle={m(msg("Choose how to send this message"))}
+            accessibilityTitle={presentation.label}
             items={actions.map((action) => ({
               id: action,
               title: m(FOLLOW_UP_ACTION_LABEL[action]),
@@ -446,6 +449,7 @@ function ComposerNotice(props: {
   readonly onDismiss?: () => void;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const color = props.tone === "danger" ? theme.danger : theme.muted;
   return (
     <View
@@ -470,6 +474,7 @@ function ComposerNotice(props: {
       </View>
       {props.onDismiss ? (
         <Pressable
+          accessibilityLabel={m(msg("Dismiss notice"))}
           onPress={props.onDismiss}
           layout={{ width: 32, height: 32, justifyContent: "center", alignItems: "center" }}
         >
@@ -483,9 +488,12 @@ function ComposerNotice(props: {
 /** The model the next message runs on; opens the picker. Spelled out only on a multi-line draft. */
 function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compact: boolean }) {
   const theme = useTheme();
+  const m = useMessages();
   const summary = useModelSummary(props.threadRef);
+  const model = [summary.label, summary.effortLabel].filter(Boolean).join(", ");
   return (
     <Pressable
+      accessibilityLabel={`${m(msg("Model and reasoning settings"))}, ${model}`}
       onPress={() => openModelPicker(props.threadRef)}
       layout={{
         flexDirection: "row",
@@ -960,7 +968,12 @@ export function Composer(props: {
       }
       references = uploaded.references;
     }
-    const release = takeDraftAttachments(composerKey, environmentId, sending);
+    const releaseFiles = takeDraftAttachments(composerKey, environmentId, sending);
+    let releaseText = () => {};
+    const release = () => {
+      releaseFiles();
+      releaseText();
+    };
     const settle = (failure: string | null, restoreText = true) => {
       release();
       if (failure === null) {
@@ -1002,6 +1015,7 @@ export function Composer(props: {
       settle(failure);
       return;
     }
+    releaseText = holdSentDraft(composerKey, text, records);
     clearDraft();
     editor.current?.blur();
     if (sideChat) {
@@ -1304,6 +1318,7 @@ export function Composer(props: {
       {dictation.isAvailable || dictating ? (
         <RoundButton
           icon={phase === "recording" ? "stop.fill" : "mic"}
+          label={m(phase === "recording" ? msg("Stop voice input") : msg("Start dictation"))}
           onPress={phase === "recording" ? dictation.stop : dictation.start}
           filled={false}
           large={usesLargeControls}
@@ -1322,6 +1337,7 @@ export function Composer(props: {
       ) : showStop ? (
         <RoundButton
           icon="stop.fill"
+          label={m(msg("Stop agent"))}
           onPress={onStop}
           enabled={canOperate}
           filled
@@ -1332,6 +1348,7 @@ export function Composer(props: {
       ) : showResume ? (
         <RoundButton
           icon="play"
+          label={m(msg("Resume thread"))}
           onPress={() => void resume()}
           filled
           large={usesLargeControls}

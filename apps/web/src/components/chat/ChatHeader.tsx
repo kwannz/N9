@@ -53,6 +53,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { WorkspaceModeSwitcher } from "./WorkspaceModeSwitcher";
+import type { WorkspaceMode } from "./workspaceModeStore";
 import { ProcessIndicator, type ThreadProcessRun } from "./ProcessIndicator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -66,6 +68,8 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  /** Omitted in a thread pop-out, which only shows the conversation. */
+  workspaceMode?: WorkspaceMode | undefined;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -100,6 +104,7 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
+  workspaceMode,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -289,20 +294,24 @@ export const ChatHeader = memo(function ChatHeader({
   const projectLabel = activeProject ? (
     <>
       <ProjectFavicon project={activeProject} className="size-3.5" />
-      <MiddleTruncate
-        data-slot="workspace-breadcrumb-text"
-        value={activeProjectName ?? ""}
-        showTitle={false}
-        variant="cap-aligned"
-      />
+      {/* On a phone the icon stands for the project, so the thread title has room. */}
+      <span className="hidden min-w-0 @md/mode-header:inline-flex">
+        <MiddleTruncate
+          data-slot="workspace-breadcrumb-text"
+          value={activeProjectName ?? ""}
+          showTitle={false}
+          variant="cap-aligned"
+        />
+      </span>
     </>
   ) : null;
   return (
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : "pr-36",
+        "@container/mode-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        // AgentBot has no panel controls over the header's end.
+        workspaceMode === "agentbot-anc" ? undefined : rightPanelOpen ? "pr-10" : "pr-36",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -476,6 +485,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {workspaceMode === undefined ? null : <WorkspaceModeSwitcher mode={workspaceMode} />}
     </div>
   );
 });

@@ -35,6 +35,19 @@ it.effect.each([
     change:
       "INSERT INTO fork_sql_migrations (migration_id, name) VALUES (999, 'F999_FromTheFuture')",
   },
+  {
+    history: "a renamed harness migration",
+    change: "UPDATE harness_sql_migrations SET name = 'H020_Renamed' WHERE migration_id = 20",
+  },
+  {
+    history: "a missing harness migration",
+    change: "DELETE FROM harness_sql_migrations WHERE migration_id = 20",
+  },
+  {
+    history: "a newer harness migration",
+    change:
+      "INSERT INTO harness_sql_migrations (migration_id, name) VALUES (999, 'H999_FromTheFuture')",
+  },
 ])("refuses $history with the incompatible database exit code", ({ change }) =>
   Effect.gen(function* () {
     yield* runMigrations();

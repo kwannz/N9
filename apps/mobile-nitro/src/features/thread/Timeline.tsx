@@ -5,7 +5,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
-import { formatMessageTimestamp } from "@n9tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@n9tools/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
   summarizeSubagentStatuses,
@@ -78,7 +78,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -173,9 +173,17 @@ function shortDateTimeFormat(): Intl.DateTimeFormat {
   return shortDateTime;
 }
 
+// Rows share one, since building a formatter is slow on Hermes.
+let messageTimes:
+  | { readonly locale: string; readonly format: ReturnType<typeof createMessageTimeFormatter> }
+  | undefined;
+
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+function formatMessageTime(iso: string, locale: string): string {
+  if (messageTimes?.locale !== locale) {
+    messageTimes = { locale, format: createMessageTimeFormatter(undefined, locale) };
+  }
+  return messageTimes.format(iso);
 }
 
 // apps/mobile's workRowSymbolName.
@@ -371,6 +379,7 @@ export const CopyButton = memo(function CopyButton(props: {
   readonly text: string;
   readonly size?: number;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const copied = copiedText === props.text && props.text.length > 0;
@@ -388,6 +397,7 @@ export const CopyButton = memo(function CopyButton(props: {
           };
   return (
     <Pressable
+      accessibilityLabel={m(copied ? msg("Copied") : msg("Copy message"))}
       onPress={() => {
         const text = props.text;
         if (text.length === 0) return;
@@ -427,6 +437,7 @@ const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly promptExpanded: boolean;
 }) {
+  const locale = useFormattingLocale();
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
@@ -625,7 +636,7 @@ const UserMessage = memo(function UserMessage(props: {
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {formatMessageTime(message.createdAt, locale)}
           </Text>
           {text.length > 0 ? <CopyButton text={automation ? presentation.text : shown} /> : null}
         </View>
@@ -640,6 +651,8 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
 }) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
   const theme = useTheme();
   const { threadRef, canQuote, onQuote } = useActions();
   const { message } = props.entry;
@@ -686,6 +699,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           <CopyButton text={message.text} size={30} />
           {canQuote && hasText ? (
             <Pressable
+              accessibilityLabel={m(msg("Quote message"))}
               onPress={() =>
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,
@@ -704,7 +718,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
+            {formatMessageTime(message.updatedAt, locale)}
           </Text>
         </View>
       ) : null}
@@ -1156,11 +1170,13 @@ function useOpenAgentThread() {
 
 /** apps/mobile's ThreadReadWorkLogLink: the arrow on a thread-read row that opens the thread read. */
 function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
+  const m = useMessages();
   const theme = useTheme();
   const { threadRef } = useActions();
   const openLink = useThreadLinkPress(threadRef);
   return (
     <Pressable
+      accessibilityLabel={m(msg("Open thread"))}
       onPress={() => openLink(hostedThreadLink(props.target))}
       layout={{ width: 28, height: 28, alignItems: "center", justifyContent: "center" }}
     >
@@ -1407,6 +1423,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           <CopyButton text={contents} size={30} />
           {canQuote ? (
             <Pressable
+              accessibilityLabel={m(msg("Quote in reply"))}
               onPress={() =>
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,

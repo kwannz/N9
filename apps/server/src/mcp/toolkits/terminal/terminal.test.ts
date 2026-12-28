@@ -315,6 +315,21 @@ it.live("cancelling the call here ends the whole tree there", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.live("revoking the link there ends the whole tree it is still running", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { b, onBox, spawns } = yield* setUp("full-access");
+      const call = yield* Effect.forkChild(onBox(TREE, { timeoutMs: 10_000 }));
+      yield* Deferred.await(spawns.started);
+      const [session] = yield* b.linkedSessions;
+      yield* b.auth.revokeSession(session!.sessionId);
+      expect(failureOf(yield* Fiber.join(call))).toMatchObject({ code: "capability_denied" });
+      yield* Deferred.await(spawns.released);
+      expect((yield* Ref.get(spawns.pids)).map(groupIsGone)).toEqual([true]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.live("the calling side refuses a caller without full access before anything leaves", () =>
   Effect.scoped(
     Effect.gen(function* () {

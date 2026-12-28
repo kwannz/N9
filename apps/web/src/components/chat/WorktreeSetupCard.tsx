@@ -1,7 +1,7 @@
 import { T, msg, useGT, useMessages } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { type WorktreeSetupSnapshot, type WorktreeSetupStage } from "@n9tools/contracts";
-import { worktreeSetupStageLabel } from "@n9tools/client-runtime/contract-labels";
+import { serverTextLabel, worktreeSetupStageLabel } from "@n9tools/client-runtime/contract-labels";
 import { formatDuration } from "@n9tools/shared/orchestrationTimingCopy";
 import {
   CheckIcon,
@@ -176,14 +176,15 @@ function StageRow({
   const label =
     stage.id === "setup-script" && scriptName ? scriptName : worktreeSetupStageLabel(stage.id, m);
   const running = stage.status === "running";
+  const detail = stage.detail === null ? null : serverTextLabel(stage.detail, m);
   const trailing =
     stage.status === "pending"
       ? null
       : stage.status === "skipped"
-        ? (stage.detail ?? gt({ context: "worktree setup stage status" })`skipped`)
+        ? (detail ?? gt({ context: "worktree setup stage status" })`skipped`)
         : stage.id === "checkout" && running && stage.percent !== null
           ? `${stage.percent}%`
-          : stage.detail;
+          : detail;
   return (
     <WorkLogRow
       data-worktree-setup-stage={stage.id}

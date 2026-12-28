@@ -765,6 +765,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
       return yield* (yield* current).cancel(...input);
     }),
+    cancelForRevokedLinks: Effect.flatMap(current, (service) => service.cancelForRevokedLinks),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
       return yield* (yield* current).withdraw(...input);
     }),
@@ -1059,6 +1060,7 @@ export const gate = Effect.fn("WorkflowRuntime.gate")(function* <E, R>(
     cancel: Effect.fn("Workflows.cancel")(function* (...input) {
       return yield* (yield* current).cancel(...input);
     }),
+    cancelForRevokedLinks: Effect.flatMap(current, (service) => service.cancelForRevokedLinks),
     withdraw: Effect.fn("Workflows.withdraw")(function* (...input) {
       return yield* (yield* current).withdraw(...input);
     }),

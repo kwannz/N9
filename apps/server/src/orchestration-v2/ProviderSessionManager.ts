@@ -65,6 +65,7 @@ import {
   type McpProviderSessionTools,
 } from "@n9tools/provider-core/server/mcpSession";
 import * as HostProcess from "@n9tools/shared/HostProcess";
+import * as CanvasBridge from "../mcp/CanvasBridge.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
 import {
@@ -87,6 +88,7 @@ import {
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import { type FolderAccess, folderAccess } from "./RuntimePolicy.ts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
 import {
@@ -299,6 +301,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
   }) => Effect.Effect<RuntimeMode | undefined>;
+  /** What the live session could load from its folder when it opened; undefined when none is open. */
+  readonly openedFolderAccess: (input: {
+    readonly providerSessionId: ProviderSessionId;
+    readonly threadId: ThreadId;
+  }) => Effect.Effect<FolderAccess | undefined>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -405,6 +412,7 @@ export const runtimeHasBackgroundWork = Effect.fn(
 interface LiveSessionEntry {
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly runtimeModeByThread: ReadonlyMap<ThreadId, RuntimeMode>;
+  readonly folderAccessByThread: ReadonlyMap<ThreadId, FolderAccess>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
@@ -782,6 +790,7 @@ export const layerWithOptions = (
       const isMcpCredentialReserved = (threadId: ThreadId, mcpCredentialId: string) =>
         (mcpCredentialReservations.get(mcpReservationKey(threadId, mcpCredentialId)) ?? 0) > 0;
       const mcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+      const canvasBridge = yield* Effect.serviceOption(CanvasBridge.CanvasBridge);
       const mcpGatewayEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
@@ -935,6 +944,9 @@ export const layerWithOptions = (
                 providerInstanceId,
                 credential.config,
                 tools,
+              ),
+              canvasOpen: Effect.sync(
+                () => Option.isSome(canvasBridge) && canvasBridge.value.isOpen(threadId),
               ),
               hasPendingWake: projectionStore
                 .getThreadRecords(threadId, ["runs", "subagents"])
@@ -3612,7 +3624,15 @@ export const layerWithOptions = (
                     input.threadId,
                     input.runtimePolicy.runtimeMode,
                   );
-                  return new Map(current).set(key, { ...entry, runtimeModeByThread });
+                  const folderAccessByThread = new Map(entry.folderAccessByThread).set(
+                    input.threadId,
+                    folderAccess(input.runtimePolicy),
+                  );
+                  return new Map(current).set(key, {
+                    ...entry,
+                    runtimeModeByThread,
+                    folderAccessByThread,
+                  });
                 });
                 yield* touchActivity(input.providerSessionId);
                 return existing.exposedRuntime;
@@ -3704,6 +3724,9 @@ export const layerWithOptions = (
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
                 runtimeModeByThread: new Map([[input.threadId, input.runtimePolicy.runtimeMode]]),
+                folderAccessByThread: new Map([
+                  [input.threadId, folderAccess(input.runtimePolicy)],
+                ]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
                   mcpCredentialId === undefined
@@ -3788,6 +3811,14 @@ export const layerWithOptions = (
               current
                 .get(sessionKey(input.providerSessionId))
                 ?.runtimeModeByThread.get(input.threadId),
+            ),
+          ),
+        openedFolderAccess: (input) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) =>
+              current
+                .get(sessionKey(input.providerSessionId))
+                ?.folderAccessByThread.get(input.threadId),
             ),
           ),
         isLive: (providerSessionId) =>
@@ -4020,6 +4051,8 @@ export const layerWithOptions = (
               attachedThreadIds.delete(input.threadId);
               const runtimeModeByThread = new Map(entry.runtimeModeByThread);
               runtimeModeByThread.delete(input.threadId);
+              const folderAccessByThread = new Map(entry.folderAccessByThread);
+              folderAccessByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );
@@ -4043,6 +4076,7 @@ export const layerWithOptions = (
                 ...entry,
                 attachedThreadIds,
                 runtimeModeByThread,
+                folderAccessByThread,
                 loadedProviderThreadKeyByThread,
                 mcpCredentialIdByThread,
                 idleThreadUnloads,

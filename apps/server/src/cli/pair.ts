@@ -27,7 +27,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import { CliError, Command, Flag, GlobalFlag } from "effect/cli";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -37,6 +37,7 @@ import * as E2eeIdentity from "../e2ee/E2eeIdentity.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import { serviceLauncherIsServing } from "../serviceLauncher.ts";
 import {
   type PersistedServerRuntimeState,
   isProcessAlive,
@@ -69,7 +70,6 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
     checkedStatePaths: Schema.Array(Schema.String),
     inLinkedWorktree: Schema.Boolean,
     serveCommand: Schema.String,
-    connectCommand: Schema.String,
   },
 ) {
   override get message(): string {
@@ -79,8 +79,25 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
         : []),
-      `Start one with \`${this.serveCommand}\`, or connect this machine with N9 Connect: \`${this.connectCommand}\`.`,
+      `Start one with \`${this.serveCommand}\`.`,
     ].join("\n");
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
+}
+
+export class ServerStillStartingError extends Schema.TaggedError<ServerStillStartingError>()(
+  "ServerStillStartingError",
+  { statusCommand: Schema.String },
+) {
+  override get message(): string {
+    return `The background service is running, but its server does not answer yet. Run \`${this.statusCommand}\` for its log, then try again.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -98,6 +115,10 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
       `Pair with a CLI from N9 ${this.serverVersion} instead: \`${this.pairCommand}\`.`,
     ].join("\n");
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnavailableError>()(
@@ -106,6 +127,10 @@ export class TailscaleUnavailableError extends Schema.TaggedError<TailscaleUnava
 ) {
   override get message(): string {
     return "Could not talk to Tailscale. Is tailscaled running? Try `tailscale status`.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -116,6 +141,10 @@ export class MagicDnsNameMissingError extends Schema.TaggedError<MagicDnsNameMis
   override get message(): string {
     return "This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeNotEnabledError extends Schema.TaggedError<TailscaleServeNotEnabledError>()(
@@ -124,6 +153,10 @@ export class TailscaleServeNotEnabledError extends Schema.TaggedError<TailscaleS
 ) {
   override get message(): string {
     return "Tailscale Serve is not enabled on your tailnet. Enable HTTPS certificates at https://login.tailscale.com/admin/dns, then run this command again.";
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -134,6 +167,10 @@ export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherE
   override get message(): string {
     return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different N9 server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeFailedError extends Schema.TaggedError<TailscaleServeFailedError>()(
@@ -142,6 +179,10 @@ export class TailscaleServeFailedError extends Schema.TaggedError<TailscaleServe
 ) {
   override get message(): string {
     return `tailscale serve failed for HTTPS port ${String(this.servePort)}. Run \`tailscale serve --https=${String(this.servePort)} --bg <local-url>\` by hand to see why.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -152,6 +193,10 @@ export class TailscaleOperatorRequiredError extends Schema.TaggedError<Tailscale
   override get message(): string {
     return "Tailscale refused the Serve config because this user is not its operator. Run `sudo tailscale set --operator=$USER` once, then run this command again.";
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class TailscaleServeTargetRefusedError extends Schema.TaggedError<TailscaleServeTargetRefusedError>()(
@@ -161,6 +206,10 @@ export class TailscaleServeTargetRefusedError extends Schema.TaggedError<Tailsca
   override get message(): string {
     return `This Tailscale install can only proxy to localhost, and the server listens on ${this.localHost}. Restart it with \`--host 127.0.0.1\` or \`--host 0.0.0.0\`, then run this command again.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupiedError>()(
@@ -169,6 +218,10 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
 ) {
   override get message(): string {
     return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not an N9 server. Pass --tailscale-serve-port to publish this one on another port.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -188,6 +241,10 @@ export class DevServerNotProxiableError extends Schema.TaggedError<DevServerNotP
 ) {
   override get message(): string {
     return `Tailscale Serve can only proxy plain-HTTP local targets, and this dev server runs at ${this.devUrl}. Pair without --tailscale instead.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 
@@ -271,6 +328,10 @@ interface DiscoveredPairTarget {
   readonly descriptor: ExecutionEnvironmentDescriptor;
 }
 
+/** A database migration or a slow disk can hold a background server's start for this long. */
+const STARTING_SERVER_ATTEMPTS = 60;
+const STARTING_SERVER_RETRY_DELAY = Duration.seconds(1);
+
 const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   explicitBaseDir: string | undefined,
 ) {
@@ -295,41 +356,64 @@ const discoverPairTarget = Effect.fn("pair.discoverPairTarget")(function* (
   }
 
   const checkedStatePaths: Array<string> = [];
-  for (const baseDir of new Set(bases)) {
-    for (const variant of ["userdata", "dev"] as const) {
-      const derivedPaths = yield* ServerConfig.deriveServerPaths(
-        baseDir,
-        variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
-        {},
-      );
-      const statePath = derivedPaths.serverRuntimeStatePath;
-      checkedStatePaths.push(statePath);
-      const state = yield* readPersistedServerRuntimeState(statePath);
-      if (Option.isNone(state)) {
-        continue;
+  const discover = Effect.fnUntraced(function* () {
+    checkedStatePaths.length = 0;
+    for (const baseDir of new Set(bases)) {
+      for (const variant of ["userdata", "dev"] as const) {
+        const derivedPaths = yield* ServerConfig.deriveServerPaths(
+          baseDir,
+          variant === "dev" ? DEV_VARIANT_PLACEHOLDER_URL : undefined,
+          {},
+        );
+        const statePath = derivedPaths.serverRuntimeStatePath;
+        checkedStatePaths.push(statePath);
+        const state = yield* readPersistedServerRuntimeState(statePath);
+        if (Option.isNone(state)) {
+          continue;
+        }
+        // A dead server's port may be reused; do not mint tokens in its old database for another server.
+        if (!isProcessAlive(state.value.pid)) {
+          continue;
+        }
+        const probed = yield* probeEnvironmentDescriptor(state.value.origin);
+        if (probed._tag !== "descriptor") {
+          continue;
+        }
+        return {
+          baseDir,
+          variant,
+          state: state.value,
+          descriptor: probed.descriptor,
+        } satisfies DiscoveredPairTarget;
       }
-      // A dead server's port may be reused; do not mint tokens in its old database for another server.
-      if (!isProcessAlive(state.value.pid)) {
-        continue;
-      }
-      const probed = yield* probeEnvironmentDescriptor(state.value.origin);
-      if (probed._tag !== "descriptor") {
-        continue;
-      }
-      return {
-        baseDir,
-        variant,
-        state: state.value,
-        descriptor: probed.descriptor,
-      } satisfies DiscoveredPairTarget;
     }
+    return undefined;
+  });
+  const running = yield* discover();
+  if (running !== undefined) return running;
+  // `n9 up` returns once the service manager took the service, before its server answers.
+  const serving = Effect.forEach(bases, (baseDir) =>
+    Effect.promise(() => serviceLauncherIsServing(baseDir)),
+  ).pipe(Effect.map((found) => found.includes(true)));
+  if (yield* serving) {
+    yield* Console.error("Waiting for the background service to start...");
+    for (let attempt = 0; attempt < STARTING_SERVER_ATTEMPTS && (yield* serving); attempt += 1) {
+      yield* Effect.sleep(STARTING_SERVER_RETRY_DELAY);
+      const started = yield* discover();
+      if (started !== undefined) return started;
+    }
+    return yield* new ServerStillStartingError({
+      statusCommand: (yield* resolveHostCliCommand(
+        "service status",
+        hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [],
+      )).command,
+    });
   }
   const baseDirArgs = hasExplicitBaseDir ? ["--base-dir", explicitBaseDir] : [];
   return yield* new NoRunningServerError({
     checkedStatePaths,
     inLinkedWorktree,
     serveCommand: (yield* resolveHostCliCommand("serve", baseDirArgs)).command,
-    connectCommand: (yield* resolveHostCliCommand("connect", baseDirArgs)).command,
   });
 });
 
@@ -590,7 +674,7 @@ export const pairCommand = Command.make("pair", {
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(
-            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale or use N9 Connect.",
+            "This URL works only from this machine's local network. From elsewhere, re-run with --tailscale.",
           );
         }
         if (target.variant === "dev" && target.state.devUrl === undefined) {

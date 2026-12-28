@@ -22,11 +22,19 @@ export function NotificationSettings() {
   const [permissionMessage, setPermissionMessage] = useState<string | null>(null);
   const [requesting, setRequesting] = useState(false);
 
+  const allowNotifications = gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`;
+  // The permission can be withdrawn after the mode was chosen.
+  const blocked =
+    hasDesktopNotifications(mode) &&
+    typeof Notification !== "undefined" &&
+    Notification.permission !== "granted";
+
   return (
     <SettingsRow
       {...searchableSetting("thread-notifications")}
       description={
         permissionMessage ??
+        (blocked ? allowNotifications : null) ??
         gt`System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while N9 is open.`
       }
       control={
@@ -60,9 +68,7 @@ export function NotificationSettings() {
                 return;
               }
               if (permission.value !== "granted") {
-                setPermissionMessage(
-                  gt`Allow notifications in your browser or system settings, then choose this option again. Sound only is still available.`,
-                );
+                setPermissionMessage(allowNotifications);
                 return;
               }
             }

@@ -106,6 +106,8 @@ export function environmentMismatchError(input: {
     ...translatableDetail(
       msg`This address now runs a different N9 install (${{ actual: input.actual }}, not ${{ expected: input.expected }}). Remove this connection and add it again.`,
     ),
+    hop: "server",
+    failureCause: "other_environment",
   });
 }
 

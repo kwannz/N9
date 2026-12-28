@@ -1,3 +1,7 @@
+import {
+  autoPauseText,
+  runErrorBesidePause,
+} from "@n9tools/client-runtime/scheduled-task-auto-pause";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import * as Dialog from "../../components/ui/Dialog";
@@ -1768,13 +1772,18 @@ function EnvironmentTasks({
                   {task.blockedByPolicy}
                 </Text>
               ) : null}
-              {task.lastRunError && task.lastRunStatus === "skipped" ? (
+              {task.autoPause ? (
+                <Text className="text-sm text-danger-foreground" numberOfLines={4}>
+                  {autoPauseText(task.autoPause, m)}
+                </Text>
+              ) : null}
+              {runErrorBesidePause(task) && task.lastRunStatus === "skipped" ? (
                 <Text className="text-sm text-foreground-muted" numberOfLines={2}>
                   <T>
                     Last run skipped: <Var>{task.lastRunError}</Var>
                   </T>
                 </Text>
-              ) : task.lastRunError ? (
+              ) : runErrorBesidePause(task) ? (
                 <Text className="text-sm text-danger-foreground" numberOfLines={2}>
                   <T>
                     Last run failed: <Var>{task.lastRunError}</Var>

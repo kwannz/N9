@@ -61,6 +61,7 @@ export function ChatBannerLane(props: {
         error={threadError}
         errorClass={threadErrorClass}
         errorCode={threadErrorCode}
+        failureKey={threadErrorBannerKey}
         purchaseUrl={props.threadErrorPurchaseUrl}
         keysUrl={props.threadErrorKeysUrl}
         onDismiss={() => {

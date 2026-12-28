@@ -16,7 +16,6 @@ import {
   MessageId,
   ModelSelection,
   OrchestrationMessageContext,
-  PastedTextAttachmentSource,
   ProjectId,
   ProviderInteractionMode,
   RuntimeMode,
@@ -36,6 +35,7 @@ import { n9Platform } from "../platform/native.ts";
 import {
   discardAttachmentFiles,
   keepAttachmentFiles,
+  SavedDraftAttachment,
   uploadAttachmentsForSend,
 } from "./composerAttachments.ts";
 import { environmentShell } from "./environments.ts";
@@ -60,26 +60,13 @@ import { clearWhenEnvironmentRemoved } from "../connection/environmentOwnedData.
  */
 const OUTBOX_FILE = "thread-outbox.json";
 
-const QueuedAttachment = Schema.Struct({
-  id: Schema.String,
-  kind: Schema.Literals(["image", "video", "file"]),
-  path: Schema.String,
-  name: Schema.String,
-  mimeType: Schema.String,
-  sizeBytes: Schema.Number,
-  width: Schema.Number,
-  height: Schema.Number,
-  thumbnailPath: Schema.String,
-  source: Schema.optional(PastedTextAttachmentSource),
-});
-
 const QueuedNewChat = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
   messageId: MessageId,
   commandId: CommandId,
   text: Schema.String,
-  attachments: Schema.Array(QueuedAttachment),
+  attachments: Schema.Array(SavedDraftAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,

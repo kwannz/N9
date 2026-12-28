@@ -637,6 +637,7 @@ export class EnvironmentAuth extends Context.Service<
     >;
     readonly revokeSession: (
       sessionId: AuthSessionId,
+      options?: Parameters<SessionStore.SessionStore["Service"]["revoke"]>[1],
     ) => Effect.Effect<boolean, ServerAuthInternalError>;
     readonly listClientSessions: (
       currentSessionId: AuthSessionId,
@@ -842,7 +843,18 @@ function firstHeaderValue(value: string | undefined): string | undefined {
 
 // Missing Origin allows same-origin reads and non-browser clients; otherwise require
 // same-origin Sec-Fetch-Site, this server's host (including X-Forwarded-Host), or a trusted app origin.
-function isBrowserOriginAllowed(
+/** Origins the app is served from, whose cookie-bearing browser requests are trusted across ports. */
+export function trustedBrowserOrigins(
+  config: Pick<ServerConfig.ServerConfig["Service"], "devUrl" | "devAllowedOrigins">,
+): ReadonlySet<string> {
+  return new Set<string>([
+    ...(config.devUrl ? [config.devUrl.origin] : []),
+    ...DESKTOP_RENDERER_ORIGINS,
+    ...config.devAllowedOrigins,
+  ]);
+}
+
+export function isBrowserOriginAllowed(
   request: HttpServerRequest.HttpServerRequest,
   trustedOrigins: ReadonlySet<string>,
 ): boolean {
@@ -1024,11 +1036,7 @@ export const make = Effect.gen(function* () {
   };
 
   // Cookies span ports; reject cookie-authenticated requests and sockets from other same-site origins.
-  const trustedBrowserOrigins = new Set<string>([
-    ...(config.devUrl ? [config.devUrl.origin] : []),
-    ...DESKTOP_RENDERER_ORIGINS,
-    ...config.devAllowedOrigins,
-  ]);
+  const trustedBrowserOriginSet = trustedBrowserOrigins(config);
 
   const authenticateRequest = (
     request: HttpServerRequest.HttpServerRequest,
@@ -1039,7 +1047,7 @@ export const make = Effect.gen(function* () {
       request.headers.authorization !== undefined || request.headers.dpop !== undefined;
     const disallowedOrigin =
       request.headers.origin !== undefined &&
-      !isBrowserOriginAllowed(request, trustedBrowserOrigins);
+      !isBrowserOriginAllowed(request, trustedBrowserOriginSet);
     if (disallowedOrigin && (!credential?.token || isBrowserCookieCredential(credential.source))) {
       return Effect.fail(
         new ServerAuthInvalidCredentialError({
@@ -1051,13 +1059,13 @@ export const make = Effect.gen(function* () {
       if (hasExplicitAuthHeader) {
         return Effect.fail(new ServerAuthMissingCredentialError({}));
       }
-      return isLocalOpenAccessEligible(request, trustedBrowserOrigins, descriptor.policy)
+      return isLocalOpenAccessEligible(request, trustedBrowserOriginSet, descriptor.policy)
         ? Effect.succeed(openAccessSession)
         : Effect.fail(new ServerAuthMissingCredentialError({}));
     }
     const localOpenAccessEligible = isLocalOpenAccessEligible(
       request,
-      trustedBrowserOrigins,
+      trustedBrowserOriginSet,
       descriptor.policy,
     );
     return authenticateToken(credential.token).pipe(
@@ -1604,8 +1612,8 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
-  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
+  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId, options) =>
+    sessions.revoke(sessionId, options).pipe(
       Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
       Effect.withSpan("EnvironmentAuth.revokeSession"),
     );
@@ -1887,7 +1895,7 @@ export const make = Effect.gen(function* () {
     ) {
       return false;
     }
-    return yield* revokeSession(session.value.sessionId);
+    return yield* revokeSession(session.value.sessionId, { endedBy: "client" });
   });
 
   const issueMcpClientSession: EnvironmentAuth["Service"]["issueMcpClientSession"] = (input) => {

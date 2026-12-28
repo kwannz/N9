@@ -194,7 +194,7 @@ const peerOrigin = (url: string) => {
     return Effect.fail(
       new PeerLinkError({
         reason: "unreachable",
-        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+        message: `${parsed.origin} is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale name (it ends in .ts.net).`,
       }),
     );
   }
@@ -624,7 +624,14 @@ const make = Effect.gen(function* () {
     // Linking again replaces the old token. A racing link may leave its own
     // behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
+      const replaced = yield* secrets
+        .get(previous.value.secret_name)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
       yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+      // Its session would outlive this link with the access it had, which may be broader.
+      if (Option.isSome(replaced)) {
+        yield* revokeAtPeer(peer.environmentId, origins, new TextDecoder().decode(replaced.value));
+      }
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -696,8 +703,7 @@ const make = Effect.gen(function* () {
 
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
-    function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      const urls = yield* decodeUrls(urlsJson);
+    function* (environmentId: EnvironmentId, urls: ReadonlyArray<string>, token: string) {
       // A race over no addresses never settles.
       if (urls.length === 0) return false;
       yield* Effect.raceAll(
@@ -745,7 +751,7 @@ const make = Effect.gen(function* () {
         if (Option.isSome(token)) {
           endedThere = yield* revokeAtPeer(
             environmentId,
-            row.urls_json,
+            yield* decodeUrls(row.urls_json).pipe(Effect.orElseSucceed(() => [])),
             new TextDecoder().decode(token.value),
           );
         }

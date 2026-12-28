@@ -1,6 +1,7 @@
 // 职责：上下文面板里列出投向本房间的定时任务（只读），每条可跳到设置页编辑。
 // 边界：复用设置页同一份 scheduledTasks 订阅；不在这里启停、运行或修改任务。
 // 不变量：只显示 roomId 指向本房间的任务；订阅未就绪或失败时不冒充为空列表。
+import { autoPauseText } from "@n9tools/client-runtime/scheduled-task-auto-pause";
 import type { EnvironmentId, RoomId, ScheduledTaskId } from "@n9tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useMessages } from "gt-react";
@@ -93,6 +94,11 @@ export function RoomScheduledTasksSection(props: {
                       </>
                     )}
                   </span>
+                  {task.autoPause === undefined ? null : (
+                    <span className="text-xs text-destructive">
+                      {autoPauseText(task.autoPause, m)}
+                    </span>
+                  )}
                   {task.lastRunStatus === "skipped" && task.lastRunError !== null ? (
                     <span className="truncate text-xs text-warning-foreground">
                       {m(msg`Last run skipped: ${{ reason: task.lastRunError }}`)}

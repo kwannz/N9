@@ -38,8 +38,11 @@ import {
   MCP_APP_MAX_HTML_BYTES,
 } from "@n9tools/shared/mcpApp";
 import {
+  AuthDiagnosticsReadScope,
+  type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthSessionId,
+  AuthSourceControlWriteScope,
   ORCHESTRATION_PROTOCOL_HEADER,
 } from "@n9tools/contracts";
 import { layerOtlpSerialization } from "@n9tools/shared/observability";
@@ -52,6 +55,8 @@ import { FILE_PREVIEW_SCROLL_SCRIPT } from "@n9tools/shared/htmlRender";
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+import { LOCAL_REPORT_GITHUB_ISSUE_PATH, takeGithubIssuePreview } from "./githubIssueUploader.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import { assetResponseHeaders, assetFileResponse, downloadContentDisposition } from "./http.ts";
@@ -383,6 +388,73 @@ describe("browser trace export", () => {
     }).pipe(
       Effect.provide(
         ServerConfig.layerTest(process.cwd(), { prefix: "http-otlp-test-" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+        ),
+      ),
+    ),
+  );
+});
+
+describe("public error report", () => {
+  it.effect("composes with diagnostics access, but publishes only with source control access", () =>
+    Effect.gen(function* () {
+      const route = yield* HttpRouter.toHttpEffect(ServerHttp.layerLocalReportGithubIssueRoute);
+      const post = Effect.fnUntraced(function* (
+        scopes: ReadonlyArray<AuthEnvironmentScope>,
+        body: unknown,
+      ) {
+        const request = new Request(`http://127.0.0.1:3773${LOCAL_REPORT_GITHUB_ISSUE_PATH}`, {
+          method: "POST",
+          headers: { host: "127.0.0.1:3773", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const response = yield* route.pipe(
+          Effect.provideService(
+            HttpServerRequest.HttpServerRequest,
+            HttpServerRequest.fromWeb(
+              Object.assign(request, { socket: { remoteAddress: "127.0.0.1" } }),
+            ),
+          ),
+          Effect.provide(
+            Layer.mock(EnvironmentAuth.EnvironmentAuth, {
+              authenticateHttpRequest: () =>
+                Effect.succeed({
+                  sessionId: AuthSessionId.make("report-test"),
+                  subject: "report-test",
+                  method: "bearer-access-token",
+                  scopes: [...scopes],
+                }),
+            }),
+          ),
+        );
+        const answer = yield* Effect.promise(
+          () => HttpServerResponse.toWeb(response).json() as Promise<{ previewId?: string }>,
+        );
+        return { status: response.status, body: answer };
+      });
+      // A confirm that gets through publishes for real. So each is refused with an unknown id first,
+      // and the stored preview is confirmed only once that shows the caller cannot publish.
+      const confirm = (previewId: string) => ({ action: "confirm", previewId });
+      const refused = { status: 403, body: { requiredPermission: AuthSourceControlWriteScope } };
+
+      const preview = yield* post([AuthDiagnosticsReadScope], { title: "Report" });
+      expect(preview.status).toBe(200);
+      const previewId = preview.body.previewId ?? "";
+      expect(yield* post([AuthDiagnosticsReadScope], confirm("unknown"))).toMatchObject(refused);
+      expect(yield* post([AuthDiagnosticsReadScope], confirm(previewId))).toMatchObject(refused);
+      // The report quotes the server's diagnostics, so publishing alone is not enough either.
+      const publisher = [AuthSourceControlWriteScope];
+      expect((yield* post(publisher, { title: "Report" })).status).toBe(403);
+      expect((yield* post(publisher, confirm("unknown"))).status).toBe(403);
+      expect(
+        yield* post([AuthDiagnosticsReadScope, AuthSourceControlWriteScope], confirm("unknown")),
+      ).toMatchObject({ status: 200, body: { uploaded: false, reason: "expired" } });
+      // A refused confirm leaves the preview for someone who may send it.
+      expect(takeGithubIssuePreview(previewId, 0)?.title).toBe("Report");
+    }).pipe(
+      Effect.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-report-test-" }).pipe(
+          Layer.provideMerge(TraceDiagnostics.layer),
           Layer.provideMerge(NodeServices.layer),
         ),
       ),

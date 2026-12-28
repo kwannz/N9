@@ -438,8 +438,8 @@ function TelemetryNotice() {
   return (
     <p className="mt-auto pt-12 text-2xs leading-relaxed text-muted-foreground/70">
       <T>
-        Usage data is off unless you turn on Share usage data in Settings. Crash reports and
-        connection traces are never sent.
+        N9 sends usage data to your Berserk gateway only after you have answered the notice. Turn it
+        off with Share usage data in Settings. Crash reports and connection traces are never sent.
       </T>
     </p>
   );
@@ -772,7 +772,7 @@ function AgentsSection({
                   <GatewayCreateAccountLink
                     environmentId={environmentId}
                     gateway={id}
-                    className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                    className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
                   >
                     <T>
                       Create a <Var>{label}</Var> account
@@ -1894,7 +1894,7 @@ function useProjectImport({
           },
         )}`;
       } else {
-        importWarningRef.current = gt`Could not import thread history.`;
+        importWarningRef.current = gt`Could not import thread history. To try again, import the project from Settings › Projects.`;
       }
     }
     finishAfterImport();

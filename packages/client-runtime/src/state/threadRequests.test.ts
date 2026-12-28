@@ -14,6 +14,7 @@ import {
 } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import {
   applyOrchestrationV2ProjectionEvent,
@@ -246,6 +247,30 @@ describe("offering to stop asking in a thread", () => {
     ],
   ])("decides for %s", (_case, input, expected) => {
     expect(canStopAskingInThread(input)).toBe(expected);
+  });
+
+  it("does not offer what the server refuses: a request whose card is missing", () => {
+    const [unexplained] = derivePendingThreadRequests({
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session"),
+          },
+          createdAt: DateTime.makeUnsafe("2026-10-19T00:00:00Z"),
+          resolvedAt: null,
+        },
+      ],
+      turnItems: [],
+    }).approvals;
+    expect(unexplained).toBeDefined();
+    expect(canStopAskingInThread({ ...offered, approval: unexplained! })).toBe(false);
   });
 });
 

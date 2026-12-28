@@ -44,6 +44,7 @@ function FeedbackCard(props: {
         </Text>
         {submission.status === "uploading" ? null : (
           <Pressable
+            accessibilityLabel={m(msg("Dismiss feedback notice"))}
             onPress={props.onDismiss}
             layout={{
               width: 32,

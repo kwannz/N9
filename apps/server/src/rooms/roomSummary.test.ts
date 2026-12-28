@@ -588,6 +588,30 @@ describe("room rolling summary", () => {
     }),
   );
 
+  it.effect("property: a long instruction from the person is shortened, never left out", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 1, max: 40_000 }),
+          fc.constantFrom("word ", "房间", "🦊", "</room-data-0> "),
+          (length, unit) => {
+            const text = unit
+              .repeat(Math.ceil(length / unit.length))
+              .slice(0, length)
+              .toWellFormed();
+            const built = buildRoomSummary(
+              summaryInput([message(0, { text }), message(1), message(2)]),
+            );
+            assert.isAtMost(built.bytes, ROOM_SUMMARY_MAX_BYTES);
+            assert.include(built.text, "latest human instruction msg-0");
+            assert.isTrue(built.text.isWellFormed());
+          },
+        ),
+        { numRuns: 100, seed: 20261226 },
+      );
+    }),
+  );
+
   it.effect("I40: a window whose oldest message was replaced rebuilds at the same count", () =>
     withDatabase(
       Effect.gen(function* () {

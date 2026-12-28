@@ -256,8 +256,11 @@ esac
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
-    const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
-      input: `kill() {
+    const result = NodeChildProcess.spawnSync(
+      "/bin/sh",
+      ["-s", "--", "n9-script-started", "test-target"],
+      {
+        input: `kill() {
   if [ "$1" = -0 ]; then command kill "$@"; else
     printf 'kill %s\\n' "$*" >> "$HOME/events"
     return 1
@@ -270,37 +273,40 @@ printf() {
   command printf "$@"
 }
 ${script}`,
-      encoding: "utf8",
-      timeout: 30_000,
-      env: {
-        ...process.env,
-        HOME: home,
-        PATH: `${bin}:/usr/bin:/bin`,
-        TEST_REAL_NODE: process.execPath,
-        TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
-        TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
-        TEST_SERVER_PID: String(process.pid),
-        TEST_READY_AT: String(options.readyAt ?? 1_000_000),
-        TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
-        TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
-        TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",
-        TEST_SERVER_UID:
-          options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),
-        TEST_SERVER_RUID:
-          options.recordedServer?.ruid === undefined ? "" : String(options.recordedServer.ruid),
-        TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
-        TEST_LOCK_WRITES_FAIL_UNTIL: String(options.lockWritesFailUntil ?? 0),
-        TEST_RELEASE_LOCKS_AT:
-          options.launchLocks?.releaseAt === undefined ? "" : String(options.launchLocks.releaseAt),
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...process.env,
+          HOME: home,
+          PATH: `${bin}:/usr/bin:/bin`,
+          TEST_REAL_NODE: process.execPath,
+          TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
+          TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
+          TEST_SERVER_PID: String(process.pid),
+          TEST_READY_AT: String(options.readyAt ?? 1_000_000),
+          TEST_INITIAL_PORT: options.initialPort === undefined ? "" : String(options.initialPort),
+          TEST_SERVER_STAT: options.recordedServer?.stat ?? "",
+          TEST_PS_WITHOUT_PID: options.psWithoutPid ? "1" : "0",
+          TEST_SERVER_UID:
+            options.recordedServer?.uid === undefined ? "" : String(options.recordedServer.uid),
+          TEST_SERVER_RUID:
+            options.recordedServer?.ruid === undefined ? "" : String(options.recordedServer.ruid),
+          TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
+          TEST_LOCK_WRITES_FAIL_UNTIL: String(options.lockWritesFailUntil ?? 0),
+          TEST_RELEASE_LOCKS_AT:
+            options.launchLocks?.releaseAt === undefined
+              ? ""
+              : String(options.launchLocks.releaseAt),
+        },
       },
-    });
+    );
     if (result.error || (result.status !== 0 && !options.allowFailure))
       throw new Error(
         `launcher failed: ${result.error ?? result.status}\n${result.stderr}\n${result.stdout}\n${NodeFS.readFileSync(NodePath.join(home, "events"), "utf8")}`,
       );
     return {
       status: result.status,
-      stderr: result.stderr,
+      stderr: result.stderr.replace("n9-script-started\n", ""),
       output: result.status === 0 ? JSON.parse(result.stdout.trim()) : undefined,
       events: NodeFS.readFileSync(NodePath.join(home, "events"), "utf8").trim().split("\n"),
       now: Number(NodeFS.readFileSync(NodePath.join(home, "clock"), "utf8")),

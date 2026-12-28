@@ -67,6 +67,8 @@ const operationOf = (
     };
   if (method === "GET" && path === "/api/experimental/job")
     return { type: "job.list", input: query };
+  const job = /^\/api\/experimental\/job\/([^/]+)\/cancel$/.exec(path);
+  if (method === "POST" && job !== null) return { type: "job.cancel", input: { id: job[1] } };
   const shell = /^\/api\/shell(?:\/([^/]+)(\/output)?)?$/.exec(path);
   if (shell !== null) {
     const input = { ...(shell[1] === undefined ? {} : { id: shell[1] }), ...query };
@@ -290,11 +292,16 @@ const makeReplayAdapter = (
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly isolated?: ReadonlyArray<ProviderReplayEntry>;
   },
 ) =>
   Effect.gen(function* () {
     const server = yield* replayServer(transcript, options);
-    return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode")).pipe(
+    const isolated =
+      options?.isolated === undefined
+        ? undefined
+        : yield* replayServer({ ...transcript, entries: options.isolated });
+    return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode"), isolated).pipe(
       Effect.provideService(OpenCode2Server.OpenCode2Server, server),
     );
   });
@@ -351,6 +358,8 @@ export const openCode2ReplayRuntime = (
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
+    /** What the process for folders nobody trusts is asked and says. */
+    readonly isolated?: ReadonlyArray<ProviderReplayEntry>;
   },
 ) =>
   Effect.gen(function* () {

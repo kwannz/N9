@@ -1,3 +1,5 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -104,7 +106,7 @@ function GuestShareDialog({
     const error = squashAtomCommandFailure(result);
     setState({
       status: "failed",
-      message: error instanceof Error ? error.message : gt`Could not create a guest link.`,
+      message: thrownErrorMessage(error, m) ?? gt`Could not create a guest link.`,
     });
   };
 

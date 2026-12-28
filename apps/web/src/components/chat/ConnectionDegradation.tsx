@@ -38,6 +38,7 @@ const RECOVERY_ACTION_LABELS: Record<ConnectionRecoveryAction, string> = {
   pair_again: msg("Pair this device again"),
   sign_out_and_in: msg("Sign out of N9 Connect and sign in again"),
   check_permissions: msg("Check permissions on the host"),
+  check_ssh: msg("Check the SSH connection"),
 };
 
 function degradedLevelLabel(level: ConnectionDegradedLevel, resolve: MessageResolver): string {

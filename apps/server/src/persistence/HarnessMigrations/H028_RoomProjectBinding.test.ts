@@ -8,8 +8,8 @@ import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
-import { applyF028RoomProjectBinding } from "./F028_RoomProjectBinding.ts";
-import { runForkMigrations } from "../ForkMigrations.ts";
+import { applyF028RoomProjectBinding } from "./H028_RoomProjectBinding.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 
@@ -154,7 +154,7 @@ describe("F028 Room project binding migration", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 28`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 28`;
       yield* sql`ALTER TABLE room_human_utterances DROP COLUMN thread_id`;
       yield* sql`ALTER TABLE rooms DROP COLUMN project_binding`;
 
@@ -256,7 +256,7 @@ describe("F028 Room project binding migration", () => {
       yield* insertUtterance(sql, "room:single-host", 1);
       yield* insertUtterance(sql, "room:multi", 1);
 
-      yield* runForkMigrations();
+      yield* runHarnessMigrations();
 
       assert.strictEqual(yield* bindingOf(sql, "room:zero"), "legacy");
       assert.strictEqual(yield* bindingOf(sql, "room:single-host"), "project");
@@ -291,14 +291,14 @@ describe("F028 Room project binding migration", () => {
       `;
       assert.lengthOf(folders, 11);
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM fork_sql_migrations
-        WHERE name = 'F028_RoomProjectBinding'
+        SELECT migration_id, name FROM harness_sql_migrations
+        WHERE name = 'H028_RoomProjectBinding'
         LIMIT 1
       `;
       assert.strictEqual(ledger[0]?.migration_id, 28);
-      assert.strictEqual(ledger[0]?.name, "F028_RoomProjectBinding");
+      assert.strictEqual(ledger[0]?.name, "H028_RoomProjectBinding");
       assert.lengthOf(yield* sql`PRAGMA foreign_key_check`, 0);
-      assert.deepStrictEqual(yield* runForkMigrations(), []);
+      assert.deepStrictEqual(yield* runHarnessMigrations(), []);
 
       // Re-running the migration body directly (outside the ledger) is idempotent.
       yield* applyF028RoomProjectBinding(sql);

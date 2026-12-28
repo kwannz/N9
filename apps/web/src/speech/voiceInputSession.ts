@@ -293,6 +293,11 @@ export class VoiceInputSession {
     return this.target?.ownerKey ?? null;
   }
 
+  /** A recording for a stored draft is still running; one for a closed text field ends with it. */
+  get losesDictation(): boolean {
+    return this.target?.persistent === true && voiceInputBlocksSubmission(this.state);
+  }
+
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
@@ -451,6 +456,17 @@ function retainVoiceInputSession(key: SessionKey): () => void {
       return;
     }
     sessions.delete(session);
+    if (session.losesDictation) {
+      toastManager.add({
+        type: "warning",
+        title: m(msg("Voice input stopped")),
+        description: m(
+          msg(
+            "The transcription connection or destination changed, so the recording was discarded. Record again.",
+          ),
+        ),
+      });
+    }
     session.dispose();
     for (const listener of registryListeners) listener();
   };

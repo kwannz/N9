@@ -1,3 +1,4 @@
+import { autoPauseText } from "@n9tools/client-runtime/scheduled-task-auto-pause";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
@@ -208,6 +209,7 @@ export function ThreadAutomationsPanel(props: {
                   <p className="text-muted-foreground">
                     {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
                   </p>
+                  {task.autoPause === undefined ? null : <p>{autoPauseText(task.autoPause, m)}</p>}
                 </>
               }
               side="left"
@@ -221,6 +223,11 @@ export function ThreadAutomationsPanel(props: {
               <p className="truncate text-2xs text-muted-foreground">
                 {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
               </p>
+              {task.autoPause === undefined ? null : (
+                <p className="truncate text-2xs text-destructive">
+                  {autoPauseText(task.autoPause, m)}
+                </p>
+              )}
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
               render={

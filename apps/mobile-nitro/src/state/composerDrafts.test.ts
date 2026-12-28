@@ -12,6 +12,7 @@ import { Persistence, ThreadTriageOutboxStore } from "@n9tools/client-runtime/pl
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
+import * as fc from "fast-check";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 
@@ -259,6 +260,41 @@ it("keeps a thread's saved draft and what is typed into it, whichever reads of t
     vi.useRealTimers();
   }
 }, 60_000);
+
+it("∀ sends, replies and typing: an app killed at any point keeps the text no server confirmed", async () => {
+  const steps = fc.array(fc.constantFrom("send", "confirm", "refuse", "type"), { maxLength: 12 });
+  vi.resetModules();
+  using clock = saveClock();
+  const app = await import("./composerDrafts.ts");
+  let run = 0;
+  await fc.assert(
+    fc.asyncProperty(steps, async (events) => {
+      const key = `env:killed-${run++}`;
+      const inFlight: Array<{ text: string; release: () => void }> = [];
+      const confirmed: string[] = [];
+      for (const [index, event] of events.entries()) {
+        const shown = app.readComposerDraft(key).text;
+        if (event === "type") app.setComposerDraftText(key, `${shown}<${index}>`);
+        else if (event === "send") {
+          const text = `${shown}<${index}>`;
+          app.setComposerDraftText(key, text);
+          inFlight.push({ text, release: app.holdSentDraft(key, text, []) });
+          app.clearComposerDraft(key);
+        } else {
+          const sent = inFlight.shift();
+          sent?.release();
+          if (sent && event === "refuse") app.restoreComposerDraft(key, sent.text, []);
+          if (sent && event === "confirm") confirmed.push(sent.text);
+        }
+        await clock.runSave();
+        const { drafts } = JSON.parse(device.data.get(DRAFTS_FILE) ?? '{"drafts":{}}');
+        const saved: string = drafts[key]?.text ?? "";
+        for (const { text } of inFlight) expect(saved).toContain(text);
+        for (const text of confirmed) expect(saved).not.toContain(text);
+      }
+    }),
+  );
+});
 
 it("saves a joined draft that names more records than one message can carry", async () => {
   const records = (from: number) =>

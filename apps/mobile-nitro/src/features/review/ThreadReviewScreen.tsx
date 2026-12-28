@@ -556,6 +556,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             </>
           ) : null}
           <Pressable
+            accessibilityLabel={m(msg("Clear line selection"))}
             onPress={clearSelection}
             layout={{ width: 40, height: 40, alignItems: "center", justifyContent: "center" }}
           >

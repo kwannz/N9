@@ -107,6 +107,8 @@ function EnvironmentRow(props: {
           {props.selected ? <Icon name="checkmark" size={16} color={theme.foreground} /> : null}
         </Pressable>
         <Pressable
+          accessibilityLabel={m(msg`Pin ${{ environment: props.title }}`)}
+          selected={props.pinned}
           onPress={() => setEnvironmentPinned(props.environmentId, !props.pinned)}
           layout={{ width: 40, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >
@@ -118,6 +120,11 @@ function EnvironmentRow(props: {
           />
         </Pressable>
         <Pressable
+          accessibilityLabel={
+            expanded
+              ? m(msg`Collapse details for ${{ environment: props.title }}`)
+              : m(msg`Expand details for ${{ environment: props.title }}`)
+          }
           onPress={() => setExpanded(!expanded)}
           layout={{ width: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >

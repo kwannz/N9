@@ -549,6 +549,34 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect("asks this machine's own server again within seconds, however long it is down", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: () => Effect.fail(transient("Connection refused.")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        {
+          ...TARGET_ENTRY,
+          target: new PrimaryConnectionTarget({
+            ...TARGET,
+            httpBaseUrl: "http://127.0.0.1:3773",
+            wsBaseUrl: "ws://127.0.0.1:3773",
+          }),
+        },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+      for (let attempt = 1; attempt <= 12; attempt++) {
+        const waiting = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === attempt,
+        );
+        const delay = (waiting.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+        expect(delay).toBeLessThanOrEqual(4_000);
+        yield* TestClock.adjust(delay);
+      }
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("converts unexpected driver defects into retryable failures", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

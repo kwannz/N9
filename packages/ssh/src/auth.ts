@@ -35,6 +35,8 @@ export interface SshAuthOptions {
   readonly authSecret?: string | null;
   readonly batchMode?: "yes" | "no";
   readonly interactiveAuth?: boolean;
+  /** Runs over N9's signed-in connection to the host. Fails instead of dialing when it is gone. */
+  readonly controlPath?: string;
 }
 
 export interface SshPasswordPromptShape {

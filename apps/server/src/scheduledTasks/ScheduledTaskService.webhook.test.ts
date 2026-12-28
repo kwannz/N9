@@ -4,7 +4,9 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   type ManagedPolicyDocument,
+  mcpClientScopes,
   ScheduledTaskUpsertInput,
   SecretRequestError,
 } from "@n9tools/contracts";
@@ -12,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -24,6 +27,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
@@ -290,6 +294,68 @@ it.effect("rotating the token retires the old URL and saving keeps it", () =>
       assert.equal((yield* service.triggerWebhook(requestFor(rotated.task)))._tag, "accepted");
     }),
   ),
+);
+
+it.effect.each(["its save", "being turned on again"] as const)(
+  "a webhook a link made keeps no address that link knew, though %s made it this environment's own",
+  (takeover) =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* withService(
+        ({ service, launches, sql }) =>
+          Effect.gen(function* () {
+            const sessions = yield* AuthSessions.make.pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.provide(NodePlatformCrypto.layer),
+            );
+            const sessionId = AuthSessionId.make("session:desk");
+            yield* sessions.create({
+              sessionId,
+              subject: "mcp-client",
+              scopes: mcpClientScopes("auto"),
+              method: "bearer-access-token",
+              client: {
+                label: "N9 · Desk",
+                ipAddress: null,
+                userAgent: null,
+                deviceType: "bot",
+                os: null,
+                browser: null,
+              },
+              issuedAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+            });
+            const link = { sessionId, label: "N9 · Desk", access: "auto" as const };
+            const input = yield* webhookTaskInput();
+            const { task } = yield* service.upsert(input, link);
+            const own = (yield* service.upsert(
+              yield* webhookTaskInput({ id: "scheduled-task:own" }),
+            )).task;
+            if (takeover === "its save") yield* service.upsert(input);
+            else {
+              yield* service.setEnabled({ id: task.id, enabled: false });
+              yield* service.setEnabled({ id: task.id, enabled: true });
+            }
+
+            // The revocation lands inside a delivery that already passed the look at its address.
+            const racing = yield* Effect.forkChild(service.triggerWebhook(requestFor(task)));
+            yield* Deferred.await(started);
+            yield* sessions.revoke({ sessionId, revokedAt: DateTime.makeUnsafe(1) });
+            yield* service.pauseForRevokedLinks();
+            yield* Deferred.succeed(release, undefined);
+            assert.equal((yield* Fiber.join(racing))._tag, "not_found");
+            assert.equal((yield* service.triggerWebhook(requestFor(task)))._tag, "not_found");
+            assert.equal(yield* Queue.size(launches), 0);
+
+            const now = (yield* service.find(task.id))!;
+            assert.isTrue(now.enabled);
+            assert.equal((yield* service.triggerWebhook(requestFor(now)))._tag, "accepted");
+            assert.equal((yield* service.triggerWebhook(requestFor(own)))._tag, "accepted");
+          }).pipe(Effect.orDie),
+        { frameGate: { started, release } },
+      );
+    }),
 );
 
 it.effect("checks the configured signature and keeps the secret write-only", () =>

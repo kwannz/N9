@@ -744,6 +744,8 @@ it("keeps a paused finalize resumable while fire-and-forget nested work is pendi
   let innerAgents = 0;
   const run = startWorkflow({
     script: script(`void workflow("inner", {}); await agent("outer"); return "outer"`),
+    // Both agents are at work at once; the default follows the machine's cores.
+    maxConcurrency: 2,
     agentPort: {
       async agent(request) {
         if (request.prompt === "outer") {
@@ -2247,4 +2249,21 @@ it("DW-03: rejects BigInt and cyclic agent values without losing settlement", as
     expect(entry?.usage).toEqual({ totalTokens: 4 });
     expect(endings).toEqual(["weird"]);
   }
+});
+
+it("fails the call when an optional property has an invalid pattern", async () => {
+  const usage = { inputTokens: 3, outputTokens: 4 };
+  const result = await runWorkflow({
+    script: script(
+      `return await agent("x", { schema: { type: "object", properties: { id: { type: "string", pattern: "(" } } } })`,
+    ),
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: { id: "a" }, usage };
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toContain("pattern is not a valid regular expression");
+  expect(result.journal[0]).toMatchObject({ status: "failed", usage });
 });

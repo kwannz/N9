@@ -86,6 +86,7 @@ import {
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
 import { RoomComposer } from "./RoomComposer";
+import { setThreadWorkspaceMode } from "../chat/workspaceModeStore";
 
 const HIGHLIGHT_MS = 1_400;
 
@@ -484,6 +485,11 @@ export function RoomView(props: {
       });
       return;
     }
+    // The thread may be the one behind this room, or remembered in another mode.
+    setThreadWorkspaceMode(
+      { environmentId: props.environmentId, threadId: threadId as ThreadId },
+      "coding",
+    );
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: threadId as ThreadId },

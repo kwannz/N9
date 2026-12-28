@@ -17,7 +17,12 @@ import { Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { subscribe } from "../rpc/client.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
-import { createEnvironmentCommand, createEnvironmentSubscriptionAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
+  createEnvironmentSubscriptionAtomFamily,
+} from "./runtime.ts";
 
 const ACCESS_REQUEST_TIMEOUT_MS = 8_000;
 
@@ -89,6 +94,13 @@ function projectAuthAccessSnapshot(
 export function createAuthEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | HttpClient.HttpClient | R, E>,
 ) {
+  const accessChanges = createEnvironmentSubscriptionAtomFamily(runtime, {
+    label: "environment-data:server:auth-access-changes",
+    subscribe: (_input: null) =>
+      subscribe(WS_METHODS.subscribeAuthAccess, {}).pipe(
+        Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot),
+      ),
+  });
   return {
     createPairingCredential: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-create-pairing-credential",
@@ -134,6 +146,22 @@ export function createAuthEnvironmentAtoms<R, E>(
           request: ({ client, headers }) => client.revokeOtherClients({ headers }),
         }).pipe(Effect.map((result) => result.revokedCount)),
     }),
+    /** What revoking one client, or every other one, would change. */
+    triggerAddressesOnRevoke: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:auth-trigger-addresses-on-revoke",
+      tag: WS_METHODS.authTriggerAddressesOnRevoke,
+    }),
+    /** Webhook addresses a revocation replaced; another machine unlinking itself adds to them too. */
+    changedTriggerAddresses: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:auth-changed-trigger-addresses",
+      tag: WS_METHODS.authChangedTriggerAddresses,
+      idleTtlMs: 0,
+      refreshTrigger: ({ environmentId }) => accessChanges({ environmentId, input: null }),
+    }),
+    dismissTriggerAddress: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:auth-dismiss-trigger-address",
+      tag: WS_METHODS.authDismissTriggerAddress,
+    }),
     approveConnectDevice: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-approve-connect-device",
       execute: (input: AuthApproveConnectDeviceInput) =>
@@ -157,12 +185,6 @@ export function createAuthEnvironmentAtoms<R, E>(
           request: ({ client, headers }) => client.revokeConnectDevice({ headers, payload: input }),
         }),
     }),
-    accessChanges: createEnvironmentSubscriptionAtomFamily(runtime, {
-      label: "environment-data:server:auth-access-changes",
-      subscribe: (_input: null) =>
-        subscribe(WS_METHODS.subscribeAuthAccess, {}).pipe(
-          Stream.mapAccum(() => EMPTY_AUTH_ACCESS_SNAPSHOT, projectAuthAccessSnapshot),
-        ),
-    }),
+    accessChanges,
   };
 }

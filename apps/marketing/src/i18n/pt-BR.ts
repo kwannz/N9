@@ -186,7 +186,7 @@ export const ptBR: Messages = {
           },
           {
             q: "O N9 coleta telemetria?",
-            a: "Esta versão não envia eventos de uso, relatórios de falha nem rastros de conexão.",
+            a: "Sim, para o gateway Berserk em que você entra: versão, sistema, nomes de recursos, durações, tipos de erro e IDs de requisição, vinculados à sua conta. Nunca prompts, respostas, código, caminhos de arquivos ou nomes de repositórios. O N9 avisa antes, e você pode desativar no aviso, nas configurações ou com `n9 telemetry off`.",
           },
         ],
       },
@@ -230,7 +230,7 @@ export const ptBR: Messages = {
       },
       {
         lead: "Seu código fica local.",
-        rest: "Sem telemetria e sem relay hospedado nesta versão.",
+        rest: "Os dados de uso nunca incluem código, e um único botão os desativa.",
       },
       {
         lead: "Velocidade é uma funcionalidade.",

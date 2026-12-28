@@ -18,6 +18,12 @@ describe("n9code/no-layout-command-approval-writes", () => {
   );
 
   rule.invalid(
+    "reports importing the write side of folder trust",
+    `import * as FolderTrustWrites from "../../../workspace/FolderTrustWrites.ts";
+     export const writes = FolderTrustWrites.FolderTrustWrites;`,
+  );
+
+  rule.invalid(
     "reports a type-only import, which would still name the service to yield",
     `import type { LayoutCommandApprovalWrites } from "./LayoutCommandApprovalWrites.ts";
      export type Writes = LayoutCommandApprovalWrites;`,

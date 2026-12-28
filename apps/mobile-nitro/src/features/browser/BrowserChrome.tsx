@@ -124,6 +124,8 @@ function BrowserBar(
           </Text>
         )}
         <Pressable
+          accessibilityLabel={m(msg("Reload page"))}
+          disabled={!props.editable}
           onPress={() => {
             if (props.editable) props.onReload();
           }}

@@ -1312,7 +1312,7 @@ describe("GatewayAccount.status", () => {
     }),
   );
 
-  it.effect("reports only the balance number, caches for a minute, never returns keys", () =>
+  it.effect("reports only the balance number, refreshes within seconds, never returns keys", () =>
     Effect.gen(function* () {
       const gateway = fakeBerserk({
         usage: () => usageJson({ isValid: true, balance: 12.5, unit: "CNY", daily_usage: [] }),
@@ -1325,7 +1325,7 @@ describe("GatewayAccount.status", () => {
           const usageCalls = () =>
             gateway.recorded.filter((request) => request.path === "/v1/usage").length;
           assert.equal(usageCalls(), 1);
-          yield* TestClock.adjust("61 seconds");
+          yield* TestClock.adjust("6 seconds");
           yield* account.status("berserk");
           assert.equal(usageCalls(), 2);
           return first;

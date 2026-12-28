@@ -6,9 +6,9 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { runForkMigrations } from "../ForkMigrations.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 import { runMigrations } from "../Migrations.ts";
-import { applyF030MemberModelSync } from "./F030_MemberModelSyncAndWakeProgress.ts";
+import { applyF030MemberModelSync } from "./H030_MemberModelSyncAndWakeProgress.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 const botBaseline = {
@@ -49,7 +49,7 @@ describe("F030 member model sync migration", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 30`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 30`;
       yield* sql`ALTER TABLE room_member_instances DROP COLUMN display_name_source`;
       yield* sql`DROP TABLE IF EXISTS room_member_pending_model_sync`;
       yield* sql`DROP TABLE IF EXISTS room_delivered_entries`;
@@ -118,12 +118,12 @@ describe("F030 member model sync migration", () => {
           ('thread:f030:1', ${JSON.stringify(oldSelection)}, ${JSON.stringify(newSelection)}, ${now}, ${now}),
           ('thread:f030:orphan', ${JSON.stringify(oldSelection)}, ${JSON.stringify(newSelection)}, ${now}, ${now})
       `;
-      const executed = yield* runForkMigrations();
+      const executed = yield* runHarnessMigrations();
       assert.deepStrictEqual(
         executed.slice(0, 1).map(([, name]) => name),
-        ["F030_MemberModelSyncAndWakeProgress"],
+        ["H030_MemberModelSyncAndWakeProgress"],
       );
-      assert.deepStrictEqual(yield* runForkMigrations(), []);
+      assert.deepStrictEqual(yield* runHarnessMigrations(), []);
       const readMembers = () => sql<{
         readonly instance_id: string;
         readonly display_name: string;
@@ -203,11 +203,11 @@ describe("F030 member model sync migration", () => {
       assert.include(indexes, "idx_room_member_pending_model_sync_instance");
       assert.include(indexes, "idx_room_delivered_entries_member");
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM fork_sql_migrations WHERE migration_id = 30
+        SELECT migration_id, name FROM harness_sql_migrations WHERE migration_id = 30
       `;
       assert.deepStrictEqual(
         ledger.map((row) => ({ id: Number(row.migration_id), name: row.name })),
-        [{ id: 30, name: "F030_MemberModelSyncAndWakeProgress" }],
+        [{ id: 30, name: "H030_MemberModelSyncAndWakeProgress" }],
       );
       const firstMembers = yield* readMembers();
       const firstPending = yield* readPending();

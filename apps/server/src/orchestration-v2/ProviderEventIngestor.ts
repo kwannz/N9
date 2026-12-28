@@ -1163,6 +1163,15 @@ export const layer: Layer.Layer<
                       ),
                     ),
               ),
+              Effect.tap(() => {
+                const runId = input.analyticsContext?.runId;
+                return runId !== undefined &&
+                  input.event.type === "turn_item.updated" &&
+                  (input.event.turnItem.type === "assistant_message" ||
+                    input.event.turnItem.type === "reasoning")
+                  ? analytics.outputObserved(runId)
+                  : Effect.void;
+              }),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (

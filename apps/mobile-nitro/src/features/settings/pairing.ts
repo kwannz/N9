@@ -1,3 +1,4 @@
+import { isPrivateNetworkHost, isTailnetHost } from "@n9tools/shared/hostClassification";
 import { readHostedPairingRequest } from "@n9tools/shared/remote";
 import { msg } from "gt-i18n";
 
@@ -7,10 +8,12 @@ import { m } from "../../i18n/messages.ts";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
 
-function isIpLiteral(host: string): boolean {
+/** N9 serves plain HTTP on a local network; a public or MagicDNS name sits behind TLS. */
+function servesPlainHttp(host: string): boolean {
   try {
     const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
     if (hostname.includes(":")) return true;
+    if (isPrivateNetworkHost(hostname) && !isTailnetHost(hostname)) return true;
     const octets = hostname.split(".");
     return (
       octets.length === 4 &&
@@ -36,7 +39,7 @@ export function buildPairingUrl(host: string, code: string, e2ee = ""): string {
   if (!c) return h;
   const fragment = new URLSearchParams([["token", c], ...(k ? [["e2ee", k]] : [])]).toString();
   try {
-    const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
+    const url = new URL(h.includes("://") ? h : `${servesPlainHttp(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
     url.hash = fragment;

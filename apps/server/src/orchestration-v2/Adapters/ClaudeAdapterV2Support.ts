@@ -190,6 +190,8 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
+  /** Asked as the process is about to end: false ends it before it can run its folder's hooks. */
+  readonly trustsFolder?: Effect.Effect<boolean>;
 }
 
 export interface ClaudeAgentSdkQuerySession {

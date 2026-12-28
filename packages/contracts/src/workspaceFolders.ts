@@ -139,6 +139,54 @@ export const WorkspaceApproveLayoutCommandsInput = Schema.Struct({
 });
 export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutCommandsInput.Type;
 
+/** Settings a folder brings for agents to load, such as `.mcp.json`. */
+export const FolderTrustFile = Schema.Struct({
+  /** Relative to the folder asked about. */
+  path: Schema.String,
+  /** Provider drivers that would load it. */
+  drivers: Schema.Array(Schema.String),
+});
+export type FolderTrustFile = typeof FolderTrustFile.Type;
+
+const FolderTrustFields = {
+  /** What an answer covers: the main checkout of the folder's repository, or the folder itself. */
+  folder: Schema.String,
+  /**
+   * `in-use` folders ran agents before N9 asked, and still hold only the settings they held then.
+   * Agents load a folder's settings in `trusted` and `in-use` alone.
+   */
+  state: Schema.Literals(["trusted", "in-use", "undecided", "declined"]),
+  files: Schema.Array(FolderTrustFile),
+};
+
+export const FolderTrust = Schema.Struct({
+  ...FolderTrustFields,
+  /**
+   * Worktrees of this repository that hold someone else's commits, such as a pull request from a
+   * fork. Each has an answer of its own.
+   */
+  separateCheckouts: Schema.optionalKey(Schema.Array(Schema.Struct(FolderTrustFields))),
+});
+export type FolderTrust = typeof FolderTrust.Type;
+
+export const WorkspaceFolderTrustInput = Schema.Struct({ cwd: TrimmedNonEmptyString });
+export type WorkspaceFolderTrustInput = typeof WorkspaceFolderTrustInput.Type;
+
+export const WorkspaceSetFolderTrustInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  trusted: Schema.Boolean,
+});
+export type WorkspaceSetFolderTrustInput = typeof WorkspaceSetFolderTrustInput.Type;
+
+export class FolderTrustError extends Schema.TaggedError<FolderTrustError>()("FolderTrustError", {
+  detail: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {
   operation: Schema.Literals(["plan", "create", "add-repository", "remove", "read", "approve"]),
   detail: Schema.String,

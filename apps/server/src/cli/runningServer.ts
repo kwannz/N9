@@ -51,7 +51,10 @@ export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const session = yield* Effect.acquireRelease(
     environmentAuth.issueSession({ scopes, subject: "cli", label: "n9 cli", ttl: SESSION_TTL }),
-    ({ sessionId }) => environmentAuth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
+    ({ sessionId }) =>
+      environmentAuth
+        .revokeSession(sessionId, { endedBy: "process" })
+        .pipe(Effect.ignore({ log: true })),
   );
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
     baseUrl: origin,

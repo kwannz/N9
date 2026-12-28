@@ -195,6 +195,7 @@ export function useModelSummary(ref: ThreadRef) {
 type RailRowMap = {
   rail: {
     readonly id: Rail;
+    readonly label: string;
     readonly driver: string | null;
     readonly selected: boolean;
   };
@@ -276,6 +277,8 @@ function RailItemView(props: RailRowMap["rail"]) {
   return (
     <View layout={{ alignItems: "center", paddingBottom: 6 }}>
       <Pressable
+        accessibilityLabel={props.label}
+        selected={props.selected}
         onPress={() => actions?.current.selectRail(props.id)}
         layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         style={{
@@ -338,6 +341,7 @@ function ModelRowView(props: MainRowMap["model"]) {
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
       <Pressable
+        selected={props.selected}
         onPress={() => actions?.current.selectModel(props.option)}
         layout={{
           flexDirection: "row",
@@ -400,6 +404,11 @@ function ModelRowView(props: MainRowMap["model"]) {
         <View layout={{ flexGrow: 1 }} />
         {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
         <Pressable
+          accessibilityLabel={m(
+            props.favorite
+              ? msg`Remove from favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
+              : msg`Add to favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`,
+          )}
           onPress={() => actions?.current.toggleFavorite(props.option)}
           layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
         >
@@ -493,6 +502,7 @@ function OptionToggleRow(props: {
   const theme = useTheme();
   return (
     <Pressable
+      checked={props.value}
       onPress={() => props.onChange(!props.value)}
       layout={{
         flexDirection: "row",
@@ -974,13 +984,19 @@ function ModelPickerContent() {
     {
       type: "rail" as const,
       key: "favorites",
-      data: { id: "favorites" as Rail, driver: null, selected: rail === "favorites" },
+      data: {
+        id: "favorites" as Rail,
+        label: m(msg("Favorites")),
+        driver: null,
+        selected: rail === "favorites",
+      },
     },
     ...groups.map((group) => ({
       type: "rail" as const,
       key: `provider:${group.providerKey}`,
       data: {
         id: group.providerKey as Rail,
+        label: group.providerLabel,
         driver: group.driver as string | null,
         selected: rail === group.providerKey,
       },

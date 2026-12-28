@@ -339,6 +339,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.workspaceAddTaskFolderRepository]: "workspace",
   [WS_METHODS.workspaceLayoutCommands]: "workspace",
   [WS_METHODS.workspaceApproveLayoutCommands]: "workspace",
+  [WS_METHODS.workspaceFolderTrust]: "workspace",
+  [WS_METHODS.workspaceSetFolderTrust]: "workspace",
   [WS_METHODS.filesystemGetMetadata]: "workspace",
   [WS_METHODS.agentSessionsScan]: "workspace",
   [WS_METHODS.agentSessionsImport]: "workspace",
@@ -389,6 +391,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.previewReportStatus]: "preview",
   [WS_METHODS.subscribePreviewEvents]: "preview",
   [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
+  [WS_METHODS.canvasSubscribeAgentRequests]: "preview",
+  [WS_METHODS.canvasReport]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
   [WS_METHODS.previewStopLocalServer]: "preview",
   [WS_METHODS.computerUseStatus]: "computer-use",
@@ -408,6 +412,9 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
+  [WS_METHODS.authTriggerAddressesOnRevoke]: "auth",
+  [WS_METHODS.authChangedTriggerAddresses]: "auth",
+  [WS_METHODS.authDismissTriggerAddress]: "auth",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

@@ -272,6 +272,8 @@ const config: ExpoConfig = {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
     },
     infoPlist: {
+      // iOS names its own controls (Back, Done, the photo picker) only in languages listed here.
+      CFBundleLocalizations: ["en", "zh-Hans", "zh-Hant"],
       UISupportedInterfaceOrientations: [
         "UIInterfaceOrientationPortrait",
         "UIInterfaceOrientationLandscapeLeft",

@@ -1,3 +1,7 @@
+import {
+  autoPauseText,
+  runErrorBesidePause,
+} from "@n9tools/client-runtime/scheduled-task-auto-pause";
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -50,6 +54,7 @@ import {
 } from "@n9tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@n9tools/client-runtime/scheduled-task-worktree";
 import {
+  pausedBotsOfSkippedRun,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
@@ -945,6 +950,8 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const pausedBots = pausedBotsOfSkippedRun(task);
+  const runError = runErrorBesidePause(task);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -1013,9 +1020,34 @@ function ScheduledTaskRow({
           </span>
           {task.lastRunStatus !== "never" ? (
             <Badge variant={statusVariant(task.lastRunStatus)}>
-              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+              {pausedBots === null
+                ? messages(RUN_STATUS_LABELS[task.lastRunStatus])
+                : gt`Skipped: ${{ bots: pausedBots }} paused`}
             </Badge>
           ) : null}
+          {task.autoPause === undefined ? null : (
+            <>
+              <span className="text-destructive">{autoPauseText(task.autoPause, messages)}</span>
+              <Button
+                size="compact"
+                variant="outline"
+                disabled={busy || !canOperate}
+                onClick={() => void act("toggle")}
+              >
+                <T context="verb, turn the scheduled task on again">Resume</T>
+              </Button>
+            </>
+          )}
+          {pausedBots === null || isWebhook ? null : (
+            <Button
+              size="compact"
+              variant="outline"
+              disabled={busy || !canOperate}
+              onClick={() => void act("run")}
+            >
+              <T>Run now</T>
+            </Button>
+          )}
           {task.roomId !== undefined ? (
             <Badge variant="outline">
               <T>Posts to a room</T>
@@ -1023,13 +1055,13 @@ function ScheduledTaskRow({
           ) : task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
-          {task.lastRunError ? (
+          {runError && pausedBots === null ? (
             <span
               className={
                 task.lastRunStatus === "skipped" ? "text-muted-foreground" : "text-destructive"
               }
             >
-              {task.lastRunError}
+              {runError}
             </span>
           ) : null}
         </div>

@@ -151,6 +151,16 @@ export const containsSecretFilePath = (text: string): boolean => SECRET_FILE_PAT
 const redactSecretFilePaths = (text: string): string =>
   text.replace(SECRET_FILE_PATH_GLOBAL, "[secret file redacted]");
 
+/** The start of a text too long for its place; secrets go first, so a cut cannot split one. */
+export function shortenContextText(text: string, maxBytes: number): string {
+  const safe = redactSecretFilePaths(text);
+  if (utf8Bytes(safe) <= maxBytes) return safe;
+  const kept = new TextDecoder().decode(
+    textEncoder.encode(safe.slice(0, maxBytes)).subarray(0, maxBytes),
+  );
+  return `${kept.replace(/\uFFFD+$/u, "")}… [cut short]`;
+}
+
 function escapeAttribute(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -185,6 +195,7 @@ function renderLedgerItem(
   identity: RoomContextIdentity,
   item: RoomWorkItem,
   roomMessageIds: ReadonlySet<string>,
+  summary = item.summary,
 ): string {
   const owner = memberName(identity, item.memberId);
   const counterpart = memberName(identity, item.counterpartMemberId);
@@ -200,7 +211,7 @@ function renderLedgerItem(
         : `received handoff from ${name}`;
   return [
     `- ${label}:`,
-    roomDataEnvelope({ kind: item.kind, author, text: item.summary }),
+    roomDataEnvelope({ kind: item.kind, author, text: summary }),
     // A pending delivery's message is not in the timeline yet, so it carries no pointer.
     ...(roomMessageIds.has(item.workId) ? [`  pointer message ${item.workId}`] : []),
   ].join("\n");
@@ -262,12 +273,14 @@ function renderFolders(identity: RoomContextIdentity, shown: number): ReadonlyAr
 function renderFixed(
   identity: RoomContextIdentity,
   shownFolders = identity.folders?.length ?? 0,
+  shownMembers = identity.members.length,
 ): string {
   const roster = identity.members
     .toSorted(
       (left, right) =>
         compareText(left.name, right.name) || compareText(left.memberId, right.memberId),
     )
+    .slice(0, shownMembers)
     .map((member) => {
       const limit =
         member.kind === "bot" && member.runtimeModeLimit !== undefined
@@ -286,6 +299,9 @@ function renderFixed(
     "</room_identity>",
     "<room_roster>",
     ...roster,
+    ...(roster.length < identity.members.length
+      ? [`- +${identity.members.length - roster.length} more; n9_room_members lists everyone`]
+      : []),
     "</room_roster>",
     ...renderFolders(identity, shownFolders),
     "</room_context>",
@@ -298,7 +314,11 @@ interface IncrementalUnit {
   readonly section: IncrementalSection;
   readonly priority: number;
   readonly text: string;
+  /** Used when the whole text does not fit. */
+  readonly short?: string;
 }
+
+const SHORT_WORK_BYTES = 800;
 
 /** Render order is fixed; priority only decides what survives the byte budget (summary early). */
 const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, string]> = [
@@ -328,6 +348,12 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
       section: "unfinished" as const,
       priority: 0,
       text: renderLedgerItem(identity, item, input.roomMessageIds),
+      short: renderLedgerItem(
+        identity,
+        item,
+        input.roomMessageIds,
+        shortenContextText(item.summary, SHORT_WORK_BYTES),
+      ),
     }));
   const summary: ReadonlyArray<IncrementalUnit> =
     input.summary == null || input.summary.text === ""
@@ -398,13 +424,15 @@ function selectUnits(
     .toSorted((left, right) => left.unit.priority - right.unit.priority || left.index - right.index)
     .map((entry) => entry.unit);
   for (const unit of ordered) {
-    const cost = utf8Bytes(unit.text) + 1;
-    if (used + cost <= maxBytes) {
-      selected.push(unit);
-      used += cost;
-    } else {
+    const fitting = [unit.text, unit.short].find(
+      (text) => text !== undefined && used + utf8Bytes(text) + 1 <= maxBytes,
+    );
+    if (fitting === undefined) {
       dropped += 1;
+      continue;
     }
+    selected.push({ ...unit, text: fitting });
+    used += utf8Bytes(fitting) + 1;
   }
   // The omission marker costs bytes; drop the lowest-priority kept units until it fits.
   let rendered = renderIncremental(selected, dropped);
@@ -416,7 +444,12 @@ function selectUnits(
   return { units: selected, dropped };
 }
 
-function renderFixedWithinBudget(identity: RoomContextIdentity, maxBytes: number): string {
+/** Members still listed by name when a crowded room and a long persona compete for the budget. */
+const ROSTER_MIN_SHOWN = 8;
+
+function renderFixedWithinBudget(input: RoomContextIdentity, maxBytes: number): string {
+  // No more of the persona than this can fit, and every attempt below hashes all of it.
+  const identity = { ...input, persona: input.persona.slice(0, maxBytes) };
   const full = renderFixed(identity);
   if (utf8Bytes(full) <= maxBytes) return full;
   // A long folder list gives way first, down to the home and current folders plus a "+N more" tail.
@@ -430,11 +463,18 @@ function renderFixedWithinBudget(identity: RoomContextIdentity, maxBytes: number
     const candidate = renderFixed(identity, shown);
     if (utf8Bytes(candidate) <= maxBytes) return candidate;
   }
+  // Then the member list: who the bot is matters more than naming everyone it could ask for.
+  let members = identity.members.length;
+  while (members > ROSTER_MIN_SHOWN) {
+    members -= 1;
+    const candidate = renderFixed(identity, shown, members);
+    if (utf8Bytes(candidate) <= maxBytes) return candidate;
+  }
   // Persona is free text; cut it at a character boundary before wrapping so the envelope stays whole.
   const persona = identity.persona;
   let keep = persona.length;
   while (keep > 0) {
-    const candidate = renderFixed({ ...identity, persona: persona.slice(0, keep) }, shown);
+    const candidate = renderFixed({ ...identity, persona: persona.slice(0, keep) }, shown, members);
     if (utf8Bytes(candidate) <= maxBytes) return candidate;
     keep -= Math.max(1, Math.floor((utf8Bytes(candidate) - maxBytes) / 4));
   }

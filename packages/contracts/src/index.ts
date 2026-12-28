@@ -73,6 +73,7 @@ export * from "./agentSessions.ts";
 export * from "./assets.ts";
 export * from "./review.ts";
 export * from "./mcpApps.ts";
+export * from "./mediaCanvas.ts";
 export * from "./browserImport.ts";
 export * from "./browserProfile.ts";
 export * from "./computerUse.ts";

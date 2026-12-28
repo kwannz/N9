@@ -49,6 +49,9 @@ import { isNonRepositoryGitStderr, makeGitVcsDriverCore } from "./GitVcsDriverCo
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
+import { trustTestRepositories } from "./testing/trustRepositories.ts";
+
+trustTestRepositories();
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -2054,7 +2057,8 @@ it.effect.each([
       const networkCommands: Array<ChildProcess.StandardCommand> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         if (ChildProcess.isStandardCommand(command)) {
-          if (command.args.includes("--show-scope")) {
+          // The background read names its git directory; an explicit fetch reads its own settings.
+          if (command.args.includes("--show-scope") && command.args.includes("--git-dir")) {
             const config = [
               ...scenario.trustedConfig,
               "local",
@@ -6666,16 +6670,22 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                   : "";
               const later =
                 transfer === "followed by a push" ? "" : "| dd bs=1 count=50000 2>/dev/null";
-              yield* git(cwd, [
-                "config",
-                "remote.origin.uploadpack",
-                `f() { if [ -e '${served}' ]; then git upload-pack "$@" ${later}; else : > '${served}'; git upload-pack "$@"; ${push} fi; }; f`,
-              ]);
+              const uploadPack = `f() { if [ -e '${served}' ]; then git upload-pack "$@" ${later}; else : > '${served}'; git upload-pack "$@"; ${push} fi; }; f`;
               yield* git(cwd, ["config", "fetch.unpackLimit", unpackLimit]);
               const objects = path.join(cwd, ".git", "objects");
               NodeFS.writeFileSync(path.join(objects, "pack", "tmp_pack_other"), "another fetch");
 
-              const status = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+              const status = yield* (yield* GitVcsDriver.GitVcsDriver)
+                .statusDetailsRemote(cwd)
+                .pipe(
+                  // As the owner's own setting: a background fetch ignores the repository's.
+                  Effect.provideService(HostProcess.Environment, {
+                    ...(yield* HostProcess.Environment),
+                    GIT_CONFIG_COUNT: "1",
+                    GIT_CONFIG_KEY_0: "remote.origin.uploadpack",
+                    GIT_CONFIG_VALUE_0: uploadPack,
+                  }),
+                );
 
               assert.equal(status.behindCount, behindCount);
               assert.deepEqual(
@@ -6687,6 +6697,63 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
         );
       },
+    );
+
+    it.effect("starts no program a copied repository names for its background fetch", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const alternate = yield* makeTmpDir("git-vcs-driver-alternate-");
+        const ran = yield* makeTmpDir("git-vcs-driver-ran-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(alternate, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        yield* git(cwd, ["commit", "--allow-empty", "-m", "remote commit"]);
+        yield* git(cwd, ["push", "origin", initialBranch]);
+        yield* git(cwd, ["reset", "--hard", "HEAD~1"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+        NodeFS.writeFileSync(
+          path.join(cwd, ".git", "objects", "info", "alternates"),
+          `${path.join(alternate, "objects")}\n`,
+        );
+        const marks = (name: string) => `touch '${path.join(ran, name)}'; false`;
+        yield* git(cwd, ["config", "remote.origin.uploadpack", `${marks("uploadpack")};`]);
+        yield* git(cwd, ["config", "core.alternateRefsCommand", `${marks("alternates")};`]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        assert.equal((yield* driver.statusDetailsRemote(cwd)).behindCount, 1);
+        assert.deepEqual(NodeFS.readdirSync(ran), []);
+
+        const extension = yield* makeTmpDir();
+        yield* initRepoWithCommit(extension);
+        const script = path.join(ran, "ext.sh");
+        NodeFS.writeFileSync(script, `#!/bin/sh\n${marks("ext")}\n`, { mode: 0o755 });
+        yield* git(extension, ["config", "protocol.ext.allow", "always"]);
+        yield* git(extension, ["remote", "add", "origin", `ext::${script}`]);
+        yield* git(extension, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+        yield* git(extension, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+        yield* driver.statusDetailsRemote(extension);
+        assert.deepEqual(NodeFS.readdirSync(ran), ["ext.sh"]);
+
+        const refused = yield* driver
+          .execute({
+            operation: "test.untrusted-fetch",
+            cwd: extension,
+            args: ["fetch"],
+            env: { GIT_CONFIG_COUNT: "0" },
+          })
+          .pipe(Effect.flip);
+        assert.include(refused.detail, "n9.trustedRepository");
+        assert.deepEqual(NodeFS.readdirSync(ran), ["ext.sh"]);
+
+        // A fetch somebody asks for in a trusted folder does start them, so the empty lists above are not vacuous.
+        yield* git(extension, ["fetch"]).pipe(Effect.ignore);
+        yield* git(cwd, ["fetch"]).pipe(Effect.ignore);
+        assert.includeMembers(NodeFS.readdirSync(ran), ["ext", "uploadpack"]);
+      }),
     );
 
     it.effect("makes background upstream status fetches non-interactive", () =>
@@ -7033,26 +7100,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("explains how to proceed when local changes block a branch switch", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* writeTextFile(cwd, "example.txt", "main\n");
-        yield* git(cwd, ["add", "example.txt"]);
-        yield* git(cwd, ["commit", "-m", "main example"]);
-        yield* git(cwd, ["checkout", "-q", "-b", "feature"]);
-        yield* writeTextFile(cwd, "example.txt", "feature\n");
-        yield* git(cwd, ["commit", "-am", "feature example"]);
-        yield* git(cwd, ["checkout", "-q", initialBranch]);
-        yield* writeTextFile(cwd, "example.txt", "uncommitted work\n");
+    it.effect.each(["tracked", "untracked", "directory"] as const)(
+      "explains how to proceed when %s local changes block a branch switch",
+      (kind) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          if (kind === "tracked") {
+            yield* writeTextFile(cwd, "example.txt", "main\n");
+            yield* git(cwd, ["add", "example.txt"]);
+            yield* git(cwd, ["commit", "-m", "main example"]);
+          }
+          yield* git(cwd, ["checkout", "-q", "-b", "feature"]);
+          yield* writeTextFile(cwd, "example.txt", "feature\n");
+          yield* git(cwd, ["add", "example.txt"]);
+          yield* git(cwd, ["commit", "-m", "feature example"]);
+          yield* git(cwd, ["checkout", "-q", initialBranch]);
+          yield* writeTextFile(
+            cwd,
+            kind === "directory" ? "example.txt/nested.txt" : "example.txt",
+            "uncommitted work\n",
+          );
 
-        const error = yield* driver.switchRef({ cwd, refName: "feature" }).pipe(Effect.flip);
+          const error = yield* driver.switchRef({ cwd, refName: "feature" }).pipe(Effect.flip);
 
-        assert.match(error.detail, /local changes/i);
-        assert.match(error.detail, /commit|stash|discard/i);
-        assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
-      }),
+          assert.match(error.detail, /local changes/i);
+          assert.match(error.detail, /commit|stash|discard/i);
+          assert.equal(yield* git(cwd, ["branch", "--show-current"]), initialBranch);
+        }),
     );
 
     it.effect("treats ref names that look like options as ref names", () =>

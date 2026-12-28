@@ -85,6 +85,9 @@ import * as ContextHubHandlers from "./toolkits/contextHub/handlers.ts";
 import { ContextHubToolkit } from "./toolkits/contextHub/tools.ts";
 import * as DispatchHandlers from "./toolkits/dispatch/handlers.ts";
 import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
+import * as CanvasHandlers from "./toolkits/canvas/handlers.ts";
+import { CanvasToolkit } from "./toolkits/canvas/tools.ts";
+import * as CanvasBridge from "./CanvasBridge.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
@@ -415,6 +418,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  const canvas = yield* Effect.serviceOption(CanvasBridge.CanvasBridge);
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -518,6 +522,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       ...(roomPrincipal.kind === "active_room_member"
         ? { roomAccess: roomPrincipal.roomAccess }
         : {}),
+      canvasOffered:
+        callingThread !== undefined &&
+        Option.isSome(canvas) &&
+        canvas.value.offersTools(callingThread.threadId, callingThread.providerSessionId),
       dynamicWorkflows,
       linkedEnvironments: linksDisabled === undefined,
       agentFeedback,
@@ -1732,6 +1740,9 @@ export const layerContextHubToolkit = toolkitRegistration(
 );
 const layerDispatchToolkit = toolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
 
+/** Canvas tools are listed only to a thread whose canvas is open; the bridge checks it again. */
+const layerCanvasToolkit = toolkitRegistration(CanvasToolkit, CanvasHandlers.layer);
+
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
   WorktreeHandlers.layer,
@@ -1850,6 +1861,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerRoomToolkit,
+  layerCanvasToolkit,
   layerDynamicWorkflowToolkit,
   layerContextHubToolkit,
   layerDispatchToolkit,

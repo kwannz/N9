@@ -157,6 +157,8 @@ import {
 } from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import { callerLinkOrigin } from "./linkOrigin.ts";
+import { isLinkWork } from "../orchestration-v2/DispatchCaller.ts";
 import {
   interactionModeRank,
   refuseAgentModePick,
@@ -170,6 +172,7 @@ import {
 } from "./delegatedTaskModes.ts";
 import {
   assertSendableThread,
+  sendUnlessBotPaused,
   DEFAULT_WAIT_TIMEOUT_MS,
   MAX_WAIT_TIMEOUT_MS,
   assertTargetWithinLimits,
@@ -343,6 +346,15 @@ function agentStopReason(reason: string | undefined): string {
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
+
+/** The link a task saved by this caller ends with, if the caller still works for one. */
+const taskLinkOrigin = (
+  scope: McpInvocationScope,
+  parent: Pick<OrchestrationV2ThreadProjection, "thread"> | undefined,
+) =>
+  parent !== undefined && !isLinkWork(parent.thread)
+    ? undefined
+    : callerLinkOrigin({ scope, caller: parent?.thread });
 
 function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): OrchestratorMcpScheduledTask {
   return {
@@ -3040,7 +3052,7 @@ const make = Effect.gen(function* () {
         if (replayed !== undefined) yield* requireScheduledTaskWithinLimits(replayed, limits);
       }
       const { task } = yield* scheduledTasks
-        .upsert(upsertInput)
+        .upsert(upsertInput, taskLinkOrigin(scope, parent))
         .pipe(
           Effect.mapError((error) =>
             failure("orchestration_error", `Could not schedule task: ${error.message}`),
@@ -3157,7 +3169,7 @@ const make = Effect.gen(function* () {
           creationSource: existing.creationSource,
         };
         const { task } = yield* scheduledTasks
-          .upsert(upsertInput)
+          .upsert(upsertInput, taskLinkOrigin(scope, parent))
           .pipe(
             Effect.mapError((error) =>
               failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
@@ -4483,7 +4495,7 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
-      const result = yield* threadManagement
+      const send = threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
           commandId: stableCommandId({
@@ -4519,6 +4531,9 @@ const make = Effect.gen(function* () {
                   ),
           ),
         );
+      const result = yield* Option.isNone(rooms)
+        ? send
+        : sendUnlessBotPaused(rooms.value, input.threadId, send);
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

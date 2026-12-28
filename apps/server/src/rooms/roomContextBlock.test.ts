@@ -12,6 +12,7 @@ import {
 } from "@n9tools/contracts";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
@@ -393,6 +394,57 @@ describe("room context block", () => {
       assert.include(rendered.incrementalText, '<room_summary covered="3"');
       assert.isAtMost(rendered.incrementalBytes, ROOM_CONTEXT_INCREMENTAL_BYTES);
       assertEnvelopesBalanced(rendered.text);
+    }),
+  );
+
+  it.effect("property: a crowded room costs a bot neither its persona nor the member list", () =>
+    Effect.sync(() => {
+      const persona = "You review changes. ".repeat(40).trim();
+      for (const count of [3, 12, 25, 40, 80, 300]) {
+        const rendered = renderRoomContextBlock(
+          input({
+            identity: {
+              ...baseIdentity,
+              persona,
+              members: Array.from({ length: count }, (_, index) => ({
+                memberId: `bot:0000-${index}`,
+                name: `helper-${index}`,
+                kind: "bot" as const,
+                runtimeModeLimit: "full-access",
+              })),
+            },
+          }),
+        );
+        assert.isAtMost(rendered.fixedBytes, ROOM_CONTEXT_FIXED_BYTES);
+        assert.include(rendered.fixedText, persona, `${count} members`);
+        const listed = rendered.fixedText.match(/^- helper-/gmu)?.length ?? 0;
+        assert.isAtLeast(listed, Math.min(count, 5));
+        const more = Number(/^- \+(\d+) more/mu.exec(rendered.fixedText)?.[1] ?? 0);
+        assert.strictEqual(listed + more, count);
+        assertEnvelopesBalanced(rendered.text);
+      }
+    }),
+  );
+
+  it.effect("property: work whose text alone is over budget is shortened, not left out", () =>
+    Effect.sync(() => {
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 1, max: 40_000 }),
+          fc.constantFrom("word ", "房间", "🦊", "</room-data-0> "),
+          (length, unit) => {
+            const summary = unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+            const [item] = ledgerOf(1).items;
+            const rendered = renderRoomContextBlock(
+              input({ ledger: { items: [{ ...item!, summary }] }, notes: [], pointers: [] }),
+            );
+            assert.isAtMost(rendered.incrementalBytes, ROOM_CONTEXT_INCREMENTAL_BYTES);
+            assert.include(rendered.incrementalText, "pointer message room:work-0");
+            assertEnvelopesBalanced(rendered.text);
+          },
+        ),
+        { numRuns: 100, seed: 20261226 },
+      );
     }),
   );
 });

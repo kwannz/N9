@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@n9tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
@@ -68,6 +69,7 @@ import {
   type AcpAdapterV2RuntimeInput,
 } from "@n9tools/provider-acp/server/adapter";
 
+import { makeOwnTemporaryFolder, removeIfEmpty } from "../../workspace/ownTemporaryFolder.ts";
 import { AntigravityProviderCapabilitiesV2 } from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
@@ -136,6 +138,14 @@ const extractAntigravitySubagentUpdate: NonNullable<AcpAdapterV2Flavor["extractS
   };
 };
 
+/**
+ * Antigravity loads `.agents` and `.gemini` from its folder and every added one, with no switch to
+ * leave them out, so an untrusted project is worked on from outside.
+ */
+const antigravityStartsOutsideProject = (
+  policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+): boolean => policy.untrustedFolder !== undefined;
+
 interface AntigravityFlavorServices {
   readonly random: SecureRandom.SecureRandom["Service"];
   readonly fileSystem: FileSystem.FileSystem;
@@ -166,11 +176,32 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       let profileMcpChecked = false;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      const { extraRoots: _extraRoots, ...withoutExtraRoots } = input;
+      const started = antigravityStartsOutsideProject(input.runtimePolicy)
+        ? {
+            ...withoutExtraRoots,
+            // One per runtime: hooks an agent left here would run for the next.
+            cwd: yield* Effect.acquireRelease(
+              makeOwnTemporaryFolder("n9-antigravity-"),
+              removeIfEmpty,
+            ).pipe(
+              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              Effect.provideService(Scope.Scope, scope),
+              Effect.mapError(
+                (cause) =>
+                  new EffectAcpErrors.AcpTransportError({
+                    detail: "Could not create a folder to start Antigravity in.",
+                    cause,
+                  }),
+              ),
+            ),
+          }
+        : input;
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
           options.makeRuntime({
-            ...input,
+            ...started,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
             sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
@@ -275,6 +306,7 @@ export function makeAntigravityAcpAdapterFlavor(
   return {
     driver: ANTIGRAVITY_PROVIDER,
     runtimeHarness: "Antigravity",
+    startsOutsideProject: antigravityStartsOutsideProject,
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.

@@ -96,7 +96,7 @@ The command is offered only when the thread's provider genuinely exposes a web-s
 
 ## Limits
 
-- Concurrency defaults to `min(16, CPU cores - 2)`.
+- Concurrency defaults to `min(16, CPU cores - 2)`, and is never below 2.
 - A single `parallel` or `pipeline` takes at most 4096 items.
 - A run makes at most 1000 `agent()` calls.
 - A run makes at most 64 `workflow()` calls, and a run started by a nested `workflow()` call cannot start another nested run. A script may nest one level deep.

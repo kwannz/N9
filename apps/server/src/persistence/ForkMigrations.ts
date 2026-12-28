@@ -1,10 +1,16 @@
-// 职责：维护只属于本分支的迁移账本 fork_sql_migrations，让分支新增的表与上游账本互不干扰。
-// 边界：只被 persistence/Migrations.ts 在主账本完成后调用；分支迁移文件放 ForkMigrations/ 目录。
+// 职责：维护与上游 kwannz/N9 对齐的迁移账本 fork_sql_migrations（F001..F020），让上游分支表与 N9-Harness 账本互不干扰。
+// 边界：只被 persistence/Migrations.ts 在主账本完成后调用；上游分支迁移文件放 ForkMigrations/ 目录。
 // 不变量：迁移文件只在真正需要执行时才 import，清单与待执行检查不得加载它们；编号取自文件名 Fxxx 前缀且与 migration_id 一一对应；主账本失败时本账本不执行；重复编号被拒绝。
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
+
+import {
+  HARNESS_MIGRATIONS_TABLE,
+  classifyLegacyHarnessForkRows,
+  migrateLegacyHarnessLedger,
+} from "./HarnessMigrations.ts";
 
 export const FORK_MIGRATIONS_TABLE = "fork_sql_migrations";
 
@@ -40,41 +46,14 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ],
   ["F014_RoomMemberHeartbeat", () => import("./ForkMigrations/F014_RoomMemberHeartbeat.ts")],
   ["F015_RoomPosts", () => import("./ForkMigrations/F015_RoomPosts.ts")],
-  ["F016_BotTemplates", () => import("./ForkMigrations/F016_BotTemplates.ts")],
   [
-    "F017_RoomMemberInstancesAndZeroFolder",
-    () => import("./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts"),
+    "F016_ScheduledTaskLinkOrigin",
+    () => import("./ForkMigrations/F016_ScheduledTaskLinkOrigin.ts"),
   ],
-  ["F018_RoomRoundsWave1", () => import("./ForkMigrations/F018_RoomRoundsWave1.ts")],
-  ["F019_ContextHub", () => import("./ForkMigrations/F019_ContextHub.ts")],
-  ["F020_ContextHubSkillExpiry", () => import("./ForkMigrations/F020_ContextHubSkillExpiry.ts")],
-  ["F021_ContextHubSkillSources", () => import("./ForkMigrations/F021_ContextHubSkillSources.ts")],
-  ["F022_DropLegacyTables", () => import("./ForkMigrations/F022_DropLegacyTables.ts")],
-  ["F023_RoomDispatch", () => import("./ForkMigrations/F023_RoomDispatch.ts")],
-  ["F024_RoomDispatchUpgrade", () => import("./ForkMigrations/F024_RoomDispatchUpgrade.ts")],
-  [
-    "F025_RoomDispatchLiveNormalize",
-    () => import("./ForkMigrations/F025_RoomDispatchLiveNormalize.ts"),
-  ],
-  ["F026_BotLifecycle", () => import("./ForkMigrations/F026_BotLifecycle.ts")],
-  [
-    "F027_ActiveShellIndexCovering",
-    () => import("./ForkMigrations/F027_ActiveShellIndexCovering.ts"),
-  ],
-  ["F028_RoomProjectBinding", () => import("./ForkMigrations/F028_RoomProjectBinding.ts")],
-  [
-    "F029_RoomRuntimeModeCeilingBackfill",
-    () => import("./ForkMigrations/F029_RoomRuntimeModeCeilingBackfill.ts"),
-  ],
-  [
-    "F030_MemberModelSyncAndWakeProgress",
-    () => import("./ForkMigrations/F030_MemberModelSyncAndWakeProgress.ts"),
-  ],
-  ["F031_RoomPendingModeRaise", () => import("./ForkMigrations/F031_RoomPendingModeRaise.ts")],
-  [
-    "F032_BotBerserkClaudeInstances",
-    () => import("./ForkMigrations/F032_BotBerserkClaudeInstances.ts"),
-  ],
+  ["F017_WorkflowRunLinkOrigin", () => import("./ForkMigrations/F017_WorkflowRunLinkOrigin.ts")],
+  ["F018_ScheduledTaskAutoPause", () => import("./ForkMigrations/F018_ScheduledTaskAutoPause.ts")],
+  ["F019_TriggerAddressChanges", () => import("./ForkMigrations/F019_TriggerAddressChanges.ts")],
+  ["F020_FolderTrust", () => import("./ForkMigrations/F020_FolderTrust.ts")],
 ];
 
 const forkMigrationId = (name: string): number => {
@@ -114,6 +93,31 @@ export const preloadForkMigrations = Effect.forEach(
 
 const formatForkMigrationId = (id: number) => `F${String(id).padStart(3, "0")}`;
 
+const supportsLegacyHarnessSplit = (entries: ReadonlyArray<ForkMigration>) =>
+  entries.some(([name]) => name === "F016_ScheduledTaskLinkOrigin");
+
+const readEffectiveForkRows = Effect.fnUntraced(function* (entries: ReadonlyArray<ForkMigration>) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+    SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
+  `;
+  const normalized = rows.map((row) => ({ id: Number(row.migration_id), name: row.name }));
+  if (!supportsLegacyHarnessSplit(entries)) {
+    return normalized;
+  }
+  const harnessTables = yield* sql`
+    SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${HARNESS_MIGRATIONS_TABLE}
+  `;
+  const classification = classifyLegacyHarnessForkRows(normalized, harnessTables.length > 0);
+  if (classification.kind === "invalid") {
+    return yield* Effect.die(new Error(classification.reason));
+  }
+  if (classification.kind === "legacy_ready") {
+    return classification.forkRowsBeforeSplit;
+  }
+  return normalized;
+});
+
 const assertForkLedgerCompatible = Effect.fnUntraced(function* (
   entries: ReadonlyArray<ForkMigration>,
 ) {
@@ -123,17 +127,14 @@ const assertForkLedgerCompatible = Effect.fnUntraced(function* (
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
   `;
   if (tables.length === 0) return;
-  const rows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-    SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
-  `;
+  const rows = yield* readEffectiveForkRows(entries);
   if (rows.length === 0) return;
-  const recorded = new Map(rows.map((row) => [Number(row.migration_id), row.name]));
+  const recorded = new Map(rows.map((row) => [row.id, row.name]));
   let maxRecorded = -1;
   let maxRecordedName = "";
   for (const row of rows) {
-    const id = Number(row.migration_id);
-    if (id > maxRecorded) {
-      maxRecorded = id;
+    if (row.id > maxRecorded) {
+      maxRecorded = row.id;
       maxRecordedName = row.name;
     }
   }
@@ -186,6 +187,9 @@ export const runForkMigrations = Effect.fn("runForkMigrations")(function* (
   entries: ReadonlyArray<ForkMigration> = forkMigrations,
 ) {
   yield* assertForkLedgerCompatible(entries);
+  if (supportsLegacyHarnessSplit(entries)) {
+    yield* migrateLegacyHarnessLedger();
+  }
   const run = Migrator.make({})({
     loader: makeForkMigrationLoader(entries),
     table: FORK_MIGRATIONS_TABLE,
@@ -203,10 +207,7 @@ export const hasPendingForkMigrations = Effect.fn("hasPendingForkMigrations")(fu
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = ${FORK_MIGRATIONS_TABLE}
   `;
   if (tables.length === 0) return true;
-  const rows = yield* sql<{ readonly migration_id: number }>`
-    SELECT migration_id FROM ${sql(FORK_MIGRATIONS_TABLE)}
-  `;
-  const maxRecorded =
-    rows.length === 0 ? -1 : Math.max(...rows.map((row) => Number(row.migration_id)));
+  const rows = yield* readEffectiveForkRows(entries);
+  const maxRecorded = rows.length === 0 ? -1 : Math.max(...rows.map((row) => row.id));
   return entries.some(([name]) => forkMigrationId(name) > maxRecorded);
 });

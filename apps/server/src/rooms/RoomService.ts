@@ -209,6 +209,7 @@ import {
 } from "./round/RoomRoundEngine.ts";
 import { type RoomRoundSnapshot, cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
 import { normalizeN9BotNoteText } from "./n9BotFiles.ts";
+import { QUEUE_RELEASE_COMMAND, readRestartHeldThreads } from "./restartHeldQueue.ts";
 import {
   readMemberSessionCounters,
   readPendingFreshContext,
@@ -3630,6 +3631,49 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies RoomMember;
   });
 
+  // Set by the first due work, which waits for restart recovery to be over.
+  let restartSettled = false;
+
+  /**
+   * A restart leaves a message the bot had not begun waiting for a person to send it on. A room has
+   * nobody at that thread: the member would count as busy for good, and all later messages wait.
+   */
+  const releaseRestartHeldQueues = Effect.fn("RoomService.releaseRestartHeldQueues")(function* (
+    loaded: LoadedRoom,
+  ) {
+    if (!restartSettled) return;
+    const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT DISTINCT t.thread_id
+      FROM room_instance_threads t
+      JOIN room_member_instances m ON m.instance_id = t.instance_id
+      WHERE t.room_id = ${loaded.room.id}
+        AND t.binding_status = 'active'
+        AND m.status <> 'removed'
+    `.pipe(Effect.mapError(toRoomError("list member threads for held queue release")));
+    if (rows.length === 0) return;
+    const held = yield* provideSql(readRestartHeldThreads(rows.map((row) => row.thread_id))).pipe(
+      Effect.mapError(toRoomError("read held queues")),
+    );
+    for (const threadId of held) {
+      yield* threads
+        .dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${QUEUE_RELEASE_COMMAND}${yield* random.uuidV4()}`),
+          threadId,
+        })
+        .pipe(
+          Effect.mapError(toRoomError("send on a held message")),
+          Effect.catch((error) =>
+            Effect.logWarning("A member's queue stays held after the restart", {
+              roomId: loaded.room.id,
+              threadId,
+              message: error.message,
+            }),
+          ),
+        );
+    }
+  });
+
   /**
    * Drains ready members in sequence order. A failed dispatch leaves its entry pending, so a
    * restart retries it with the same deterministic message and command ids.
@@ -3642,6 +3686,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     let state = loaded.state;
     if (loaded.room.projectBinding !== "project") return state;
     if (state.paused) return state;
+    yield* releaseRestartHeldQueues(loaded);
     const publicByMember = new Map(loaded.members.map((member) => [member.memberId, member]));
     let progressed = true;
     const skipped = new Set<string>();
@@ -7676,6 +7721,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const runDueWork = Effect.fn("RoomService.runDueWork")(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
+    restartSettled = true;
     // Slots and deadlines are minute-grained; the scheduler ticks far more often.
     const minute = Math.floor(nowMs / 60_000);
     if (minute === lastDueMinute) return;
@@ -7698,6 +7744,39 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       yield* lockRoom(roomId, runDueWorkInRoom(roomId, now)).pipe(
         Effect.tapError((error) =>
           Effect.logWarning("Room due work failed", { roomId, message: error.message }),
+        ),
+        Effect.ignore,
+      );
+    }
+    const heldRooms = yield* sql<{ readonly room_id: string }>`
+      SELECT DISTINCT r.room_id
+      FROM rooms r
+      JOIN room_member_instances m
+        ON m.room_id = r.room_id AND m.status <> 'removed'
+      JOIN room_instance_threads t
+        ON t.room_id = r.room_id AND t.instance_id = m.instance_id AND t.binding_status = 'active'
+      JOIN orchestration_v2_projection_runs run
+        ON run.thread_id = t.thread_id AND run.status = 'queued'
+      WHERE r.archived_at IS NULL AND r.paused = 0 AND r.project_binding = 'project'
+    `.pipe(Effect.mapError(toRoomError("list rooms with held queues")));
+    for (const row of heldRooms) {
+      const roomId = RoomId.make(row.room_id);
+      yield* lockRoom(
+        roomId,
+        Effect.gen(function* () {
+          const loaded = yield* loadRoom(roomId);
+          if (
+            loaded.room.archivedAt !== null ||
+            loaded.room.paused ||
+            loaded.room.projectBinding !== "project"
+          ) {
+            return;
+          }
+          yield* releaseRestartHeldQueues(loaded);
+        }),
+      ).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Room held queue release failed", { roomId, message: error.message }),
         ),
         Effect.ignore,
       );

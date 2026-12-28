@@ -177,7 +177,18 @@ export function useThreadHandoffBannerItem(
         ),
       };
     case "departing":
-      return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
+      return {
+        id,
+        variant: "info",
+        icon,
+        title: gt`Moving to ${{ machine }}…`,
+        // Only the other machine knows whether the thread arrived, so this copy stays closed.
+        ...(handoff.confirmingImport === true
+          ? {
+              description: gt`Waiting for ${{ machine }} to confirm that the thread arrived. If it stays offline, fork the thread to go on here.`,
+            }
+          : {}),
+      };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
       return {

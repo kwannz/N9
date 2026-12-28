@@ -28,7 +28,7 @@ export function ShareUsageDataSettingsRow() {
       settingKeys={["productAnalyticsEnabled"]}
       // The policy can only turn analytics off, so turning the setting off stays allowed.
       managed={settings.productAnalyticsEnabled ? undefined : telemetryDenial}
-      description={gt`Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.`}
+      description={gt`Sends usage data to your Berserk gateway, linked to your account: version, OS, feature names, durations, error kinds and request ids. Never prompts, replies, code, file paths, repository names or commands.`}
       control={
         <ScopedSwitch
           settingKeys={["productAnalyticsEnabled"]}

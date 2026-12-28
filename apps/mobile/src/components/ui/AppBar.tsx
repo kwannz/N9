@@ -113,8 +113,8 @@ export function AppBar(props: AppBarProps) {
   // The Duo's vertical bar never overflows: items that don't fit slide under the workspace tabs,
   // and a Live Activity pushes them down further. More than one tool shares one menu there.
   const groupTrailing =
-    usesNativeWorkspaceColumns &&
-    isDuoDevice(deviceType) &&
+    ((usesNativeWorkspaceColumns && isDuoDevice(deviceType)) ||
+      (props.groupsTrailingOnPhone === true && !layout.usesSplitView)) &&
     props.onClose === undefined &&
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
   const actions = groupTrailing ? [] : (props.actions ?? []);

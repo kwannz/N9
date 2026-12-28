@@ -2,6 +2,7 @@ export {
   N9UIKit,
   type AttachmentPickerOptions,
   type AttachmentPickResult,
+  type ButtonAccessibility,
   type ImageViewerItem,
   type PickedAttachment,
 } from "./N9UIKit.nitro";

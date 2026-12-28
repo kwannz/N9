@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import { requireThirdPartyNotices } from "./lib/third-party-notices.ts";
 
 const signedEnv = {
   N9CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -215,6 +216,24 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       ).pipe(Effect.flip);
       assert.equal(error._tag, "CliArchiveNotarizationRejectedError");
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
+    }).pipe(Effect.scoped),
+  );
+});
+
+it.layer(NodeServices.layer)("build-cli-archive contents", (it) => {
+  it.effect("refuses an archive without the repository's license notices", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root: repoRoot, contentDir: directory } = yield* makeContent();
+      const packaged = path.join(directory, "THIRD_PARTY_NOTICES.md");
+      yield* fs.writeFileString(path.join(repoRoot, "THIRD_PARTY_NOTICES.md"), "MIT, all of it");
+      const check = requireThirdPartyNotices({ repoRoot, directory });
+      assert.equal((yield* Effect.flip(check))._tag, "ThirdPartyNoticesMissingError");
+      yield* fs.writeFileString(packaged, "MIT");
+      assert.equal((yield* Effect.flip(check))._tag, "ThirdPartyNoticesMissingError");
+      yield* fs.writeFileString(packaged, "MIT, all of it");
+      yield* check;
     }).pipe(Effect.scoped),
   );
 });

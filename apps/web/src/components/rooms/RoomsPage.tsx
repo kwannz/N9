@@ -835,3 +835,60 @@ export function RoomContentPage() {
   const { roomId } = useParams({ from: "/_chat/rooms/$roomId" });
   return <RoomsSurface roomId={roomId} />;
 }
+
+/** Embedded Rooms workspace bridged from WorkspaceModeHost's AgentBot mode without nested SidebarInset. */
+export function EmbeddedRoomsPage(props: {
+  readonly environmentId: EnvironmentIdType;
+  readonly projectId: ProjectId | null;
+}) {
+  const labsEnabled = useRoomsLabsEnabled();
+  const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
+    ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const connectedIds = useConnectedEnvironmentIds();
+  const isConnected = connectedIds.includes(props.environmentId);
+
+  if (!labsEnabled) {
+    return (
+      <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-8 text-center">
+        <h1 className="font-semibold text-xl">
+          <T>N9 Bots are off</T>
+        </h1>
+        <p className="text-muted-foreground text-sm">
+          <T>Turn on N9 Bots in Labs to open N9 Bots from the command palette.</T>
+        </p>
+        <Button render={<Link to="/settings/labs" />}>
+          <T>Open Labs</T>
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {!isConnected ? (
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+          <p className="font-medium">
+            <T>This environment is not connected.</T>
+          </p>
+          <p className="max-w-sm text-muted-foreground text-sm">
+            <T>Connect an environment in Settings to start using N9 Bots.</T>
+          </p>
+        </div>
+      ) : (
+        <ConnectedRooms
+          key={props.environmentId}
+          environmentId={props.environmentId}
+          search={{
+            env: props.environmentId,
+            ...(props.projectId === null ? {} : { project: props.projectId }),
+          }}
+          routeRoomId={undefined}
+          sidebarCompact={sidebarCompact}
+          sidebarOpen={sidebarOpen}
+          setSidebarOpen={setSidebarOpen}
+        />
+      )}
+    </div>
+  );
+}

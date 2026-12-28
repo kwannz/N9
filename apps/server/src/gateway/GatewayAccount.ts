@@ -20,7 +20,6 @@ import {
   type GatewayRegisterOptionsInput,
   type GatewaySendVerifyCodeInput,
   type GatewaySendVerifyCodeResult,
-  isSecretReference,
   type GatewayGroupStatus,
   type GatewayKeyLoginInput,
   type GatewayKeyState,
@@ -85,6 +84,7 @@ import {
   gatewayPlatformPlan,
   type GatewayGroupAccess,
 } from "./gatewayInstances.ts";
+import { gatewayGroupKey, gatewayGroupOrigin } from "./gatewayCredential.ts";
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const API_KEY_GROUP_NAME = "API key";
@@ -243,7 +243,8 @@ const UsageBody = Schema.Struct({
 });
 const decodeUsage = Schema.decodeUnknownOption(Schema.fromJsonString(UsageBody));
 
-const STATUS_TTL_MS = 60_000;
+/** 只合并多个页面同时发起的读取；再长，充值后点“刷新余额”会一直拿到旧数。 */
+const STATUS_TTL_MS = 5_000;
 
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/u;
 
@@ -1084,30 +1085,9 @@ export const make = Effect.fn("GatewayAccount.make")(function* (
 
   const secrets = yield* SecretResolver.SecretResolver;
 
-  /** 分组里第一个存了密钥的实例的密钥；读不到的引用视为没有。 */
-  const groupKey = Effect.fn("GatewayAccount.groupKey")(function* (group: GatewayGroupInstances) {
-    for (const [, instance] of group.instances) {
-      const stored = relayInstanceCredentialSource(instance).apiKey;
-      if (stored === undefined) continue;
-      if (!isSecretReference(stored)) {
-        if (stored.trim() !== "") return stored.trim();
-        continue;
-      }
-      const [value] = yield* secrets.read([stored]).pipe(Effect.orElseSucceed(() => [undefined]));
-      if (value !== undefined && value.trim() !== "") return value.trim();
-    }
-    return undefined;
-  });
-
-  /** 分组落盘时的网关地址：取自它实例的 Base URL。 */
-  const groupOrigin = (gateway: GatewayAccountId, group: GatewayGroupInstances): string => {
-    const instance = group.instances[0]?.[1];
-    return (
-      gatewayOriginOf(
-        instance === undefined ? undefined : relayInstanceCredentialSource(instance).baseUrl,
-      ) ?? defaultOrigin(gateway)
-    );
-  };
+  const groupKey = (group: GatewayGroupInstances) => gatewayGroupKey(secrets, group);
+  const groupOrigin = (gateway: GatewayAccountId, group: GatewayGroupInstances): string =>
+    gatewayGroupOrigin(group) ?? defaultOrigin(gateway);
 
   /**
    * 用这把密钥读账号余额（`GET /v1/usage`）；401/403 视为密钥失效，其余失败视为暂不可读。

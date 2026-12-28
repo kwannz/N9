@@ -64,17 +64,18 @@ function Probe({ source, restore }: { source: ReviewDiffPreviewSource; restore?:
     return (
       <output
         ref={(node) => {
-          if (node && files.remainingFileCount > 0) files.loadNextFiles("restore");
+          if (node && files.pendingPaths.length > 0)
+            files.loadNextFiles(files.pendingPaths, "restore");
         }}
       >
-        Pending files: {files.remainingFileCount}
+        Pending files: {files.pendingPaths.length}
       </output>
     );
   }
   return (
     <>
       <button onClick={() => files.requestFile("f.txt")}>Open f</button>
-      <output>Pending files: {files.remainingFileCount}</output>
+      <output>Pending files: {files.pendingPaths.length}</output>
       {files.renderableFiles.map((file) => (
         <div key={`${file.name}:${file.type}`}>
           <span>

@@ -1,3 +1,5 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@n9tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -90,8 +92,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         stackedThreadToast({
           type: "error",
           title: gt`Could not copy plan`,
-          description:
-            error instanceof Error ? error.message : gt`An error occurred while copying.`,
+          description: thrownErrorMessage(error, m) ?? gt`An error occurred while copying.`,
         }),
       );
     },
@@ -173,8 +174,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           stackedThreadToast({
             type: "error",
             title: gt`Could not save plan`,
-            description:
-              error instanceof Error ? error.message : gt`An error occurred while saving.`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred while saving.`,
           }),
         );
       }

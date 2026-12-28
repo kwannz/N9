@@ -553,6 +553,31 @@ describe("terminal output stream", () => {
     }),
   );
 
+  it.effect.each([
+    { link: "slow", roundTrip: "100 millis" as const, resyncs: true },
+    { link: "fast", roundTrip: "1 millis" as const, resyncs: false },
+  ])("replaces a backlog with fresh history only once a $link link lags", (scenario) =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const pull = yield* Stream.toPull(
+        terminalOutputStream(attach(publisher, ""), attach(publisher, "fresh history")),
+      );
+      yield* pull;
+      // The program prints 128 KiB for every 64 KiB the link carries, 4 MiB in all.
+      const data = "x".repeat(32 * 1024);
+      const seen: TerminalAttachStreamEvent[] = [];
+      for (let round = 0; round < 32; round++) {
+        for (let index = 0; index < 4; index++) yield* publisher.publish(output(data));
+        yield* TestClock.adjust(scenario.roundTrip);
+        seen.push(...(yield* pull));
+      }
+      assert.equal(
+        seen.some((event) => event.type === "snapshot"),
+        scenario.resyncs,
+      );
+    }),
+  );
+
   it.effect("charges snapshot history but never overflows on one snapshot", () =>
     Effect.gen(function* () {
       const publisher = makePublisher();

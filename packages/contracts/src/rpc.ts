@@ -148,6 +148,11 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  CanvasAgentRequest,
+  CanvasReportInput,
+  CanvasSubscribeAgentRequestsInput,
+} from "./mediaCanvas.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -231,6 +236,11 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthChangedTriggerAddressesResult,
+  AuthDismissTriggerAddressInput,
+  AuthTriggerAddressError,
+  AuthTriggerAddressesOnRevokeInput,
+  AuthTriggerAddressesOnRevokeResult,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
@@ -246,7 +256,11 @@ import {
   TaskFolder,
   TaskFolderError,
   WorkspaceAddTaskFolderRepositoryInput,
+  FolderTrust,
+  FolderTrustError,
   WorkspaceApproveLayoutCommandsInput,
+  WorkspaceFolderTrustInput,
+  WorkspaceSetFolderTrustInput,
   WorkspaceLayoutCommandsInput,
   WorkspaceLayoutCommandsResult,
   WorkspaceListFoldersInput,
@@ -719,6 +733,8 @@ export const WS_METHODS = {
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
+  workspaceFolderTrust: "workspace.folderTrust",
+  workspaceSetFolderTrust: "workspace.setFolderTrust",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
@@ -1048,11 +1064,16 @@ export const WS_METHODS = {
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
+  canvasSubscribeAgentRequests: "canvas.subscribeAgentRequests",
+  canvasReport: "canvas.report",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
+  authTriggerAddressesOnRevoke: "auth.triggerAddressesOnRevoke",
+  authChangedTriggerAddresses: "auth.changedTriggerAddresses",
+  authDismissTriggerAddress: "auth.dismissTriggerAddress",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 } as const;
 
@@ -2872,6 +2893,18 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
+const WsWorkspaceFolderTrustRpc = Rpc.make(WS_METHODS.workspaceFolderTrust, {
+  payload: WorkspaceFolderTrustInput,
+  success: FolderTrust,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsWorkspaceSetFolderTrustRpc = Rpc.make(WS_METHODS.workspaceSetFolderTrust, {
+  payload: WorkspaceSetFolderTrustInput,
+  success: FolderTrust,
+  error: Schema.Union([FolderTrustError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
@@ -3201,6 +3234,18 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
   success: Schema.Literal(true),
   error: EnvironmentAuthorizationError,
   stream: true,
+});
+
+const WsCanvasSubscribeAgentRequestsRpc = Rpc.make(WS_METHODS.canvasSubscribeAgentRequests, {
+  payload: CanvasSubscribeAgentRequestsInput,
+  success: CanvasAgentRequest,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsCanvasReportRpc = Rpc.make(WS_METHODS.canvasReport, {
+  payload: CanvasReportInput,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
@@ -3782,6 +3827,25 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const triggerAddressError = Schema.Union([AuthTriggerAddressError, EnvironmentAuthorizationError]);
+const WsAuthTriggerAddressesOnRevokeRpc = Rpc.make(WS_METHODS.authTriggerAddressesOnRevoke, {
+  payload: AuthTriggerAddressesOnRevokeInput,
+  success: AuthTriggerAddressesOnRevokeResult,
+  error: triggerAddressError,
+});
+
+const WsAuthChangedTriggerAddressesRpc = Rpc.make(WS_METHODS.authChangedTriggerAddresses, {
+  payload: Schema.Struct({}),
+  success: AuthChangedTriggerAddressesResult,
+  error: triggerAddressError,
+});
+
+const WsAuthDismissTriggerAddressRpc = Rpc.make(WS_METHODS.authDismissTriggerAddress, {
+  payload: AuthDismissTriggerAddressInput,
+  success: AuthChangedTriggerAddressesResult,
+  error: triggerAddressError,
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -4094,6 +4158,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsWorkspaceFolderTrustRpc,
+  WsWorkspaceSetFolderTrustRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
@@ -4150,6 +4216,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsPreviewReportStatusRpc,
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
+  WsCanvasSubscribeAgentRequestsRpc,
+  WsCanvasReportRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
@@ -4169,6 +4237,9 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
+  WsAuthTriggerAddressesOnRevokeRpc,
+  WsAuthChangedTriggerAddressesRpc,
+  WsAuthDismissTriggerAddressRpc,
   WsSubscribeResourceTelemetryRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,

@@ -1,3 +1,6 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's FileSystem reports no ctime.
+import * as NodeFSP from "node:fs/promises";
+
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -69,6 +72,50 @@ export const removeForScopes = Effect.fn("GitVcsDriver.checkpoints.removeCapture
   },
   (effect) => Effect.ignore(effect),
 );
+
+export const SCRATCH_INDEX_PREFIX = "n9-checkpoint-index-";
+export const COMMIT_INDEX_PREFIX = "n9code-commit-index-";
+export const SCRATCH_OBJECTS_PREFIX = "tmp_objdir-n9-checkpoint-";
+const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Removes what captures and commits left in the Git directory when the server was killed. At
+ * most once a day per repository, and never what a capture of another server may still be using.
+ */
+export const makeRemoveAbandoned = (fileSystem: FileSystem.FileSystem, path: Path.Path) => {
+  const sweptAt = new Map<string, number>();
+  return Effect.fn("GitVcsDriver.checkpoints.removeAbandoned")(
+    function* (gitCommonDir: string) {
+      const now = yield* Clock.currentTimeMillis;
+      const last = sweptAt.get(gitCommonDir);
+      if (last !== undefined && Math.abs(now - last) < ABANDONED_AFTER_MS) return;
+      sweptAt.set(gitCommonDir, now);
+      for (const [directory, prefix] of [
+        [gitCommonDir, SCRATCH_INDEX_PREFIX],
+        // A commit's copy of the index, for putting back what was staged.
+        [gitCommonDir, COMMIT_INDEX_PREFIX],
+        // Status scans keep theirs beside the captures'.
+        [path.join(gitCommonDir, "objects"), "tmp_objdir-n9"],
+      ] as const) {
+        for (const entry of yield* fileSystem.readDirectory(directory)) {
+          if (!entry.startsWith(prefix)) continue;
+          const target = path.join(directory, entry);
+          // Not mtime, which a capture backdates to the user's index, nor birthtime, which some
+          // file systems report as 1970. Nothing can set ctime back.
+          const changedAt = yield* Effect.promise(() =>
+            NodeFSP.stat(target).then(
+              ({ ctimeMs }) => ctimeMs,
+              () => undefined,
+            ),
+          );
+          if (changedAt === undefined || now - changedAt <= ABANDONED_AFTER_MS) continue;
+          yield* fileSystem.remove(target, { recursive: true, force: true }).pipe(Effect.ignore);
+        }
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+};
 
 /**
  * The value Git uses for `key` in `git config --null --get-regexp` output: the last one, as local

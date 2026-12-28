@@ -23,6 +23,7 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { forkMigrationManifest, runForkMigrations } from "./ForkMigrations.ts";
+import { harnessMigrationManifest, runHarnessMigrations } from "./HarnessMigrations.ts";
 import {
   BUILD_MIGRATION_HEAD,
   hasPendingMigrations,
@@ -253,6 +254,7 @@ describe("runMigrations", () => {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 143 });
       yield* runForkMigrations();
+      yield* runHarnessMigrations();
       const tables = (yield* sql<{ readonly name: string }>`
         SELECT name FROM pragma_table_list
         WHERE schema = 'main' AND type = 'table'
@@ -437,7 +439,7 @@ import { registerHooks } from "node:module";
 const loaded = [];
 registerHooks({
   load(url, context, nextLoad) {
-    if (/\\/persistence\\/(?:Fork)?Migrations\\/F?\\d{3}_/.test(url)) loaded.push(url);
+    if (/\\/persistence\\/(?:Fork|Harness)?Migrations\\/[FH]?\\d{3}_/.test(url)) loaded.push(url);
     return nextLoad(url, context);
   },
 });
@@ -476,7 +478,8 @@ it.live("a database at the head loads no migration module", () =>
     const result = stdout.split(/\r?\n/).findLast((line) => line.startsWith("RESULT:"));
     assert.isDefined(result, stdout);
     // F001 only marks the fork ledger's start and has no file.
-    const files = migrationManifest.length + forkMigrationManifest.length - 1;
+    const files =
+      migrationManifest.length + forkMigrationManifest.length - 1 + harnessMigrationManifest.length;
     assert.deepStrictEqual(JSON.parse(result.slice("RESULT:".length)), {
       current: 0,
       empty: files,

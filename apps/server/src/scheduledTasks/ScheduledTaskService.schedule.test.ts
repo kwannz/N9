@@ -16,7 +16,9 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -289,6 +291,90 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect.each([false, true])(
+  "tasks keep running after a clock set ahead is put right (server restarted: %s)",
+  (restarted) =>
+    Effect.gen(function* () {
+      const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+      const poll = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+      const layerDependencies = Layer.mergeAll(
+        NodeCrypto.layer,
+        // The test polls by hand: a test sleep begun under the later clock would last until then.
+        Layer.succeed(Scheduler.Scheduler, {
+          register: (name, run) =>
+            Effect.flatMap(Effect.context<never>(), (context) =>
+              name === "scheduled-tasks"
+                ? Ref.set(poll, run.pipe(Effect.provideContext(context as never), Effect.orDie))
+                : Effect.void,
+            ) as never,
+        }),
+        ManagedPolicy.layerTest(),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+          launch: (input) =>
+            Ref.update(launches, (titles) => [...titles, input.title]).pipe(
+              Effect.as({ threadId: "thread-clock", resumed: false } as never),
+            ),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/projects",
+          isScratchProject: () => Effect.succeed(false),
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+      );
+      const withServer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
+        );
+      const createAhead = Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        for (const [title, schedule] of [
+          ["Hourly", { type: "interval", everyMs: 3_600_000 }],
+          ["Daily", { type: "fixed_time", timeOfDay: "09:00" }],
+        ] as const) {
+          const { task } = yield* service.upsert(
+            yield* decodeUpsertInput({
+              title,
+              prompt: title,
+              enabled: true,
+              schedule,
+              projectId: "project-clock",
+              workspaceStrategy: { type: "root" },
+              modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            }),
+          );
+          yield* service.runNow({ id: task.id });
+        }
+        yield* Effect.flatten(Ref.get(poll));
+      });
+      const putRight = Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* TestClock.setTime(Date.parse("2026-07-01T12:00:00.000Z"));
+        yield* Effect.flatten(Ref.get(poll));
+        const now = Date.parse("2026-07-01T12:00:00.000Z");
+        for (const task of (yield* service.list()).tasks) {
+          const wait = Date.parse(task.nextRunAt!) - now;
+          expect(wait).toBeGreaterThan(0);
+          expect(wait).toBeLessThanOrEqual(task.title === "Hourly" ? 3_600_000 : 86_400_000);
+        }
+        yield* Ref.set(launches, []);
+        yield* TestClock.adjust("61 minutes");
+        yield* Effect.flatten(Ref.get(poll));
+        expect(yield* Ref.get(launches)).toContain("Hourly");
+      });
+      yield* TestClock.setTime(Date.parse("2028-07-01T12:00:00.000Z"));
+      if (restarted) {
+        yield* withServer(createAhead);
+        yield* TestClock.setTime(Date.parse("2026-07-01T11:59:00.000Z"));
+        yield* withServer(putRight);
+      } else {
+        yield* withServer(Effect.andThen(createAhead, putRight));
+      }
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a fixed-time slot missed while the server was off shows on the task", () =>
   Effect.gen(function* () {
     const at = (hour: number, minute = 0, day = 1) =>
@@ -539,5 +625,145 @@ it.effect("a dispatch that never returns does not stop other due tasks", () =>
       for (let minute = 0; minute < 5; minute++) yield* TestClock.adjust("61 seconds");
       expect(yield* Ref.get(launched)).toContain("Healthy");
     }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a task runs on for a link only until that link is revoked", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const start = Date.parse("2026-07-01T09:00:00.000Z");
+    yield* TestClock.setTime(start);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const launched = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      ManagedPolicy.layerTest(),
+      Layer.mock(Scheduler.Scheduler)({
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      }),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        isNonGitProject: () => Effect.succeed(false),
+        launch: ({ linkOrigin }) =>
+          Effect.gen(function* () {
+            // The commit checks this session again, so it has to be the link the thread carries.
+            expect(yield* DispatchCaller).toEqual(
+              linkOrigin === undefined ? undefined : { sessionId: linkOrigin.sessionId },
+            );
+            yield* Ref.update(launched, (all) => [...all, linkOrigin?.sessionId]);
+            return yield* Effect.die("synthetic dispatch failure");
+          }),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    const op = fc.oneof(
+      fc.record({ kind: fc.constant("link-save" as const), link: fc.constantFrom(0, 1) }),
+      fc.record({
+        kind: fc.constantFrom("user-save" as const, "pause" as const, "resume" as const),
+      }),
+      // Unswept: a due run can come before the pause that follows a revocation.
+      fc.record({
+        kind: fc.constant("revoke" as const),
+        link: fc.constantFrom(0, 1),
+        swept: fc.boolean(),
+      }),
+    );
+    const seen = { ran: 0, held: 0, refused: 0, tookOver: 0 };
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const check = Effect.fnUntraced(function* (
+        ops: ReadonlyArray<typeof op extends fc.Arbitrary<infer Op> ? Op : never>,
+        run: number,
+      ) {
+        const session = (link: number) => `session:${run}:${link}`;
+        for (const link of [0, 1])
+          yield* sql`
+            INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+            VALUES (${session(link)}, 'mcp-client', '[]', 'bearer-access-token', '2026', '2027')
+          `;
+        const input = yield* decodeUpsertInput({
+          id: `scheduled-task:${run}`,
+          title: "Check progress",
+          prompt: "Check progress",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: "project-link",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        });
+        const revoked = new Set<number>();
+        let task: { readonly owner: number | null; readonly enabled: boolean } | undefined;
+        for (const step of ops) {
+          if (step.kind === "link-save") {
+            const saved = yield* service
+              .upsert(input, {
+                sessionId: session(step.link),
+                label: "Desk",
+                access: "full-access",
+              })
+              .pipe(
+                Effect.provideService(DispatchCaller, { sessionId: session(step.link) }),
+                Effect.result,
+              );
+            const refused = revoked.has(step.link);
+            expect(saved._tag).toBe(refused ? "Failure" : "Success");
+            if (refused) seen.refused += 1;
+            else task = { owner: task === undefined ? step.link : task.owner, enabled: true };
+          } else if (step.kind === "user-save") {
+            yield* service.upsert(input);
+            if (task?.owner != null && revoked.has(task.owner)) seen.tookOver += 1;
+            task = { owner: null, enabled: true };
+          } else if (step.kind === "revoke") {
+            yield* sql`UPDATE auth_sessions SET revoked_at = '2026' WHERE session_id = ${session(step.link)}`;
+            revoked.add(step.link);
+            if (step.swept) yield* service.pauseForRevokedLinks();
+          } else if (task !== undefined) {
+            const enabled = step.kind === "resume";
+            const before = (yield* service.find(input.id!))!.enabled;
+            yield* service.setEnabled({ id: input.id!, enabled });
+            // Turning a paused task on again is a person here taking it.
+            task = { owner: enabled && !before ? null : task.owner, enabled };
+          }
+          yield* Ref.set(launched, []);
+          // Every dispatch here fails; the pause that earns belongs to the auto-pause tests.
+          yield* sql`UPDATE scheduled_tasks SET failure_streak = 0`;
+          yield* TestClock.adjust("61 seconds");
+          yield* Effect.flatten(Ref.get(runDueWork));
+          const stored = yield* service.find(input.id!);
+          if (task === undefined) {
+            expect(stored).toBeNull();
+            continue;
+          }
+          const ended = task.owner !== null && revoked.has(task.owner);
+          const runs = task.enabled && !ended;
+          expect(yield* Ref.get(launched)).toEqual(
+            runs ? [task.owner === null ? undefined : session(task.owner)] : [],
+          );
+          expect(stored?.enabled).toBe(runs);
+          if (ended) task = { ...task, enabled: false };
+          seen[runs ? "ran" : "held"] += 1;
+        }
+        yield* service.delete({ id: input.id! });
+      });
+      const plans = fc.sample(fc.array(op, { minLength: 1, maxLength: 8 }), {
+        seed: 4471,
+        numRuns: 200,
+      });
+      yield* Effect.forEach(plans, check, { discard: true });
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+    for (const count of Object.values(seen)) expect(count).toBeGreaterThan(5);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

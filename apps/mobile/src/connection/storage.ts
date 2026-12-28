@@ -101,6 +101,9 @@ export const layer = Layer.effectContext(
               Effect.mapError((error) => targetPersistenceError("set-connection-enabled", error)),
             ),
       ),
+      assertWritable: catalog
+        .update((document) => document)
+        .pipe(Effect.mapError((error) => targetPersistenceError("register-connection", error))),
       forgetRemoved: catalog
         .update(forgetRemovedConnectionsInCatalog)
         .pipe(Effect.mapError((error) => targetPersistenceError("remove-connection", error))),

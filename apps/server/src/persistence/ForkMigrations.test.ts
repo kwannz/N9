@@ -18,11 +18,11 @@ import * as fc from "fast-check";
 import F009_OrchHotPathIndexes from "./ForkMigrations/F009_OrchHotPathIndexes.ts";
 import F010_RoomTimelineSourceMessageId from "./ForkMigrations/F010_RoomTimelineSourceMessageId.ts";
 import F011_RoomFoldersAdminBots from "./ForkMigrations/F011_RoomFoldersAdminBots.ts";
-import F016_BotTemplates from "./ForkMigrations/F016_BotTemplates.ts";
-import F019_ContextHub from "./ForkMigrations/F019_ContextHub.ts";
-import F020_ContextHubSkillExpiry from "./ForkMigrations/F020_ContextHubSkillExpiry.ts";
-import F021_ContextHubSkillSources from "./ForkMigrations/F021_ContextHubSkillSources.ts";
-import F022_DropLegacyTables from "./ForkMigrations/F022_DropLegacyTables.ts";
+import F016_BotTemplates from "./HarnessMigrations/H016_BotTemplates.ts";
+import F019_ContextHub from "./HarnessMigrations/H019_ContextHub.ts";
+import F020_ContextHubSkillExpiry from "./HarnessMigrations/H020_ContextHubSkillExpiry.ts";
+import F021_ContextHubSkillSources from "./HarnessMigrations/H021_ContextHubSkillSources.ts";
+import F022_DropLegacyTables from "./HarnessMigrations/H022_DropLegacyTables.ts";
 import { hasPendingMigrations, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
@@ -33,6 +33,7 @@ import {
   runForkMigrations,
   type ForkMigration,
 } from "./ForkMigrations.ts";
+import { HARNESS_MIGRATIONS_TABLE, hasPendingHarnessMigrations } from "./HarnessMigrations.ts";
 
 const forkHistory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -179,23 +180,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
-        [16, "F016_BotTemplates"],
-        [17, "F017_RoomMemberInstancesAndZeroFolder"],
-        [18, "F018_RoomRoundsWave1"],
-        [19, "F019_ContextHub"],
-        [20, "F020_ContextHubSkillExpiry"],
-        [21, "F021_ContextHubSkillSources"],
-        [22, "F022_DropLegacyTables"],
-        [23, "F023_RoomDispatch"],
-        [24, "F024_RoomDispatchUpgrade"],
-        [25, "F025_RoomDispatchLiveNormalize"],
-        [26, "F026_BotLifecycle"],
-        [27, "F027_ActiveShellIndexCovering"],
-        [28, "F028_RoomProjectBinding"],
-        [29, "F029_RoomRuntimeModeCeilingBackfill"],
-        [30, "F030_MemberModelSyncAndWakeProgress"],
-        [31, "F031_RoomPendingModeRaise"],
-        [32, "F032_BotBerserkClaudeInstances"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -268,14 +257,12 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("fails fast when the fork ledger is ahead of the running manifest (F028 vs F015)", () =>
+  it.effect("fails fast when the fork ledger is ahead of the running manifest (F020 vs F015)", () =>
     Effect.gen(function* () {
       yield* runMigrations();
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id > 28`;
       const before = yield* forkHistory;
-      assert.strictEqual(before.at(-1)?.[0], 28);
-      assert.strictEqual(before.at(-1)?.[1], "F028_RoomProjectBinding");
+      assert.strictEqual(before.at(-1)?.[0], 20);
+      assert.strictEqual(before.at(-1)?.[1], "F020_FolderTrust");
 
       const manifestUpToF015 = forkMigrations.slice(0, 15);
       assert.strictEqual(manifestUpToF015.at(-1)?.[0], "F015_RoomPosts");
@@ -292,8 +279,8 @@ describe("fork migrations", () => {
           assert.instanceOf(error, Error);
           if (error instanceof Error) {
             assert.isTrue(error.message.startsWith("分支迁移账本"), error.message);
-            assert.include(error.message, "F028");
-            assert.include(error.message, "F028_RoomProjectBinding");
+            assert.include(error.message, "F020");
+            assert.include(error.message, "F020_FolderTrust");
             assert.include(error.message, "F015");
             assert.include(error.message, "F015_RoomPosts");
             assert.include(error.message, "N9CODE_HOME");
@@ -325,23 +312,23 @@ describe("fork migrations", () => {
         yield* checkForkMigrations();
         assert.isTrue(yield* hasPendingForkMigrations());
 
-        // Seed F001..F015, then verify real upgrade to F028 (maxRecorded < maxEntryId).
+        // Seed F001..F015, then verify real upgrade to F020 (maxRecorded < maxEntryId).
         const manifestF015 = forkMigrations.slice(0, 15);
-        const manifestF028 = forkMigrations.slice(0, 28);
+        const manifestF020 = forkMigrations.slice(0, 20);
         yield* runForkMigrations(manifestF015);
         assert.isFalse(yield* hasPendingForkMigrations(manifestF015));
-        yield* checkForkMigrations(manifestF028);
-        assert.isTrue(yield* hasPendingForkMigrations(manifestF028));
-        const upgraded = yield* runForkMigrations(manifestF028);
+        yield* checkForkMigrations(manifestF020);
+        assert.isTrue(yield* hasPendingForkMigrations(manifestF020));
+        const upgraded = yield* runForkMigrations(manifestF020);
         assert.deepStrictEqual(
           upgraded.map(([, name]) => name),
-          manifestF028.slice(15).map(([name]) => name),
+          manifestF020.slice(15).map(([name]) => name),
         );
 
         // Equal watermark (maxRecorded === maxEntryId).
-        yield* checkForkMigrations(manifestF028);
-        assert.isFalse(yield* hasPendingForkMigrations(manifestF028));
-        assert.deepStrictEqual(yield* runForkMigrations(manifestF028), []);
+        yield* checkForkMigrations(manifestF020);
+        assert.isFalse(yield* hasPendingForkMigrations(manifestF020));
+        assert.deepStrictEqual(yield* runForkMigrations(manifestF020), []);
 
         // Complete upgrade to head, then verify a future entry beyond default head fails fast.
         yield* runMigrations();
@@ -454,23 +441,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
-        [16, "F016_BotTemplates"],
-        [17, "F017_RoomMemberInstancesAndZeroFolder"],
-        [18, "F018_RoomRoundsWave1"],
-        [19, "F019_ContextHub"],
-        [20, "F020_ContextHubSkillExpiry"],
-        [21, "F021_ContextHubSkillSources"],
-        [22, "F022_DropLegacyTables"],
-        [23, "F023_RoomDispatch"],
-        [24, "F024_RoomDispatchUpgrade"],
-        [25, "F025_RoomDispatchLiveNormalize"],
-        [26, "F026_BotLifecycle"],
-        [27, "F027_ActiveShellIndexCovering"],
-        [28, "F028_RoomProjectBinding"],
-        [29, "F029_RoomRuntimeModeCeilingBackfill"],
-        [30, "F030_MemberModelSyncAndWakeProgress"],
-        [31, "F031_RoomPendingModeRaise"],
-        [32, "F032_BotBerserkClaudeInstances"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -556,23 +531,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
-        [16, "F016_BotTemplates"],
-        [17, "F017_RoomMemberInstancesAndZeroFolder"],
-        [18, "F018_RoomRoundsWave1"],
-        [19, "F019_ContextHub"],
-        [20, "F020_ContextHubSkillExpiry"],
-        [21, "F021_ContextHubSkillSources"],
-        [22, "F022_DropLegacyTables"],
-        [23, "F023_RoomDispatch"],
-        [24, "F024_RoomDispatchUpgrade"],
-        [25, "F025_RoomDispatchLiveNormalize"],
-        [26, "F026_BotLifecycle"],
-        [27, "F027_ActiveShellIndexCovering"],
-        [28, "F028_RoomProjectBinding"],
-        [29, "F029_RoomRuntimeModeCeilingBackfill"],
-        [30, "F030_MemberModelSyncAndWakeProgress"],
-        [31, "F031_RoomPendingModeRaise"],
-        [32, "F032_BotBerserkClaudeInstances"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -1763,14 +1726,14 @@ describe("fork migrations", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations();
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+        yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 21`;
         yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
         yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
         yield* sql`DROP TABLE IF EXISTS context_hub_skill_source_paths`;
         yield* sql`DROP TABLE IF EXISTS context_hub_skill_sources`;
-        assert.isTrue(yield* hasPendingForkMigrations());
+        assert.isTrue(yield* hasPendingHarnessMigrations());
         yield* runMigrations();
-        assert.isFalse(yield* hasPendingForkMigrations());
+        assert.isFalse(yield* hasPendingHarnessMigrations());
 
         const tables = yield* sql<{ readonly name: string }>`
           SELECT name FROM sqlite_master
@@ -1874,15 +1837,15 @@ describe("fork migrations", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+      yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 21`;
       yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
       yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
       yield* sql`DROP TABLE IF EXISTS context_hub_skill_source_paths`;
       yield* sql`DROP TABLE IF EXISTS context_hub_skill_sources`;
       yield* sql`ALTER TABLE context_hub_skills_index DROP COLUMN source_origin`;
-      assert.isTrue(yield* hasPendingForkMigrations());
+      assert.isTrue(yield* hasPendingHarnessMigrations());
       yield* runMigrations();
-      assert.isFalse(yield* hasPendingForkMigrations());
+      assert.isFalse(yield* hasPendingHarnessMigrations());
       const columns = yield* sql<{ readonly name: string }>`
         SELECT name FROM pragma_table_info('context_hub_skills_index')
       `;
@@ -1981,8 +1944,8 @@ describe("fork migrations", () => {
           : [];
       });
     assert.deepStrictEqual(collect(root).toSorted(), [
-      "persistence/ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts",
-      "persistence/ForkMigrations/F022_DropLegacyTables.ts",
+      "persistence/HarnessMigrations/H017_RoomMemberInstancesAndZeroFolder.ts",
+      "persistence/HarnessMigrations/H022_DropLegacyTables.ts",
     ]);
   });
 });

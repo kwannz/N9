@@ -526,6 +526,8 @@ export const layer = McpToolAccess.toLayer(
     ) {
       const { treeDiff, window } = result.snapshot;
       if (treeDiff === undefined || treeDiff.baseSnapshotId === base) return result;
+      // The action can take long enough for the user to narrow the thread.
+      yield* requireComputerAccess();
       const computer = yield* ComputerUseService.ComputerUseService;
       const fresh = yield* computer.snapshot({
         app,

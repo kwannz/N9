@@ -230,6 +230,7 @@ function previewColorsFor(
 function Orb(props: {
   readonly themeId: ThemeId;
   readonly appearance: MobileThemeAppearance;
+  readonly label: string;
   readonly systemPalettes: MaterialYouPalettes | null;
   readonly selected: boolean;
   readonly onPress: () => void;
@@ -238,6 +239,8 @@ function Orb(props: {
   const colors = previewColorsFor(props.themeId, props.appearance, props.systemPalettes);
   return (
     <Pressable
+      accessibilityLabel={props.label}
+      selected={props.selected}
       onPress={props.onPress}
       layout={{ width: 66, height: 66, alignItems: "center", justifyContent: "center" }}
     >
@@ -298,6 +301,7 @@ function ThemeCard(props: {
   readonly lightSelected: boolean;
   readonly darkSelected: boolean;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   return (
     <Pressable
@@ -317,6 +321,7 @@ function ThemeCard(props: {
         <Orb
           themeId={props.id}
           appearance="light"
+          label={`${props.label}, ${m(msg("Light"))}`}
           systemPalettes={props.systemPalettes}
           selected={props.lightSelected}
           onPress={() => void savePreferences({ lightThemeId: props.id })}
@@ -324,6 +329,7 @@ function ThemeCard(props: {
         <Orb
           themeId={props.id}
           appearance="dark"
+          label={`${props.label}, ${m(msg("Dark"))}`}
           systemPalettes={props.systemPalettes}
           selected={props.darkSelected}
           onPress={() => void savePreferences({ darkThemeId: props.id })}
@@ -347,6 +353,7 @@ function FontSizeSliderRow(props: {
   readonly valueLabel: string;
   readonly onChange: (value: number) => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const canDecrease = props.value > props.min;
   const canIncrease = props.value < props.max;
@@ -375,6 +382,8 @@ function FontSizeSliderRow(props: {
       </View>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
         <Pressable
+          accessibilityLabel={m(msg`Decrease ${{ label: props.label }}`)}
+          disabled={!canDecrease}
           onPress={() => {
             if (canDecrease) stepBy(-1);
           }}
@@ -405,6 +414,8 @@ function FontSizeSliderRow(props: {
           {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
         </View>
         <Pressable
+          accessibilityLabel={m(msg`Increase ${{ label: props.label }}`)}
+          disabled={!canIncrease}
           onPress={() => {
             if (canIncrease) stepBy(1);
           }}

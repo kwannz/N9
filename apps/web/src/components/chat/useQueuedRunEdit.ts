@@ -94,6 +94,8 @@ interface EditingQueuedRun {
   readonly runId: RunId;
   readonly messageId: MessageId;
   readonly originalText: string;
+  /** Queued texts this edit may replace: the one it opened on and those it saved. */
+  readonly replaceableTexts: ReadonlyArray<string>;
   readonly originalModelSelection?: ModelSelection;
   readonly followsThreadSelection: boolean;
   readonly originalAttachments: ReadonlyArray<ChatAttachment>;
@@ -389,6 +391,7 @@ export function useQueuedRunEdit(input: {
         runId: request.runId,
         messageId: request.messageId,
         originalText: text,
+        replaceableTexts: [request.text],
         followsThreadSelection,
         ...(originalModelSelection ? { originalModelSelection } : {}),
         originalAttachments: request.attachments,
@@ -597,6 +600,12 @@ export function useQueuedRunEdit(input: {
     });
   };
 
+  const allowReplacing = (text: string) =>
+    queuedRunEdits.update(editKey, (edit) => ({
+      ...edit,
+      replaceableTexts: [...edit.replaceableTexts, text],
+    }));
+
   const saveEdit = async (
     content: QueuedRunEditContent,
     setThreadError: (threadId: ThreadId, error: string | null) => void,
@@ -630,6 +639,19 @@ export function useQueuedRunEdit(input: {
     ) {
       return;
     }
+    const queuedText = findMessage({ userMessageId: editing.messageId })?.text;
+    if (queuedText !== undefined && !editing.replaceableTexts.includes(queuedText)) {
+      allowReplacing(queuedText);
+      setThreadError(
+        editing.threadId,
+        m(
+          msg(
+            "This queued message was changed in another window or on another device. Save again to replace it with your version.",
+          ),
+        ),
+      );
+      return;
+    }
     // The save's result decides the edit's fate, even if the run starts meanwhile.
     const finishSave = queuedRunEdits.startSave(editKey);
     if (finishSave === null) return;
@@ -655,6 +677,15 @@ export function useQueuedRunEdit(input: {
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
+    // A save that stays open may have landed, so its own text is no conflict for the next one.
+    if (current) {
+      allowReplacing(
+        restoreAttachmentOnlyBootstrapPrompt(
+          trimMessageText(content.prompt),
+          editing.existingAttachments.length + newAttachments.length > 0,
+        ),
+      );
+    }
     // Once the edit has closed, there are no newer changes left to save again.
     if (current || !changedAfterSave) {
       setThreadError(

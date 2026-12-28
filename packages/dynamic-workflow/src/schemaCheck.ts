@@ -451,6 +451,7 @@ function validate(schema: unknown, value: unknown, path: string): SchemaValidati
       try {
         pattern = new RegExp(schema.pattern);
       } catch {
+        // An optional property may carry one: the contradiction check rejects only required ones.
         return fail(`${path}.pattern`, "pattern is not a valid regular expression");
       }
       if (!pattern.test(value)) return fail(path, "string does not match pattern");

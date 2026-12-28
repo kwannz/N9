@@ -37,9 +37,9 @@ export class LimitError extends Error {
   }
 }
 
-/** 与 3.7 对齐表一致：默认 min(16, CPU 数 - 2)，可设 1 到 256。 */
+/** 默认 min(16, CPU 数 - 2)，不低于 2：只有 1 时 parallel() 变串行，停掉的代理也等不到空位重跑。 */
 export function computeDefaultConcurrency(): number {
-  return Math.max(1, Math.min(16, NodeOS.availableParallelism() - 2));
+  return Math.max(2, Math.min(16, NodeOS.availableParallelism() - 2));
 }
 
 export function resolveConcurrency(requested?: number): number {

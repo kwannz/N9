@@ -9,6 +9,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ServerTraceDiagnosticsResult } from "@n9tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@n9tools/shared/cliRelease";
+import { redactSecrets } from "@n9tools/shared/secretRedaction";
 
 export const LOCAL_REPORT_GITHUB_ISSUE_PATH = "/api/local/report-github-issue";
 export const MAX_REPORT_ISSUE_BODY_BYTES = 32 * 1024;
@@ -24,11 +25,6 @@ const UPLOAD_WINDOW_MS = 10 * 60_000;
 const MAX_UPLOADS_PER_WINDOW = 5;
 const GITHUB_ISSUE_URL_PATTERN = /^https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+\/?$/i;
 
-const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
-const SK_KEY_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}/gu;
-const GITHUB_TOKEN_PATTERN = /\b(?:gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,})/gu;
-const SECRET_KV_PATTERN =
-  /\b((?:api[_-]?key|token|secret|password|authorization)["']?\s*[=:]\s*["']?)(?!\[REDACTED\](?:[\s&"',;}]|$))[^\s&"',;}]+/giu;
 const HOME_DIR_POSIX_PATTERN = /(^|[^A-Za-z0-9])(\/(?:Users|home)\/)[^/\\\s"'`:;,()<>?#]+/gu;
 const HOME_DIR_WIN_PATTERN = /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))[^/\\\s"'`:;,()<>?#]+/giu;
 
@@ -57,11 +53,7 @@ function sliceSafe(value: string, maxChars: number): string {
 }
 
 export function redactIssueText(raw: string): string {
-  return raw
-    .replace(BEARER_PATTERN, "Bearer [REDACTED]")
-    .replace(SK_KEY_PATTERN, "[REDACTED]")
-    .replace(GITHUB_TOKEN_PATTERN, "[REDACTED]")
-    .replace(SECRET_KV_PATTERN, "$1[REDACTED]")
+  return redactSecrets(raw)
     .replace(HOME_DIR_POSIX_PATTERN, "$1$2[REDACTED]")
     .replace(HOME_DIR_WIN_PATTERN, "$1[REDACTED]");
 }
@@ -130,6 +122,86 @@ export function parseReportGithubIssueBody(rawText: string): ParseReportGithubIs
       recentErrors,
     },
   };
+}
+
+/**
+ * The exact document the server composed and would upload. Held between a preview request and its
+ * confirm so the bytes the user sees are the bytes sent: confirm uploads this record verbatim,
+ * never a body the client sends back.
+ */
+export interface GithubIssuePreviewRecord {
+  readonly title: string;
+  readonly body: string;
+  readonly fingerprint: string;
+  readonly collectedServerFailures: number;
+  readonly fallbackUrl: string;
+}
+
+interface StoredGithubIssuePreview {
+  readonly record: GithubIssuePreviewRecord;
+  readonly expiresAt: number;
+}
+
+export interface GithubIssuePreviewStore {
+  readonly entries: Map<string, StoredGithubIssuePreview>;
+}
+
+const GITHUB_ISSUE_PREVIEW_TTL_MS = 10 * 60_000;
+const MAX_PENDING_PREVIEWS = 32;
+
+export function createGithubIssuePreviewStore(): GithubIssuePreviewStore {
+  return { entries: new Map() };
+}
+
+const defaultGithubIssuePreviewStore = createGithubIssuePreviewStore();
+
+/** Stores a composed document for confirmation and returns the id the client confirms with. */
+export function storeGithubIssuePreview(
+  record: GithubIssuePreviewRecord,
+  nowMs: number,
+  store: GithubIssuePreviewStore = defaultGithubIssuePreviewStore,
+): string {
+  for (const [id, entry] of store.entries) {
+    if (entry.expiresAt <= nowMs) store.entries.delete(id);
+  }
+  while (store.entries.size >= MAX_PENDING_PREVIEWS) {
+    const oldest = store.entries.keys().next().value;
+    if (oldest === undefined) break;
+    store.entries.delete(oldest);
+  }
+  const previewId = NodeCrypto.randomUUID();
+  store.entries.set(previewId, { record, expiresAt: nowMs + GITHUB_ISSUE_PREVIEW_TTL_MS });
+  return previewId;
+}
+
+/** Consumes a stored preview once. Null when it is unknown, already used, or expired. */
+export function takeGithubIssuePreview(
+  previewId: string,
+  nowMs: number,
+  store: GithubIssuePreviewStore = defaultGithubIssuePreviewStore,
+): GithubIssuePreviewRecord | null {
+  const entry = store.entries.get(previewId);
+  if (entry === undefined) return null;
+  store.entries.delete(previewId);
+  return entry.expiresAt > nowMs ? entry.record : null;
+}
+
+/** A confirm request carries only the preview id; the body to upload comes from the stored record. */
+export function parseGithubIssueConfirm(rawText: string): { readonly previewId: string } | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const record = parsed as Record<string, unknown>;
+  return record.action === "confirm" &&
+    typeof record.previewId === "string" &&
+    record.previewId.length > 0 &&
+    record.previewId.length <= 200
+    ? { previewId: record.previewId }
+    : null;
 }
 
 function summarizeServerTraceDiagnostics(

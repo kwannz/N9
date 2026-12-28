@@ -204,7 +204,7 @@ export function ConnectionDiagnosisPanel({
         {diagnosis.facts.map(([label, value]) => (
           <div key={label} className="contents">
             <dt>{label}</dt>
-            <dd className="break-all text-foreground">{value}</dd>
+            <dd className="break-all whitespace-pre-line text-foreground">{value}</dd>
           </div>
         ))}
       </dl>

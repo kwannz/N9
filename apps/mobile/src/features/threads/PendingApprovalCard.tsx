@@ -21,6 +21,7 @@ import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { PendingApproval } from "@n9tools/client-runtime/work-log/thread-feed";
+import { useApprovalTapGuard } from "./approvalTapGuard";
 
 export interface PendingApprovalCardProps {
   readonly canOperateThread: boolean;
@@ -39,6 +40,7 @@ export interface PendingApprovalCardProps {
 export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const gt = useGT();
   const m = useMessages();
+  const answer = useApprovalTapGuard();
   const options: ReadonlyArray<ProviderApprovalOption> = props.approval.options ?? [
     { decision: "accept", label: gt`Allow once` },
     { decision: "acceptForSession", label: gt`Allow session` },
@@ -142,7 +144,9 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   : "secondary"
             }
             disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+            onPress={() =>
+              answer(() => void props.onRespond(props.approval.requestId, option.decision))
+            }
             fullWidth
           />
         ))}
@@ -150,7 +154,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
           <Button
             label={m(STOP_ASKING_IN_THREAD_LABEL)}
             disabled={disabled}
-            onPress={() => void props.onStopAsking?.(props.approval.requestId)}
+            onPress={() => answer(() => void props.onStopAsking?.(props.approval.requestId))}
             fullWidth
           />
         ) : null}

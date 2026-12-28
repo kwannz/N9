@@ -367,6 +367,14 @@ const handoffRef = (handoffId: string, name: string) => `refs/n9code/handoff/${h
  */
 const NO_HOOKS_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false"];
 
+const UNFINISHED_OPERATIONS = [
+  ["rebase", "rebase-merge"],
+  ["rebase", "rebase-apply"],
+  ["merge", "MERGE_HEAD"],
+  ["cherry-pick", "CHERRY_PICK_HEAD"],
+  ["revert", "REVERT_HEAD"],
+] as const;
+
 const SUBMODULE_PROBE_BRANCH = "n9-handoff-init";
 
 /** Git 2.55+ event-level switches that shut off hooks even from unseen conditional includes. */
@@ -1135,6 +1143,21 @@ const make = Effect.gen(function* () {
           detail: `Resolve the merge conflicts in ${indexGitlinks.unmergedFiles.join(", ")}, then move again.`,
         });
       }
+      // Git keeps an unfinished operation outside the commits and the index: a moved rebase would
+      // lose the commits it has yet to replay, and a moved merge its second parent.
+      const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+      for (const [name, marker] of UNFINISHED_OPERATIONS) {
+        if (
+          yield* fileSystem
+            .exists(path.join(gitDir, marker))
+            .pipe(Effect.orElseSucceed(() => false))
+        ) {
+          return yield* new HandoffGitStepError({
+            step: "status",
+            detail: `A ${name} is in progress. Finish or abort it, then move again.`,
+          });
+        }
+      }
       const forceAdded: Array<string> = [];
       yield* streamNullRecords(
         topLevel,
@@ -1167,7 +1190,31 @@ const make = Effect.gen(function* () {
         yield* git(topLevel, [...NO_HOOKS_ARGS, "read-tree", tip], { env });
       }
       // `:/` is the whole working tree, wherever in it the thread's checkout sits.
-      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env });
+      yield* git(topLevel, [...NO_HOOKS_ARGS, "add", "--all", "--", ":/"], { env }).pipe(
+        Effect.catch((error) =>
+          // The error drops git's output, so a dry run repeats it, untranslated, to find the folder.
+          git(topLevel, [...NO_HOOKS_ARGS, "add", "--dry-run", "--all", "--", ":/"], {
+            env: { ...env, LC_ALL: "C" },
+            allowNonZeroExit: true,
+          }).pipe(
+            Effect.orElseSucceed(() => null),
+            Effect.flatMap((dryRun) => {
+              const nested = /^error: '(.+?)\/?' does not have a commit checked out$/m.exec(
+                dryRun?.stderr ?? "",
+              )?.[1];
+              return Effect.fail(
+                nested === undefined
+                  ? error
+                  : new HandoffGitStepError({
+                      step: "add",
+                      detail: `${nested} is a Git repository with no commits, so it cannot be moved. Commit in it, add it to .gitignore, or delete its .git folder, then move again.`,
+                      cause: error,
+                    }),
+              );
+            }),
+          ),
+        ),
+      );
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
       // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>

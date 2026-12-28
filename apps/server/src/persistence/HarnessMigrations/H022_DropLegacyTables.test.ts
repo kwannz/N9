@@ -8,8 +8,9 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkMigrations, runForkMigrations } from "../ForkMigrations.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "../Migrations.ts";
-import dropLegacyTables from "./F022_DropLegacyTables.ts";
+import dropLegacyTables from "./H022_DropLegacyTables.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 const at = (minute: number) => `2026-01-01T00:0${minute}:00.000Z`;
@@ -55,6 +56,7 @@ describe("F022 legacy Bot notes", () => {
       }
 
       yield* runForkMigrations();
+      yield* runHarnessMigrations();
 
       const seeds = Effect.gen(function* () {
         const rows = yield* sql<{

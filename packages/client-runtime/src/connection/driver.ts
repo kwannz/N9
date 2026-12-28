@@ -110,6 +110,9 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   let firstTransient: ConnectionAttemptError | undefined;
   let blocked: ConnectionAttemptError | undefined;
   let relayRefused: ConnectionAttemptError | undefined;
+  // Another machine at one address says nothing about this one, so a route that may still
+  // come back keeps the retries going.
+  let otherHost: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
   const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
@@ -127,6 +130,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
       // An N9 Connect refusal cannot explain why a direct route failed.
       else if (result.failure.hop === "relay" || result.failure.hop === "tunnel")
         relayRefused ??= result.failure;
+      else if (result.failure.failureCause === "other_environment") otherHost ??= result.failure;
       else blocked ??= result.failure;
       if (isHostCredentialRefusal(result.failure))
         refusedRouteIds.push(connectionRouteId(route.target));
@@ -193,6 +197,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     blocked ??
     firstTransient ??
     relayRefused ??
+    otherHost ??
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(

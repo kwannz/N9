@@ -365,6 +365,8 @@ Trace ID: ${{ traceId }}`)
               </Text>
             ) : (
               <Pressable
+                accessibilityLabel={m(msg("More actions"))}
+                disabled={deregisteringId !== null}
                 onPress={() => void openActions(environment)}
                 layout={{ width: 30, height: 30, alignItems: "center", justifyContent: "center" }}
                 style={{ opacity: deregisteringId === null ? 1 : 0.5 }}

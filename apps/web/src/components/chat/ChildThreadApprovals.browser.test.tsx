@@ -106,8 +106,9 @@ it("blocks rapid repeat approvals, plays one impact frame per decision, and guar
     },
     { thread: secondThread, title: "Lint task", approval: approval("approval-2", "Run linter") },
   ]);
-  await using screen = await render(<ChildThreadApprovals threadRef={firstThread} />);
+  // The mounted row reads the clock, and faking it later would restart it at zero.
   using _timers = fakeTimers();
+  await using screen = await render(<ChildThreadApprovals threadRef={firstThread} />);
   const sections = [...screen.container.querySelectorAll("section")];
   const approveButton = (section: HTMLElement | undefined) => {
     const button = [...(section?.querySelectorAll("button") ?? [])].find(

@@ -6,6 +6,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { ChatAttachmentId, PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@n9tools/contracts";
@@ -16,14 +17,21 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
 import { vi } from "vite-plus/test";
 
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { layerAttachmentUploadRoute } from "../http.ts";
 import {
   claimPendingAttachments,
   releaseClaimedAttachments,
 } from "../orchestration-v2/AttachmentClaims.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import {
   ATTACHMENT_UPLOAD_ROUTE_PREFIX,
   deletePendingAttachment,
@@ -291,5 +299,72 @@ describe("AttachmentUpload", () => {
       });
       expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  const layerRoute = EnvironmentAuth.layer.pipe(
+    Layer.provide(ManagedPolicy.layerTest()),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(ServerEnvironment.layerIdentity),
+    Layer.provideMerge(layerTest),
+    Layer.provideMerge(NodeHttpServer.layerTest),
+  );
+  const servedUploads = Effect.gen(function* () {
+    yield* Layer.build(
+      HttpRouter.serve(layerAttachmentUploadRoute, { disableLogger: true, disableListenLog: true }),
+    );
+    const client = yield* HttpClient.HttpClient;
+    return (relativeUrl: string, body: Stream.Stream<Uint8Array>) =>
+      client
+        .execute(HttpClientRequest.post(relativeUrl).pipe(HttpClientRequest.bodyStream(body)))
+        .pipe(Effect.map((response) => response.status));
+  });
+
+  it.live.each(["revoke", "revokeAllExcept"] as const)(
+    "refuses an upload URL once the session that asked for it ends by %s",
+    (end) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const sessions = yield* SessionStore.SessionStore;
+        const upload = yield* servedUploads;
+        const keeper = yield* sessions.issue();
+        const { sessionId } = yield* sessions.issue();
+        const used = yield* issueAttachmentUploadUrl(uploadInput, sessionId);
+        const held = yield* issueAttachmentUploadUrl(uploadInput, sessionId);
+        const kept = yield* issueAttachmentUploadUrl(uploadInput, keeper.sessionId);
+        const body = Stream.make(new Uint8Array(6));
+        expect(yield* upload(used.relativeUrl, body)).toBe(204);
+
+        if (end === "revoke") yield* sessions.revoke(sessionId);
+        else yield* sessions.revokeAllExcept(keeper.sessionId);
+
+        expect(yield* upload(held.relativeUrl, body)).toBe(404);
+        expect(yield* upload(kept.relativeUrl, body)).toBe(204);
+        expect(NodeFS.readdirSync(config.attachmentsDir).sort()).toEqual(
+          [`${used.attachmentId}.png`, `${kept.attachmentId}.png`].sort(),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerRoute)),
+  );
+
+  it.live("stops an upload in progress when its session is revoked", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const sessions = yield* SessionStore.SessionStore;
+      const upload = yield* servedUploads;
+      const { sessionId } = yield* sessions.issue();
+      const issued = yield* issueAttachmentUploadUrl(uploadInput, sessionId);
+      const writing = Promise.withResolvers<void>();
+      yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.watch(config.attachmentsDir, () => writing.resolve())),
+        (watcher) => Effect.sync(() => watcher.close()),
+      );
+      // The rest of the body never comes, so only the revocation can end this one.
+      const body = Stream.concat(Stream.make(new Uint8Array(3)), Stream.never);
+      const status = yield* Effect.forkChild(upload(issued.relativeUrl, body));
+      yield* Effect.promise(() => writing.promise);
+
+      yield* sessions.revoke(sessionId);
+      expect(yield* Fiber.join(status)).toBe(404);
+      expect(NodeFS.readdirSync(config.attachmentsDir)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(layerRoute)),
   );
 });

@@ -31,6 +31,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import { fencingLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import type * as RoomService from "../rooms/RoomService.ts";
 
 const delegatedTaskPrefix = "thread:delegated-task:";
 
@@ -253,6 +254,12 @@ export const assertSendableThread = (
         }),
       )
     : Effect.void;
+
+export const sendUnlessBotPaused = <A, E, R>(
+  _rooms: RoomService.RoomService["Service"],
+  _threadId: ThreadId,
+  send: Effect.Effect<A, E, R>,
+) => send;
 
 /** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
 export const isLiveCallerShell = (

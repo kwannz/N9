@@ -44,6 +44,11 @@ export class ProviderHost extends Context.Service<
       /** Changes buffered from the moment the scoped subscription is acquired. */
       readonly subscribe: Effect.Effect<Stream.Stream<ServerSettings>, never, Scope.Scope>;
     };
+    /**
+     * Whether `driver` may run in `cwd` as in any folder: it brings no settings of its own, or a
+     * person trusted it. Helpers that run there outside a session ask.
+     */
+    readonly trustsFolder: (cwd: string, driver: string) => Effect.Effect<boolean>;
     readonly shouldRunBackgroundWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     /** Completes once server startup finishes; first provider checks wait for it. */
     readonly awaitServerReady?: Effect.Effect<void>;

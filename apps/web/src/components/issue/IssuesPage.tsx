@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
@@ -294,7 +295,7 @@ export function IssuesPage() {
     if (result._tag !== "Failure") return result.value;
     const failure = squashAtomCommandFailure(result);
     return {
-      failure: failure instanceof Error ? failure.message : m(msg("The next page failed.")),
+      failure: thrownErrorMessage(failure, m) ?? m(msg("The next page failed.")),
     };
   };
   const [rereadPages] = useState(createIssuePageRereader);

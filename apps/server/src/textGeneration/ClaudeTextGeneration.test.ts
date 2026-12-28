@@ -217,6 +217,24 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
 
   // With --json-schema enforcing the shape, also asking for a JSON object makes Haiku put
   // a JSON string inside the "transcription" field.
+  it.effect("reads no project settings for a folder nobody trusted", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({ structured_output: { branch: "fix-login" } }),
+        argsMustContain: "--setting-sources user --disable-slash-commands",
+      },
+      (textGeneration) =>
+        textGeneration.generateBranchName({
+          cwd: process.cwd(),
+          message: "fix the login page",
+          modelSelection: createModelSelection(
+            ProviderInstanceId.make("claudeAgent"),
+            "claude-sonnet-5",
+          ),
+        }),
+    ),
+  );
+
   it.effect("does not ask for a JSON object in voice cleanup when the schema enforces it", () =>
     withFakeClaudeEnv(
       {
@@ -334,33 +352,41 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     }),
   );
 
-  it.effect("passes --settings from the instance launch args to Claude text generation", () =>
-    withFakeClaudeEnv(
-      {
-        output: JSON.stringify({
-          structured_output: {
-            title: "Use instance settings",
+  it.effect("passes --settings from the instance launch args in a file, not on argv", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const settingsLog = path.join(
+        yield* fs.makeTempDirectoryScoped({ prefix: "n9-claude-launch-settings-" }),
+        "settings.json",
+      );
+      yield* withFakeClaudeEnv(
+        {
+          output: JSON.stringify({ structured_output: { title: "Use instance settings" } }),
+          argsMustNotContain: "vertex-project-a",
+          settingsLog,
+          claudeConfig: {
+            launchArgs: `--settings '{"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}}'`,
           },
-        }),
-        argsMustContain: `"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}`,
-        claudeConfig: {
-          launchArgs: `--settings '{"env":{"ANTHROPIC_VERTEX_PROJECT_ID":"vertex-project-a"}}'`,
         },
-      },
-      (textGeneration) =>
-        Effect.gen(function* () {
-          const generated = yield* textGeneration.generateThreadTitle({
-            cwd: process.cwd(),
-            message: "thread title",
-            modelSelection: {
-              instanceId: ProviderInstanceId.make("claudeAgent"),
-              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
-            },
-          });
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const generated = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "thread title",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            });
 
-          expect(generated.title).toBe(sanitizeThreadTitle("Use instance settings"));
-        }),
-    ),
+            expect(generated.title).toBe(sanitizeThreadTitle("Use instance settings"));
+          }),
+      );
+      expect(JSON.parse(yield* fs.readFileString(settingsLog))).toMatchObject({
+        env: { ANTHROPIC_VERTEX_PROJECT_ID: "vertex-project-a" },
+      });
+    }),
   );
 
   it.effect.each([{ previousTitle: undefined, label: "generating" }])(

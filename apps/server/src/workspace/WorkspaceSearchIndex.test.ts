@@ -11,6 +11,9 @@ import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspaceSearchIndex from "./WorkspaceSearchIndex.ts";
+import { trustTestRepositories } from "../vcs/testing/trustRepositories.ts";
+
+trustTestRepositories();
 
 const testLayer = VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer));
 

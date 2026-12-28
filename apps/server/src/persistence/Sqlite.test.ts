@@ -21,15 +21,16 @@ import { vi } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
-import f017Migration from "./ForkMigrations/F017_RoomMemberInstancesAndZeroFolder.ts";
-import f018Migration from "./ForkMigrations/F018_RoomRoundsWave1.ts";
-import f019Migration from "./ForkMigrations/F019_ContextHub.ts";
+import f017Migration from "./HarnessMigrations/H017_RoomMemberInstancesAndZeroFolder.ts";
+import f018Migration from "./HarnessMigrations/H018_RoomRoundsWave1.ts";
+import f019Migration from "./HarnessMigrations/H019_ContextHub.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import {
   FORK_MIGRATIONS_TABLE,
   forkMigrationManifest,
   hasPendingForkMigrations,
 } from "./ForkMigrations.ts";
+import { HARNESS_MIGRATIONS_TABLE, harnessMigrationManifest } from "./HarnessMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const legacyTableNames = [
@@ -401,6 +402,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS bot_templates`;
         yield* sql`DROP TABLE IF EXISTS room_command_receipts`;
         yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 16`;
+        yield* sql`DROP TABLE IF EXISTS ${sql(HARNESS_MIGRATIONS_TABLE)}`;
         yield* sql`
           INSERT INTO bots (
             bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
@@ -492,7 +494,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
         yield* sql`DROP TABLE IF EXISTS bots`;
         yield* createPreF017Tables(sql);
-        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
+        yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
         // Trap 1: post-F016 bots row + pre-F016 edited bot (head_version advances to 2, pinned_version = 2) + orphan bot_id.
         yield* sql`
@@ -793,7 +795,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS bot_memory_notes`;
         yield* sql`DROP TABLE IF EXISTS bots`;
         yield* createPreF017Tables(sql);
-        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
+        yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 17`;
 
         // 1. Existing template colliding with rename target 'Beta'.
         yield* sql`
@@ -971,7 +973,7 @@ it.effect(
         yield* runMigrations();
         yield* sql`DROP TABLE IF EXISTS room_round_turns`;
         yield* sql`DROP TABLE IF EXISTS room_rounds`;
-        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 18`;
+        yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 18`;
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
       yield* Effect.gen(function* () {
@@ -982,6 +984,13 @@ it.effect(
         assert.deepStrictEqual(
           forkRows.map((row) => [row.migration_id, row.name] as const),
           forkMigrationManifest,
+        );
+        const harnessRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+          SELECT migration_id, name FROM ${sql(HARNESS_MIGRATIONS_TABLE)} ORDER BY migration_id
+        `;
+        assert.deepStrictEqual(
+          harnessRows.map((row) => [row.migration_id, row.name] as const),
+          harnessMigrationManifest,
         );
 
         yield* sql`
@@ -1250,7 +1259,7 @@ it.effect(
         yield* sql`DROP TABLE IF EXISTS context_hub_ssot`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries_fts`;
         yield* sql`DROP TABLE IF EXISTS context_hub_entries`;
-        yield* sql`DELETE FROM ${sql(FORK_MIGRATIONS_TABLE)} WHERE migration_id >= 19`;
+        yield* sql`DELETE FROM ${sql(HARNESS_MIGRATIONS_TABLE)} WHERE migration_id >= 19`;
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
 
       yield* Effect.gen(function* () {
@@ -1260,6 +1269,12 @@ it.effect(
             SELECT migration_id, name FROM ${sql(FORK_MIGRATIONS_TABLE)} ORDER BY migration_id
           `).map((row) => [Number(row.migration_id), row.name] as const),
           forkMigrationManifest,
+        );
+        assert.deepStrictEqual(
+          (yield* sql<{ readonly migration_id: number; readonly name: string }>`
+            SELECT migration_id, name FROM ${sql(HARNESS_MIGRATIONS_TABLE)} ORDER BY migration_id
+          `).map((row) => [Number(row.migration_id), row.name] as const),
+          harnessMigrationManifest,
         );
         yield* sql`PRAGMA foreign_keys = ON;`;
         yield* f019Migration;

@@ -7,8 +7,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
-import { runForkMigrations } from "../ForkMigrations.ts";
-import { applyF029RoomRuntimeModeCeilingBackfill } from "./F029_RoomRuntimeModeCeilingBackfill.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
+import { applyF029RoomRuntimeModeCeilingBackfill } from "./H029_RoomRuntimeModeCeilingBackfill.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 const boundProjectId = (roomId: string) => `proj:${roomId}`;
@@ -592,7 +592,7 @@ describe("F029 Room runtime mode ceiling backfill", () => {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
       yield* insertTemplate(sql);
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 29`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 29`;
 
       yield* insertRoom(sql, { roomId: "room:override-wins", ceiling: "approval-required" });
       yield* insertMember(sql, {
@@ -613,21 +613,21 @@ describe("F029 Room runtime mode ceiling backfill", () => {
         }),
       });
 
-      const executed = yield* runForkMigrations();
+      const executed = yield* runHarnessMigrations();
       assert.include(
         executed.map(([, name]) => name),
-        "F029_RoomRuntimeModeCeilingBackfill",
+        "H029_RoomRuntimeModeCeilingBackfill",
       );
       assert.strictEqual(yield* ceilingOf(sql, "room:override-wins"), "auto");
       assert.strictEqual(yield* ceilingOf(sql, "room:invalid-override"), "approval-required");
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-        SELECT migration_id, name FROM fork_sql_migrations
-        WHERE name = 'F029_RoomRuntimeModeCeilingBackfill'
+        SELECT migration_id, name FROM harness_sql_migrations
+        WHERE name = 'H029_RoomRuntimeModeCeilingBackfill'
         LIMIT 1
       `;
       assert.strictEqual(ledger[0]?.migration_id, 29);
-      assert.strictEqual(ledger[0]?.name, "F029_RoomRuntimeModeCeilingBackfill");
-      assert.deepStrictEqual(yield* runForkMigrations(), []);
+      assert.strictEqual(ledger[0]?.name, "H029_RoomRuntimeModeCeilingBackfill");
+      assert.deepStrictEqual(yield* runHarnessMigrations(), []);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 

@@ -10,9 +10,9 @@ import * as fc from "fast-check";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { testDatabase } from "./testDatabase.testkit.ts";
 import {
   BOT_NOTE_MAX_CHARS,
   BOT_NOTES_MAX_TOTAL_BYTES,
@@ -34,7 +34,7 @@ const withDatabase = <A, E>(
 ): Effect.Effect<A, E | Error> => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-bot-notes-"));
   const file = NodePath.join(dir, "statev2.sqlite");
-  const database = NodeSqliteClient.layer({ filename: file });
+  const database = testDatabase(file);
   return Effect.gen(function* () {
     yield* runMigrations();
     const sql = yield* SqlClient.SqlClient;

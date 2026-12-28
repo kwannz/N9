@@ -51,6 +51,8 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
+const UNTRUSTED_POLICY = { untrustedFolder: { files: [".mcp.json"] } };
+
 const threadId = ThreadId.make("thread:task-folder-rewind");
 const providerThreadId = ProviderThreadId.make("provider-thread:task-folder-rewind");
 const providerInstanceId = ProviderInstanceId.make("codex");
@@ -185,15 +187,24 @@ const layerFor = (state: State, options: Options) => {
             open: () =>
               Effect.succeed({
                 // A provider that starts a new native session returns a row of its own.
-                rollbackThread: (input: { readonly providerThread: object }) =>
-                  Effect.suspend(() => state.duringRewind ?? Effect.void).pipe(
+                rollbackThread: (input: {
+                  readonly providerThread: object;
+                  readonly runtimePolicy?: unknown;
+                }) =>
+                  Effect.suspend(() => {
+                    // Without it, a provider that serves many folders cannot tell which rules apply.
+                    assert.deepStrictEqual(input.runtimePolicy, UNTRUSTED_POLICY);
+                    return state.duringRewind ?? Effect.void;
+                  }).pipe(
                     Effect.as({
                       providerThread: { ...input.providerThread, id: "provider-thread:replaced" },
                     }),
                   ),
               } as never),
           }),
-          Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
+          Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+            resolve: () => Effect.succeed(UNTRUSTED_POLICY as never),
+          }),
         ),
       ),
     ),

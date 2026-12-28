@@ -89,6 +89,7 @@ import {
 } from "../textGeneration/TextGenerationPresets.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
@@ -947,6 +948,7 @@ export const make = Effect.gen(function* () {
   const pullRequests = yield* PullRequestService.PullRequestService;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const folderTrust = yield* FolderTrust.FolderTrust;
   const projectSettingsFor = Effect.fnUntraced(function* (input: {
     readonly cwd: string;
     readonly threadId?: ThreadId | undefined;
@@ -4337,9 +4339,26 @@ export const make = Effect.gen(function* () {
       );
 
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
+      // Someone else's commits can bring agent settings the main checkout was never trusted for.
+      const keepForkSeparate = (worktreePath: string) =>
+        pullRequestWithRemoteInfo.isCrossRepository === false
+          ? Effect.void
+          : folderTrust.keepSeparate(worktreePath).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new GitManagerError({
+                    operation: "preparePullRequestThread",
+                    cwd: worktreePath,
+                    detail: "Could not record that this checkout comes from another repository.",
+                    cause,
+                  }),
+              ),
+            );
+
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
         worktreePath: string,
       ) {
+        yield* keepForkSeparate(worktreePath);
         // Capture upstream before its forced fetch so rewritten heads remain distinguishable from local commits.
         const upstreamCommitBeforeFetch = yield* gitCore
           .resolveCommit({ cwd: worktreePath, revision: "@{upstream}" })
@@ -4566,7 +4585,7 @@ export const make = Effect.gen(function* () {
       const createPullRequestWorktree = Effect.fn("createPullRequestWorktree")(function* (
         onWorktreeClaimed?: (path: string) => Effect.Effect<void>,
       ) {
-        return yield* gitCore.createWorktree(
+        const created = yield* gitCore.createWorktree(
           {
             cwd: input.cwd,
             refName: localPullRequestBranch,
@@ -4581,6 +4600,8 @@ export const make = Effect.gen(function* () {
             ),
           },
         );
+        yield* keepForkSeparate(created.worktree.path);
+        return created;
       });
 
       const existingBranchBeforeFetch = yield* findLocalHeadBranch(input.cwd);

@@ -27,6 +27,7 @@ import * as Result from "effect/Result";
 import type * as Schema from "effect/Schema";
 
 import type {
+  AgentLink,
   AgentModel,
   AgentReport,
   AgentResult,
@@ -125,6 +126,8 @@ export interface AgentPortOptions {
   readonly runName: string;
   readonly projectId: string;
   readonly parentThreadId: string;
+  /** 发起线程所属的机器关联；它的代理随该关联一起失效。 */
+  readonly link?: AgentLink | undefined;
   /**
    * Per-port key namespace. A restart gets its own port whose sequence restarts at 1, so without
    * this the derived key would collide with the first run's and reuse its thread/turn.
@@ -571,6 +574,7 @@ export const makeAgentPort = (options: AgentPortOptions): AgentPort => {
           environment: undefined,
           thread: input.threadId,
           launch,
+          link: options.link,
         }),
       );
       if (Result.isSuccess(started)) return { kind: "started" as const, turn: started.success };

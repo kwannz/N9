@@ -1,4 +1,6 @@
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,6 +22,7 @@ import {
   type PersistenceErrorCorrelation,
   PersistenceSqlError,
 } from "./Errors.ts";
+import * as TriggerAddresses from "./TriggerAddresses.ts";
 
 export const AuthSessionClientMetadataRecord = Schema.Struct({
   label: Schema.NullOr(Schema.String),
@@ -78,6 +81,11 @@ export type ListActiveAuthSessionsInput = typeof ListActiveAuthSessionsInput.Typ
 export const RevokeAuthSessionInput = Schema.Struct({
   sessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
+  /**
+   * `client` is the session's own holder ending it. `process` is only for one that made the session
+   * and never let its token out, such as a CLI command: what it read stays as it is.
+   */
+  endedBy: Schema.optionalKey(Schema.Literals(["client", "process"])),
 });
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
@@ -223,6 +231,25 @@ function toPersistenceSqlOrDecodeError(
 /** @public */
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const random = yield* SecureRandom.SecureRandom;
+
+  /** Every revocation goes through here: what the ended sessions could read changes with them. */
+  const withTriggerAddresses = <E, R>(
+    revokedAt: DateTime.Utc,
+    revoke: Effect.Effect<ReadonlyArray<{ readonly sessionId: AuthSessionId }>, E, R>,
+    options: { readonly reason?: TriggerAddresses.ChangeReason; readonly successor?: string } = {},
+  ) =>
+    sql.withTransaction(
+      Effect.tap(revoke, (rows) =>
+        TriggerAddresses.replaceReadableBy({
+          reason: "revoked",
+          ...options,
+          ended: rows.map((row) => row.sessionId),
+          at: DateTime.formatIso(revokedAt),
+          random,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+      ),
+    );
 
   const insertSessionRow = (ignoreExisting: boolean) =>
     SqlSchema.void({
@@ -429,25 +456,20 @@ export const make = Effect.gen(function* () {
   const createReplacingActive: AuthSessionRepository["Service"]["createReplacingActive"] = (
     input,
   ) =>
-    sql
-      .withTransaction(
-        revokeActiveSessionsForReplacement(input).pipe(
-          Effect.flatMap((revokedRows) =>
-            createSessionRow(input.session).pipe(
-              Effect.as(revokedRows.map((row) => row.sessionId)),
-            ),
-          ),
+    withTriggerAddresses(
+      input.revokedAt,
+      Effect.tap(revokeActiveSessionsForReplacement(input), () => createSessionRow(input.session)),
+      { reason: "narrowed", successor: input.session.sessionId },
+    ).pipe(
+      Effect.map((rows) => rows.map((row) => row.sessionId)),
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.createReplacingActive:query",
+          "AuthSessionRepository.createReplacingActive:encodeRequest",
+          { sessionId: input.session.sessionId },
         ),
-      )
-      .pipe(
-        Effect.mapError(
-          toPersistenceSqlOrDecodeError(
-            "AuthSessionRepository.createReplacingActive:query",
-            "AuthSessionRepository.createReplacingActive:encodeRequest",
-            { sessionId: input.session.sessionId },
-          ),
-        ),
-      );
+      ),
+    );
 
   const createIfAbsent: AuthSessionRepository["Service"]["createIfAbsent"] = (input) =>
     createSessionRowIfAbsent(input).pipe(
@@ -514,7 +536,12 @@ export const make = Effect.gen(function* () {
     );
 
   const revoke: AuthSessionRepository["Service"]["revoke"] = (input) =>
-    revokeSessionRows(input).pipe(
+    (input.endedBy === "process"
+      ? revokeSessionRows(input)
+      : withTriggerAddresses(input.revokedAt, revokeSessionRows(input), {
+          reason: input.endedBy === "client" ? "left" : "revoked",
+        })
+    ).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.revoke:query",
@@ -538,7 +565,7 @@ export const make = Effect.gen(function* () {
     );
 
   const revokeAllExcept: AuthSessionRepository["Service"]["revokeAllExcept"] = (input) =>
-    revokeOtherSessionRows(input).pipe(
+    withTriggerAddresses(input.revokedAt, revokeOtherSessionRows(input)).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.revokeAllExcept:query",
@@ -576,7 +603,7 @@ export const make = Effect.gen(function* () {
     );
 
   const revokeByProofKey: AuthSessionRepository["Service"]["revokeByProofKey"] = (input) =>
-    revokeByProofKeyRows(input).pipe(
+    withTriggerAddresses(input.revokedAt, revokeByProofKeyRows(input)).pipe(
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "AuthSessionRepository.revokeByProofKey:query",

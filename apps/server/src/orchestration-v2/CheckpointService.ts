@@ -517,16 +517,28 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
-        /** Epoch seconds. */
-        readonly seenAt: number;
+        /** Epoch milliseconds. */
+        readonly seenAtMs: number;
+        /** Read with a clean head: by the time its snapshot is made, the turn may have edited them. */
+        readonly ignoreRules?: string;
       }
     >();
     const noteRepositoryState = Effect.fnUntraced(function* (
-      scopeId: CheckpointScopeId,
+      scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
     ) {
-      const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
-      repositoryStates.set(scopeId, { ...state, seenAt });
+      const ignoreRules =
+        state.cleanHead === null
+          ? undefined
+          : yield* checkpointStore
+              .readIgnoreRules(scope.cwd)
+              .pipe(Effect.orElseSucceed(() => undefined));
+      const seenAtMs = yield* Clock.currentTimeMillis;
+      repositoryStates.set(scope.id, {
+        ...state,
+        seenAtMs,
+        ...(ignoreRules === undefined ? {} : { ignoreRules }),
+      });
     });
 
     const skipBaselineAfterRepeatedTimeouts = Effect.fnUntraced(function* (input: {
@@ -653,7 +665,7 @@ export const layer: Layer.Layer<
               yield* Cache.invalidate(preparationAttempts, cwd);
             }
           }
-          yield* noteRepositoryState(id, { ordinal: input.ordinalWithinScope, cleanHead });
+          yield* noteRepositoryState(input.scope, { ordinal: input.ordinalWithinScope, cleanHead });
         }),
       );
 
@@ -1199,7 +1211,8 @@ export const layer: Layer.Layer<
                   cwd,
                   checkpointRef: baselineRef,
                   head: cleanAtStart,
-                  seenAt: known.seenAt,
+                  seenAtMs: known.seenAtMs,
+                  ...(known.ignoreRules === undefined ? {} : { ignoreRules: known.ignoreRules }),
                 })
                 .pipe(Effect.ignore);
             } else if (cleanHead !== null) {
@@ -1212,7 +1225,7 @@ export const layer: Layer.Layer<
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
       if (!start.changed) {
-        yield* noteRepositoryState(id, settled);
+        yield* noteRepositoryState(input.scope, settled);
         return Option.none();
       }
       const baseline = input.baselineRecorded
@@ -1238,7 +1251,7 @@ export const layer: Layer.Layer<
         repositoryStates.delete(id);
         return Option.some({ baseline, checkpoint });
       }
-      yield* noteRepositoryState(id, settled);
+      yield* noteRepositoryState(input.scope, settled);
       // A pull or a commit of what was already there moves the snapshot and lists no file.
       return !summaryFailed &&
         checkpoint.files.length === 0 &&

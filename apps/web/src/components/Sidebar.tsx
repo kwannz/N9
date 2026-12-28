@@ -265,6 +265,7 @@ import {
 } from "./ThreadGroupDialog";
 import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { setThreadWorkspaceMode } from "./chat/workspaceModeStore";
 import { SidebarBotCard } from "./sidebar/SidebarBotCard";
 import { SidebarFunctionCard } from "./sidebar/SidebarFunctionCard";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
@@ -624,10 +625,15 @@ function useSidebarThreads(input: {
   } = shelves;
   const isRouteRow = (thread: EnvironmentThreadShell) =>
     threadShellKey(thread) === routeRowThreadKey;
-  const folders =
-    folderGroups === null
-      ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty);
+  const foldersKeeping = (keep: typeof keepEmpty) =>
+    folderGroups === null ? null : groupSidebarThreadsByProject(folderGroups, activeThreads, keep);
+  const busyFolders = foldersKeeping(keepEmpty);
+  // Before any project has a thread, a missing one reads as a project that failed to add.
+  const folders = busyFolders?.every(
+    (folder) => folder.group.isScratch || folder.threads.length === 0,
+  )
+    ? foldersKeeping((group) => !group.archived)
+    : busyFolders;
   const projectFolders =
     folders
       ?.filter((folder) => !folder.group.isScratch)
@@ -1493,7 +1499,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sections,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 ||
-      ((showEmptyProjects || group.pinned) && !group.archived && !group.isScratch),
+      ((showEmptyProjects ||
+        group.pinned ||
+        // The open draft's project, such as one added a moment ago.
+        group.memberProjectRefs.some(
+          (ref) =>
+            ref.environmentId === routeDraftThread?.environmentId &&
+            ref.projectId === routeDraftThread.projectId,
+        )) &&
+        !group.archived &&
+        !group.isScratch),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -1728,6 +1743,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
+    // A result is a conversation, whatever mode the thread was left in.
+    setThreadWorkspaceMode(ref, "coding");
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };

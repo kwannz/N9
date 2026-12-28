@@ -44,6 +44,7 @@ import * as Socket from "effect/socket/Socket";
 import * as NodeCrypto from "node:crypto";
 import type * as NodeNet from "node:net";
 
+import { isBrowserOriginAllowed, trustedBrowserOrigins } from "../auth/EnvironmentAuth.ts";
 import { isLoopbackClientRequest } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import * as E2eeIdentity from "./E2eeIdentity.ts";
@@ -74,6 +75,17 @@ const TRANSPORT_HEADERS = [
   "cf-ray",
   "cf-connecting-ip",
 ] as const;
+// The browser context belongs to the outer connection, never the tunnel client: a tunneled
+// request must be judged by the real Origin and Sec-Fetch of the connection that carried it, not
+// by values a page can forge inside the encrypted channel to look same-origin and reach open access.
+const OUTER_CONTEXT_HEADERS = [
+  "origin",
+  "sec-fetch-site",
+  "sec-fetch-mode",
+  "sec-fetch-dest",
+] as const;
+// Taken from the outer request, replacing whatever the tunnel client sent for them.
+const OUTER_FORWARDED_HEADERS = [...TRANSPORT_HEADERS, ...OUTER_CONTEXT_HEADERS] as const;
 const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "connection",
   "upgrade",
@@ -87,7 +99,7 @@ const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "sec-websocket-extensions",
 ]);
 const STRIPPED_HEADERS: ReadonlySet<string> = new Set([
-  ...TRANSPORT_HEADERS,
+  ...OUTER_FORWARDED_HEADERS,
   ...HOP_BY_HOP_HEADERS,
 ]);
 
@@ -184,7 +196,7 @@ function makeTunneledRequest(
     const lower = name.toLowerCase();
     if (!STRIPPED_HEADERS.has(lower)) headers.push([lower, value]);
   }
-  for (const name of TRANSPORT_HEADERS) {
+  for (const name of OUTER_FORWARDED_HEADERS) {
     const value = outer.request.headers[name];
     if (value !== undefined) headers.push([name, value]);
   }
@@ -638,6 +650,7 @@ export const layer = HttpRouter.use((router) =>
   Effect.gen(function* () {
     const identity = yield* E2eeIdentity.E2eeIdentity;
     const config = yield* ServerConfig.ServerConfig;
+    const trustedOrigins = trustedBrowserOrigins(config);
     // Built on first use: every route and global middleware has registered by then.
     let app: ReturnType<HttpRouter.HttpRouter["asHttpEffect"]> | undefined;
     // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- the router's error type is unknown by design; toHandled renders it.
@@ -674,6 +687,11 @@ export const layer = HttpRouter.use((router) =>
           request.headers.upgrade?.toLowerCase() !== "websocket"
         ) {
           return HttpServerResponse.text("Bad Request", { status: 400 });
+        }
+        // A browser page cannot open this tunnel cross-origin: the outer connection's own Origin
+        // is checked like any other route, so a foreign origin cannot reach the loopback session.
+        if (!isBrowserOriginAllowed(request, trustedOrigins)) {
+          return HttpServerResponse.text("Forbidden", { status: 403 });
         }
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
         // Sealed frames do not compress, and deflate would hide queued bytes from `drained`.

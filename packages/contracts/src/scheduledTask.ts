@@ -204,6 +204,16 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
     "Run per webhook request. Prompt can use {{body.path}}, {{headers.name}}, {{query.name}}, {{body}}, {{request}}.",
 });
 
+const BOT_PAUSED_SKIP = "Bot paused: ";
+
+/** The paused bots that made the last run a skip, or null when it has another status or reason. */
+export const pausedBotsOfSkippedRun = (
+  task: Pick<ScheduledTask, "lastRunStatus" | "lastRunError">,
+): string | null =>
+  task.lastRunStatus === "skipped" && task.lastRunError?.startsWith(BOT_PAUSED_SKIP) === true
+    ? task.lastRunError.slice(BOT_PAUSED_SKIP.length)
+    : null;
+
 /** Accept legacy sub-minute schedules so users can still manage them. */
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
@@ -259,6 +269,18 @@ export function scheduledTaskThreadMode(
   return task.threadMode ?? (task.threadId === null ? "new_thread" : "continue");
 }
 
+/** The server paused the task because its runs kept failing; resuming it clears this. */
+export const ScheduledTaskAutoPause = Schema.Struct({
+  at: IsoDateTime,
+  /** Failed runs in a row that led to the pause. */
+  failures: Schema.Int.check(Schema.isGreaterThan(0)),
+  /** The error of the last of them. */
+  error: Schema.String,
+  /** It stopped early: the agent is signed out or out of credit, which another run cannot change. */
+  accountProblem: Schema.Boolean,
+});
+export type ScheduledTaskAutoPause = typeof ScheduledTaskAutoPause.Type;
+
 export const ScheduledTask = Schema.Struct({
   id: ScheduledTaskId,
   title: TrimmedNonEmptyString,
@@ -288,6 +310,7 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  autoPause: Schema.optionalKey(ScheduledTaskAutoPause),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 

@@ -65,7 +65,7 @@ No. N9 focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. When you use N9 from another device, that device connects straight to your machine.
 
-N9 sends no crash reports or connection traces. Anonymous usage events (never prompts, code, file paths, or repository names) are sent only if you turn on **Share usage data** in Settings; it is off by default. See [Data and telemetry](./telemetry.md).
+N9 sends usage data to the Berserk gateway you are signed in to: version, OS, feature names, durations, error kinds and request ids, linked to your account. It never sends prompts, replies, code, file paths or repository names. It is on by default, starts only after you have answered a notice, and stops with **Share usage data** in Settings or `n9 telemetry off`. N9 sends no crash reports or connection traces. See [Data and telemetry](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

@@ -55,13 +55,14 @@ import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/Claud
 import * as RuntimePolicyV2 from "../orchestration-v2/RuntimePolicy.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { runForkMigrations } from "../persistence/ForkMigrations.ts";
+import { runHarnessMigrations } from "../persistence/HarnessMigrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as RoomAccessPolicy from "./access/RoomAccessPolicy.ts";
 import {
@@ -336,6 +337,14 @@ const makeHarnessLayer = (
         return result;
       }),
   } as never);
+  const folderTrustLayer = Layer.succeed(
+    FolderTrust.FolderTrust,
+    FolderTrust.FolderTrust.of({
+      read: (folder) => Effect.succeed({ folder, state: "trusted", files: [] }),
+      isTrusted: () => Effect.succeed(true),
+      keepSeparate: () => Effect.void,
+    }),
+  );
   const runtimePolicyLayer = RuntimePolicyV2.layerFromProjectStore.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -344,6 +353,7 @@ const makeHarnessLayer = (
         settingsLayer,
         workspaceFoldersLayer,
         providerInstanceRegistryLayer,
+        folderTrustLayer,
       ),
     ),
   );
@@ -6268,10 +6278,10 @@ it.effect(
             NULL, '2026-01-01T00:00:01.000Z'
           )
         `;
-          yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 29`;
+          yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 29`;
           assert.deepStrictEqual(
-            (yield* runForkMigrations()).slice(0, 1).map(([, name]) => name),
-            ["F029_RoomRuntimeModeCeilingBackfill"],
+            (yield* runHarnessMigrations()).slice(0, 1).map(([, name]) => name),
+            ["H029_RoomRuntimeModeCeilingBackfill"],
           );
           assert.strictEqual(
             (yield* orchestrator.getThreadRecords(threadId, [])).thread.runtimeMode,

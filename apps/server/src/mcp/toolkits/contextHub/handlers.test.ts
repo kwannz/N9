@@ -4652,7 +4652,7 @@ describe("ContextHub R9 skill source cleanup regressions", () => {
             NodePath.join(dir, "SKILL.md"),
             "---\nname: up-skill\ndescription: d\n---\nbody",
           );
-          yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+          yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 21`;
           yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
           yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
           yield* sql`DROP TABLE IF EXISTS context_hub_skill_sources`;
@@ -5215,7 +5215,7 @@ describe("ContextHub R10 skill source cleanup regressions", () => {
           NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-ctx-r10-upgrade-")),
         );
         try {
-          yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 21`;
+          yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 21`;
           yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_sources_room_delete`;
           yield* sql`DROP TRIGGER IF EXISTS context_hub_skill_source_paths_room_delete`;
           yield* sql`DROP TABLE IF EXISTS context_hub_skill_source_paths`;

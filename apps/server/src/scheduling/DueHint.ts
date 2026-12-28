@@ -20,7 +20,11 @@ export const make = () => {
     isIdle: (nowMs: number) =>
       Effect.sync(
         () =>
-          hint !== null && hint.dueAtMs > nowMs && nowMs - hint.checkedAtMs < DUE_HINT_MAX_AGE_MS,
+          hint !== null &&
+          hint.dueAtMs > nowMs &&
+          // A clock that stepped back can have made work due earlier than the hint says.
+          nowMs >= hint.checkedAtMs &&
+          nowMs - hint.checkedAtMs < DUE_HINT_MAX_AGE_MS,
       ),
     record: (readVersion: number, dueAtMs: number, nowMs: number) =>
       Effect.sync(() => {

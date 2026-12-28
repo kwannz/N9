@@ -935,7 +935,7 @@ export default function DiffPanel({
     retry,
     requestFile,
     renderableFiles,
-    remainingFileCount,
+    pendingPaths,
     loadNextFiles,
   } = useReviewFilePatches({
     enabled: visible,
@@ -1035,9 +1035,16 @@ export default function DiffPanel({
         update,
       );
   };
+  // A folded or hidden file shows nothing of its patch, and unfolding it asks for the patch itself.
+  const unfoldedPaths = new Set(
+    shownFileEntries.flatMap(({ fileDiff, fileKey }) =>
+      collapsedDiffFileKeys.has(fileKey) ? [] : [resolveFileDiffPath(fileDiff)],
+    ),
+  );
+  const wantedPaths = pendingPaths.filter((path) => unfoldedPaths.has(path));
   const renderLoadingBoundary = () =>
-    remainingFileCount > 0 ? (
-      <DiffFileLoadingBoundary load={loadNextFiles} count={remainingFileCount} />
+    wantedPaths.length > 0 ? (
+      <DiffFileLoadingBoundary load={() => loadNextFiles(wantedPaths)} count={wantedPaths.length} />
     ) : null;
   const codeViewFiles = shownFileEntries.map(({ fileDiff, fileKey, fileVersion }) => ({
     fileDiff,
@@ -1059,8 +1066,8 @@ export default function DiffPanel({
   // Lazy files that sat above the saved position load again only when asked for.
   const codeViewScroll = useCodeViewScrollRestore(
     collapseScopeKey,
-    !isRefreshingDiff && remainingFileCount === 0,
-    remainingFileCount > 0 ? () => loadNextFiles("restore") : null,
+    !isRefreshingDiff && wantedPaths.length === 0,
+    wantedPaths.length > 0 ? () => loadNextFiles(wantedPaths, "restore") : null,
   );
   const attachCodeView = useStableCallback((handle: AnnotatableCodeViewHandle | null) => {
     codeViewScroll.attach(handle);

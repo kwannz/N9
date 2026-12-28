@@ -75,7 +75,7 @@ const instanceRowToBotNote = (row: InstanceNoteRow, botId: BotId): RoomBotNote =
 export function normalizeBotNoteText(text: string): string | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
-  return trimmed.slice(0, BOT_NOTE_MAX_CHARS);
+  return trimmed.slice(0, BOT_NOTE_MAX_CHARS).trimEnd();
 }
 
 interface MemoryNoteRow {

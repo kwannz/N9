@@ -584,6 +584,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
                   )}
             </Text>
             <Pressable
+              accessibilityLabel={m(msg("Clear line selection"))}
               onPress={clearSelection}
               layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
             >

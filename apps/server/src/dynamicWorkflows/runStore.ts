@@ -136,6 +136,10 @@ export interface DynamicWorkflowStore {
   readonly readRuns: (
     parentThreadId?: string,
   ) => Effect.Effect<ReadonlyArray<DynamicWorkflowRunRow>, SqlError.SqlError>;
+  readonly readUnendedRuns: Effect.Effect<
+    ReadonlyArray<Pick<DynamicWorkflowRunRow, "runId" | "parentThreadId">>,
+    SqlError.SqlError
+  >;
   readonly upsertJournalEntry: (
     runId: string,
     entry: DynamicWorkflowJournalEntry,
@@ -222,6 +226,10 @@ export const makeStore = (sql: SqlClient.SqlClient): DynamicWorkflowStore => ({
         : yield* sql<RunDbRow>`SELECT * FROM dynamic_workflow_runs WHERE parent_thread_id = ${parentThreadId} ORDER BY created_at DESC`;
     return rows.map(toRunRow);
   }),
+  readUnendedRuns: sql`
+    SELECT run_id AS "runId", parent_thread_id AS "parentThreadId" FROM dynamic_workflow_runs
+    WHERE status NOT IN ('completed', 'failed', 'stopped', 'denied')
+  `,
   upsertJournalEntry: Effect.fn("DynamicWorkflowStore.upsertJournalEntry")(
     function* (runId, entry) {
       yield* sql`

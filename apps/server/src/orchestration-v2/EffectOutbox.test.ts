@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -702,4 +703,46 @@ it.effect(
         roomStopEffectId({ threadId, runId: run0, executedRunId: run1 }),
       );
     }),
+);
+
+it.effect("a clock that steps back does not hold back work that was already due", () =>
+  Effect.promise(() =>
+    fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 1, max: 400 * 24 * 60 * 60 * 1_000 }),
+        fc.integer({ min: 1, max: 30_000 }),
+        (stepBackMs, delayMs) =>
+          Effect.gen(function* () {
+            const outbox = yield* EffectOutbox.EffectOutboxV2;
+            const start = Date.parse("2026-07-01T12:00:00.000Z");
+            yield* TestClock.setTime(start);
+            const effect = (id: string) => ({
+              id,
+              commandId: CommandId.make(`command:${id}`),
+              threadId: ThreadId.make(`thread:${id}`),
+              request: { type: "terminal.cleanup" as const },
+            });
+            yield* outbox.enqueue([effect("due")]);
+            yield* TestClock.setTime(start - stepBackMs);
+            yield* outbox.enqueue([
+              {
+                ...effect("later"),
+                availableAt: DateTime.makeUnsafe(start - stepBackMs + delayMs),
+              },
+            ]);
+            const claim = outbox
+              .claimNext({ workerId: "worker" })
+              .pipe(Effect.map(Option.map(({ id }) => id)));
+            assert.deepStrictEqual(yield* claim, Option.some("due"));
+            assert.deepStrictEqual(yield* claim, Option.none());
+            yield* TestClock.adjust(delayMs);
+            assert.deepStrictEqual(yield* claim, Option.some("later"));
+          }).pipe(
+            Effect.provide(Layer.merge(makeOutboxLayer(), TestClock.layer())),
+            Effect.runPromise,
+          ),
+      ),
+      { numRuns: 20 },
+    ),
+  ),
 );

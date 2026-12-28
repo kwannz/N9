@@ -20,8 +20,8 @@ import {
   AuthOrchestrationOperateScope,
   type ChatFileAttachment,
   type ChatImageAttachment,
-  type EnvironmentId,
-  type PastedTextAttachmentSource,
+  EnvironmentId,
+  PastedTextAttachmentSource,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -31,6 +31,7 @@ import {
 import { N9UIKit, type PickedAttachment } from "app-n9uikit";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
@@ -66,6 +67,35 @@ type UploadRequest = {
   readonly environmentId: EnvironmentId;
   readonly attachment: DraftAttachment;
 };
+
+/** A draft attachment as saved to disk, here and in the thread outbox. */
+export const SavedDraftAttachment = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["image", "video", "file"]),
+  path: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  width: Schema.Number,
+  height: Schema.Number,
+  thumbnailPath: Schema.String,
+  source: Schema.optional(PastedTextAttachmentSource),
+});
+const SavedDrafts = Schema.fromJsonString(
+  Schema.Struct({
+    version: Schema.Literal(1),
+    drafts: Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        attachments: Schema.Array(SavedDraftAttachment),
+      }),
+    ),
+  }),
+);
+const decodeSavedDrafts = Schema.decodeUnknownOption(SavedDrafts);
+const encodeSavedDrafts = Schema.encodeSync(SavedDrafts);
+const DRAFTS_FILE = "composer-attachments.json";
 
 const EMPTY: ReadonlyArray<DraftAttachment> = [];
 const draftsAtom = Atom.make<Readonly<Record<string, Draft>>>({}).pipe(Atom.keepAlive);
@@ -339,6 +369,58 @@ export function retryAttachmentUpload(environmentId: EnvironmentId, attachmentId
   uploads().retry(uploadKey(environmentId, attachmentId));
 }
 
+/** Attachments that left their draft in a send the server has not confirmed. */
+const sending = new Set<{ readonly key: string } & Draft>();
+let loading: Promise<void> | undefined;
+let writes: Promise<void> = Promise.resolve();
+
+const joinAttachments = (
+  ahead: ReadonlyArray<DraftAttachment>,
+  behind: ReadonlyArray<DraftAttachment>,
+) => {
+  const ids = new Set(ahead.map((attachment) => attachment.id));
+  return [...ahead, ...behind.filter((attachment) => !ids.has(attachment.id))];
+};
+
+/**
+ * Puts back the attachments saved before the app last closed. Call once at app start; rejects when
+ * the file could not be read, and then nothing is written over it until a later call reads it.
+ */
+export function loadDraftAttachments(): Promise<void> {
+  loading ??= n9Platform()
+    .readDataFile(DRAFTS_FILE)
+    .then(
+      (raw) => {
+        const saved = raw === undefined ? Option.none() : decodeSavedDrafts(raw);
+        if (Option.isNone(saved)) return;
+        for (const [key, { environmentId, attachments }] of Object.entries(saved.value.drafts)) {
+          restoreDraftAttachments(key, environmentId, attachments);
+        }
+      },
+      (error: unknown) => {
+        loading = undefined;
+        throw error;
+      },
+    );
+  return loading;
+}
+
+function saveDrafts() {
+  writes = writes
+    .then(loadDraftAttachments)
+    .then(async () => {
+      const drafts: Record<string, Draft> = { ...appAtomRegistry.get(draftsAtom) };
+      for (const { key, environmentId, attachments } of sending) {
+        const current = drafts[key]?.attachments ?? EMPTY;
+        drafts[key] = { environmentId, attachments: joinAttachments(attachments, current) };
+      }
+      // Kept first: a saved draft must never name a file the system may already have cleared.
+      await keepAttachmentFiles(Object.values(drafts).flatMap((draft) => draft.attachments));
+      await n9Platform().writeDataFile(DRAFTS_FILE, encodeSavedDrafts({ version: 1, drafts }));
+    })
+    .catch(() => undefined);
+}
+
 function setDraft(
   key: string,
   environmentId: EnvironmentId,
@@ -350,6 +432,7 @@ function setDraft(
     draftsAtom,
     attachments.length === 0 ? rest : { ...rest, [key]: { environmentId, attachments } },
   );
+  saveDrafts();
 }
 
 export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment> {
@@ -402,10 +485,13 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
 }
 
 // A removed environment's draft attachments and their files go with it.
-clearWhenEnvironmentRemoved((environmentId) => {
+clearWhenEnvironmentRemoved(async (environmentId) => {
+  await loadDraftAttachments();
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
     if (draft.environmentId === environmentId) clearDraftAttachments(key, environmentId);
   }
+  // Not left to later: a restart does not repeat this cleanup.
+  await writes;
 });
 
 /** Puts attachments back in the draft ahead of any picked since, e.g. after a failed send. */
@@ -414,11 +500,7 @@ export function restoreDraftAttachments(
   environmentId: EnvironmentId,
   attachments: ReadonlyArray<DraftAttachment>,
 ): void {
-  const ids = new Set(attachments.map((attachment) => attachment.id));
-  setDraft(key, environmentId, [
-    ...attachments,
-    ...readDraftAttachments(key).filter((attachment) => !ids.has(attachment.id)),
-  ]);
+  setDraft(key, environmentId, joinAttachments(attachments, readDraftAttachments(key)));
 }
 
 /**
@@ -432,6 +514,8 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
+  const sent = { key, environmentId, attachments };
+  if (attachments.length > 0) sending.add(sent);
   setDraft(
     key,
     environmentId,
@@ -439,6 +523,7 @@ export function takeDraftAttachments(
   );
   return () => {
     for (const release of releases) release();
+    if (sending.delete(sent)) saveDrafts();
   };
 }
 

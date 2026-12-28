@@ -39,6 +39,7 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -221,11 +222,12 @@ function PendingSecretRequestForm(props: {
       // moves focus back off the input. A click that ends a text selection
       // leaves it alone so the reason can still be copied.
       onClick={(event) => {
-        if (!(event.target instanceof Element)) return;
+        if (!isElementOfAnyWindow(event.target)) return;
+        const { ownerDocument } = event.currentTarget;
         if (event.target.closest("input, button, a")) return;
-        if (window.getSelection()?.isCollapsed === false) return;
+        if (ownerDocument.getSelection()?.isCollapsed === false) return;
         const empty = inputs.findIndex((input) => !secretRequestValue(values, input.key).trim());
-        document.getElementById(inputId(Math.max(empty, 0)))?.focus();
+        ownerDocument.getElementById(inputId(Math.max(empty, 0)))?.focus();
       }}
     >
       <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-2.5 py-1.5">

@@ -74,6 +74,52 @@ model.
   read. A command that waited for another one's turn is checked again, who asked, file and
   approval, before it starts; one refused then ran nothing, so the project's `remove` does not run
   for it either.
+- **Looking at a repository starts none of its programs.** A clone brings no configuration or
+  hooks, but a copied or unpacked folder brings its whole `.git`, and N9 runs Git as soon as the
+  folder is opened. So `serverGitConfigEnv` turns fsmonitor off for every Git command and hooks off
+  for every subcommand a person did not ask for, checkpoints included, and the background fetch
+  uses only the owner's network programs. Content filters cannot be skipped the same way: status
+  would be wrong, a commit could store plaintext, and a checkpoint would restore the wrong bytes.
+  A command that would start a filter or network program only the repository names is refused
+  instead ([`repositoryPrograms.ts`](../../apps/server/src/vcs/repositoryPrograms.ts)) until the
+  owner's own Git configuration lists the folder as `n9.trustedRepository`, as Git's
+  `safe.directory` works. An agent confined to the folder cannot write that file. The exact
+  commands Git LFS, git-crypt and common SSH key and credential setups write need no trust.
+  The same entry answers for agents, below, so a person is asked about a folder once.
+  Hooks still run for the Git actions a person starts. Starting a thread in a new worktree is one:
+  the person asked for that worktree, so it is their own `git worktree add`.
+- **Agents load a folder's own settings only once a person trusted it.** MCP servers, hooks,
+  helpers and plugins a clone brings start as the server's OS user, before any approval.
+  [`FolderTrust`](../../apps/server/src/workspace/FolderTrust.ts) is the one answer, and
+  `RuntimePolicyV2.resolve` puts it in every session's policy as `untrustedFolder`; helpers that
+  run in a project outside a session ask `ProviderHost.trustsFolder`. The server never waits for
+  a person: it withholds and leaves a notice, so a phone, schedule, bot or peer link can neither
+  hang nor get past it. Only `FolderTrustWrites` records an answer, under the same import rule as
+  layout command approvals.
+  - A folder that brings nothing runs exactly as it would without this, because every way to
+    withhold also takes something of the user's: Claude moves their hooks to another folder,
+    OpenCode loses instructions their global config names by relative path, and Muse stops reading
+    `AGENTS.md`. That makes the list in
+    [`projectAgentFiles.ts`](../../apps/server/src/workspace/projectAgentFiles.ts) a security
+    boundary. It errs on the strict side, so a new name in `.claude` counts as settings. When an
+    agent learns to load another file, add it there.
+  - A yes lives in the owner's Git configuration, not the database, so Git and agents share it. The
+    database holds a no, which outranks a yes for a folder around it, and folders agents had
+    already worked in before the question existed. Those keep loading exactly the files they held
+    at the first start after the upgrade: they ran on every message until then, so that exposes
+    nothing new, while asking about all of them at once would teach people to click through. They
+    are not written as trusted, because that would also let Git run their filters.
+  - A linked worktree inherits the answer only when the main repository records it too. A `.git`
+    file is content anyone can ship. A worktree of a pull request from a fork inherits nothing.
+  - Claude reads project settings from an empty folder (`projectConfigRoot`), which keeps every
+    `CLAUDE.md` and the user's own servers. A CLI too old for that refuses the option, so N9 falls
+    back to the user's settings alone and passes on what that drops. Never add an untrusted folder
+    as `--add-dir`: Claude loads the plugins it names.
+  - Antigravity has no way to leave a folder's settings out, so it runs in an empty folder and is
+    told where the project is. OpenCode 2 serves every folder from one process, so untrusted ones
+    get a second one.
+  - Claude Code reloads hooks while it runs and starts `SessionEnd` hooks as it exits. A process
+    whose folder is no longer trusted is therefore killed, not closed.
 - **A repository's push hooks run for an agent below Full access only as a person approved
   them.** `pull_request_create` pushes as the server's OS user, and Git would run the checkout's
   `pre-push` and `reference-transaction` hooks, which the agent may have written. By the rule
@@ -103,8 +149,8 @@ model.
   and Vite+ install (`. "$(dirname "$0")/h"`), the runner `h` beside it and the script of the
   hook's name one directory up, such as `.husky/pre-push`. A named file edited after that last
   read and before Git starts it runs as edited, as does a configured hook added in that time.
-  Only hooks are limited: other programs Git's configuration can name for a push, such as
-  `core.sshCommand`, a credential helper or a remote helper, run as configured.
+  Only hooks are limited here: other programs Git's configuration can name for a push, such as
+  `core.sshCommand`, a credential helper or a remote helper, follow the next rule.
   The tool asks by MCP elicitation
   ([`McpClientInput`](../../apps/server/src/mcp/McpClientInput.ts)): a sessionless client is
   answered with the request and calls the tool again with the reply, so a handler that asks must
@@ -163,4 +209,6 @@ grant access to sibling files, with one exception: the URL of an HTML page opene
 also serves the files that page loads (styles, scripts, images, media, fonts and other pages) from
 the page's own folder and the folders below it. It serves no hidden file, and no file that a link
 in that folder points to outside it. Because `filesystem:read` is checked only at mint time, an
-issued URL remains valid until it expires even if the session or grant is revoked.
+issued URL remains valid until it expires even if the session or grant is revoked. An attachment upload
+URL writes to the host, so it stops with the session that asked for it, an upload in progress
+included.

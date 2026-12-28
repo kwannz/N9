@@ -141,6 +141,7 @@ import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
+import * as CanvasBridge from "../src/mcp/CanvasBridge.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
@@ -210,6 +211,9 @@ import * as VcsProvisioningService from "../src/vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "../src/vcs/VcsStatusBroadcaster.ts";
 import * as WorkflowRuntime from "../src/workflows/WorkflowRuntime.ts";
 import * as Workflows from "../src/workflows/Workflows.ts";
+import * as FolderTrust from "../src/workspace/FolderTrust.ts";
+// oxlint-disable-next-line n9code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires FolderTrustWrites.
+import * as FolderTrustWrites from "../src/workspace/FolderTrustWrites.ts";
 // oxlint-disable-next-line n9code/no-layout-command-approval-writes -- Test harness mounts Ws.layer which requires LayoutCommandApprovalWrites.
 import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
@@ -1084,6 +1088,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         BackgroundPolicy.layer,
         CommandOutputHub.layer,
         ThreadViewers.layer,
+        CanvasBridge.layer.pipe(Layer.provide(NodeCrypto.layer)),
       ).pipe(Layer.provideMerge(layerSettingsAndPower));
 
       const reviewDiffFixture = makeReviewDiffPreviewFixture(BENCH_WORKSPACE_ROOT);
@@ -1333,7 +1338,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({
           record: () => Effect.succeed(false),
-          recordOwners: () => Effect.void,
         }),
         Layer.mock(AntigravityInstallation.AntigravityInstallation)({
           managedDirectory: "/unused",
@@ -1419,6 +1423,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(TaskFolders.TaskFolders)({}),
         Layer.mock(ThreadWorktreeRestore)({}),
         Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
+        Layer.mock(FolderTrust.FolderTrust)({}),
+        Layer.mock(FolderTrustWrites.FolderTrustWrites)({}),
         Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
         Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

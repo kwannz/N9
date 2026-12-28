@@ -1,3 +1,5 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
+import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -68,13 +70,13 @@ export function ComposerSubagentModelPicker(props: {
       toastManager.add({
         type: "error",
         title: gt`Subagent model not saved`,
-        description: error instanceof Error ? error.message : gt`An error occurred.`,
+        description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
       });
     });
   };
 
   return (
-    <span data-composer-subagent-model className="flex min-w-0 shrink items-center">
+    <span data-composer-subagent-model className="flex min-w-7 shrink items-center">
       <ProviderModelPicker
         environmentId={props.environmentId}
         compact

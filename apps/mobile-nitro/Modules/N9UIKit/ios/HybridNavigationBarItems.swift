@@ -26,6 +26,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.menuItems = menuItems }
   }
 
+  var groupedTitle: String? {
+    didSet { view.groupedTitle = groupedTitle }
+  }
+
   var menuTitle: String? {
     didSet { view.menuTitle = menuTitle }
   }
@@ -111,6 +115,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var onSearchTextChanged: (any Callback<(String), Void>)?
   var actions: [NavigationAction] = [] { didSet { dirty = true } }
   var menuItems: [NavigationMenuItem] = [] { didSet { dirty = true } }
+  var groupedTitle: String? { didSet { if groupedTitle != oldValue { dirty = true } } }
   var menuTitle: String? { didSet { if menuTitle != oldValue { dirty = true } } }
   var onFilterSelected: (any Callback<(String), Void>)?
   var onActionSelected: (any Callback<(String), Void>)?
@@ -623,7 +628,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let hasOverflowMenu = !unprefixedMenuItems.isEmpty
     let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
     let groupTrailing =
-      ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
+      (ComposeTab.isDuoDevice || groupedTitle != nil) && !inInspector && !isPresentedModal && totalTrailingTools > 1
     let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
@@ -638,11 +643,11 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       if groupTrailing {
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
-            completion(self?.groupedDuoMenuElements() ?? [])
+            completion(self?.groupedMenuElements() ?? [])
           }
         ])
         let button = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: deferred)
-        button.accessibilityLabel = "More actions"
+        button.accessibilityLabel = groupedTitle ?? "More actions"
         actionButtons = [button]
       } else {
         actionButtons = actions.map { action in
@@ -954,9 +959,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return actions
   }
 
-  /// Combines all trailing actions, inline menus, and overflow menu items into one "More actions"
-  /// menu on iPhone Duo so tools never overflow behind the vertical rail's workspace tabs.
-  private func groupedDuoMenuElements() -> [UIMenuElement] {
+  /// Combines all trailing actions, inline menus, and overflow menu items into one menu: on iPhone
+  /// Duo so tools never overflow behind the vertical rail's workspace tabs, and for `groupedTitle`.
+  private func groupedMenuElements() -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
     for action in actions {
       if action.id.hasPrefix("__menu__:") {

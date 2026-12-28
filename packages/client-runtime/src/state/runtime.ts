@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { translatableError, translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -407,9 +407,15 @@ export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, u
   return result._tag === "Failure" && isLostTransportCause(result.cause);
 }
 
+const INTERRUPTED_MESSAGE = msg(
+  "This was interrupted before it finished. Check whether it went through, then try again.",
+);
+
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
+  // `Cause.squash` would invent "All fibers interrupted without error" for a dropped connection.
+  if (Cause.hasInterruptsOnly(result.cause)) return translatableError(INTERRUPTED_MESSAGE);
   const squashed = Cause.squash(result.cause);
   // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
   return typeof squashed === "string" ? new Error(squashed) : squashed;

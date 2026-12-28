@@ -60,6 +60,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import * as RoomService from "../../rooms/RoomService.ts";
 import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as SourceControlRepositoryService from "../../sourceControl/SourceControlRepositoryService.ts";
@@ -169,9 +170,10 @@ const layerProjects = (projects: ReadonlyArray<Project>) =>
   );
 
 /** What each test runs on: a test HTTP server, git, and Node. */
-const layerTestHost = Layer.mergeAll(NodeHttpServer.layerTest, VcsProcess.layer).pipe(
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-);
+const layerTestHost = Layer.mergeAll(
+  NodeHttpServer.layerTest,
+  VcsProcess.layer.pipe(Layer.provide(NodeServices.layer)),
+).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 /** A real orchestrator on an in-memory database, with a capturing provider. */
 const layerOrchestration = (
@@ -224,6 +226,7 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(PeerForwarding.PeerForwarding)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(RoomService.RoomService)({}),
   // The box takes moves; it never starts one.
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );
@@ -721,16 +724,17 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         branch: "sub/bisect",
         worktreePath: own,
       });
-      const [stopped] = (yield* until(a.orchestrator, threadId, (projection) =>
-        ["cancelled", "interrupted"].includes(projection.subagents[0]?.status ?? ""),
+      // The stop note wakes the thread for a turn of its own. The move is refused until it is read.
+      yield* until(a.orchestrator, threadId, (projection) => projection.runs.length > 1);
+      // One release for the stopped subagent's held turn, one for the wake.
+      yield* Queue.offerAll(releases, [undefined, undefined]);
+      const [stopped] = (yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.subagents[0]?.completionDelivery?.state === "delivered",
       )).subagents;
-      // Nothing here delivers the stop note to the thread, which is what clears the task.
-      yield* a.orchestrator.dispatch({
-        type: "delegated_task.completion-delivery.dispose",
-        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
-        parentThreadId: threadId,
-        taskId: stopped!.id,
-      });
+      expect(stopped?.status).toBe("interrupted");
+      yield* idle(a.orchestrator, threadId);
       // The newest result alone exceeds one report chunk. Older reports exhaust both budgets.
       const newest = "結果".repeat(3900) + " NEWEST_RESULT";
       yield* a.sink.write({
@@ -1145,6 +1149,41 @@ it.live.each(["branch diverged"] as const)(
             shell.title.includes("Flaky"),
           ),
         ).toEqual([]);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live.each(["forgotten", "revoked there", "linked again"] as const)(
+  "a move that landed never frees the source thread when its link is %s",
+  (change) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const lost = yield* Ref.make(2);
+        const a = yield* makeLaptop(laptopRepo, turns, undefined, lost);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        yield* Effect.flip(
+          a.handoff.start({
+            threadId,
+            environmentId: box.environmentId,
+            projectId: ProjectId.make("project:box"),
+          }),
+        );
+        if (change === "forgotten") yield* a.links.unlink(box.environmentId);
+        else {
+          for (const session of yield* b.linkedSessions) {
+            yield* b.auth.revokeSession(session.sessionId);
+          }
+          if (change === "linked again") yield* linkTo(a.links, b, "full-access");
+        }
+        yield* a.handoff.settle(threadId);
+        expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+          change === "linked again" ? "departed" : "departing",
+        );
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );

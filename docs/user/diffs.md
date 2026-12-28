@@ -22,6 +22,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 - Edits save on their own. If an agent changes the same file while you edit it, N9 keeps both texts and asks which one to use.
+- A save replaces the file with a new one (its inode changes). A container that bind-mounts that single file keeps showing the old content, so mount its parent folder instead.
 
 ## Inline review comments
 

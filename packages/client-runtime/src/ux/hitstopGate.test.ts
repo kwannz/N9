@@ -136,4 +136,31 @@ describe("hitstopGate", () => {
       { numRuns: 150 },
     );
   });
+
+  it("∀ arrivals right after an answer: a click is held from when the next request shows", () => {
+    fc.assert(
+      fc.property(
+        fc.nat(10_000),
+        fc.integer({ min: 0, max: 3_000 }),
+        fc.nat(HITSTOP_COOLDOWN_DEFAULT_MS - 1),
+        (answeredAt, gap, clickDelay) => {
+          const gate = createHitstopGate();
+          gate.noteSlotChange(answeredAt);
+          gate.noteSlotArrival(answeredAt + gap);
+          const shownAt = answeredAt + gap;
+          expect(gate.evaluate(shownAt + clickDelay).code).toBe("cooldown");
+          expect(gate.evaluate(shownAt + HITSTOP_COOLDOWN_DEFAULT_MS).code).toBe("allow");
+        },
+      ),
+    );
+  });
+
+  it("does not hold a click on a request that follows no recent answer", () => {
+    const gate = createHitstopGate();
+    gate.noteSlotArrival(1_000);
+    expect(gate.evaluate(1_000).code).toBe("allow");
+    gate.noteSlotChange(1_000);
+    gate.noteSlotArrival(60_000);
+    expect(gate.evaluate(60_000).code).toBe("allow");
+  });
 });

@@ -5,13 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { runForkMigrations } from "../persistence/ForkMigrations.ts";
 import {
-  forkMigrationManifest,
-  forkMigrations,
-  runForkMigrations,
-} from "../persistence/ForkMigrations.ts";
+  harnessMigrationManifest,
+  harnessMigrations,
+  runHarnessMigrations,
+} from "../persistence/HarnessMigrations.ts";
 import { BUILD_MIGRATION_HEAD, runMigrations } from "../persistence/Migrations.ts";
-import F025_RoomDispatchLiveNormalize from "../persistence/ForkMigrations/F025_RoomDispatchLiveNormalize.ts";
+import F025_RoomDispatchLiveNormalize from "../persistence/HarnessMigrations/H025_RoomDispatchLiveNormalize.ts";
 import { R3_DISPATCH_SCHEMA_STATEMENTS } from "./r3DispatchSchemaFixture.ts";
 import {
   claimUsedDispatchId,
@@ -41,16 +42,16 @@ describe("F023/F024 dispatch schema", () => {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
         assert.deepStrictEqual(
-          forkMigrationManifest.find(([, name]) => name === "F023_RoomDispatch"),
-          [23, "F023_RoomDispatch"],
+          harnessMigrationManifest.find(([, name]) => name === "H023_RoomDispatch"),
+          [23, "H023_RoomDispatch"],
         );
         assert.deepStrictEqual(
-          forkMigrationManifest.find(([, name]) => name === "F024_RoomDispatchUpgrade"),
-          [24, "F024_RoomDispatchUpgrade"],
+          harnessMigrationManifest.find(([, name]) => name === "H024_RoomDispatchUpgrade"),
+          [24, "H024_RoomDispatchUpgrade"],
         );
         assert.deepStrictEqual(
-          forkMigrationManifest.find(([, name]) => name === "F025_RoomDispatchLiveNormalize"),
-          [25, "F025_RoomDispatchLiveNormalize"],
+          harnessMigrationManifest.find(([, name]) => name === "H025_RoomDispatchLiveNormalize"),
+          [25, "H025_RoomDispatchLiveNormalize"],
         );
         const tables = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'room_dispatch_%'
@@ -83,8 +84,8 @@ describe("F023/F024 dispatch schema", () => {
           command_id, domain, scope_id, action, request_hash, result_json, created_at
         ) VALUES ('legacy-cmd', 'room', 'room-1', 'rooms.create', 'hash', '{}', '2026-01-01T00:00:00.000Z')
       `;
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 23`;
-        yield* runForkMigrations();
+        yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 23`;
+        yield* runHarnessMigrations();
         const rows = yield* sql<{ readonly command_id: string; readonly domain: string }>`
         SELECT command_id, domain FROM room_command_receipts
       `;
@@ -248,7 +249,7 @@ describe("F023/F024 dispatch schema", () => {
         // appended after updated_at; fresh F023 tables place them mid-table. Column order differs,
         // but access is by name and the schema parity below checks column names/types/order per path.
         // Rewind the fork ledger to F023 (what an R1/R2/R3 database has recorded).
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 24`;
+        yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 24`;
         yield* sql`DROP TABLE room_dispatch_attempts`;
         yield* sql`DROP TABLE room_dispatch_stream_cursors`;
         yield* sql`DROP TABLE room_dispatch_used_ids`;
@@ -318,19 +319,19 @@ describe("F023/F024 dispatch schema", () => {
           ('src', 'timeline', 'room:room-1', 'room-1', 1, 5, ${now}),
           ('orphan', 'timeline', 'room:gone-room', 'gone-room', 1, 9, ${now})
       `;
-        const executed = yield* runForkMigrations();
+        const executed = yield* runHarnessMigrations();
         assert.deepEqual(
           executed.map(([, name]) => name),
           [
-            "F024_RoomDispatchUpgrade",
-            "F025_RoomDispatchLiveNormalize",
-            "F026_BotLifecycle",
-            "F027_ActiveShellIndexCovering",
-            "F028_RoomProjectBinding",
-            "F029_RoomRuntimeModeCeilingBackfill",
-            "F030_MemberModelSyncAndWakeProgress",
-            "F031_RoomPendingModeRaise",
-            "F032_BotBerserkClaudeInstances",
+            "H024_RoomDispatchUpgrade",
+            "H025_RoomDispatchLiveNormalize",
+            "H026_BotLifecycle",
+            "H027_ActiveShellIndexCovering",
+            "H028_RoomProjectBinding",
+            "H029_RoomRuntimeModeCeilingBackfill",
+            "H030_MemberModelSyncAndWakeProgress",
+            "H031_RoomPendingModeRaise",
+            "H032_BotBerserkClaudeInstances",
           ],
         );
         const columns = yield* sql<{ readonly name: string }>`
@@ -390,8 +391,8 @@ describe("F023/F024 dispatch schema", () => {
         const fk = yield* sql`PRAGMA foreign_key_check`;
         assert.deepEqual([...fk], []);
         // Re-running F024/F025 on an already partially upgraded DB stays idempotent.
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 24`;
-        yield* runForkMigrations();
+        yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 24`;
+        yield* runHarnessMigrations();
         const after = yield* loadAttemptRow(sql, "att-r1");
         assert.equal(after?.thread_owned, 1);
         assert.isTrue(yield* usedDispatchIdExists(sql, "att-r1"));
@@ -419,8 +420,8 @@ describe("F023/F024 dispatch schema", () => {
         INSERT INTO room_dispatch_used_ids (dispatch_id, room_id, binding_id, created_at)
         VALUES ('att-r3', 'room-1', 'b1', ${now})
       `;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 24`;
-      yield* runForkMigrations();
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 24`;
+      yield* runHarnessMigrations();
       const rows = yield* sql<{ readonly dispatch_id: string }>`
         SELECT dispatch_id FROM room_dispatch_used_ids ORDER BY dispatch_id
       `;
@@ -543,11 +544,11 @@ describe("F023/F024 dispatch schema", () => {
             ('att-failed-terminal', 'b1', 'room-1', NULL, 'G', 1, 'failed', 0, NULL, 0, 1,
              'null', 'proj-1', NULL, 'placed', 'done', ${now}, ${now})
         `;
-        yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 24`;
+        yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 24`;
         yield* runMigrations();
 
         const forkLedger = yield* sql<{ readonly migration_id: number }>`
-          SELECT migration_id FROM fork_sql_migrations WHERE migration_id >= 24 ORDER BY migration_id
+          SELECT migration_id FROM harness_sql_migrations WHERE migration_id >= 24 ORDER BY migration_id
         `;
         assert.deepEqual(
           forkLedger.map((row) => Number(row.migration_id)),
@@ -587,55 +588,41 @@ describe("F023/F024 dispatch schema", () => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD - 1 });
-        const entriesBeforeF025 = forkMigrations.filter(
+        const entriesBeforeF025 = harnessMigrations.filter(
           ([name]) =>
-            name !== "F025_RoomDispatchLiveNormalize" &&
-            name !== "F026_BotLifecycle" &&
-            name !== "F027_ActiveShellIndexCovering" &&
-            name !== "F028_RoomProjectBinding" &&
-            name !== "F029_RoomRuntimeModeCeilingBackfill" &&
-            name !== "F030_MemberModelSyncAndWakeProgress" &&
-            name !== "F031_RoomPendingModeRaise" &&
-            name !== "F032_BotBerserkClaudeInstances",
+            name !== "H025_RoomDispatchLiveNormalize" &&
+            name !== "H026_BotLifecycle" &&
+            name !== "H027_ActiveShellIndexCovering" &&
+            name !== "H028_RoomProjectBinding" &&
+            name !== "H029_RoomRuntimeModeCeilingBackfill" &&
+            name !== "H030_MemberModelSyncAndWakeProgress" &&
+            name !== "H031_RoomPendingModeRaise" &&
+            name !== "H032_BotBerserkClaudeInstances",
         );
         assert.deepEqual(
           entriesBeforeF025.map(([name]) => name),
           [
-            "F001_ForkLedgerBaseline",
-            "F002_LocalIssues",
-            "F003_Rooms",
-            "F004_RoomContext",
-            "F005_DynamicWorkflows",
-            "F006_RoomSummaryPins",
-            "F007_SummaryOpenAsks",
-            "F008_RoomTimelineIndex",
-            "F009_OrchHotPathIndexes",
-            "F010_RoomTimelineSourceMessageId",
-            "F011_RoomFoldersAdminBots",
-            "F012_RoomArchive",
-            "F013_ScheduledTaskRoomTarget",
-            "F014_RoomMemberHeartbeat",
-            "F015_RoomPosts",
-            "F016_BotTemplates",
-            "F017_RoomMemberInstancesAndZeroFolder",
-            "F018_RoomRoundsWave1",
-            "F019_ContextHub",
-            "F020_ContextHubSkillExpiry",
-            "F021_ContextHubSkillSources",
-            "F022_DropLegacyTables",
-            "F023_RoomDispatch",
-            "F024_RoomDispatchUpgrade",
+            "H016_BotTemplates",
+            "H017_RoomMemberInstancesAndZeroFolder",
+            "H018_RoomRoundsWave1",
+            "H019_ContextHub",
+            "H020_ContextHubSkillExpiry",
+            "H021_ContextHubSkillSources",
+            "H022_DropLegacyTables",
+            "H023_RoomDispatch",
+            "H024_RoomDispatchUpgrade",
           ],
         );
-        yield* runForkMigrations(entriesBeforeF025);
+        yield* runForkMigrations();
+        yield* runHarnessMigrations(entriesBeforeF025);
         const ledgerBefore = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-          SELECT migration_id, name FROM fork_sql_migrations
+          SELECT migration_id, name FROM harness_sql_migrations
           WHERE migration_id >= 24
           ORDER BY migration_id
         `;
         assert.deepEqual(
           ledgerBefore.map((row) => [Number(row.migration_id), row.name]),
-          [[24, "F024_RoomDispatchUpgrade"]],
+          [[24, "H024_RoomDispatchUpgrade"]],
         );
         yield* seedDispatchRoom({});
         const now = "2026-09-01T00:00:00.000Z";
@@ -681,7 +668,7 @@ describe("F023/F024 dispatch schema", () => {
         yield* runMigrations();
         assert.deepEqual(yield* readLives, expected);
         const ledgerAfter = yield* sql<{ readonly migration_id: number }>`
-          SELECT migration_id FROM fork_sql_migrations WHERE migration_id >= 24 ORDER BY migration_id
+          SELECT migration_id FROM harness_sql_migrations WHERE migration_id >= 24 ORDER BY migration_id
         `;
         assert.deepEqual(
           ledgerAfter.map((row) => Number(row.migration_id)),
@@ -693,6 +680,7 @@ describe("F023/F024 dispatch schema", () => {
         assert.deepEqual(yield* readLives, normalized);
         assert.deepEqual(yield* runMigrations(), []);
         assert.deepEqual(yield* runForkMigrations(), []);
+        assert.deepEqual(yield* runHarnessMigrations(), []);
         assert.deepEqual(yield* readLives, normalized);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

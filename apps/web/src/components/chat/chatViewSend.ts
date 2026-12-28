@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   CommandId,
   type EnvironmentId,
@@ -131,7 +132,7 @@ export async function startFanoutThread(input: {
       stackedThreadToast({
         type: "error",
         title: m(msg`Could not start ${{ model: input.model }}`),
-        description: error instanceof Error ? error.message : m(msg("Failed to send message.")),
+        description: thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
         ...(retainedThreadId
           ? {
               timeout: 0,
@@ -375,7 +376,7 @@ export async function rewindToMessage(input: {
     return { error: null, prompt: nextPrompt };
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : m(msg("Failed to revert thread state.")),
+      error: thrownErrorMessage(error, m) ?? m(msg("Failed to revert thread state.")),
     };
   }
 }

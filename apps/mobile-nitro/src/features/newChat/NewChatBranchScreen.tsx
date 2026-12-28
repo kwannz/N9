@@ -248,6 +248,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>
               <Pressable
+                checked={context.startFromOrigin}
                 onPress={() => updateNewChat({ startFromOrigin: !context.startFromOrigin })}
                 layout={{
                   flexDirection: "row",

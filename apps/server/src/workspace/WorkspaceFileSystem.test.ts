@@ -418,6 +418,71 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("writeFile", () => {
+    it.effect.each([
+      { size: 10 },
+      // Past the size up to which a save compares contents.
+      { size: 9 * 1024 * 1024 },
+    ])("keeps the old text ($size bytes) when the disk is full and stays full", ({ size }) =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const { writeFile } = yield* Effect.promise(() =>
+          vi.importActual<typeof NodeFSP>("node:fs/promises"),
+        );
+        const filePath = path.join(cwd, "notes.md");
+        const old = "o".repeat(size);
+        yield* fileSystem.writeFileString(filePath, old);
+        // Another writer takes whatever space a save frees, so no later write fits either.
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi.mocked(NodeFSP.writeFile).mockImplementation(async (target, _contents, options) => {
+              await writeFile(target, "new", options);
+              throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
+                code: "ENOSPC",
+              });
+            }),
+          ),
+          () => Effect.sync(() => vi.mocked(NodeFSP.writeFile).mockImplementation(writeFile)),
+        );
+
+        const saved = yield* workspaceFileSystem
+          .writeFile({ cwd, relativePath: "notes.md", contents: "new text\n" })
+          .pipe(Effect.exit);
+
+        expect(Exit.isFailure(saved)).toBe(true);
+        expect((yield* fileSystem.readFileString(filePath)) === old).toBe(true);
+        expect(yield* fileSystem.readDirectory(cwd)).toEqual(["notes.md"]);
+      }),
+    );
+
+    it.effect("a save keeps the file's mode and the other names of a hard-linked file", () =>
+      Effect.gen(function* () {
+        const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const file = (name: string) => path.join(cwd, name);
+        yield* fileSystem.writeFileString(file("run.sh"), "a longer old text\n");
+        yield* fileSystem.chmod(file("run.sh"), 0o755);
+        yield* fileSystem.writeFileString(file("linked.md"), "a longer old text\n");
+        yield* fileSystem.link(file("linked.md"), file("other-name.md"));
+        for (const relativePath of ["run.sh", "linked.md"])
+          yield* workspaceFileSystem.writeFile({ cwd, relativePath, contents: "new\n" });
+
+        expect(yield* fileSystem.readFileString(file("run.sh"))).toBe("new\n");
+        if (HostProcess.Platform.defaultValue() !== "win32")
+          expect((yield* fileSystem.stat(file("run.sh"))).mode & 0o777).toBe(0o755);
+        expect(yield* fileSystem.readFileString(file("other-name.md"))).toBe("new\n");
+        expect((yield* fileSystem.readDirectory(cwd)).toSorted()).toEqual([
+          "linked.md",
+          "other-name.md",
+          "run.sh",
+        ]);
+      }),
+    );
+
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;

@@ -7,10 +7,12 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import { Command, GlobalFlag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
+import * as HttpServerError from "effect/http/HttpServerError";
 import * as Migrator from "effect/sql/Migrator";
 
 import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
@@ -44,12 +46,19 @@ export const refuseIncompatibleDatabase = <A, E, R>(run: Effect.Effect<A, E, R>)
     const refused =
       error instanceof Migrator.MigrationError
         ? error.kind === "BadState"
-        : // ForkMigrations.ts reports a mismatched fork ledger as a defect, known only by its message.
-          error instanceof Error && error.message.startsWith("分支迁移账本");
+        : // ForkMigrations.ts and HarnessMigrations.ts report mismatched ledgers as defects, known only by message.
+          error instanceof Error &&
+          (error.message.startsWith("分支迁移账本") ||
+            error.message.startsWith("Harness 迁移账本"));
     return refused
       ? Effect.fail(new IncompatibleDatabaseError({ cause: error }))
       : Effect.failCause(cause);
   });
+
+const isPortInUse = (error: unknown): error is HttpServerError.ServeError =>
+  error instanceof HttpServerError.ServeError &&
+  Predicate.hasProperty(error.cause, "code") &&
+  error.cause.code === "EADDRINUSE";
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
@@ -66,9 +75,31 @@ const runServerCommand = Effect.fnUntraced(function* (
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
-  const config = yield* resolveServerConfig(flags, logLevel, { ...options, selectAutomaticPort });
+  const config = yield* resolveServerConfig(flags, logLevel, {
+    ...options,
+    selectAutomaticPort: (preferred, host) =>
+      selectAutomaticPort(preferred, host).pipe(
+        Effect.tap((port) =>
+          port === preferred
+            ? Effect.void
+            : Effect.logWarning(
+                `Another program uses port ${preferred}, so N9 listens on ${port}. Devices paired with this machine still look for it on ${preferred}: free that port and restart N9, or set N9_PORT to a fixed one.`,
+              ),
+        ),
+      ),
+  });
   const run = Effect.raceFirst(
-    runServer.pipe(Effect.provideService(ServerConfig.ServerConfig, config)),
+    runServer.pipe(
+      Effect.provideService(ServerConfig.ServerConfig, config),
+      Effect.catchIf(isPortInUse, (cause) =>
+        Effect.fail(
+          new CliError.UserError({
+            cause,
+            userMessage: `Port ${config.port} is already in use. Stop the program that uses it, or pass another --port.`,
+          }),
+        ),
+      ),
+    ),
     awaitServiceLauncherStop().pipe(Effect.andThen(Effect.interrupt)),
   ).pipe(
     // Settings' Reclaim stops the server; repair once the database is closed, before the restart.

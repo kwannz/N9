@@ -9,9 +9,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { testDatabase } from "./testDatabase.testkit.ts";
 import {
   ROOM_PINS_MAX_BYTES,
   ROOM_PIN_MAX_COUNT,
@@ -33,7 +33,7 @@ const withDatabase = <A, E>(
   file: string,
   use: Effect.Effect<A, E, SqlClient.SqlClient>,
 ): Effect.Effect<A, E | Error> => {
-  const database = NodeSqliteClient.layer({ filename: file });
+  const database = testDatabase(file);
   return Effect.gen(function* () {
     yield* runMigrations();
     return yield* use;

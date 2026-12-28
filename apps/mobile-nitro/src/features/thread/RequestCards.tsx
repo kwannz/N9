@@ -42,6 +42,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useApprovalTapGuard } from "./approvalTapGuard.ts";
 import { useScreenSize } from "./embedWidth.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
@@ -207,6 +208,7 @@ export function PendingApprovalCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const { approval } = props;
+  const answer = useApprovalTapGuard();
   const responding = useAtomValue(respondingRequestsAtom)[approval.requestId] === true;
   const offersStopAsking = useOffersStopAsking(props.threadRef, approval) && props.canOperate;
   const runtimeMode = useAtomValue(
@@ -302,7 +304,9 @@ export function PendingApprovalCard(props: {
             }
             disabled={!canRespond || responding || !props.canOperate}
             onPress={() =>
-              void respondToApproval(props.threadRef, approval.requestId, option.decision)
+              answer(
+                () => void respondToApproval(props.threadRef, approval.requestId, option.decision),
+              )
             }
             fullWidth
           />
@@ -311,7 +315,9 @@ export function PendingApprovalCard(props: {
           <Button
             label={m(STOP_ASKING_IN_THREAD_LABEL)}
             disabled={responding}
-            onPress={() => void stopAskingInThread(props.threadRef, approval.requestId)}
+            onPress={() =>
+              answer(() => void stopAskingInThread(props.threadRef, approval.requestId))
+            }
             fullWidth
           />
         ) : null}
@@ -348,7 +354,7 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
     <MenuOverlay
       items={[]}
       onSelect={NOOP_SELECT}
-      accessibilityTitle={m(msg({ context: "verb, button" })`Stop`)}
+      accessibilityTitle={m(msg("Stop agent"))}
       onPress={props.onStop}
     />
   );
@@ -605,17 +611,32 @@ const COMPOSER_RESERVE = 96;
 const MIN_CARD_HEIGHT = 200;
 
 /**
- * A Card that stops below the navigation bar instead of growing under it. Reads the top inset
- * here so the nav bar's per-frame minimize animation re-renders only this wrapper.
+ * The most a card may take: it stops below the navigation bar instead of growing under it. Read it
+ * in a small wrapper, as the bar's minimize animation changes the top inset every frame.
  */
-function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
-  const theme = useTheme();
+function useCardMaxHeight(): number {
   const { height } = useScreenSize();
   const insets = useSafeArea("top", "bottom");
-  const maxHeight = Math.max(
-    MIN_CARD_HEIGHT,
-    height - insets.top - insets.bottom - COMPOSER_RESERVE,
+  return Math.max(MIN_CARD_HEIGHT, height - insets.top - insets.bottom - COMPOSER_RESERVE);
+}
+
+/** Scrolls an approval taller than the screen, so its command and every answer stay reachable. */
+export function ScreenBoundScroll(props: { readonly children: React.ReactNode }) {
+  const maxHeight = useCardMaxHeight();
+  return (
+    <ScrollView
+      contentInsetAdjustmentBehavior="never"
+      isNestedScrollingEnabled
+      layout={{ flex: undefined, maxHeight }}
+    >
+      <ScrollViewContent>{props.children}</ScrollViewContent>
+    </ScrollView>
   );
+}
+
+function ScreenBoundCard(props: { readonly children: React.ReactNode }) {
+  const theme = useTheme();
+  const maxHeight = useCardMaxHeight();
   return (
     <View
       layout={{ gap: 10, padding: 16, borderWidth: 1, maxHeight }}

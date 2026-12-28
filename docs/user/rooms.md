@@ -2,6 +2,12 @@
 
 Rooms are multi-agent group chats where you and several bots share one timeline, while each bot works in threads of its own. Rooms are on by default; turn **Rooms** off in **Settings -> Labs** to hide the **N9 Bots** entry in the sidebar and the N9 Bots actions in the command palette.
 
+## The AgentBot mode
+
+The switch in a thread's header changes what the thread's space shows: **Coding**, **AgentBot (ANC)** or **Canvas**. Each thread remembers its mode on this device. A running answer keeps going while you are in another mode, and a bar tells you when the agent needs your approval or an answer.
+
+The Rooms page is always in AgentBot mode. Choosing **Coding** or **Canvas** there returns to your last thread.
+
 ## Start a room
 
 There are two ways to start a room.

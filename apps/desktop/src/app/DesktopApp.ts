@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -36,6 +37,7 @@ import * as DesktopPreReadyPlatform from "./DesktopPreReadyPlatform.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopShellEnvironment from "../shell/DesktopShellEnvironment.ts";
 import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
@@ -459,6 +461,22 @@ const startup = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("desktop.startup"));
 
+// Covers signing in, asking whether the server is idle and stopping it on a slow host. A host
+// that does not answer gives up at ssh's own connect timeout.
+const SSH_QUIT_STOP_TIMEOUT = Duration.seconds(20);
+
+// A relaunch reconnects at once, so it leaves the servers running.
+const closeSshTunnels = Effect.fn("desktop.app.closeSshTunnels")(function* () {
+  const state = yield* DesktopState.DesktopState;
+  if (yield* Ref.get(state.relaunching)) return;
+  const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+  // Scope finalizers cannot be interrupted, so the deadline abandons them instead.
+  const closing = yield* Effect.forkDetach(sshEnvironment.closeAllTunnels);
+  yield* Effect.interruptible(Fiber.await(closing)).pipe(
+    Effect.timeoutOption(SSH_QUIT_STOP_TIMEOUT),
+  );
+});
+
 const scopedProgram = Effect.scoped(
   Effect.gen(function* () {
     const runId = yield* makeDesktopRunId;
@@ -469,8 +487,8 @@ const scopedProgram = Effect.scoped(
     const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
 
     yield* Effect.addFinalizer(() =>
-      // Quit can outrun layer finalizers; stop pooled backends here so they receive SIGTERM before OS teardown.
-      stopAllPoolInstances().pipe(
+      // Quit can outrun layer finalizers, so what must stop with the app stops here.
+      Effect.all([stopAllPoolInstances(), closeSshTunnels()], { concurrency: "unbounded" }).pipe(
         Effect.ensuring(rendererHistory.shutdown),
         Effect.ensuring(shutdown.markComplete),
         Effect.withSpan("desktop.app.shutdown"),

@@ -235,6 +235,7 @@ function PillButton(props: {
 
 function SquareButton(props: {
   readonly icon: string;
+  readonly label: string;
   readonly tone: "neutral" | "danger";
   readonly disabled?: boolean;
   readonly onPress: () => void;
@@ -244,7 +245,9 @@ function SquareButton(props: {
   const disabled = props.disabled === true;
   return (
     <Pressable
-      onPress={disabled ? () => undefined : props.onPress}
+      accessibilityLabel={props.label}
+      disabled={disabled}
+      onPress={props.onPress}
       layout={{
         width: 42,
         height: 42,
@@ -424,6 +427,8 @@ export function ConnectionEnvironmentRow(props: {
           )}
         </Pressable>
         <Pressable
+          accessibilityLabel={m(msg`Pin ${{ environment: label }}`)}
+          selected={entry.pinned === true}
           onPress={() => setEnvironmentPinned(environmentId, entry.pinned !== true)}
           layout={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}
         >
@@ -438,12 +443,18 @@ export function ConnectionEnvironmentRow(props: {
           <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
         ) : null}
         <Switch
+          label={label}
           value={status.enabled}
           disabled={status.unsupported && !status.canRetry}
           onChange={(next) => setEnvironmentEnabled(environmentId, next)}
         />
         {!props.opensDetails ? (
           <Pressable
+            accessibilityLabel={
+              props.expanded
+                ? m(msg`Collapse details for ${{ environment: label }}`)
+                : m(msg`Expand details for ${{ environment: label }}`)
+            }
             onPress={props.onToggle}
             layout={{ minWidth: 44, minHeight: 44, alignItems: "center", justifyContent: "center" }}
           >
@@ -505,12 +516,14 @@ export function ConnectionEnvironmentRow(props: {
             )}
             <SquareButton
               icon="arrow.clockwise"
+              label={m(msg`Retry ${{ host: label }}`)}
               tone="neutral"
               disabled={!status.enabled}
               onPress={() => reconnectEnvironment(environmentId)}
             />
             <SquareButton
               icon="trash"
+              label={m(msg("Remove environment"))}
               tone="danger"
               onPress={() =>
                 void removeEnvironment(environmentId).then((removed) => {
@@ -587,6 +600,8 @@ function CloudRowShell(props: {
       </Pressable>
       {props.onTogglePinned === undefined ? null : (
         <Pressable
+          accessibilityLabel={m(msg`Pin ${{ environment: props.label }}`)}
+          selected={props.pinned === true}
           onPress={props.onTogglePinned}
           layout={{ minWidth: 40, minHeight: 40, alignItems: "center", justifyContent: "center" }}
         >
@@ -601,7 +616,12 @@ function CloudRowShell(props: {
       {props.opensDetails ? (
         <View layout={{ width: 1, height: 24 }} style={{ background: theme.borderSubtle }} />
       ) : null}
-      <Switch value={props.value} disabled={props.disabled} onChange={props.onValueChange} />
+      <Switch
+        label={props.label}
+        value={props.value}
+        disabled={props.disabled}
+        onChange={props.onValueChange}
+      />
     </View>
   );
 }

@@ -133,7 +133,8 @@ const withServerAuth = Effect.fn("cli.dynamicWorkflow.withServerAuth")(function*
         label: "n9 dynamic workflow cli",
         ttl: Duration.minutes(2),
       }),
-      (issued) => environmentAuth.revokeSession(issued.sessionId).pipe(Effect.ignore),
+      (issued) =>
+        environmentAuth.revokeSession(issued.sessionId, { endedBy: "process" }).pipe(Effect.ignore),
     );
     const ticket = yield* environmentAuth.issueWebSocketTicket({ sessionId: session.sessionId });
     const socketUrl = `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(Redacted.value(ticket.ticket))}`;

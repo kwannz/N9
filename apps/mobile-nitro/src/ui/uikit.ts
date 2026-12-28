@@ -1,7 +1,8 @@
-import { type ImageViewerItem, N9UIKit } from "app-n9uikit";
+import { type ButtonAccessibility, type ImageViewerItem, N9UIKit } from "app-n9uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
+import type { View } from "nitro-ui-renderer/hybrids";
 
 import { m } from "../i18n/messages.ts";
 import { copyText as copyPlatformText } from "../platform/native.ts";
@@ -403,4 +404,10 @@ export function showVoicePill(input: {
 export function hideVoicePill(): void {
   native ??= new N9UIKit();
   native.hideVoicePill();
+}
+
+/** See N9UIKit.setButtonAccessibility. */
+export function setButtonAccessibility(view: View, button: ButtonAccessibility): void {
+  native ??= new N9UIKit();
+  native.setButtonAccessibility(view, button);
 }

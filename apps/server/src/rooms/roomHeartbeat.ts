@@ -115,6 +115,9 @@ export function askDeadlineMs(ask: Pick<RoomOpenAsk, "createdAt" | "deadlineAt">
     : Date.parse(ask.deadlineAt);
 }
 
+/** How far in the future an ask must have been made to mean the clock was set back since. */
+const CLOCK_SET_BACK_MS = 60 * 60_000;
+
 /** Halfway to the deadline the askee is reminded once; at the deadline the ask expires. */
 export function askDeadlineAction(
   ask: Pick<RoomOpenAsk, "createdAt" | "deadlineAt" | "nudged">,
@@ -123,6 +126,8 @@ export function askDeadlineAction(
   const deadline = askDeadlineMs(ask);
   if (nowMs >= deadline) return "expire";
   const created = Date.parse(ask.createdAt);
+  // Its deadline would only come once the clock is back there, and the asker waits until then.
+  if (created - nowMs > CLOCK_SET_BACK_MS) return "expire";
   if (ask.nudged !== true && nowMs >= created + (deadline - created) / 2) return "nudge";
   return null;
 }

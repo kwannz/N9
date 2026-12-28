@@ -262,44 +262,42 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
     thread: AgentThread | undefined,
     originalTask?: string,
   ) =>
-    agents
-      .start({
-        key: `${run.runId}/${name}/${key}`,
-        origin: { runId: run.runId, workflow: run.workflow, step: name },
-        title: options.title ?? `${run.workflow}: ${name}`,
-        // Only the step's own `thread` is refused them; a correction on the thread it made is not.
-        launch: thread === undefined || thread === options.thread ? launch : undefined,
-        prompt,
-        originalTask,
-        outputSchema,
-        model: options.model,
-        project: options.project,
-        environment: thread === undefined ? options.environment : thread.environment,
-        thread: thread?.threadId,
-        issue: options.issue,
-      })
-      .pipe(
-        Effect.provideContext(touches),
-        Effect.tap((turn) =>
-          run.store.stepThread(
-            run.runId,
-            name,
-            turn.threadId,
-            turn.environment ?? null,
-            turn.turnId,
+    run.store.runLink(run.runId).pipe(
+      Effect.flatMap((origin) =>
+        agents.start({
+          ...(origin === undefined
+            ? {}
+            : { link: { origin, caller: { sessionId: origin.sessionId } } }),
+          key: `${run.runId}/${name}/${key}`,
+          origin: { runId: run.runId, workflow: run.workflow, step: name },
+          title: options.title ?? `${run.workflow}: ${name}`,
+          // Only the step's own `thread` is refused them; a correction on the thread it made is not.
+          launch: thread === undefined || thread === options.thread ? launch : undefined,
+          prompt,
+          originalTask,
+          outputSchema,
+          model: options.model,
+          project: options.project,
+          environment: thread === undefined ? options.environment : thread.environment,
+          thread: thread?.threadId,
+          issue: options.issue,
+        }),
+      ),
+      Effect.provideContext(touches),
+      Effect.tap((turn) =>
+        run.store.stepThread(run.runId, name, turn.threadId, turn.environment ?? null, turn.turnId),
+      ),
+      Effect.zipWith(Clock.currentTimeMillis, (turn, startedAt): AgentTurn => ({
+        ...turn,
+        startedAt,
+      })),
+      // No machine, no project, no link: for a step that takes failure as an answer, that is one.
+      onFailure === "pause"
+        ? identity
+        : Effect.catch((error) =>
+            Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
           ),
-        ),
-        Effect.zipWith(Clock.currentTimeMillis, (turn, startedAt): AgentTurn => ({
-          ...turn,
-          startedAt,
-        })),
-        // No machine, no project, no link: for a step that takes failure as an answer, that is one.
-        onFailure === "pause"
-          ? identity
-          : Effect.catch((error) =>
-              Effect.succeed<AgentTurn>({ threadId: "", turnId: "", failed: text(error) }),
-            ),
-      );
+    );
   /**
    * The turn's result. The engine watches the turn outside the run and wakes the run once it
    * ends, so an engine that stops while an agent works is not held up by it.

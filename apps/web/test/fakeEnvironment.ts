@@ -5,6 +5,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
+  type FolderTrust,
   MessageId,
   OrchestrationV2DispatchCommandError,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -537,6 +538,9 @@ const handlers: Record<string, (input: never) => unknown> = {
       };
     }),
   [WS_METHODS.subscribeServerConfig]: subscribeConfig,
+  // Every send asks this first; the project's folder brings no agent settings.
+  [WS_METHODS.workspaceFolderTrust]: ({ cwd }: { readonly cwd: string }) =>
+    Effect.succeed({ folder: cwd, state: "undecided", files: [] } satisfies FolderTrust),
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.

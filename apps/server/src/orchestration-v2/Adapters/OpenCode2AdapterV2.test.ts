@@ -374,6 +374,7 @@ const resumed = (
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;
     readonly onPrompt?: (input: unknown) => void;
+    readonly isolated?: ReadonlyArray<ProviderReplayEntry>;
   },
 ) =>
   Effect.gen(function* () {
@@ -411,6 +412,7 @@ const resumed = (
         ...(options?.borrowers === undefined ? {} : { borrowers: options.borrowers }),
         ...(options?.fileSystem === undefined ? {} : { fileSystem: options.fileSystem }),
         ...(options?.onPrompt === undefined ? {} : { onPrompt: options.onPrompt }),
+        ...(options?.isolated === undefined ? {} : { isolated: options.isolated }),
         ...(options?.external === undefined ? {} : { external: options.external }),
         ...(options?.processExit === undefined ? {} : { processExit: options.processExit }),
         ...(options?.beforeResponse === undefined
@@ -1592,6 +1594,63 @@ it.layer(Layer.merge(McpProviderSessions.layer, NodeCrypto.layer))("OpenCode2 ad
     returnedRunning("call-background"),
     event("session.execution.started", { sessionID: CHILD }),
   ];
+
+  it.effect("leaves nothing running for a thread whose folder lost its trust", () =>
+    Effect.gen(function* () {
+      const tool = { sessionID: SESSION, assistantMessageID: "msg_assistant", id: "call-image" };
+      const interrupted = yield* Deferred.make<void>();
+      const { runtime, thread } = yield* resumed(
+        [
+          ...launchedAndRunning,
+          event("session.tool.input.started", { ...tool, name: "experimental_image_generate" }),
+          event("session.tool.called", { ...tool, input: { prompt: "A tree" }, executed: false }),
+          event(
+            "session.tool.success",
+            {
+              ...tool,
+              content: [{ type: "text", text: "Job launched" }],
+              metadata: { jobID: "image_test", path: `${WORK}/image`, model: "test/image" },
+              executed: false,
+            },
+            undefined,
+            2,
+          ),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          event("session.execution.succeeded", { sessionID: CHILD }),
+          childReport("msg_report", "REPORT"),
+          out("job.cancel", { id: "image_test" }),
+          reply("job.cancel", null),
+          // The report wakes the session in the process the thread has left.
+          event("session.execution.started", { sessionID: SESSION }),
+          out("session.interrupt", { sessionID: SESSION }),
+          reply("session.interrupt", { interrupted: true }),
+        ],
+        {
+          isolated: [
+            ...opening,
+            out("session.get", { sessionID: SESSION }),
+            replyData("session.get", sessionInfo()),
+            ...noOpenRequests,
+          ],
+          beforeResponse: (path) =>
+            path.endsWith("/interrupt") ? Deferred.succeed(interrupted, undefined) : Effect.void,
+        },
+      );
+      const watch = yield* watchCalls(runtime, thread);
+      yield* runtime.startTurn(withLineage(thread));
+      yield* watch.until(() => watch.calls.get("Sleep")?.status === "completed");
+      assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+
+      yield* runtime.resumeThread({
+        providerThread: thread,
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: { ...policy(), untrustedFolder: { files: ["opencode.json"] } },
+      });
+      assert.isFalse(yield* runtime.hasPendingBackgroundWork!);
+      yield* Deferred.await(interrupted);
+    }),
+  );
 
   it.effect.each([false])(
     "settles a failed background subagent with recovered child=%s",

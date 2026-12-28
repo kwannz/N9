@@ -13,6 +13,22 @@ describe("buildPairingUrl", () => {
     );
   });
 
+  it.each(["localhost:3773", "studio.local:3773", "studio:3773"])(
+    "uses HTTP for %s, a name on the local network",
+    (host) => {
+      expect(buildPairingUrl(host, "code")).toBe(`http://${host}/#token=code`);
+      expect(buildPairingUrl(parsePairingUrl(host).host, "code")).toBe(
+        `http://${host}/#token=code`,
+      );
+    },
+  );
+
+  it("keeps HTTPS for a MagicDNS name", () => {
+    expect(buildPairingUrl("studio.tailnet.ts.net", "code")).toBe(
+      "https://studio.tailnet.ts.net/#token=code",
+    );
+  });
+
   it("keeps HTTPS as the default for a schemeless hostname", () => {
     expect(buildPairingUrl("remote.example.com", "pairing-token")).toBe(
       "https://remote.example.com/#token=pairing-token",

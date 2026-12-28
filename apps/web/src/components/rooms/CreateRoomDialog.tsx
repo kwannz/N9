@@ -52,6 +52,7 @@ import {
   runtimeModeDenial,
   runtimeModeOptions,
 } from "../chat/runtimeModeConfig";
+import { NoAgentNotice, useRoomLacksAgent } from "./NoAgentNotice";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
@@ -316,7 +317,9 @@ export function CreateRoomDialog(props: {
     runtimeModeDenial(managedPolicy, runtimeModeCeiling, messages) !== undefined
       ? managedCeiling
       : runtimeModeCeiling;
+  const lacksAgent = useRoomLacksAgent(props.environmentId, effectiveProjectId);
   const valid =
+    !lacksAgent &&
     /[^\s\p{Cf}]/u.test(name) &&
     Number.isSafeInteger(limit) &&
     !submitting &&
@@ -750,6 +753,9 @@ export function CreateRoomDialog(props: {
                 <T>Bot-to-bot handoffs pause the room at this count.</T>
               </span>
             </label>
+            {lacksAgent ? (
+              <NoAgentNotice environmentId={props.environmentId} onLeave={resetAndClose} />
+            ) : null}
           </DialogPanel>
           {localizedError !== null ? (
             <div role="alert" className="flex flex-col gap-1 px-6 pb-2 text-sm text-destructive">

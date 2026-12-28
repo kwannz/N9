@@ -27,6 +27,8 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.authTriggerAddressesOnRevoke]: AuthAccessWriteScope,
+  [WS_METHODS.authDismissTriggerAddress]: AuthAccessWriteScope,
   // Running admission probes spends the instance's endpoint key on the owner's wallet.
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
@@ -53,6 +55,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
+  // Whoever answers for a board tells the thread's agent what is on it and what its edits did.
+  [WS_METHODS.canvasSubscribeAgentRequests]: AuthOrchestrationOperateScope,
+  [WS_METHODS.canvasReport]: AuthOrchestrationOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
@@ -108,6 +113,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workspaceAddTaskFolderRepository]: AuthSourceControlWriteScope,
   // The server runs an approved layout command: approving one is running code there, as a terminal does.
   [WS_METHODS.workspaceApproveLayoutCommands]: AuthTerminalOperateScope,
+  [WS_METHODS.workspaceSetFolderTrust]: AuthTerminalOperateScope,
   [WS_METHODS.vcsCreateRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,

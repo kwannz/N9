@@ -8,6 +8,7 @@ import type {
   ModelSelection,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RunAttempt,
   ProviderInteractionMode,
@@ -15,6 +16,8 @@ import type {
   RuntimeMode,
   TurnTokenUsage,
 } from "@n9tools/contracts";
+import { gatewayOfInstanceId } from "@n9tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -27,6 +30,7 @@ import {
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import { modelLabel } from "./ProviderDimensions.ts";
+import { telemetryErrorCode, telemetryRequestId } from "./telemetryFields.ts";
 
 // Bump when a field changes meaning, so reports can split old and new rows.
 const REPORT_VERSION = 2;
@@ -71,6 +75,8 @@ export interface RunSettledReport {
   readonly completedAt: DateTime.Utc;
   // Run-owned children were still open when the run settled; their later turns are not added.
   readonly childrenRunning: boolean;
+  /** Only its kind and the gateway's request id are kept. */
+  readonly failure?: OrchestrationV2ProviderFailure | null;
 }
 
 type Properties = Readonly<Record<string, unknown>>;
@@ -254,6 +260,7 @@ interface RequestEntry {
   context: ProviderTurnAnalyticsContext | undefined;
   readonly lifecycleObserved: boolean;
   readonly turns: Map<string, RequestTurn>;
+  firstOutputAt?: number;
 }
 
 const MAX_TRACKED_RUNS = 2048;
@@ -273,6 +280,11 @@ class RequestUsageLedger {
     const lifecycleObserved = context.restartContinuation !== true;
     this.open.set(runId, { driver, context, lifecycleObserved, turns: new Map() });
     evictOldest(this.open);
+  }
+
+  outputObserved(runId: RunId, now: number): void {
+    const entry = this.open.get(runId);
+    if (entry !== undefined) entry.firstOutputAt ??= now;
   }
 
   add(report: ProviderTurnReport): void {
@@ -333,9 +345,18 @@ class RequestUsageLedger {
       .filter((value) => value !== null)
       .map(DateTime.toEpochMillis);
 
+    const failure = report.failure ?? undefined;
+    const failureText = failure === undefined ? undefined : `${failure.code} ${failure.message}`;
     return defined({
       reportVersion: REPORT_VERSION,
       provider,
+      instanceId: entry.context?.modelSelection.instanceId,
+      errorCode: failureText === undefined ? undefined : telemetryErrorCode(failureText),
+      requestId: failure?.requestId ?? telemetryRequestId(failureText),
+      firstTokenMs:
+        entry.firstOutputAt === undefined || startedAt.length === 0
+          ? undefined
+          : Math.max(0, entry.firstOutputAt - Math.min(...startedAt)),
       requestKind: requestKind(entry.context?.origin),
       restartContinuation: entry.context?.restartContinuation === true ? true : undefined,
       terminalStatus: report.status,
@@ -386,11 +407,14 @@ export class ProviderTurnAnalytics extends Context.Reference<{
     readonly driver: string;
     readonly context: ProviderTurnAnalyticsContext;
   }) => Effect.Effect<void>;
+  /** The agent's first visible text or reasoning in a run. */
+  readonly outputObserved: (runId: RunId) => Effect.Effect<void>;
   readonly turnCompleted: (report: ProviderTurnReport) => Effect.Effect<void>;
   readonly runSettled: (report: RunSettledReport) => Effect.Effect<void>;
 }>("n9/telemetry/ProviderTurnAnalytics", {
   defaultValue: () => ({
     runStarted: () => Effect.void,
+    outputObserved: () => Effect.void,
     turnCompleted: () => Effect.void,
     runSettled: () => Effect.void,
   }),
@@ -412,6 +436,9 @@ export const layer = Layer.effect(
       runStarted: Effect.fn("ProviderTurnAnalytics.runStarted")((input) =>
         Effect.sync(() => ledger.start(input.runId, input.driver, input.context)),
       ),
+      outputObserved: Effect.fn("ProviderTurnAnalytics.outputObserved")(function* (runId) {
+        ledger.outputObserved(runId, yield* Clock.currentTimeMillis);
+      }),
       turnCompleted: Effect.fn("ProviderTurnAnalytics.turnCompleted")(function* (report) {
         ledger.add(report);
         yield* analytics.record(
@@ -421,7 +448,11 @@ export const layer = Layer.effect(
       }),
       runSettled: Effect.fn("ProviderTurnAnalytics.runSettled")(function* (report) {
         const properties = ledger.settle(report, yield* labeler);
-        if (properties !== undefined) {
+        // Turns on other providers are none of Berserk's business.
+        if (
+          properties !== undefined &&
+          gatewayOfInstanceId(String(properties.instanceId)) === "berserk"
+        ) {
           yield* analytics.record("provider.request.completed", properties);
         }
       }),

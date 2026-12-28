@@ -54,6 +54,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   type AuthAccessStreamEvent,
+  AuthTriggerAddressError,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
@@ -61,7 +62,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   isProviderTextGenerationCapable,
+  type ScheduledTask,
   type ScheduledTaskListResult,
+  type ScheduledTaskMutationResult,
   DynamicWorkflowRequestError,
   WorkflowRequestError,
   AuthSessionId,
@@ -172,6 +175,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import * as CanvasBridge from "./mcp/CanvasBridge.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -283,6 +287,9 @@ import * as LocalAgentDetection from "./provider/localAgentDetection.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
+import { isSessionRevoked } from "./orchestration-v2/DispatchCaller.ts";
+import * as TriggerAddresses from "./persistence/TriggerAddresses.ts";
+import * as triggerAddressNotices from "./auth/triggerAddressNotices.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
@@ -304,6 +311,9 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as FolderTrust from "./workspace/FolderTrust.ts";
+import * as FolderTrustWrites from "./workspace/FolderTrustWrites.ts";
+import { FOLDER_TRUST_DRIVERS } from "./workspace/projectAgentFiles.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
@@ -333,7 +343,11 @@ import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
-import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
+import {
+  localUrlsToProbe,
+  requiredScopeForDeviceList,
+  rpcAuthorizationError,
+} from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
@@ -342,7 +356,6 @@ import * as ResourceTelemetry from "./resourceTelemetry/ResourceTelemetry.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
-import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
@@ -386,7 +399,6 @@ import {
   SOCKET_FRAME_PARTS_QUERY_PARAM,
   splitLargeSocketFrames,
 } from "@n9tools/shared/socketFrameParts";
-import { isTelemetryIdHash } from "@n9tools/shared/telemetryId";
 import {
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1267,6 +1279,7 @@ const SPLIT_WS_RPC_PREFIXES = [
   "issueTrackers",
   "provider",
   "orchestration",
+  "workspace",
 ] as const;
 type SplitWsRpc = Extract<
   ServerWsRpc,
@@ -1405,28 +1418,6 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
   };
-}
-
-/**
- * Owners a connecting client reports: its hashed N9 Connect account and its
- * hashed device id. Only hashes are accepted, so a raw id never reaches analytics.
- */
-function readClientOwners(
-  request: HttpServerRequest.HttpServerRequest,
-): ReadonlyArray<TelemetryOwner> {
-  const url = requestUrl(request);
-  if (Option.isNone(url)) {
-    return [];
-  }
-  const params = url.value.searchParams;
-  return (
-    [
-      ["connect", params.get("clientOwner")],
-      ["device", params.get("clientDevice")],
-    ] as const
-  ).flatMap(([source, ownerId]) =>
-    ownerId !== null && isTelemetryIdHash(ownerId) ? [{ source, ownerId }] : [],
-  );
 }
 
 const enrichProjectShells = Effect.fn("ws.orchestrationV2.enrichProjectShells")(
@@ -2274,6 +2265,7 @@ export const layerWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const canvasBridge = yield* CanvasBridge.CanvasBridge;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
@@ -2282,6 +2274,36 @@ export const layerWsRpc = (
       // mobile gateway) do not have to build the whole service; production always provides it.
       const dynamicWorkflows = yield* Effect.serviceOption(
         DynamicWorkflowService.DynamicWorkflowService,
+      );
+      const withTriggerAddressServices = <A, E>(
+        effect: Effect.Effect<
+          A,
+          E,
+          SqlClient.SqlClient | Workflows.Workflows | ScheduledTasks.ScheduledTaskService
+        >,
+      ) =>
+        effect.pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+          Effect.provideService(Workflows.Workflows, workflows),
+          Effect.provideService(ScheduledTasks.ScheduledTaskService, scheduledTasks),
+          Effect.tapError((cause) =>
+            Effect.logWarning("Could not read webhook address changes", { cause }),
+          ),
+          Effect.mapError(
+            () =>
+              new AuthTriggerAddressError({
+                message: "The webhook addresses could not be read. Try again.",
+              }),
+          ),
+        );
+      // Asked after an address was read: a revocation changes it, and this socket closes only later.
+      const accessEnded = isSessionRevoked(currentSessionId).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.orElseSucceed(() => true),
+      );
+      const changedTriggerAddresses = triggerAddressNotices.changed.pipe(
+        withTriggerAddressServices,
+        Effect.zipWith(accessEnded, (changes, hidden) => ({ changes: hidden ? [] : changes })),
       );
       const withDynamicWorkflows = <A>(
         run: (
@@ -2394,9 +2416,9 @@ export const layerWsRpc = (
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
       const random = yield* SecureRandom.SecureRandom;
       // RPC client ids are only unique within one socket; terminals share viewers across sockets.
-      const terminalViewerPrefix = yield* random.uuidV4();
-      const terminalViewerId = (metadata: { readonly client: { readonly id: number } }) =>
-        `${terminalViewerPrefix}:${metadata.client.id}`;
+      const socketPrefix = yield* random.uuidV4();
+      const socketClientId = (metadata: { readonly client: { readonly id: number } }) =>
+        `${socketPrefix}:${metadata.client.id}`;
       const serverCommandId = (tag: string) =>
         random.uuidV4().pipe(
           Effect.orDie,
@@ -2822,6 +2844,8 @@ export const layerWsRpc = (
       const taskFolders = yield* TaskFolders.TaskFolders;
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
+      const folderTrust = yield* FolderTrust.FolderTrust;
+      const folderTrustWrites = yield* FolderTrustWrites.FolderTrustWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -2860,13 +2884,18 @@ export const layerWsRpc = (
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const relayClient = yield* RelayClient.RelayClient;
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
-      const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
-        currentSession.scopes.includes(AuthOrchestrationOperateScope)
-          ? result
-          : {
-              ...result,
-              tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
-            };
+      const withoutWebhook = ({ webhook: _webhook, ...task }: ScheduledTask): ScheduledTask => task;
+      const withVisibleWebhookUrls = (result: ScheduledTaskListResult) =>
+        Effect.map(
+          currentSession.scopes.includes(AuthOrchestrationOperateScope)
+            ? accessEnded
+            : Effect.succeed(true),
+          (hidden) => (hidden ? { ...result, tasks: result.tasks.map(withoutWebhook) } : result),
+        );
+      const withVisibleWebhookUrl = <E>(change: Effect.Effect<ScheduledTaskMutationResult, E>) =>
+        Effect.zipWith(change, accessEnded, (result, hidden) =>
+          hidden ? { ...result, task: withoutWebhook(result.task) } : result,
+        );
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
       const projectCommands: TaskFolders.ProjectCommands =
@@ -3211,6 +3240,9 @@ export const layerWsRpc = (
             ),
           },
           settings,
+          telemetryAvailable:
+            AnalyticsService.environmentAllowsTelemetry(hostEnvironment) &&
+            serverSettings.managedPolicy?.limits?.telemetry !== false,
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -4344,11 +4376,13 @@ export const layerWsRpc = (
         [WS_METHODS.dynamicWorkflowSave]: (input) =>
           withDynamicWorkflows((service) => service.save(input)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
-          scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
-        [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
+          scheduledTasks.subscribeList().pipe(Stream.mapEffect(withVisibleWebhookUrls)),
+        [WS_METHODS.scheduledTasksUpsert]: (input) =>
+          withVisibleWebhookUrl(scheduledTasks.upsert(input)),
         [WS_METHODS.scheduledTasksSetEnabled]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.setEnabled(input)),
+            withVisibleWebhookUrl,
           ),
         [WS_METHODS.scheduledTasksDelete]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
@@ -4357,10 +4391,12 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksRunNow]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.runNow(input)),
+            withVisibleWebhookUrl,
           ),
         [WS_METHODS.scheduledTasksRotateWebhookToken]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
+            withVisibleWebhookUrl,
           ),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -5244,7 +5280,32 @@ export const layerWsRpc = (
               layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
             { discard: true },
           ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
-        [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
+        [WS_METHODS.workspaceFolderTrust]: (input) => folderTrust.read(input.cwd),
+        // The one place an answer is recorded: a person's client session, behind the scope.
+        [WS_METHODS.workspaceSetFolderTrust]: (input) =>
+          folderTrustWrites.set(input).pipe(
+            Effect.andThen(folderTrust.read(input.cwd)),
+            Effect.tap((trust) =>
+              // The command and skill lists clients hold were read under the earlier answer.
+              Effect.gen(function* () {
+                const path = yield* Path.Path;
+                for (const provider of yield* providerRegistry.getProviders) {
+                  if (!FOLDER_TRUST_DRIVERS.has(provider.driver)) continue;
+                  for (const { cwd } of provider.workspaceSnapshots ?? [])
+                    if (
+                      FolderTrust.answerCovers(trust.folder, yield* folderTrust.read(cwd), path.sep)
+                    )
+                      yield* providerRegistry.refreshWorkspaceSnapshot({
+                        instanceId: provider.instanceId,
+                        cwd,
+                        fresh: true,
+                      });
+                }
+              }).pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach),
+            ),
+          ),
+        [WS_METHODS.attachmentsCreateUploadUrl]: (input) =>
+          issueAttachmentUploadUrl(input, currentSessionId),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
         [WS_METHODS.agentSessionsImport]: (input) =>
@@ -5512,15 +5573,15 @@ export const layerWsRpc = (
             prepareTerminalLaunch(input).pipe(
               Effect.map((launch) =>
                 terminalManager
-                  .attachOutputStream(launch.input, terminalViewerId(metadata))
+                  .attachOutputStream(launch.input, socketClientId(metadata))
                   .pipe(Stream.provideService(TerminalManager.TerminalCwdRecovery, launch.recover)),
               ),
             ),
           ),
         [WS_METHODS.terminalWrite]: (input, metadata) =>
-          terminalManager.write(input, terminalViewerId(metadata)),
+          terminalManager.write(input, socketClientId(metadata)),
         [WS_METHODS.terminalResize]: (input, metadata) =>
-          terminalManager.resize(input, terminalViewerId(metadata)),
+          terminalManager.resize(input, socketClientId(metadata)),
         [WS_METHODS.terminalClear]: (input) => terminalManager.clear(input),
         [WS_METHODS.terminalClose]: (input) => terminalManager.close(input),
         [WS_METHODS.terminalObserve]: (input) =>
@@ -5548,6 +5609,11 @@ export const layerWsRpc = (
         [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
         [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
           threadViewers.watchPreviewTheme(threadId, theme),
+        // The socket names the window, not the page's own word, so no other can answer for it.
+        [WS_METHODS.canvasSubscribeAgentRequests]: ({ threadId }, metadata) =>
+          canvasBridge.subscribe(threadId, socketClientId(metadata)),
+        [WS_METHODS.canvasReport]: (input, metadata) =>
+          canvasBridge.report(socketClientId(metadata), input),
         [WS_METHODS.computerUseStatus]: () => computerUse.status,
         [WS_METHODS.computerUseOpenPermissions]: ({ id, ...options }) =>
           computerUse.openPermissions(id, options),
@@ -5580,7 +5646,7 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>
             Effect.gen(function* () {
-              const configuredUrls = input.configuredUrls ?? [];
+              const configuredUrls = localUrlsToProbe(currentSession.scopes, input.configuredUrls);
               yield* portDiscovery.retain;
               const initial = yield* portDiscovery.scan(configuredUrls);
               const initialScannedAt = DateTime.formatIso(yield* DateTime.now);
@@ -5830,6 +5896,17 @@ export const layerWsRpc = (
               return Stream.concat(rpcInitialItems(snapshotEvents), liveEvents);
             }),
           ),
+        [WS_METHODS.authTriggerAddressesOnRevoke]: (input) =>
+          triggerAddressNotices.changesOnRevoke(input, currentSessionId).pipe(
+            Effect.map((triggers) => ({ triggers })),
+            withTriggerAddressServices,
+          ),
+        [WS_METHODS.authChangedTriggerAddresses]: () => changedTriggerAddresses,
+        [WS_METHODS.authDismissTriggerAddress]: (input) =>
+          TriggerAddresses.dismissChanged(input).pipe(
+            withTriggerAddressServices,
+            Effect.andThen(changedTriggerAddresses),
+          ),
         [WS_METHODS.subscribeAuthAccess]: (_input) =>
           Stream.unwrap(
             Effect.gen(function* () {
@@ -6004,7 +6081,6 @@ export const layer = Layer.unwrap(
           ];
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
-        yield* analytics.recordOwners(readClientOwners(request), "client");
         const reportProfiles = yield* serverBrowser.profileReporter;
         const gatewaySettings = yield* ServerSettings.ServerSettingsService;
         const gatewayAccountSignedIn = GATEWAY_SIGN_IN_REQUIRED

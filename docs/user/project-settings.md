@@ -23,6 +23,24 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, N9 generates a two-character monogram (or single CJK character) from the project name.
 - **Multiple repositories**: See [Projects with several repositories](./multi-repo-projects.md).
 
+## Folder trust
+
+A folder can bring its own agent settings, such as `.mcp.json`, `.claude/settings.json`, `opencode.json`, `.muse` or `.agents`. They can run commands on your machine before the agent asks you anything, so Claude, OpenCode, Muse Code and Antigravity load them only from folders you trust. Agents you add through ACP are not covered.
+
+- **When you are asked**: Once per folder, before the first message whose agent would load something. The answer covers every device, the repository's worktrees and other repositories inside the folder. Folders without such settings work as they always did and are never asked about.
+- **Without trust**: The conversation works as usual, and a notice in the thread lists what was left out. If a project spans several folders, one untrusted folder leaves out the settings of all of them. Your own settings, MCP servers and hooks still apply, and so does `CLAUDE.md`. Muse Code and OpenCode 2 do not load `AGENTS.md` by themselves then, so N9 tells the agent to read it.
+- **Your own Claude hooks** run in an empty folder while a project is not trusted, not in the project. A hook that formats files or runs Git there finds nothing until you trust the folder. The project's path is still in the hook's input as `cwd`.
+- **Mobile, scheduled tasks, bots and linked environments** never wait for an answer. In a folder nobody trusted, they run without its settings and leave the same notice.
+- **Pull requests from forks** get their own question when N9 checks them out as a worktree, even if you trust the project. Checking one out in the project folder itself does not ask again.
+- **Folders you used before this existed** keep working without a question. Once their settings change, you are asked.
+- **Change your mind** in **Settings → Projects → Advanced → Folder trust** (web and desktop). It applies from the next message. A conversation with background work still running loads newly trusted settings once that work ends or you stop it.
+
+If an agent adds settings to a folder that had none, for example by pulling a branch, they can take effect in that same turn. The next message checks again.
+
+Trust also lets Git run the programs the folder's own Git settings name. Both use the `n9.trustedRepository` entries in your global Git settings, so an entry you write there by hand counts for agents too, and `*` trusts every folder without asking. If you distrust a folder inside a trusted one, agents leave out its settings, but Git still follows the outer entry.
+
+An OpenCode server you run yourself loads a project's settings whatever N9 asks for, so N9 does not start a turn there for an untrusted folder that has them.
+
 ## Worktree settings
 
 Configure worktrees in **Settings → Worktrees** (environment default or project override):
@@ -57,6 +75,7 @@ Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desk
 - **Schedules**: Recurring fixed-time schedules use the target environment's time zone. **Once** uses your local time zone (runs on reconnect if offline).
 - **Destination**: Choose **New thread each run**, **One thread (continue conversation)**, or **One thread (fresh session each run)**. Deleting a target thread deletes tasks bound to it; archiving a target thread causes runs to fail (settle it instead).
 - **Controls**: Edit, pause, resume, run now (except webhook tasks), or delete from the list.
+- **Repeated failures**: After 5 failed runs in a row the task pauses and the list shows the last error with a **Resume** button; web and desktop also show a notice. It pauses after 2 when the agent is signed out or out of credit, because more runs cannot fix that. A run that works starts the count over, and so does resuming. Runs you stop, runs missed or cut short by a restart, and usage limits with a known reset time do not count.
 
 ### Webhook automations
 

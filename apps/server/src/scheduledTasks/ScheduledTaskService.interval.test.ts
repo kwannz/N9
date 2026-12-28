@@ -573,3 +573,73 @@ it.effect("a server stop during a room post records the run instead of posting i
     ),
   ),
 );
+
+// The server starts while the machine's clock is hours ahead, and is corrected before a restart.
+it.effect.each([
+  {
+    schedule: { type: "interval", everyMs: 1_800_000 },
+    ahead: "2026-07-01T14:00:00.000Z",
+    next: "2026-07-01T06:30:00.000Z",
+  },
+  {
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    ahead: "2026-07-01T14:00:00.000Z",
+    next: "2026-07-01T09:00:00.000Z",
+  },
+  // The 09:00 slot already ran on the wrong clock, so it does not run twice.
+  {
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    ahead: "2026-07-01T08:59:58.000Z",
+    next: "2026-07-02T09:00:00.000Z",
+  },
+] as const)("a corrected clock does not hold back a $schedule.type task", (row) =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "UTC");
+    yield* TestClock.setTime(Date.parse(row.ahead));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const finished = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.runCount === 1),
+          Stream.runHead,
+        ),
+      );
+      yield* Effect.yieldNow;
+      const { task } = yield* service.upsert(yield* decodeInput({ ...input, ...row }));
+      if (row.ahead < "2026-07-01T09") {
+        yield* TestClock.adjust("6 seconds");
+        yield* Fiber.join(finished);
+      } else expect(Date.parse(task.nextRunAt!)).toBeGreaterThan(Date.parse(row.next));
+    }).pipe(Effect.provide(serviceLayer));
+
+    yield* TestClock.setTime(Date.parse("2026-07-01T06:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("6 seconds");
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(row.next);
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// 01:30 happens twice on this night: at 05:30Z, and again at 06:30Z once clocks go back at 06:00Z.
+it.effect("a fixed-time task runs once through the repeated hour of a fall-back night", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "America/New_York");
+    yield* TestClock.setTime(Date.parse("2026-11-01T05:29:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeInput({ ...input, schedule: { type: "fixed_time", timeOfDay: "01:30" } }),
+      );
+      const runs = new Set<string>();
+      for (let second = 0; second < 130 * 60; second += 5) {
+        yield* TestClock.adjust("5 seconds");
+        const [task] = (yield* service.list()).tasks;
+        if (task?.lastRunAt) runs.add(task.lastRunAt);
+      }
+      expect([...runs]).toEqual(["2026-11-01T05:30:00.000Z"]);
+      const [task] = (yield* service.list()).tasks;
+      expect(task).toMatchObject({ runCount: 1, nextRunAt: "2026-11-02T06:30:00.000Z" });
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

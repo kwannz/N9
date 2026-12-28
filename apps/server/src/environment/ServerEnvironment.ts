@@ -22,6 +22,7 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { resolveServerInstallation } from "../cli/invocation.ts";
 import { readAlwaysOn } from "../cloud/alwaysOn.ts";
+import * as E2eeIdentity from "../e2ee/E2eeIdentity.ts";
 import { readAgentActivityPublishingActive } from "../cloud/config.ts";
 import { resolveServerSelfUpdateCapability } from "../cloud/selfUpdate.ts";
 import { resolveServiceLauncherMode } from "../cloud/serviceLauncherClient.ts";
@@ -198,6 +199,11 @@ export const make = Effect.gen(function* () {
   const hostArchitecture = yield* HostProcess.Architecture;
   const hostLibc = hostPlatform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const environmentId = yield* identity.getEnvironmentId;
+  const e2eeHostKey = yield* E2eeIdentity.read(secrets).pipe(
+    Effect.map((host): string | undefined => host.hostKeyParam),
+    // An unreadable key only leaves pairing links without encryption, as on older servers.
+    Effect.catchCause(() => Effect.undefined),
+  );
   const cwdBaseName = path.basename(serverConfig.cwd).trim();
   // Host label and machine probes spawn OS commands; run them concurrently with startup and join on descriptor reads.
   const hostMetadataFiber = yield* Effect.all(
@@ -331,6 +337,7 @@ export const make = Effect.gen(function* () {
       shellThreadFamilies: true,
       shellOlderSettled: true,
       htmlPreviewTheme: true,
+      canvasAgentTools: true,
       agentFeedback: true,
       productAnalytics,
       computerUse: true,
@@ -403,6 +410,7 @@ export const make = Effect.gen(function* () {
           ...(machine === null ? {} : { machine }),
         },
         ...(alwaysOn === undefined ? {} : { alwaysOn }),
+        ...(e2eeHostKey === undefined ? {} : { e2eeHostKey }),
         capabilities: { ...baseDescriptor.capabilities, agentActivityPublishing },
       };
     }),

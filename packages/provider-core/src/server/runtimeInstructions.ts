@@ -26,6 +26,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly pullRequestLinking?: boolean;
   /** Adds the folder list of a multi-folder thread. */
   readonly runtimePolicy?: Pick<ProviderAdapterV2RuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** The agent was started in an empty folder, not in `runtimePolicy.cwd`. */
+  readonly startedOutsideProject?: boolean;
+  /** An instruction file the agent was kept from loading itself, along with the folder's settings. */
+  readonly unloadedInstructionFile?: string | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -38,14 +42,35 @@ export function buildRuntimeInstructions(runtime: {
   const runtimeInfo = `<runtime_info>In case you're asked: you are running in N9 through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in N9's files viewer.</runtime_info>`;
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
+  const outside =
+    runtime.startedOutsideProject === true && runtime.runtimePolicy?.cwd != null
+      ? buildOutsideProjectInstructions(runtime.runtimePolicy.cwd)
+      : "";
   const workspace =
-    runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+    runtime.runtimePolicy === undefined
+      ? ""
+      : buildWorkspaceInstructions(
+          outside === "" ? runtime.runtimePolicy : { ...runtime.runtimePolicy, cwd: null },
+        );
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  const unloaded =
+    runtime.unloadedInstructionFile === undefined
+      ? ""
+      : `<project_instructions>
+${runtime.unloadedInstructionFile} files may not have been loaded for you. Before you start, read any in the project folder and in every folder above it, and in a subfolder before you work there. Skip ones already in your context.
+</project_instructions>`;
+  return [linked + feedback, outside, unloaded, workspace]
+    .filter((text) => text !== "")
+    .join("\n\n");
 }
+
+const buildOutsideProjectInstructions = (cwd: string) =>
+  `<project_folder>
+The user's project is ${folderPath(cwd)}. You were started in an empty temporary folder instead, because the user has not trusted the project folder. All work belongs in the project folder: pass absolute paths under it to file tools, and start every command with cd to it. If it has an AGENTS.md or GEMINI.md, read that first. Keep nothing in the temporary folder; it is deleted.
+</project_folder>`;
 
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();

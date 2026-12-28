@@ -7,9 +7,9 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { runForkMigrations } from "../ForkMigrations.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 import { runMigrations } from "../Migrations.ts";
-import { applyF032BotBerserkClaudeInstances } from "./F032_BotBerserkClaudeInstances.ts";
+import { applyF032BotBerserkClaudeInstances } from "./H032_BotBerserkClaudeInstances.ts";
 
 const now = "2026-01-01T00:00:00.000Z";
 const legacy = { instanceId: "berserk-n9-7", model: "n9-harness/deepseek-v4.1-flash" };
@@ -57,7 +57,7 @@ describe("F032 Bot Berserk instance migration", () => {
     Effect.gen(function* () {
       yield* runMigrations();
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`DELETE FROM fork_sql_migrations WHERE migration_id >= 32`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id >= 32`;
       yield* sql`
         INSERT INTO bot_templates (
           template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
@@ -124,10 +124,10 @@ describe("F032 Bot Berserk instance migration", () => {
         )
       `;
 
-      const executed = yield* runForkMigrations();
+      const executed = yield* runHarnessMigrations();
       assert.deepStrictEqual(
         executed.map(([, name]) => name),
-        ["F032_BotBerserkClaudeInstances"],
+        ["H032_BotBerserkClaudeInstances"],
       );
 
       const read = Effect.gen(function* () {

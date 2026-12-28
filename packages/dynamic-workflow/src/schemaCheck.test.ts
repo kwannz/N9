@@ -1,6 +1,7 @@
 // 职责：覆盖 schema 矛盾检测与代理结果校验。
 // 边界：只接受 JSON 数据；远程 $ref 与未知关键字不在本单元范围。
 // 不变量：判定为矛盾的 schema 不存在可满足值，且必须在代理启动前报错。
+import * as fc from "fast-check";
 import { expect, it } from "vite-plus/test";
 import {
   assertAgentSchema,
@@ -117,4 +118,38 @@ it("returns a validation failure for an invalid pattern instead of throwing", ()
   );
   expect(nested.valid).toBe(false);
   expect(nested.reason).toMatch(/pattern|regular expression/iu);
+});
+
+// A throw here leaves the agent call unsettled, so the run that waits for it never ends.
+it("∀ schema and value, answers instead of throwing", () => {
+  const text = fc.constantFrom("", "a", "(", "[", "a{2,1}", "\\\\", "^a$", "__proto__");
+  const { schema } = fc.letrec<{ schema: unknown }>((tie) => ({
+    schema: fc.oneof(
+      { depthSize: "small", withCrossShrink: true },
+      fc.jsonValue({ maxDepth: 1 }),
+      fc.record(
+        {
+          type: fc.constantFrom("string", "object", "array", "number", "bogus", ["string", "null"]),
+          pattern: text,
+          minLength: fc.integer({ min: 0, max: 2 }),
+          properties: fc.dictionary(text, tie("schema"), { maxKeys: 2 }),
+          additionalProperties: tie("schema"),
+          items: tie("schema"),
+          anyOf: fc.array(tie("schema"), { maxLength: 2 }),
+          oneOf: fc.array(tie("schema"), { maxLength: 2 }),
+          not: tie("schema"),
+        },
+        { requiredKeys: [] },
+      ),
+    ),
+  }));
+  const value = fc.oneof(text, fc.dictionary(text, text), fc.jsonValue({ maxDepth: 2 }));
+  fc.assert(
+    fc.property(schema, value, (someSchema, someValue) => {
+      expect(typeof validateJsonSchema(someSchema, someValue).valid).toBe("boolean");
+    }),
+    { numRuns: 1000 },
+  );
+  // Not vacuous: an unusable pattern is reached and refused.
+  expect(validateJsonSchema({ pattern: "(" }, "a").valid).toBe(false);
 });
