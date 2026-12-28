@@ -6328,6 +6328,62 @@ describe("rooms without a host thread first", () => {
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
+
+  it.effect("deleteRoom disables scheduled tasks targeting that room and replays commandId", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const first = yield* seed(harness.rooms, 4);
+          const second = yield* harness.rooms.createRoom({
+            name: "Other Room",
+            projectId,
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+          });
+          const insertTask = (taskId: string, roomId: RoomId) => sql`
+            INSERT INTO scheduled_tasks (
+              task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+              thread_mode, room_id, workspace_strategy_json, model_selection_json,
+              runtime_mode, interaction_mode, created_by, creation_source, next_run_at,
+              last_run_status, run_count, created_at, updated_at
+            ) VALUES (
+              ${taskId}, ${taskId}, 'ping', 1, '{"type":"interval","everyMs":60000}',
+              ${projectId}, NULL, 'new_thread', ${roomId}, '{"type":"primary"}',
+              '{"instanceId":"n9","model":"deepseek-chat"}', 'approval-required',
+              'default', 'user', 'server', '2026-12-28T10:00:00.000Z',
+              'idle', 0, '2026-12-28T09:00:00.000Z', '2026-12-28T09:00:00.000Z'
+            )
+          `;
+          yield* insertTask("task:room-one", first.roomId);
+          yield* insertTask("task:room-two", second.room.id);
+
+          const commandId = "cmd:delete-room-once";
+          const deleted = yield* harness.rooms.deleteRoom({ roomId: first.roomId, commandId });
+          assert.strictEqual(deleted.roomId, first.roomId);
+          const replayed = yield* harness.rooms.deleteRoom({ roomId: first.roomId, commandId });
+          assert.strictEqual(replayed.roomId, first.roomId);
+
+          const rows = yield* sql<{
+            readonly task_id: string;
+            readonly enabled: number;
+            readonly next_run_at: string | null;
+          }>`
+            SELECT task_id, enabled, next_run_at
+            FROM scheduled_tasks
+            WHERE task_id IN ('task:room-one', 'task:room-two')
+            ORDER BY task_id ASC
+          `;
+          assert.deepStrictEqual(rows, [
+            { task_id: "task:room-one", enabled: 0, next_run_at: null },
+            { task_id: "task:room-two", enabled: 1, next_run_at: "2026-12-28T10:00:00.000Z" },
+          ]);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
 });
 
 describe("room heartbeats and ask deadlines", () => {

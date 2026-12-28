@@ -235,12 +235,22 @@ export const ROOM_ACTIONS = {
     destructive: false,
     allowBotCaller: false,
   },
+  "bots.previewUpgrade": {
+    requiredScopes: [AuthOrchestrationReadScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
   "bots.upgrade": {
     requiredScopes: [AuthProvidersManageScope],
     destructive: false,
     allowBotCaller: false,
   },
   "bots.addNote": {
+    requiredScopes: [AuthOrchestrationOperateScope],
+    destructive: false,
+    allowBotCaller: false,
+  },
+  "bots.updateNote": {
     requiredScopes: [AuthOrchestrationOperateScope],
     destructive: false,
     allowBotCaller: false,

@@ -18,6 +18,7 @@ import {
 import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { roomMountedFolders, type RoomInstanceMember } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
+import { Link } from "@tanstack/react-router";
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -407,6 +408,16 @@ export function MemberInstanceEditor(props: {
           <Button type="button" size="compact" variant="ghost" onClick={props.onOpenMemberSession}>
             <T>Open member session</T>
           </Button>
+        ) : null}
+        {(props.member.sourceBotId ?? null) !== null ? (
+          <Link
+            to="/bots/$botId/settings"
+            params={{ botId: props.member.sourceBotId! }}
+            search={{ env: props.environmentId }}
+            className="text-primary text-xs hover:underline"
+          >
+            <T>Edit source Bot settings →</T>
+          </Link>
         ) : null}
       </div>
       {effectiveModelLabel === null ? null : (

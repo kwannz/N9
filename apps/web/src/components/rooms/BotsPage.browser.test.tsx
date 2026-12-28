@@ -11,7 +11,10 @@ const state = vi.hoisted(() => ({
   connectedIds: ["env:one", "env:two"] as ReadonlyArray<string>,
   canCreateBot: true,
   canCreateTemplate: true,
+  canRemoveBot: true,
+  canRestoreBot: true,
   labsEnabled: true,
+  calls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   botsQuery: {
     data: { bots: [] } as unknown,
     error: null as string | null,
@@ -19,6 +22,20 @@ const state = vi.hoisted(() => ({
     refresh: () => {},
   },
 }));
+
+vi.mock(import("../../confirmDialog"), () => ({
+  requestConfirmDialog: async () => true,
+}));
+
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  return {
+    useAtomCommand: (command: { readonly __key?: string } | undefined) => (value: unknown) => {
+      state.calls.push({ command: command?.__key ?? "unknown", value });
+      return Promise.resolve(AsyncResult.success(undefined));
+    },
+  } as never;
+});
 
 vi.mock(import("@tanstack/react-router"), async (original) => {
   const actual = await original<typeof import("@tanstack/react-router")>();
@@ -95,6 +112,11 @@ vi.mock(import("./roomAtoms"), async () => {
     botEnvironment: {
       list: () => ({ __key: "bots-list" }),
       create: { permissionAtom: () => Atom.make(state.canCreateBot) },
+      remove: { __key: "bots.remove", permissionAtom: () => Atom.make(state.canRemoveBot) },
+      restore: { __key: "bots.restore", permissionAtom: () => Atom.make(state.canRestoreBot) },
+    },
+    roomEnvironment: {
+      list: () => ({ __key: "rooms-list" }),
     },
     botTemplateEnvironment: {
       create: { permissionAtom: () => Atom.make(state.canCreateTemplate) },
@@ -270,7 +292,7 @@ describe("BotsPage actions", () => {
     ]);
   });
 
-  it("disables the header actions without permission", async () => {
+  it("disables New Bot without create permission while keeping Bot templates readable", async () => {
     state.labsEnabled = true;
     state.search = { env: "env:two" };
     state.params = {};
@@ -282,11 +304,68 @@ describe("BotsPage actions", () => {
     await using _screen = await render(<BotsPage />);
     await expect.element(page.getByRole("button", { name: "New Bot" })).toBeDisabled();
     const templates = page.getByText("Bot templates");
-    expect(templates.element().closest('[aria-disabled="true"]')).not.toBeNull();
+    expect(templates.element().closest('[aria-disabled="true"]')).toBeNull();
     await act(() => {
       (templates.element() as HTMLElement).click();
     });
-    expect(state.navigations).toEqual([]);
+    expect(state.navigations).toContainEqual({
+      to: "/bot-templates",
+      params: undefined,
+      search: { env: "env:two" },
+    });
+  });
+
+  it("shows deleted Bots when Show deleted is toggled and invokes soft/restore/hard commands", async () => {
+    state.labsEnabled = true;
+    state.search = { env: "env:one" };
+    state.params = {};
+    state.calls = [];
+    state.canCreateBot = true;
+    state.canRemoveBot = true;
+    state.canRestoreBot = true;
+    const liveBot = {
+      botId: "bot:live",
+      name: "Live Scout",
+      status: "active",
+    };
+    const deletedBot = {
+      botId: "bot:old",
+      name: "Old Scout",
+      status: "deleted",
+      deletedAt: "2026-01-02T00:00:00.000Z",
+    };
+    state.botsQuery = {
+      data: { bots: [liveBot, deletedBot] },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+    await using _screen = await render(<BotsPage />);
+    await expect.element(page.getByText("Live Scout")).toBeVisible();
+    expect(page.getByText("Old Scout").elements()).toHaveLength(0);
+
+    await userEvent.click(page.getByText("Show deleted"));
+    await expect.element(page.getByText("Old Scout")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "More actions for Live Scout" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete" }));
+    expect(state.calls).toContainEqual({
+      command: "bots.remove",
+      value: {
+        environmentId: EnvironmentId.make("env:one"),
+        input: { botId: "bot:live", mode: "soft", removeFromRooms: true },
+      },
+    });
+
+    await userEvent.click(page.getByRole("button", { name: "More actions for Old Scout" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete permanently" }));
+    expect(state.calls).toContainEqual({
+      command: "bots.remove",
+      value: {
+        environmentId: EnvironmentId.make("env:one"),
+        input: { botId: "bot:old", mode: "hard" },
+      },
+    });
   });
 
   it("shows the Labs off state when Rooms is disabled", async () => {

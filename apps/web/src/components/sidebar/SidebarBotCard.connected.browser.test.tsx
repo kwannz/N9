@@ -49,15 +49,29 @@ vi.mock(
     }) as never,
 );
 
+vi.mock(import("../../confirmDialog"), () => ({
+  requestConfirmDialog: async () => true,
+}));
+
+vi.mock(import("../../state/use-atom-command"), async () => {
+  const { AsyncResult } = await import("effect/reactivity");
+  return {
+    useAtomCommand: () => () => Promise.resolve(AsyncResult.success(undefined)),
+  } as never;
+});
+
 vi.mock(import("../rooms/roomAtoms"), async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     botEnvironment: {
       list: () => ({ __key: "bots-list" }),
       create: { permissionAtom: () => Atom.make(true) },
+      remove: { label: "bots.remove", permissionAtom: () => Atom.make(true) },
     },
     roomEnvironment: {
       list: () => ({ __key: "rooms-list" }),
+      archive: { label: "rooms.archive", permissionAtom: () => Atom.make(true) },
+      delete: { label: "rooms.delete", permissionAtom: () => Atom.make(true) },
     },
   } as never;
 });

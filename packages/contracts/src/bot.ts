@@ -19,6 +19,13 @@ export const BOT_MEMORY_MAX_BYTES = 16 * 1024;
 export const BotStatus = Schema.Literals(["active", "deleted"]);
 export type BotStatus = typeof BotStatus.Type;
 
+export const BotStandaloneThreadMeta = Schema.Struct({
+  threadId: ThreadId,
+  projectId: Schema.NullOr(ProjectId),
+  bindingKind: Schema.Literals(["mounted", "scratch"]),
+});
+export type BotStandaloneThreadMeta = typeof BotStandaloneThreadMeta.Type;
+
 export const Bot = Schema.Struct({
   botId: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -28,6 +35,9 @@ export const Bot = Schema.Struct({
   baseline: BotTemplateSpec,
   overrides: RoomMemberOverrides,
   standaloneThreadId: Schema.NullOr(ThreadId),
+  standaloneThread: Schema.optional(Schema.NullOr(BotStandaloneThreadMeta)),
+  latestTemplateVersion: Schema.optional(Schema.NullOr(BotTemplateVersionNumber)),
+  templateUpgradeAvailable: Schema.optional(Schema.Boolean),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
@@ -95,6 +105,8 @@ export type BotRemoveMode = typeof BotRemoveMode.Type;
 export const BotRemoveInput = Schema.Struct({
   botId: TrimmedNonEmptyString,
   mode: Schema.optional(BotRemoveMode),
+  /** When soft-deleting, atomically remove active room memberships as well (default true). */
+  removeFromRooms: Schema.optional(Schema.Boolean),
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotRemoveInput = typeof BotRemoveInput.Type;
@@ -112,6 +124,12 @@ export const BotRestoreInput = Schema.Struct({
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotRestoreInput = typeof BotRestoreInput.Type;
+
+export const BotPreviewUpgradeInput = Schema.Struct({
+  botId: TrimmedNonEmptyString,
+  targetVersion: Schema.optional(BotTemplateVersionNumber),
+});
+export type BotPreviewUpgradeInput = typeof BotPreviewUpgradeInput.Type;
 
 export const BotUpgradeInput = Schema.Struct({
   botId: TrimmedNonEmptyString,
@@ -155,6 +173,14 @@ export const BotAddNoteInput = Schema.Struct({
   commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type BotAddNoteInput = typeof BotAddNoteInput.Type;
+
+export const BotUpdateNoteInput = Schema.Struct({
+  botId: TrimmedNonEmptyString,
+  noteId: TrimmedNonEmptyString,
+  text: TrimmedNonEmptyString,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type BotUpdateNoteInput = typeof BotUpdateNoteInput.Type;
 
 export const BotRemoveNoteInput = Schema.Struct({
   botId: TrimmedNonEmptyString,
@@ -244,9 +270,11 @@ export const BOT_WS_METHODS = {
   botsUpdate: "bots.update",
   botsRemove: "bots.remove",
   botsRestore: "bots.restore",
+  botsPreviewUpgrade: "bots.previewUpgrade",
   botsUpgrade: "bots.upgrade",
   botsListNotes: "bots.listNotes",
   botsAddNote: "bots.addNote",
+  botsUpdateNote: "bots.updateNote",
   botsRemoveNote: "bots.removeNote",
   botsSendMessage: "bots.sendMessage",
   botsRotateSession: "bots.rotateSession",

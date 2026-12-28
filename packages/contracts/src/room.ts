@@ -852,8 +852,11 @@ export type RoomResumeInput = typeof RoomResumeInput.Type;
 export const RoomArchiveInput = Schema.Struct({ roomId: RoomId });
 export type RoomArchiveInput = typeof RoomArchiveInput.Type;
 
-/** Deletes the room and its routing state; member and host threads stay as ordinary threads. */
-export const RoomDeleteInput = Schema.Struct({ roomId: RoomId });
+/** Deletes the room and its routing state; member threads remain as read-only tombstoned records. */
+export const RoomDeleteInput = Schema.Struct({
+  roomId: RoomId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
 export type RoomDeleteInput = typeof RoomDeleteInput.Type;
 
 export const RoomDeleteResult = Schema.Struct({ roomId: RoomId });

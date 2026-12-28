@@ -345,6 +345,21 @@ export function MemberSessionView(props: {
               }}
             />
           ) : null}
+          {(member.sourceBotId ?? null) !== null ? (
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/bots/$botId/settings"
+                  params={{ botId: member.sourceBotId! }}
+                  search={{ env: props.environmentId }}
+                />
+              }
+            >
+              <T>Edit source Bot settings →</T>
+            </Button>
+          ) : null}
           <Button
             size="compact"
             variant="outline"

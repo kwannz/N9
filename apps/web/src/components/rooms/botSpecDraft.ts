@@ -22,6 +22,7 @@ import {
   type BotModelChoice,
 } from "../chat/threadN9BotsPanel.logic";
 import { resolveRuntimeModeOptions, runtimeModeOptions } from "../chat/runtimeModeConfig";
+import { withReasoningValue } from "./memberModelDraft";
 
 export interface BotSpecHiddenFields {
   readonly avatar: BotTemplateSpec["avatar"];
@@ -33,8 +34,10 @@ export interface BotSpecDraft {
   readonly name: string;
   readonly persona: string;
   readonly modelKey: string;
+  readonly reasoningValue?: string | null | undefined;
   readonly runtimeModeLimit: RuntimeMode;
   readonly allowMcp: boolean;
+  readonly avatar?: string | undefined;
   readonly systemPrompt: string;
   readonly specialty: string;
   readonly seedNotes: string;
@@ -58,8 +61,10 @@ export function emptyBotSpecDraft(): BotSpecDraft {
     name: "",
     persona: "",
     modelKey: "",
+    reasoningValue: null,
     runtimeModeLimit: "approval-required",
     allowMcp: true,
+    avatar: "",
     systemPrompt: "",
     specialty: "",
     seedNotes: "",
@@ -75,8 +80,10 @@ export function botSpecDraftFromTemplate(
     name: template.name,
     persona: template.spec.persona,
     modelKey: modelKeyOf(template.spec.defaultModel),
+    reasoningValue: null,
     runtimeModeLimit: template.spec.runtimeModeLimit,
     allowMcp: template.spec.allowMcp,
+    avatar: template.spec.avatar ?? "",
     systemPrompt: template.spec.systemPrompt ?? "",
     specialty: template.spec.specialty ?? "",
     seedNotes: template.spec.seedNotes.join("\n"),
@@ -126,15 +133,17 @@ export function resolveBotSpecModel(
   if (key === "") key = initialKey ?? defaultKey;
   const choice = findChoiceByKey(choices, key);
   if (choice !== null) {
+    const base = createModelSelection(
+      choice.instanceId,
+      choice.model,
+      initialChoice !== null && initialChoice.key === choice.key
+        ? initialModel?.options
+        : undefined,
+    );
+    const reasoningValue = draft.reasoningValue ?? null;
     return {
       key: choice.key,
-      selection: createModelSelection(
-        choice.instanceId,
-        choice.model,
-        initialChoice !== null && initialChoice.key === choice.key
-          ? initialModel?.options
-          : undefined,
-      ),
+      selection: reasoningValue === null ? base : withReasoningValue(base, choice, reasoningValue),
     };
   }
   if (initialModel !== null && key === initialKey) {
@@ -165,11 +174,19 @@ function findChoiceByKey(
 
 export function buildBotSpec(draft: BotSpecDraft, model: ModelSelection): BotTemplateSpec {
   const hidden = draft.hidden;
+  const resolvedAvatar =
+    draft.avatar === undefined
+      ? hidden.avatar
+      : draft.avatar.trim().length > 0
+        ? draft.avatar.trim()
+        : hidden.avatar === undefined
+          ? undefined
+          : null;
   return {
     persona: draft.persona.trim(),
     defaultModel: model,
     runtimeModeLimit: draft.runtimeModeLimit,
-    ...(hidden.avatar !== undefined ? { avatar: hidden.avatar } : {}),
+    ...(resolvedAvatar !== undefined ? { avatar: resolvedAvatar } : {}),
     systemPrompt: draft.systemPrompt.trim().length > 0 ? draft.systemPrompt : null,
     specialty: draft.specialty.trim().length > 0 ? draft.specialty.trim() : null,
     allowMcp: draft.allowMcp,

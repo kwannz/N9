@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   botDescription,
+  botMemberThreadIds,
   liveThreadSignature,
   parseLiveThreadSignature,
   rowsWithActive,
@@ -170,6 +171,33 @@ describe("botDescription", () => {
         activeCount: 1,
         roomId: "busy",
         threadId: "thread:standalone",
+      },
+    ]);
+  });
+
+  it("includes standaloneThreadId in watched threads and live card status", () => {
+    const bots = [
+      {
+        botId: "bot:solo",
+        name: "Solo",
+        baseline: { persona: "Independent helper" },
+        standaloneThreadId: "thread:solo-dm",
+      },
+    ];
+    const watched = botMemberThreadIds([], bots);
+    expect(watched.has("thread:solo-dm")).toBe(true);
+    const live = parseLiveThreadSignature("thread:solo-dm=attention");
+    const cards = sidebarBotCards({ bots, rooms: [], live });
+    expect(cards).toEqual([
+      {
+        botId: "bot:solo",
+        name: "Solo",
+        initial: "S",
+        description: "Independent helper",
+        status: "attention",
+        activeCount: 1,
+        roomId: null,
+        threadId: "thread:solo-dm",
       },
     ]);
   });

@@ -1158,7 +1158,12 @@ describe("botTemplates RPC authorization matrix", () => {
 
 describe("bots RPC authorization matrix", () => {
   it("declares exact required scopes across all bots.* RPC methods", () => {
-    for (const readMethod of [WS_METHODS.botsList, WS_METHODS.botsGet, WS_METHODS.botsListNotes]) {
+    for (const readMethod of [
+      WS_METHODS.botsList,
+      WS_METHODS.botsGet,
+      WS_METHODS.botsListNotes,
+      WS_METHODS.botsPreviewUpgrade,
+    ]) {
       expect(requiredScopeForRpcMethod(readMethod)).toBe(AuthOrchestrationReadScope);
     }
     for (const manageMethod of [
@@ -1172,6 +1177,7 @@ describe("bots RPC authorization matrix", () => {
     }
     for (const operateMethod of [
       WS_METHODS.botsAddNote,
+      WS_METHODS.botsUpdateNote,
       WS_METHODS.botsRemoveNote,
       WS_METHODS.botsSendMessage,
       WS_METHODS.botsRotateSession,

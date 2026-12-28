@@ -87,14 +87,22 @@ function botInitial(name: string): string {
   return first === undefined ? "?" : first.toLocaleUpperCase();
 }
 
-/** Every thread id a bot member owns across the live rooms, deduplicated. */
-export function botMemberThreadIds(rooms: ReadonlyArray<BotRoomSummary>): ReadonlySet<string> {
+/** Every thread id a bot member or standalone bot owns across the live rooms, deduplicated. */
+export function botMemberThreadIds(
+  rooms: ReadonlyArray<BotRoomSummary>,
+  bots?: ReadonlyArray<{ readonly standaloneThreadId?: string | null | undefined }>,
+): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const summary of rooms) {
     if (summary.room.archivedAt !== null) continue;
     for (const member of summary.members) {
       if (member.kind !== "bot") continue;
       for (const id of roomMemberThreadIds(member)) ids.add(id);
+    }
+  }
+  for (const bot of bots ?? []) {
+    if (typeof bot.standaloneThreadId === "string" && bot.standaloneThreadId.length > 0) {
+      ids.add(bot.standaloneThreadId);
     }
   }
   return ids;
@@ -162,6 +170,15 @@ export function sidebarBotCards(input: {
         }
       }
     }
+    const standaloneThreadId =
+      "standaloneThreadId" in bot ? (bot.standaloneThreadId ?? null) : null;
+    if (standaloneThreadId !== null) {
+      const standaloneState = input.live.get(standaloneThreadId);
+      if (standaloneState !== undefined) {
+        activeCount += 1;
+        attention ||= standaloneState === "attention";
+      }
+    }
     const status: SidebarBotStatus = attention ? "attention" : activeCount > 0 ? "working" : "idle";
     const card: SidebarBotCardModel = {
       botId,
@@ -171,7 +188,7 @@ export function sidebarBotCards(input: {
       status,
       activeCount,
       roomId: workingRoom ?? firstRoom,
-      threadId: "standaloneThreadId" in bot ? (bot.standaloneThreadId ?? null) : null,
+      threadId: standaloneThreadId,
     };
     return { card, order };
   });

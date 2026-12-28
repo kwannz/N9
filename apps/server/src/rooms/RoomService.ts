@@ -31,6 +31,7 @@ import {
   type RoomContextOverview,
   type RoomCreateBotInput,
   type RoomCreateInput,
+  type RoomDeleteInput,
   type RoomFolderInput,
   type RoomListBotsResult,
   type RoomMember,
@@ -610,7 +611,7 @@ export interface RoomServiceShape {
   readonly archive: (roomId: RoomId) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
   readonly unarchive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly deleteRoom: (
-    roomId: RoomId,
+    input: RoomId | RoomDeleteInput,
   ) => Effect.Effect<StopReceiptCarrier<{ readonly roomId: RoomId }>, RoomError>;
   readonly acceptPending: (
     input: import("@n9tools/contracts").RoomAcceptPendingInput,
@@ -6904,102 +6905,137 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   // Threads are the work's history, so they stay; preserve tombstones in room_deleted_tombstoned_threads
   // so live threads are never promoted to unmanaged by RoomAccessPolicy after deletion.
-  const deleteRoom = (roomId: RoomId) =>
-    lockRoom(
+  const deleteRoom = (input: RoomId | RoomDeleteInput) => {
+    const roomId = typeof input === "string" ? input : input.roomId;
+    const commandId = typeof input === "string" ? undefined : input.commandId;
+    return lockRoom(
       roomId,
       Effect.gen(function* () {
         yield* authorizeAction("rooms.delete");
-        const loaded = yield* loadRoom(roomId);
-        const now = yield* nowIso;
-        const boundThreads = yield* sql<{
-          readonly thread_id: string;
-          readonly instance_id: string;
-        }>`
-          SELECT thread_id, instance_id
-          FROM room_instance_threads
-          WHERE room_id = ${roomId}
-        `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
-        const dispatchThreads = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
-          Effect.orElseSucceed(() => []),
-        );
-        const fences = yield* captureRoomThreadFences(
-          roomId,
-          loaded.state.epoch,
-          loaded.room.routeGeneration ?? 0,
-          [
-            ...boundThreads.map((row) => row.thread_id),
-            ...dispatchThreads.map((row) => row.thread_id),
-          ],
-        );
-        yield* sql
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        const { value: result, replayed } = yield* sql
           .withTransaction(
-            Effect.gen(function* () {
-              for (const row of boundThreads) {
-                yield* sql`
-                  INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
-                    thread_id, room_id, instance_id, deleted_at
-                  ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId,
+              scopeId: roomId,
+              action: "rooms.delete",
+              requestPayload: { roomId },
+              run: Effect.gen(function* () {
+                const loaded = yield* loadRoom(roomId);
+                const now = yield* nowIso;
+                const boundThreads = yield* sql<{
+                  readonly thread_id: string;
+                  readonly instance_id: string;
+                }>`
+                  SELECT thread_id, instance_id
+                  FROM room_instance_threads
+                  WHERE room_id = ${roomId}
+                `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
+                const dispatchThreads = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
+                  Effect.orElseSucceed(() => []),
+                );
+                fences = yield* captureRoomThreadFences(
+                  roomId,
+                  loaded.state.epoch,
+                  loaded.room.routeGeneration ?? 0,
+                  [
+                    ...boundThreads.map((row) => row.thread_id),
+                    ...dispatchThreads.map((row) => row.thread_id),
+                  ],
+                );
+                for (const row of boundThreads) {
+                  yield* sql`
+                    INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
+                      thread_id, room_id, instance_id, deleted_at
+                    ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
+                  `;
+                }
+                for (const row of dispatchThreads) {
+                  yield* sql`
+                    INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
+                      thread_id, room_id, instance_id, deleted_at
+                    ) VALUES (
+                      ${row.thread_id}, ${roomId},
+                      ${row.instance_id ?? roomDispatchTombstoneInstanceId(row)}, ${now}
+                    )
+                  `;
+                }
+                yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId,
+                  stopReason: "room_deleted",
+                  nowIso: now,
+                });
+                yield* persistRoomStopFences(fences, now, "Room deleted");
+                const scheduledTasksTable = yield* sql<{ readonly name: string }>`
+                  SELECT name FROM sqlite_master
+                  WHERE type = 'table' AND name = 'scheduled_tasks'
+                  LIMIT 1
                 `;
-              }
-              for (const row of dispatchThreads) {
+                if (scheduledTasksTable.length > 0) {
+                  yield* sql`
+                    UPDATE scheduled_tasks
+                    SET enabled = 0,
+                        next_run_at = NULL,
+                        updated_at = ${now}
+                    WHERE room_id = ${roomId} AND enabled = 1
+                  `;
+                }
                 yield* sql`
-                  INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
-                    thread_id, room_id, instance_id, deleted_at
-                  ) VALUES (
-                    ${row.thread_id}, ${roomId},
-                    ${row.instance_id ?? roomDispatchTombstoneInstanceId(row)}, ${now}
+                  DELETE FROM room_dispatch_evidence
+                  WHERE binding_id IN (
+                    SELECT binding_id FROM room_dispatch_bindings WHERE room_id = ${roomId}
                   )
-                `;
-              }
-              yield* cancelRoomRoundsInTransaction(sql, {
-                roomId,
-                stopReason: "room_deleted",
-                nowIso: now,
-              });
-              yield* persistRoomStopFences(fences, now, "Room deleted");
-              yield* sql`
-                DELETE FROM room_dispatch_evidence
-                WHERE binding_id IN (
-                  SELECT binding_id FROM room_dispatch_bindings WHERE room_id = ${roomId}
-                )
-              `.pipe(Effect.orElseSucceed(() => undefined));
-              for (const table of [
-                "room_dispatch_receipts",
-                "room_dispatch_stream_cursors",
-                "room_dispatch_facts",
-                "room_dispatch_inputs",
-                "room_dispatch_attempts",
-                "room_dispatch_bindings",
-                "room_round_turns",
-                "room_rounds",
-                "room_timeline_run_owners",
-                "room_timeline_messages",
-                "room_posts",
-                "room_summaries",
-                "room_pins",
-                "room_instance_sessions",
-                "room_instance_notes",
-                "room_instance_threads",
-                "room_member_instances",
-                "room_member_pending_model_sync",
-                "room_member_pending_mode_raise",
-                "room_delivered_entries",
-                "room_human_utterances",
-                "room_folders",
-                "room_route_state",
-                "rooms",
-              ]) {
-                yield* sql`DELETE FROM ${sql(table)} WHERE room_id = ${roomId}`;
-              }
+                `.pipe(Effect.orElseSucceed(() => undefined));
+                for (const table of [
+                  "room_dispatch_receipts",
+                  "room_dispatch_stream_cursors",
+                  "room_dispatch_facts",
+                  "room_dispatch_inputs",
+                  "room_dispatch_attempts",
+                  "room_dispatch_bindings",
+                  "room_round_turns",
+                  "room_rounds",
+                  "room_timeline_run_owners",
+                  "room_timeline_messages",
+                  "room_posts",
+                  "room_summaries",
+                  "room_pins",
+                  "room_instance_sessions",
+                  "room_instance_notes",
+                  "room_instance_threads",
+                  "room_member_instances",
+                  "room_member_pending_model_sync",
+                  "room_member_pending_mode_raise",
+                  "room_delivered_entries",
+                  "room_human_utterances",
+                  "room_folders",
+                  "room_route_state",
+                  "rooms",
+                ]) {
+                  yield* sql`DELETE FROM ${sql(table)} WHERE room_id = ${roomId}`;
+                }
+                return { roomId };
+              }).pipe(
+                Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("delete a room")(e))),
+              ),
             }),
           )
-          .pipe(Effect.mapError(toRoomError("delete a room")));
-        const receipt = yield* executeRoomStopFences(roomId, fences, "Room deleted", {
-          stopIsolatedSessions: true,
-        });
-        return withStopReceipt({ roomId }, receipt);
+          .pipe(Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("delete a room")(e))));
+        const receipt = replayed
+          ? {
+              roomId,
+              confirmedThreads: [],
+              confirmedIsolatedSessions: [],
+              unconfirmed: [],
+            }
+          : yield* executeRoomStopFences(roomId, fences, "Room deleted", {
+              stopIsolatedSessions: true,
+            });
+        return withStopReceipt(result, receipt);
       }),
     );
+  };
 
   const stop = (roomId: RoomId) =>
     lockRoom(

@@ -141,21 +141,40 @@ export function BotTemplatesPage() {
   const pickEnvironment = (next: EnvironmentIdType) =>
     void navigate({ to: "/bot-templates", search: { env: next } });
 
-  const removeTemplate = async (template: BotTemplate) => {
+  const removeTemplate = async (template: BotTemplate, mode: "soft" | "hard" = "soft") => {
     if (environmentId === null || !canRemove) return;
+    const confirmMessage =
+      mode === "hard"
+        ? gt`Permanently delete ${{ name: template.name }}? This removes the template and all of its versions and cannot be undone.`
+        : gt`Delete ${{ name: template.name }}? Existing room member instances stay pinned to their version.`;
     const confirmed = await (requestConfirmDialog(
-      gt`Delete ${{ name: template.name }}? Existing room member instances stay pinned to their version.`,
+      confirmMessage,
       { variant: "destructive" },
       view,
     ) ?? Promise.resolve(false));
     if (!confirmed) return;
+    const result = await removeTemplateCommand({
+      environmentId,
+      input: { templateId: template.templateId, mode },
+    });
+    const failure = roomCommandFailure(result);
+    if (failure === null) {
+      setActionError(null);
+      return;
+    }
+    const isInUse =
+      result._tag === "Failure" &&
+      typeof result.cause === "object" &&
+      result.cause !== null &&
+      /in_use|still referenced|in use/i.test(failure);
     setActionError(
-      roomCommandFailure(
-        await removeTemplateCommand({
-          environmentId,
-          input: { templateId: template.templateId, mode: "soft" },
-        }),
-      ),
+      mode === "hard" && isInUse
+        ? m(
+            msg(
+              "Cannot permanently delete this template because Bots or room member records still reference it.",
+            ),
+          )
+        : failure,
     );
   };
 
@@ -270,21 +289,32 @@ export function BotTemplatesPage() {
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {template.status === "deleted" ? (
-                        <Button
-                          type="button"
-                          size="compact"
-                          disabled={!canRestore}
-                          onClick={() => {
-                            if (environmentId === null) return;
-                            setDialog({
-                              kind: "restore",
-                              environmentId,
-                              templateId: template.templateId,
-                            });
-                          }}
-                        >
-                          <T>Restore</T>
-                        </Button>
+                        <>
+                          <Button
+                            type="button"
+                            size="compact"
+                            disabled={!canRestore}
+                            onClick={() => {
+                              if (environmentId === null) return;
+                              setDialog({
+                                kind: "restore",
+                                environmentId,
+                                templateId: template.templateId,
+                              });
+                            }}
+                          >
+                            <T>Restore</T>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="compact"
+                            variant="destructive-outline"
+                            disabled={!canRemove}
+                            onClick={() => void removeTemplate(template, "hard")}
+                          >
+                            <T>Delete permanently</T>
+                          </Button>
+                        </>
                       ) : (
                         <>
                           <Button

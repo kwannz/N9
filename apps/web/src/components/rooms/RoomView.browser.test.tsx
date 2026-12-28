@@ -49,8 +49,20 @@ const state = vi.hoisted(() => ({
   routeState: null as unknown,
   items: [] as ReadonlyArray<RoomTimelineItem>,
   templates: [] as ReadonlyArray<unknown>,
+  scheduledTasks: [] as ReadonlyArray<unknown>,
+  confirmMessages: [] as Array<string>,
   error: null as string | null,
 }));
+
+vi.mock(
+  import("../../state/server"),
+  () =>
+    ({
+      serverEnvironment: {
+        scheduledTasksLive: () => ({ __key: "scheduled-tasks" }),
+      },
+    }) as never,
+);
 
 vi.mock(
   import("../../state/query"),
@@ -70,7 +82,9 @@ vi.mock(
               ? { room: state.room, members: state.members, state: state.routeState }
               : kind === "templates"
                 ? { templates: state.templates }
-                : null;
+                : kind === "scheduled-tasks"
+                  ? { tasks: state.scheduledTasks, timeZone: "UTC" }
+                  : null;
         return {
           data,
           dataUpdatedAt: 0,
@@ -113,7 +127,10 @@ vi.mock(
   import("../../confirmDialog"),
   () =>
     ({
-      requestConfirmDialog: async () => true,
+      requestConfirmDialog: async (message: string) => {
+        state.confirmMessages.push(message);
+        return true;
+      },
     }) as never,
 );
 
@@ -323,7 +340,7 @@ describe("RoomView permissions", () => {
     );
     expect(screen).toBeDefined();
     await expect.element(page.getByRole("button", { name: "Add member" })).toBeEnabled();
-    await expect.element(page.getByRole("button", { name: "Archive room" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "More room actions" })).toBeEnabled();
     await expect.element(page.getByRole("button", { name: "Stop" })).toBeDisabled();
     const removeButton = page.getByRole("button", { name: "Remove member" });
     await expect.element(removeButton).toBeEnabled();
@@ -356,7 +373,7 @@ describe("RoomView permissions", () => {
     );
     expect(screen).toBeDefined();
     await expect.element(page.getByRole("button", { name: "Add member" })).toBeDisabled();
-    await expect.element(page.getByRole("button", { name: "Archive room" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "More room actions" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Stop" })).toBeEnabled();
     expect(page.getByRole("button", { name: "Remove member" }).elements()).toHaveLength(0);
     expect(page.getByTestId("room-composer")).toHaveAttribute("data-can-post", "true");
@@ -641,7 +658,7 @@ describe("RoomView permissions", () => {
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     expect(widthBefore).toBeGreaterThan(400);
-    for (const label of ["Folders", "Context", "Add member", "Stop", "Archive room"]) {
+    for (const label of ["Folders", "Context", "Add member", "Stop", "More room actions"]) {
       await expect
         .element(page.getByRole("button", { name: label }))
         .toHaveAttribute("title", label);
@@ -932,5 +949,32 @@ describe("RoomView permissions", () => {
     } finally {
       state.useRealCoyote = false;
     }
+  });
+
+  it("allows deleting an active room from the More menu with honest archive/scheduled-task confirmation copy", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.calls = [];
+    state.confirmMessages = [];
+    state.scheduledTasks = [{ id: "task:1", roomId, enabled: true }];
+    configure(makeSummary(), [makeMember("thread:red")]);
+    const onDeleted = vi.fn();
+    await using _screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={onDeleted}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "More room actions" }));
+    await expect.element(page.getByRole("menuitem", { name: "Archive" })).toBeVisible();
+    await userEvent.click(page.getByRole("menuitem", { name: "Delete permanently" }));
+    expect(state.confirmMessages).toHaveLength(1);
+    expect(state.confirmMessages[0]).toContain("read-only archived records");
+    expect(state.confirmMessages[0]).toContain("1 active scheduled task");
+    expect(state.calls.some((call) => call.command === "delete")).toBe(true);
+    expect(onDeleted).toHaveBeenCalledTimes(1);
+    state.scheduledTasks = [];
   });
 });

@@ -18,22 +18,37 @@ import {
   type RoomMemberWorkStatus,
 } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { T, useGT, useMessages, msg } from "gt-react";
-import { ChevronRightIcon, PanelLeftIcon, PlusIcon } from "lucide-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import {
+  ArchiveIcon,
+  ArchiveRestoreIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PanelLeftIcon,
+  PlusIcon,
+  SettingsIcon,
+  Trash2Icon,
+  UserMinusIcon,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { ROOMS_SIDEBAR_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
+import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import {
   useConnectedEnvironmentIds,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { environmentSnapshotAtom } from "../../state/shell";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "./AddMemberDialog";
 import { CreateRoomDialog } from "./CreateRoomDialog";
 import { MemberSessionView } from "./MemberSessionView";
@@ -42,6 +57,7 @@ import { roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
 import { WakeMemberButton } from "./WakeMemberButton";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -62,6 +78,7 @@ export interface RoomsSearch {
 }
 
 const EXPANDED_ROOMS_STORAGE_PREFIX = "n9:rooms:expanded:v1:";
+const ALWAYS_ALLOWED = Atom.make(true);
 
 function readExpandedRooms(environmentId: string): ReadonlySet<string> {
   try {
@@ -125,16 +142,27 @@ function MemberNavItem(props: {
   readonly member: RoomInstanceMember;
   readonly selected: boolean;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly canRemoveMember: boolean;
+  readonly onRemoveMember: (roomId: RoomId, member: RoomInstanceMember) => void;
   readonly onNavigate?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
   const state = roomMemberSessionState(props.member, props.snapshot);
   const label = workStatusLabel(state.status, gt);
+  const canRemove =
+    props.canRemoveMember &&
+    props.room.archivedAt === null &&
+    roomProjectBinding(props.room) === "project";
   return (
     <div
       data-selected={props.selected ? "true" : undefined}
-      className="flex items-center gap-1 rounded-md pe-1 hover:bg-accent data-[selected=true]:bg-accent"
+      className="group/member flex items-center gap-1 rounded-md pe-1 hover:bg-accent data-[selected=true]:bg-accent"
+      onContextMenu={(event) => {
+        event.preventDefault();
+        setMenuOpen(true);
+      }}
     >
       <Link
         to="/rooms/$roomId"
@@ -178,6 +206,57 @@ function MemberNavItem(props: {
           });
         }}
       />
+      <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+        <MenuTrigger
+          aria-label={gt`More actions for ${{ name: props.member.name }}`}
+          title={gt`More actions for ${{ name: props.member.name }}`}
+          className={cn(
+            "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden ring-ring transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset",
+            menuOpen ? "opacity-100" : "opacity-0 group-hover/member:opacity-100",
+          )}
+        >
+          <MoreHorizontalIcon className="size-3.5" aria-hidden />
+        </MenuTrigger>
+        <MenuPopup align="end">
+          <MenuItem
+            onClick={() => {
+              props.onNavigate?.();
+              void navigate({
+                to: "/rooms/$roomId",
+                params: { roomId: props.roomId },
+                search: { env: props.environmentId, memberSettings: props.member.memberId },
+              });
+            }}
+          >
+            <SettingsIcon aria-hidden />
+            <T>Member settings</T>
+          </MenuItem>
+          {(props.member.sourceBotId ?? null) === null ? null : (
+            <MenuItem
+              onClick={() => {
+                props.onNavigate?.();
+                void navigate({
+                  to: "/bots/$botId/settings",
+                  params: { botId: props.member.sourceBotId! },
+                  search: { env: props.environmentId },
+                });
+              }}
+            >
+              <SettingsIcon aria-hidden />
+              <T>Bot settings</T>
+            </MenuItem>
+          )}
+          <MenuSeparator />
+          <MenuItem
+            variant="destructive"
+            disabled={!canRemove}
+            onClick={() => props.onRemoveMember(props.roomId, props.member)}
+          >
+            <UserMinusIcon aria-hidden />
+            <T>Remove from room</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </div>
   );
 }
@@ -191,24 +270,38 @@ function RoomNavItem(props: {
   readonly onToggle: (roomId: string) => void;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
   readonly canAddMember: boolean;
+  readonly canArchiveRoom: boolean;
+  readonly canUnarchiveRoom: boolean;
+  readonly canDeleteRoom: boolean;
+  readonly canRemoveMember: boolean;
   readonly onAddMember: (roomId: string) => void;
+  readonly onArchiveRoom: (summary: RoomSummary) => void;
+  readonly onUnarchiveRoom: (summary: RoomSummary) => void;
+  readonly onDeleteRoom: (summary: RoomSummary) => void;
+  readonly onRemoveMember: (roomId: RoomId, member: RoomInstanceMember) => void;
   readonly onNavigate?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const [menuOpen, setMenuOpen] = useState(false);
   const { summary } = props;
   const botMembers = roomInstanceMembers(summary.members);
   const attention = roomAttentionMemberCount(summary.members, props.snapshot);
   const rowSelected = summary.room.id === props.selectedRoomId;
+  const isArchived = summary.room.archivedAt !== null;
   const membersId = `room-members-${summary.room.id}`;
   return (
     <div className="flex flex-col">
       <div
         className={cn(
-          "flex items-start gap-0.5 rounded-md px-1 py-1 hover:bg-accent",
+          "group/room flex items-start gap-0.5 rounded-md px-1 py-1 hover:bg-accent",
           rowSelected && "bg-accent/60",
         )}
         data-selected={rowSelected ? "true" : undefined}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenuOpen(true);
+        }}
       >
         <button
           type="button"
@@ -252,6 +345,46 @@ function RoomNavItem(props: {
             {attention}
           </span>
         ) : null}
+        <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+          <MenuTrigger
+            aria-label={gt`More actions for ${{ name: summary.room.name }}`}
+            title={gt`More actions for ${{ name: summary.room.name }}`}
+            className={cn(
+              "mt-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden ring-ring transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset",
+              menuOpen ? "opacity-100" : "opacity-0 group-hover/room:opacity-100",
+            )}
+          >
+            <MoreHorizontalIcon className="size-3.5" aria-hidden />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            {isArchived ? (
+              <MenuItem
+                disabled={!props.canUnarchiveRoom}
+                onClick={() => props.onUnarchiveRoom(summary)}
+              >
+                <ArchiveRestoreIcon aria-hidden />
+                <T context="verb, bring an archived room back">Restore</T>
+              </MenuItem>
+            ) : (
+              <MenuItem
+                disabled={!props.canArchiveRoom}
+                onClick={() => props.onArchiveRoom(summary)}
+              >
+                <ArchiveIcon aria-hidden />
+                <T>Archive</T>
+              </MenuItem>
+            )}
+            <MenuSeparator />
+            <MenuItem
+              variant="destructive"
+              disabled={!props.canDeleteRoom}
+              onClick={() => props.onDeleteRoom(summary)}
+            >
+              <Trash2Icon aria-hidden />
+              <T>Delete permanently</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
       </div>
       {props.expanded ? (
         <div
@@ -287,6 +420,8 @@ function RoomNavItem(props: {
                 member={member}
                 selected={rowSelected && props.selectedMemberId === member.memberId}
                 snapshot={props.snapshot}
+                canRemoveMember={props.canRemoveMember}
+                onRemoveMember={props.onRemoveMember}
                 onNavigate={props.onNavigate}
               />
             ))
@@ -309,10 +444,18 @@ function RoomsSidebar(props: {
   readonly listPending: boolean;
   readonly canCreateRoom: boolean;
   readonly canAddMember: boolean;
+  readonly canArchiveRoom: boolean;
+  readonly canUnarchiveRoom: boolean;
+  readonly canDeleteRoom: boolean;
+  readonly canRemoveMember: boolean;
   readonly archivedOpen: boolean;
   readonly onToggleArchived: () => void;
   readonly onCreateRoom: () => void;
   readonly onAddMember: (roomId: string) => void;
+  readonly onArchiveRoom: (summary: RoomSummary) => void;
+  readonly onUnarchiveRoom: (summary: RoomSummary) => void;
+  readonly onDeleteRoom: (summary: RoomSummary) => void;
+  readonly onRemoveMember: (roomId: RoomId, member: RoomInstanceMember) => void;
   readonly onNavigate?: (() => void) | undefined;
   readonly wide: boolean;
 }) {
@@ -396,7 +539,15 @@ function RoomsSidebar(props: {
                 onToggle={toggleRoom}
                 snapshot={props.snapshot}
                 canAddMember={props.canAddMember}
+                canArchiveRoom={props.canArchiveRoom}
+                canUnarchiveRoom={props.canUnarchiveRoom}
+                canDeleteRoom={props.canDeleteRoom}
+                canRemoveMember={props.canRemoveMember}
                 onAddMember={props.onAddMember}
+                onArchiveRoom={props.onArchiveRoom}
+                onUnarchiveRoom={props.onUnarchiveRoom}
+                onDeleteRoom={props.onDeleteRoom}
+                onRemoveMember={props.onRemoveMember}
                 onNavigate={props.onNavigate}
               />
             ))}
@@ -426,7 +577,15 @@ function RoomsSidebar(props: {
                         onToggle={toggleRoom}
                         snapshot={props.snapshot}
                         canAddMember={props.canAddMember}
+                        canArchiveRoom={props.canArchiveRoom}
+                        canUnarchiveRoom={props.canUnarchiveRoom}
+                        canDeleteRoom={props.canDeleteRoom}
+                        canRemoveMember={props.canRemoveMember}
                         onAddMember={props.onAddMember}
+                        onArchiveRoom={props.onArchiveRoom}
+                        onUnarchiveRoom={props.onUnarchiveRoom}
+                        onDeleteRoom={props.onDeleteRoom}
+                        onRemoveMember={props.onRemoveMember}
                         onNavigate={props.onNavigate}
                       />
                     ))
@@ -449,7 +608,10 @@ function ConnectedRooms(props: {
   readonly setSidebarOpen: (open: boolean) => void;
   readonly showListWhenEmpty?: boolean | undefined;
 }) {
+  const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
+  const view = useOwnerWindow();
   const [creatingRoomState, setCreatingRoomState] = useState(false);
   const creatingRoom = creatingRoomState || props.search.new !== undefined;
   const [addingMemberTo, setAddingMemberTo] = useState<string | null>(null);
@@ -460,11 +622,33 @@ function ConnectedRooms(props: {
   const listQuery = useEnvironmentQuery(
     roomEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
+  const scheduledTasksQuery = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
+    m,
+  );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const canCreateRoom = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const canAddMember = useAtomValue(
     roomEnvironment.instantiateMember.permissionAtom(props.environmentId),
   );
+  const canArchiveRoom = useAtomValue(
+    roomEnvironment.archive?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canUnarchiveRoom = useAtomValue(
+    roomEnvironment.unarchive?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canDeleteRoom = useAtomValue(
+    roomEnvironment.delete?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRemoveMember = useAtomValue(
+    roomEnvironment.removeMemberInstance?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const archiveRoomCommand = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
+  const unarchiveRoomCommand = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
+  const deleteRoomCommand = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
+  const removeMemberCommand = useAtomCommand(roomEnvironment.removeMemberInstance, {
+    reportFailure: false,
+  });
   // A refresh keeps the list it has: replacing the room would drop its open panel and drafts.
   const listLoading = listQuery.isPending && listQuery.data === null;
   const rooms = listQuery.data?.rooms ?? [];
@@ -497,6 +681,68 @@ function ConnectedRooms(props: {
     addingMemberTo === null
       ? null
       : (rooms.find((summary) => summary.room.id === addingMemberTo) ?? null);
+  const handleArchiveRoom = (summary: RoomSummary) => {
+    if (!canArchiveRoom) return;
+    void archiveRoomCommand({
+      environmentId: props.environmentId,
+      input: { roomId: summary.room.id },
+    });
+  };
+  const handleUnarchiveRoom = (summary: RoomSummary) => {
+    if (!canUnarchiveRoom) return;
+    void unarchiveRoomCommand({
+      environmentId: props.environmentId,
+      input: { roomId: summary.room.id },
+    });
+  };
+  const handleDeleteRoom = async (summary: RoomSummary) => {
+    if (!canDeleteRoom) return;
+    const activeTaskCount = (scheduledTasksQuery?.data?.tasks ?? []).filter(
+      (task) => task.roomId === summary.room.id && task.enabled,
+    ).length;
+    const confirmMessage =
+      activeTaskCount > 0
+        ? gt`Delete ${{ name: summary.room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records, and ${plural({ count: activeTaskCount }, { one: part`${{ count: activeTaskCount }} active scheduled task`, other: part`${{ count: activeTaskCount }} active scheduled tasks` })} targeting this room will be paused.`
+        : gt`Delete ${{ name: summary.room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records.`;
+    const confirmed = await (requestConfirmDialog(
+      confirmMessage,
+      { variant: "destructive" },
+      view,
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    const result = await deleteRoomCommand({
+      environmentId: props.environmentId,
+      input: { roomId: summary.room.id },
+    });
+    if (result._tag === "Success" && props.routeRoomId === summary.room.id) {
+      void navigate({ to: "/rooms", search: { env: props.environmentId }, replace: true });
+    }
+  };
+  const handleRemoveMember = async (roomId: RoomId, member: RoomInstanceMember) => {
+    if (!canRemoveMember) return;
+    const confirmed = await (requestConfirmDialog(
+      gt`Remove ${{ name: member.name }} from this room? Its past messages remain in the room timeline.`,
+      { variant: "destructive" },
+      view,
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    const result = await removeMemberCommand({
+      environmentId: props.environmentId,
+      input: { roomId, instanceId: member.instanceId },
+    });
+    if (
+      result._tag === "Success" &&
+      props.routeRoomId === roomId &&
+      selectedMemberId === member.memberId
+    ) {
+      void navigate({
+        to: "/rooms/$roomId",
+        params: { roomId },
+        search: { env: props.environmentId },
+        replace: true,
+      });
+    }
+  };
   const sidebarProps = {
     environmentId: props.environmentId,
     rooms,
@@ -509,6 +755,10 @@ function ConnectedRooms(props: {
     listPending: listLoading,
     canCreateRoom,
     canAddMember,
+    canArchiveRoom,
+    canUnarchiveRoom,
+    canDeleteRoom,
+    canRemoveMember,
     archivedOpen: showArchived,
     onToggleArchived: () =>
       setArchivedOverride({
@@ -517,6 +767,11 @@ function ConnectedRooms(props: {
       }),
     onCreateRoom: () => setCreatingRoomState(true),
     onAddMember: (roomId: string) => setAddingMemberTo(roomId),
+    onArchiveRoom: handleArchiveRoom,
+    onUnarchiveRoom: handleUnarchiveRoom,
+    onDeleteRoom: (summary: RoomSummary) => void handleDeleteRoom(summary),
+    onRemoveMember: (roomId: RoomId, member: RoomInstanceMember) =>
+      void handleRemoveMember(roomId, member),
     onNavigate: () => props.setSidebarOpen(false),
   };
   const main =

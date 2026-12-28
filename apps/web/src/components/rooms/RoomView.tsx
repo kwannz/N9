@@ -32,7 +32,7 @@ import {
 } from "@n9tools/client-runtime/state/rooms";
 import type { AsyncResult } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -40,6 +40,7 @@ import {
   BotIcon,
   FolderIcon,
   HeartPulseIcon,
+  MoreHorizontalIcon,
   PanelRightIcon,
   PlayIcon,
   PlusIcon,
@@ -59,6 +60,7 @@ import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -174,6 +176,13 @@ export function RoomView(props: {
   const templatesQuery = useEnvironmentQuery(
     botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
+  const scheduledTasksQuery = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
+    m,
+  );
+  const activeScheduledTaskCount = (scheduledTasksQuery.data?.tasks ?? []).filter(
+    (task) => task.roomId === props.roomId && task.enabled,
+  ).length;
   const stop = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const archive = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
@@ -428,8 +437,12 @@ export function RoomView(props: {
   // The server refuses every room write while archived or unbound legacy; only lifecycle stays.
   const canChange = canOperate && !archived && !legacyRoom;
   const deleteNow = async () => {
+    const confirmMessage =
+      activeScheduledTaskCount > 0
+        ? gt`Delete ${{ name: room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records, and ${plural({ count: activeScheduledTaskCount }, { one: part`${{ count: activeScheduledTaskCount }} active scheduled task`, other: part`${{ count: activeScheduledTaskCount }} active scheduled tasks` })} targeting this room will be paused.`
+        : gt`Delete ${{ name: room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records.`;
     const confirmed = await (requestConfirmDialog(
-      gt`Delete ${{ name: room.name }}? Its timeline is removed for good. Member threads stay as ordinary threads.`,
+      confirmMessage,
       { variant: "destructive" },
       view,
     ) ?? Promise.resolve(false));
@@ -440,6 +453,22 @@ export function RoomView(props: {
     if (!succeeded) return;
     setDeleted(true);
     props.onDeleted();
+  };
+  const archiveNow = () => {
+    // Archiving stops the room itself, and an archived room refuses member and pin changes.
+    const dropped = pendingAction !== null ? coyote.undo() : null;
+    const restorePin = discardPendingPinRemoval.current?.(props.roomId) ?? null;
+    void run(() =>
+      archive({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId },
+      }),
+    ).then((wasArchived) => {
+      // The room stays open, so the dropped actions are still wanted.
+      if (wasArchived) return;
+      if (dropped !== null) coyote.restore(dropped);
+      restorePin?.();
+    });
   };
   const threadTitle = (threadId: string) =>
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
@@ -720,34 +749,38 @@ export function RoomView(props: {
                     </span>
                   </Button>
                 )}
-                <Button
-                  size="compact"
-                  variant="outline"
-                  aria-label={gt`Archive room`}
-                  title={gt`Archive room`}
-                  disabled={!canArchive}
-                  onClick={() => {
-                    // Archiving stops the room itself, and an archived room refuses member and pin changes.
-                    const dropped = pendingAction !== null ? coyote.undo() : null;
-                    const restorePin = discardPendingPinRemoval.current?.(props.roomId) ?? null;
-                    void run(() =>
-                      archive({
-                        environmentId: props.environmentId,
-                        input: { roomId: props.roomId },
-                      }),
-                    ).then((archived) => {
-                      // The room stays open, so the dropped actions are still wanted.
-                      if (archived) return;
-                      if (dropped !== null) coyote.restore(dropped);
-                      restorePin?.();
-                    });
-                  }}
-                >
-                  <ArchiveIcon aria-hidden />
-                  <span className={actionLabelClass}>
-                    <T>Archive</T>
-                  </span>
-                </Button>
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="compact"
+                        variant="outline"
+                        aria-label={gt`More room actions`}
+                        title={gt`More room actions`}
+                        disabled={!canArchive && !canDeleteRoom}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon aria-hidden />
+                    <span className="sr-only">
+                      <T>More room actions</T>
+                    </span>
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem disabled={!canArchive} onClick={archiveNow}>
+                      <ArchiveIcon aria-hidden />
+                      <T>Archive</T>
+                    </MenuItem>
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!canDeleteRoom}
+                      onClick={() => void deleteNow()}
+                    >
+                      <Trash2Icon aria-hidden />
+                      <T>Delete permanently</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
               </>
             )}
           </div>

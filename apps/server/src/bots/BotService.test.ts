@@ -762,7 +762,12 @@ describe("BotService", () => {
   it.effect(
     "propagates member reasoning changes and keeps room overrides across Bot updates",
     () => {
-      const harness = makeHarness();
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const harness = makeHarness({ mcpTracker });
       return Effect.gen(function* () {
         yield* runMigrations();
         const templates = yield* BotTemplateService.BotTemplateService;
@@ -1249,7 +1254,12 @@ describe("BotService", () => {
   it.effect(
     "creates Bots from inline specs with hidden snapshots and optional saved templates",
     () => {
-      const harness = makeHarness();
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const harness = makeHarness({ mcpTracker });
       return Effect.gen(function* () {
         yield* runMigrations();
         const templates = yield* BotTemplateService.BotTemplateService;
@@ -1435,7 +1445,12 @@ describe("BotService", () => {
   it.effect(
     "propagates runtime mode raises to mounted threads and keeps scratch threads supervised",
     () => {
-      const harness = makeHarness();
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const harness = makeHarness({ mcpTracker });
       return Effect.gen(function* () {
         yield* runMigrations();
         const templates = yield* BotTemplateService.BotTemplateService;
@@ -2823,4 +2838,217 @@ describe("BotService", () => {
       expect(afterRemove).toEqual([]);
     }).pipe(Effect.provide(harness.layer), Effect.provideService(CurrentCaller, makeOwnerCaller()));
   });
+
+  it.effect(
+    "soft-delete stops standalone runs, removes active room memberships by default, and allows hard-delete after removal",
+    () => {
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const harness = makeHarness({ mcpTracker });
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const sql = yield* SqlClient.SqlClient;
+
+        yield* insertProject(sql);
+        const roomA = RoomId.make("room:soft-remove-a");
+        const roomB = RoomId.make("room:soft-remove-b");
+        yield* insertRoom(sql, roomA, "full-access", "thread:room-host-a");
+        yield* insertRoom(sql, roomB, "full-access", "thread:room-host-b");
+
+        const template = yield* templates.create({ name: "Lifecycle", spec: baseSpec });
+        const bot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Rover",
+          copySeedNotes: false,
+        });
+        const sent = yield* bots.sendMessage({ botId: bot.botId, text: "start standalone" });
+        const memberA = yield* members.addBotMember({
+          roomId: roomA,
+          botId: bot.botId as BotId,
+        });
+        yield* sql`
+          INSERT INTO room_instance_threads (
+            room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+          ) VALUES (
+            ${roomA}, ${memberA.instanceId}, 'proj:test', 'mounted', 'active', 'thread:rover-a', NULL, '2026-01-01T00:00:00.000Z'
+          )
+        `;
+        yield* sql`
+          UPDATE room_member_instances SET current_thread_id = 'thread:rover-a'
+          WHERE room_id = ${roomA} AND instance_id = ${memberA.instanceId}
+        `;
+
+        // Soft-delete with removeFromRooms: false keeps active room membership and still blocks hard-delete.
+        const keepBot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Keeper",
+          copySeedNotes: false,
+        });
+        const keepMember = yield* members.addBotMember({
+          roomId: roomB,
+          botId: keepBot.botId as BotId,
+        });
+        yield* bots.remove({ botId: keepBot.botId, mode: "soft", removeFromRooms: false });
+        const [keepRow] = yield* sql<{ readonly status: string }>`
+          SELECT status FROM room_member_instances WHERE instance_id = ${keepMember.instanceId}
+        `;
+        expect(keepRow?.status).toBe("active");
+        const blockedHard = yield* bots
+          .remove({ botId: keepBot.botId, mode: "hard" })
+          .pipe(Effect.flip);
+        expect(blockedHard.code).toBe("conflict");
+
+        // Soft-delete with default removeFromRooms: true removes active room memberships and stops threads.
+        const soft = yield* bots.remove({ botId: bot.botId, mode: "soft" });
+        expect(soft.mode).toBe("soft");
+        expect(soft.deletedAt).not.toBeNull();
+        const [memberARow] = yield* sql<{
+          readonly status: string;
+          readonly source_bot_id: string | null;
+          readonly baseline_json: string;
+        }>`
+          SELECT status, source_bot_id, baseline_json
+          FROM room_member_instances
+          WHERE instance_id = ${memberA.instanceId}
+        `;
+        expect(memberARow?.status).toBe("removed");
+        const tombstones = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = 'thread:rover-a'
+        `;
+        expect(tombstones).toHaveLength(1);
+        expect(mcpTracker.revoked).toContain(sent.threadId);
+        expect(mcpTracker.revoked).toContain(ThreadId.make("thread:rover-a"));
+
+        // Hard-delete succeeds once only removed tombstones remain, detaching source_bot_id to NULL while keeping baseline.
+        const hard = yield* bots.remove({ botId: bot.botId, mode: "hard" });
+        expect(hard.mode).toBe("hard");
+        const [detachedRow] = yield* sql<{
+          readonly status: string;
+          readonly source_bot_id: string | null;
+          readonly baseline_json: string;
+        }>`
+          SELECT status, source_bot_id, baseline_json
+          FROM room_member_instances
+          WHERE instance_id = ${memberA.instanceId}
+        `;
+        expect(detachedRow?.status).toBe("removed");
+        expect(detachedRow?.source_bot_id).toBeNull();
+        expect(detachedRow?.baseline_json).toBe(memberARow?.baseline_json);
+        const missing = yield* bots.get({ botId: bot.botId }).pipe(Effect.flip);
+        expect(missing.code).toBe("not_found");
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
+
+  it.effect(
+    "supports bots.updateNote, bots.previewUpgrade, and bots.get standaloneThread + upgrade metadata",
+    () => {
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const harness = makeHarness({ mcpTracker });
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const sql = yield* SqlClient.SqlClient;
+        yield* insertProject(sql);
+
+        const template = yield* templates.create({ name: "Reviewer", spec: baseSpec });
+        const bot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Lens",
+          copySeedNotes: false,
+          overrides: {
+            persona: { mode: "override", value: "Local custom persona" },
+          },
+        });
+        expect(bot.standaloneThread).toBeNull();
+        expect(bot.latestTemplateVersion).toBe(1);
+        expect(bot.templateUpgradeAvailable).toBe(false);
+
+        // Start standalone session -> bots.get exposes standaloneThread metadata.
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "hello",
+          projectId: ProjectId.make("proj:test"),
+        });
+        const loaded = yield* bots.get({ botId: bot.botId });
+        expect(loaded.standaloneThread).toEqual({
+          threadId: sent.threadId,
+          projectId: ProjectId.make("proj:test"),
+          bindingKind: "mounted",
+        });
+
+        // updateNote: edits text, enforces 16KiB budget, rejects duplicates, replays commandId.
+        const added = yield* bots.addNote({ botId: bot.botId, text: "First note" });
+        yield* bots.addNote({ botId: bot.botId, text: "Second note" });
+        const updateCmd = CommandId.make("cmd:update-note-1");
+        const updated = yield* bots.updateNote({
+          botId: bot.botId,
+          noteId: added.noteId,
+          text: "Updated first note",
+          commandId: updateCmd,
+        });
+        expect(updated.text).toBe("Updated first note");
+        const replayed = yield* bots.updateNote({
+          botId: bot.botId,
+          noteId: added.noteId,
+          text: "Updated first note",
+          commandId: updateCmd,
+        });
+        expect(replayed).toEqual(updated);
+        const dup = yield* bots
+          .updateNote({ botId: bot.botId, noteId: added.noteId, text: "Second note" })
+          .pipe(Effect.flip);
+        expect(dup.code).toBe("conflict");
+        const tooBig = yield* bots
+          .updateNote({
+            botId: bot.botId,
+            noteId: added.noteId,
+            text: "a".repeat(16 * 1024 + 1),
+          })
+          .pipe(Effect.flip);
+        expect(tooBig.code).toBe("invalid_request");
+
+        // Publish template v2 -> bots.get flags upgrade available & previewUpgrade reports conflict + MCP revocation.
+        yield* templates.update({
+          templateId: template.templateId,
+          expectedHeadVersion: 1,
+          name: "Reviewer",
+          spec: {
+            ...baseSpec,
+            persona: "Updated template persona",
+            allowMcp: false,
+          },
+        });
+        const refreshed = yield* bots.get({ botId: bot.botId });
+        expect(refreshed.latestTemplateVersion).toBe(2);
+        expect(refreshed.templateUpgradeAvailable).toBe(true);
+
+        const preview = yield* bots.previewUpgrade({ botId: bot.botId });
+        expect(preview.changedFields).toEqual(["persona", "allowMcp"]);
+        expect(preview.autoAppliedFields).toEqual(["allowMcp"]);
+        expect(preview.conflicts.map((conflict) => conflict.field)).toEqual(["persona"]);
+        expect(preview.willRevokeMcp).toBe(true);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
 });

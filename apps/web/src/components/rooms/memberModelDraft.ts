@@ -104,7 +104,7 @@ function reasoningLabelFor(
 }
 
 /** Replaces only the reasoning option, preserving any other saved model options. */
-function withReasoningValue(
+export function withReasoningValue(
   selection: ModelSelection,
   choice: BotModelChoice | null | undefined,
   value: string,

@@ -349,7 +349,7 @@ export function RoomContextPanel(props: {
       <RoomScheduledTasksSection environmentId={props.environmentId} roomId={props.roomId} />
       <section className="flex flex-col gap-3 px-4 py-3">
         <h3 className="font-medium text-sm">
-          <T>Bot notes</T>
+          <T>Members</T>
         </h3>
         {botMembers.length === 0 ? (
           <p className="text-xs text-muted-foreground">

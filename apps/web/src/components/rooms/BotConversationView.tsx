@@ -1,23 +1,32 @@
-// 职责：Bot 主独立会话窗口：按 Bot id 读取配置与记事，渲染线程历史并通过 bots.sendMessage 发送。
-// 边界：只调用 bots.get / bots.listNotes / bots.sendMessage；不创建房间，不轮询。
-// 不变量：发送中禁止重复提交；失败保留草稿并显示原因。
+// 职责：Bot 主独立会话窗口：按 Bot id 读取配置与记事，渲染线程历史并通过 bots.sendMessage 发送；提供设置直达与删除/恢复操作。
+// 边界：只调用 bots.get / bots.listNotes / bots.sendMessage / bots.remove / bots.restore；不创建房间，不轮询。
+// 不变量：发送中禁止重复提交；失败保留草稿并显示原因；已删 Bot 展示横幅并禁用发送框。
 import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { msg, T, useMessages } from "gt-react";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import * as Option from "effect/Option";
-import { PanelRightIcon } from "lucide-react";
+import {
+  ArchiveRestoreIcon,
+  MoreHorizontalIcon,
+  PanelRightIcon,
+  SettingsIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { BotMemoryEditor } from "./BotMemoryEditor";
-import { botEnvironment } from "./roomAtoms";
+import { botEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
 const ALWAYS_ALLOWED = Atom.make(true);
@@ -34,10 +43,13 @@ export function BotConversationView(props: {
   readonly environmentId: EnvironmentId;
   readonly botId: string;
 }) {
+  const gt = useGT();
   const m = useMessages();
+  const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
   const [rootRef, compactLayout] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const notesDrawerId = useId();
   const notesToggleRef = useRef<HTMLButtonElement | null>(null);
   const notesPanelRef = useRef<HTMLElement | null>(null);
@@ -45,14 +57,27 @@ export function BotConversationView(props: {
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
+  const roomsQuery = useEnvironmentQuery(
+    roomEnvironment?.list
+      ? roomEnvironment.list({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
   const bot = botQuery.data;
   const threadState = useEnvironmentThread(
     props.environmentId,
     (bot?.standaloneThreadId ?? null) as ThreadId | null,
   );
   const sendMessage = useAtomCommand(botEnvironment.sendMessage, { reportFailure: false });
+  const removeBot = useAtomCommand(botEnvironment.remove, { reportFailure: false });
+  const restoreBot = useAtomCommand(botEnvironment.restore, { reportFailure: false });
   const canSend = useAtomValue(
     botEnvironment.sendMessage.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRemove = useAtomValue(
+    botEnvironment.remove?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRestore = useAtomValue(
+    botEnvironment.restore?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
   const scopeKey = `${props.environmentId}\u0000${props.botId}`;
   const [stored, setStored] = useState<{
@@ -127,24 +152,6 @@ export function BotConversationView(props: {
     });
   };
 
-  const send = async () => {
-    const text = local.draft.trim();
-    if (text.length === 0 || local.sending || !canSend) return;
-    const submitScope = scopeKey;
-    update({ sending: true, error: null });
-    const result = await sendMessage({
-      environmentId: props.environmentId,
-      input: { botId: props.botId, text },
-    });
-    if (activeScopeRef.current !== submitScope) return;
-    const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      update({ sending: false, error: failure });
-      return;
-    }
-    update({ sending: false, draft: "" });
-  };
-
   if (botQuery.error !== null) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -167,6 +174,100 @@ export function BotConversationView(props: {
     );
   }
 
+  const isDeleted = bot.status === "deleted";
+  const activeRoomCount = (roomsQuery?.data?.rooms ?? []).filter(
+    (summary) =>
+      summary.room.archivedAt === null &&
+      summary.members.some(
+        (member) =>
+          member.kind === "bot" &&
+          member.status !== "removed" &&
+          (member.sourceBotId === bot.botId || member.botId === bot.botId),
+      ),
+  ).length;
+
+  const send = async () => {
+    const text = local.draft.trim();
+    if (text.length === 0 || local.sending || !canSend || isDeleted) return;
+    const submitScope = scopeKey;
+    update({ sending: true, error: null });
+    const result = await sendMessage({
+      environmentId: props.environmentId,
+      input: { botId: props.botId, text },
+    });
+    if (activeScopeRef.current !== submitScope) return;
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      update({ sending: false, error: failure });
+      return;
+    }
+    update({ sending: false, draft: "" });
+  };
+
+  const softDeleteNow = async () => {
+    if (!canRemove || lifecycleBusy) return;
+    const confirmMessage =
+      activeRoomCount > 0
+        ? gt`Delete ${{ name: bot.name }}? Active runs will be stopped and this Bot will be removed from ${plural({ count: activeRoomCount }, { one: part`${{ count: activeRoomCount }} active room`, other: part`${{ count: activeRoomCount }} active rooms` })}. You can restore it later from the deleted Bots view.`
+        : gt`Delete ${{ name: bot.name }}? Active runs will be stopped. You can restore it later from the deleted Bots view.`;
+    const confirmed = await (requestConfirmDialog(
+      confirmMessage,
+      { variant: "destructive" },
+      ownerWindow,
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    setLifecycleBusy(true);
+    update({ error: null });
+    const result = await removeBot({
+      environmentId: props.environmentId,
+      input: { botId: bot.botId, mode: "soft", removeFromRooms: true },
+    });
+    setLifecycleBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      update({ error: failure });
+      return;
+    }
+    roomsQuery?.refresh();
+  };
+
+  const restoreNow = async () => {
+    if (!canRestore || lifecycleBusy) return;
+    setLifecycleBusy(true);
+    update({ error: null });
+    const result = await restoreBot({
+      environmentId: props.environmentId,
+      input: { botId: bot.botId },
+    });
+    setLifecycleBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) update({ error: failure });
+  };
+
+  const hardDeleteNow = async () => {
+    if (!canRemove || lifecycleBusy) return;
+    const confirmed = await (requestConfirmDialog(
+      gt`Permanently delete ${{ name: bot.name }}? Its shared memory and settings will be removed for good and cannot be restored.`,
+      { variant: "destructive" },
+      ownerWindow,
+    ) ?? Promise.resolve(false));
+    if (!confirmed) return;
+    setLifecycleBusy(true);
+    update({ error: null });
+    const result = await removeBot({
+      environmentId: props.environmentId,
+      input: { botId: bot.botId, mode: "hard" },
+    });
+    setLifecycleBusy(false);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) {
+      update({ error: failure });
+      return;
+    }
+    roomsQuery?.refresh();
+    void navigate({ to: "/bots", search: { env: props.environmentId }, replace: true });
+  };
+
   const messages = Option.getOrNull(threadState.data)?.messages ?? [];
   const visibleMessages = messages.filter((message) => message.role !== "system");
 
@@ -174,31 +275,138 @@ export function BotConversationView(props: {
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1">
       <div inert={compactLayout && notesOpen} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-          <h2
-            ref={headingRef}
-            tabIndex={-1}
-            className="min-w-0 flex-1 truncate font-semibold text-lg outline-none"
-          >
-            {bot.name}
-          </h2>
-          {compactLayout ? (
-            <Button
-              ref={notesToggleRef}
-              size="compact"
-              variant={notesOpen ? "secondary" : "outline"}
-              aria-expanded={notesOpen}
-              aria-controls={notesOpen ? notesDrawerId : undefined}
-              aria-label={m(msg("Bot notes"))}
-              title={m(msg("Bot notes"))}
-              onClick={() => setNotesOpen((open) => !open)}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="min-w-0 truncate font-semibold text-lg outline-none"
             >
-              <PanelRightIcon aria-hidden />
-              <span className="sr-only">
-                <T>Bot notes</T>
+              {bot.name}
+            </h2>
+            {isDeleted ? (
+              <span className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-3xs font-medium text-destructive">
+                <T>Deleted</T>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="compact"
+              variant="outline"
+              aria-label={gt`Bot settings`}
+              title={gt`Bot settings`}
+              render={
+                <Link
+                  to="/bots/$botId/settings"
+                  params={{ botId: bot.botId }}
+                  search={{ env: props.environmentId }}
+                />
+              }
+            >
+              <SettingsIcon aria-hidden />
+              <span className={compactLayout ? "sr-only" : undefined}>
+                <T>Settings</T>
               </span>
             </Button>
-          ) : null}
+            {compactLayout ? (
+              <Button
+                ref={notesToggleRef}
+                size="compact"
+                variant={notesOpen ? "secondary" : "outline"}
+                aria-expanded={notesOpen}
+                aria-controls={notesOpen ? notesDrawerId : undefined}
+                aria-label={m(msg("Bot notes"))}
+                title={m(msg("Bot notes"))}
+                onClick={() => setNotesOpen((open) => !open)}
+              >
+                <PanelRightIcon aria-hidden />
+                <span className="sr-only">
+                  <T>Bot notes</T>
+                </span>
+              </Button>
+            ) : null}
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    aria-label={gt`More Bot actions`}
+                    title={gt`More Bot actions`}
+                    disabled={lifecycleBusy || (!canRemove && !canRestore)}
+                  />
+                }
+              >
+                <MoreHorizontalIcon aria-hidden />
+                <span className="sr-only">
+                  <T>More Bot actions</T>
+                </span>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {isDeleted ? (
+                  <>
+                    <MenuItem
+                      disabled={!canRestore || lifecycleBusy}
+                      onClick={() => void restoreNow()}
+                    >
+                      <ArchiveRestoreIcon aria-hidden />
+                      <T>Restore</T>
+                    </MenuItem>
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!canRemove || lifecycleBusy}
+                      onClick={() => void hardDeleteNow()}
+                    >
+                      <Trash2Icon aria-hidden />
+                      <T>Delete permanently</T>
+                    </MenuItem>
+                  </>
+                ) : (
+                  <MenuItem
+                    variant="destructive"
+                    disabled={!canRemove || lifecycleBusy}
+                    onClick={() => void softDeleteNow()}
+                  >
+                    <Trash2Icon aria-hidden />
+                    <T>Delete Bot</T>
+                  </MenuItem>
+                )}
+              </MenuPopup>
+            </Menu>
+          </div>
         </div>
+        {isDeleted ? (
+          <div
+            role="status"
+            data-testid="deleted-bot-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs"
+          >
+            <span className="text-destructive">
+              <T>This Bot has been deleted. Restore it to send new messages.</T>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="compact"
+                disabled={!canRestore || lifecycleBusy}
+                onClick={() => void restoreNow()}
+              >
+                <ArchiveRestoreIcon aria-hidden />
+                <T>Restore</T>
+              </Button>
+              <Button
+                type="button"
+                size="compact"
+                variant="destructive-outline"
+                disabled={!canRemove || lifecycleBusy}
+                onClick={() => void hardDeleteNow()}
+              >
+                <Trash2Icon aria-hidden />
+                <T>Delete permanently</T>
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4">
           {visibleMessages.length === 0 ? (
             <p className="text-muted-foreground text-sm">
@@ -229,9 +437,13 @@ export function BotConversationView(props: {
               className="min-w-0 flex-1"
               rows={2}
               value={local.draft}
-              disabled={local.sending}
+              disabled={local.sending || isDeleted}
               aria-label={m(msg`Message ${{ name: bot.name }}`)}
-              placeholder={m(msg("Send this Bot a message."))}
+              placeholder={
+                isDeleted
+                  ? m(msg("Restore this Bot to send a message."))
+                  : m(msg("Send this Bot a message."))
+              }
               onChange={(event) => update({ draft: event.currentTarget.value })}
               onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -243,7 +455,7 @@ export function BotConversationView(props: {
             <Button
               size="sm"
               onClick={() => void send()}
-              disabled={!canSend || local.sending || local.draft.trim().length === 0}
+              disabled={!canSend || isDeleted || local.sending || local.draft.trim().length === 0}
             >
               <T>Send</T>
             </Button>
@@ -271,13 +483,21 @@ export function BotConversationView(props: {
                   <T>Close</T>
                 </Button>
               </div>
-              <BotMemoryEditor environmentId={props.environmentId} botId={props.botId} />
+              <BotMemoryEditor
+                environmentId={props.environmentId}
+                botId={props.botId}
+                readOnly={isDeleted}
+              />
             </aside>
           </div>
         ) : null
       ) : (
         <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-border/60 p-3">
-          <BotMemoryEditor environmentId={props.environmentId} botId={props.botId} />
+          <BotMemoryEditor
+            environmentId={props.environmentId}
+            botId={props.botId}
+            readOnly={isDeleted}
+          />
         </aside>
       )}
     </div>

@@ -3407,9 +3407,12 @@ export const layerWsRpc = (
         [WS_METHODS.botsUpdate]: (input) => withBots((service) => service.update(input)),
         [WS_METHODS.botsRemove]: (input) => withBots((service) => service.remove(input)),
         [WS_METHODS.botsRestore]: (input) => withBots((service) => service.restore(input)),
+        [WS_METHODS.botsPreviewUpgrade]: (input) =>
+          withBots((service) => service.previewUpgrade(input)),
         [WS_METHODS.botsUpgrade]: (input) => withBots((service) => service.upgrade(input)),
         [WS_METHODS.botsListNotes]: (input) => withBots((service) => service.listNotes(input)),
         [WS_METHODS.botsAddNote]: (input) => withBots((service) => service.addNote(input)),
+        [WS_METHODS.botsUpdateNote]: (input) => withBots((service) => service.updateNote(input)),
         [WS_METHODS.botsRemoveNote]: (input) => withBots((service) => service.removeNote(input)),
         [WS_METHODS.botsSendMessage]: (input) => withBots((service) => service.sendMessage(input)),
         [WS_METHODS.botsRotateSession]: (input) =>
@@ -3474,7 +3477,9 @@ export const layerWsRpc = (
         [WS_METHODS.roomsUnarchive]: (input) =>
           withRoomAction("rooms.unarchive", () => rooms.unarchive(input.roomId)),
         [WS_METHODS.roomsDelete]: (input) =>
-          withRoomAction("rooms.delete", () => rooms.deleteRoom(input.roomId)),
+          withRoomAction("rooms.delete", () =>
+            rooms.deleteRoom(input).pipe(Effect.tap(() => scheduledTasks.notifyChanged)),
+          ),
         [WS_METHODS.roomsResume]: (input) =>
           withRoomAction("rooms.resume", () => rooms.resume(input.roomId)),
         [WS_METHODS.roomsAcceptPending]: (input) =>

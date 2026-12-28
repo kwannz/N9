@@ -321,6 +321,8 @@ export class ScheduledTaskService extends Context.Service<
       id: ScheduledTaskId,
     ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
+    /** Re-emits the task list and wakes due-task checks after external SQL updates (e.g. room delete). */
+    readonly notifyChanged: Effect.Effect<void>;
     /**
      * `linkOrigin` is the linked environment this save works for. A new task keeps it and is paused
      * when that link is revoked. Any other save makes the task this environment's own.
@@ -3577,6 +3579,7 @@ export const layer = Layer.effect(
       find: findTask,
       findSettled,
       subscribeList,
+      notifyChanged,
       upsert,
       setEnabled,
       delete: deleteTask,

@@ -101,6 +101,10 @@ export function createBotEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshBot(registry, target.environmentId, target.input.botId)),
     }),
+    previewUpgrade: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:preview-upgrade",
+      tag: WS_METHODS.botsPreviewUpgrade,
+    }),
     upgrade: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:upgrade",
       tag: WS_METHODS.botsUpgrade,
@@ -112,6 +116,14 @@ export function createBotEnvironmentAtoms<R, E>(
     addNote: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:add-note",
       tag: WS_METHODS.botsAddNote,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSettled: (target, registry) =>
+        Effect.sync(() => refreshNotes(registry, target.environmentId, target.input.botId)),
+    }),
+    updateNote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:bots:update-note",
+      tag: WS_METHODS.botsUpdateNote,
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSettled: (target, registry) =>

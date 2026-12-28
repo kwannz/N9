@@ -2584,6 +2584,19 @@ function OpenCommandPaletteDialog(props: {
     });
     actionItems.push({
       kind: "action",
+      value: "action:bots",
+      searchTerms: ["manage bots", "bot settings", "bots", "bot", "n9 bots", "standalone bot"],
+      title: gt`Manage bots`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/bots",
+          search: primaryEnvironmentId === null ? {} : { env: primaryEnvironmentId },
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
       value: "action:new-bot",
       searchTerms: ["new bot", "bot", "create bot", "add bot", "n9 bots", "custom bot"],
       title: gt`New Bot`,

@@ -87,6 +87,31 @@ vi.mock(
     }) as never,
 );
 
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    useNavigate: () => () => Promise.resolve(),
+    Link: ({
+      children,
+      to,
+      ...rest
+    }: {
+      readonly children?: unknown;
+      readonly to?: unknown;
+      readonly [key: string]: unknown;
+    }) => (
+      <a href={String(to ?? "#")} {...rest}>
+        {children as never}
+      </a>
+    ),
+  } as never;
+});
+
+vi.mock(import("../../confirmDialog"), () => ({
+  requestConfirmDialog: async () => true,
+}));
+
 vi.mock(
   import("./roomAtoms"),
   () =>
@@ -96,7 +121,13 @@ vi.mock(
         listNotes: (input: unknown) => ({ __key: "bot-notes", input }),
         sendMessage: { __key: "sendMessage", permissionAtom: () => Atom.make(true) },
         addNote: { __key: "addNote", permissionAtom: () => Atom.make(true) },
+        updateNote: { __key: "updateNote", permissionAtom: () => Atom.make(true) },
         removeNote: { __key: "removeNote", permissionAtom: () => Atom.make(true) },
+        remove: { __key: "removeBot", permissionAtom: () => Atom.make(true) },
+        restore: { __key: "restoreBot", permissionAtom: () => Atom.make(true) },
+      },
+      roomEnvironment: {
+        list: () => ({ __key: "rooms-list" }),
       },
     }) as never,
 );
@@ -335,5 +366,53 @@ describe("BotConversationView", () => {
     await userEvent.click(page.getByRole("button", { name: "Retry" }));
     await expect.element(page.getByText("keep this")).toBeVisible();
     expect(page.getByRole("button", { name: "Bot notes" }).elements()).toHaveLength(0);
+  });
+
+  it("shows deleted-bot banner, disables composer, and supports Restore/Delete permanently", async () => {
+    state.bot = { ...scout, status: "deleted", deletedAt: "2026-01-02T00:00:00.000Z" };
+    state.botError = null;
+    state.botPending = false;
+    state.messages = [];
+    state.notes = [note];
+    state.calls = [];
+    await using _screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+    );
+    await expect.element(page.getByTestId("deleted-bot-banner")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "Message Scout" })).toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Restore" }));
+    expect(state.calls).toContainEqual({
+      command: "restoreBot",
+      value: { environmentId, input: { botId } },
+    });
+  });
+
+  it("edits a shared memory note inline and displays the 16KiB budget bar", async () => {
+    state.bot = scout;
+    state.botError = null;
+    state.botPending = false;
+    state.messages = [];
+    state.notes = [note];
+    state.calls = [];
+    const container = document.createElement("div");
+    container.style.width = "1000px";
+    container.style.height = "600px";
+    await using _screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+      { container },
+    );
+    await expect.element(page.getByTestId("bot-memory-budget")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Edit" }));
+    const editBox = page.getByRole("textbox", { name: "Edit Bot note" });
+    await userEvent.clear(editBox);
+    await userEvent.type(editBox, "updated memory");
+    await userEvent.click(page.getByRole("button", { name: "Save" }));
+    expect(state.calls).toContainEqual({
+      command: "updateNote",
+      value: {
+        environmentId,
+        input: { botId, noteId: note.noteId, text: "updated memory" },
+      },
+    });
   });
 });

@@ -120,6 +120,7 @@ import {
   BotListNotesResult,
   BotListResult,
   BotNote,
+  BotPreviewUpgradeInput,
   BotRemoveInput,
   BotRemoveNoteInput,
   BotRemoveResult,
@@ -129,6 +130,7 @@ import {
   BotSendMessageInput,
   BotSendMessageResult,
   BotUpdateInput,
+  BotUpdateNoteInput,
   BotUpgradeInput,
 } from "./bot.ts";
 import {
@@ -2149,6 +2151,12 @@ const WsBotsRestoreRpc = Rpc.make(WS_METHODS.botsRestore, {
   error: RoomError,
 });
 
+const WsBotsPreviewUpgradeRpc = Rpc.make(WS_METHODS.botsPreviewUpgrade, {
+  payload: BotPreviewUpgradeInput,
+  success: RoomMemberUpgradePreview,
+  error: RoomError,
+});
+
 const WsBotsUpgradeRpc = Rpc.make(WS_METHODS.botsUpgrade, {
   payload: BotUpgradeInput,
   success: Bot,
@@ -2163,6 +2171,12 @@ const WsBotsListNotesRpc = Rpc.make(WS_METHODS.botsListNotes, {
 
 const WsBotsAddNoteRpc = Rpc.make(WS_METHODS.botsAddNote, {
   payload: BotAddNoteInput,
+  success: BotNote,
+  error: RoomError,
+});
+
+const WsBotsUpdateNoteRpc = Rpc.make(WS_METHODS.botsUpdateNote, {
+  payload: BotUpdateNoteInput,
   success: BotNote,
   error: RoomError,
 });
@@ -3894,9 +3908,11 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsBotsUpdateRpc,
   WsBotsRemoveRpc,
   WsBotsRestoreRpc,
+  WsBotsPreviewUpgradeRpc,
   WsBotsUpgradeRpc,
   WsBotsListNotesRpc,
   WsBotsAddNoteRpc,
+  WsBotsUpdateNoteRpc,
   WsBotsRemoveNoteRpc,
   WsBotsSendMessageRpc,
   WsBotsRotateSessionRpc,

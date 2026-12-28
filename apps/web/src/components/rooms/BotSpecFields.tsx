@@ -1,5 +1,5 @@
 // 职责：Bot 创建与模板编辑共用的字段表单；模型与权限选项来自现有 provider/模型与策略来源。
-// 边界：只渲染可见字段；Avatar、Allowed tools、Skills 不渲染，但草稿中保留原值。
+// 边界：Allowed tools、Skills 不渲染，但草稿中保留原值；支持模型推理等级与头像配置。
 import type {
   EnvironmentId,
   ManagedPolicySummary,
@@ -40,6 +40,7 @@ import {
   resolveBotSpecModel,
   type BotSpecDraft,
 } from "./botSpecDraft";
+import { reasoningChoicesFor, reasoningDescriptorFor, reasoningValueFor } from "./memberModelDraft";
 
 function unavailableModelLabelFor(
   selection: ModelSelection,
@@ -100,6 +101,19 @@ export function BotSpecFields(props: {
   });
   const selectedChoice =
     props.modelChoices.find((choice) => choice.key === resolvedModel.key) ?? null;
+  const reasoningDescriptor =
+    selectedChoice === null ? null : reasoningDescriptorFor(selectedChoice);
+  const reasoningOptions =
+    reasoningDescriptor === null ? [] : reasoningChoicesFor(reasoningDescriptor);
+  const resolvedReasoningValue =
+    props.draft.reasoningValue ??
+    (selectedChoice === null ? null : reasoningValueFor(selectedChoice, resolvedModel.selection));
+  const visibleReasoningOptions =
+    resolvedReasoningValue !== null &&
+    !reasoningOptions.some((option) => option.id === resolvedReasoningValue)
+      ? [...reasoningOptions, { id: resolvedReasoningValue, label: resolvedReasoningValue }]
+      : reasoningOptions;
+  const showReasoning = reasoningDescriptor !== null && visibleReasoningOptions.length > 0;
   const runtimeChoices = botRuntimeModeChoices({
     providers: props.providers,
     selection: resolvedModel.selection,
@@ -171,7 +185,7 @@ export function BotSpecFields(props: {
             <Select
               value={resolvedModel.key}
               disabled={props.disabled}
-              onValueChange={(value) => update({ modelKey: String(value) })}
+              onValueChange={(value) => update({ modelKey: String(value), reasoningValue: null })}
             >
               <SelectTrigger aria-label={gt`Default model`}>
                 <SelectValue>{displayedModelLabel}</SelectValue>
@@ -198,6 +212,34 @@ export function BotSpecFields(props: {
           </>
         )}
       </label>
+      {!showReasoning || reasoningDescriptor === null ? null : (
+        <label className="flex flex-col gap-1.5 text-sm" data-bot-spec-reasoning>
+          <span className="font-medium">
+            <T>Reasoning level</T>
+          </span>
+          <Select
+            value={resolvedReasoningValue ?? visibleReasoningOptions[0]!.id}
+            disabled={props.disabled}
+            onValueChange={(value) => {
+              if (typeof value === "string") update({ reasoningValue: value });
+            }}
+          >
+            <SelectTrigger aria-label={gt`Reasoning level`}>
+              <SelectValue>
+                {visibleReasoningOptions.find((option) => option.id === resolvedReasoningValue)
+                  ?.label ?? reasoningDescriptor.label}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup>
+              {visibleReasoningOptions.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        </label>
+      )}
       <label className="flex flex-col gap-1.5 text-sm">
         <span className="font-medium">
           <T>Default permissions</T>
@@ -280,6 +322,17 @@ export function BotSpecFields(props: {
       </Button>
       {advancedOpen ? (
         <div className="flex flex-col gap-3">
+          <label className="flex flex-col gap-1.5 text-sm">
+            <span className="font-medium">
+              <T>Avatar</T>
+            </span>
+            <Input
+              value={props.draft.avatar ?? props.draft.hidden.avatar ?? ""}
+              disabled={props.disabled}
+              placeholder={gt`Optional: emoji or image URL`}
+              onChange={(event) => update({ avatar: event.currentTarget.value })}
+            />
+          </label>
           <label className="flex flex-col gap-1.5 text-sm">
             <span className="font-medium">
               <T>System prompt</T>

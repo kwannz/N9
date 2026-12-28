@@ -34,6 +34,8 @@ import {
   type BotListNotesInput,
   type BotListNotesResult,
   type BotListResult,
+  type BotPreviewUpgradeInput,
+  type BotStandaloneThreadMeta,
   type ModelSelection,
   type BotRemoveInput,
   type BotRemoveNoteInput,
@@ -44,10 +46,12 @@ import {
   type BotSendMessageInput,
   type BotSendMessageResult,
   type BotUpdateInput,
+  type BotUpdateNoteInput,
   type BotUpgradeInput,
   type OrchestrationMessageContext,
   type RoomActionName,
   RoomMemberOverrides,
+  type RoomMemberUpgradePreview,
   type RoomMemberUpgradeResolution,
 } from "@n9tools/contracts";
 
@@ -73,6 +77,7 @@ import * as ServerSettingsModule from "../serverSettings.ts";
 import {
   applyMemberOverridesToBaseline,
   applyUpgradeResolutions,
+  diffTemplateUpgrade,
   memberThreadRuntimeCeiling,
   resolveEffectiveMemberConfig,
   threadAllowsElevatedRuntimeMode,
@@ -101,6 +106,8 @@ import {
   type ThreadStopRecords,
 } from "../rooms/RoomStop.ts";
 import { collectAndTombstoneRoomDispatchThreads } from "../rooms/roomDispatchThreads.ts";
+import { IsolatedTurnSessionPort } from "../rooms/round/IsolatedTurnSessionPort.ts";
+import { cancelRoomRoundsInTransaction } from "../rooms/round/roomRoundStore.ts";
 
 const UnknownJson = Schema.fromJsonString(Schema.Unknown);
 const decodeUnknownJson = Schema.decodeUnknownSync(UnknownJson);
@@ -184,6 +191,9 @@ interface ClampPlan {
     readonly modelUpdate?: ModelUpdatePlan | undefined;
   } | null;
   readonly stopFences?: ReadonlyArray<ThreadStopFence>;
+  readonly revokeThreads?: ReadonlyArray<ThreadId>;
+  readonly stopIsolatedRooms?: ReadonlyArray<RoomId>;
+  readonly stopReason?: string;
 }
 
 const normalizeBotModel = Effect.fn("BotService.normalizeBotModel")(function* (
@@ -248,9 +258,13 @@ export interface BotServiceShape {
   readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, RoomError>;
   readonly remove: (input: BotRemoveInput) => Effect.Effect<BotRemoveResult, RoomError>;
   readonly restore: (input: BotRestoreInput) => Effect.Effect<Bot, RoomError>;
+  readonly previewUpgrade: (
+    input: BotPreviewUpgradeInput,
+  ) => Effect.Effect<RoomMemberUpgradePreview, RoomError>;
   readonly upgrade: (input: BotUpgradeInput) => Effect.Effect<Bot, RoomError>;
   readonly listNotes: (input: BotListNotesInput) => Effect.Effect<BotListNotesResult, RoomError>;
   readonly addNote: (input: BotAddNoteInput) => Effect.Effect<BotNote, RoomError>;
+  readonly updateNote: (input: BotUpdateNoteInput) => Effect.Effect<BotNote, RoomError>;
   readonly removeNote: (input: BotRemoveNoteInput) => Effect.Effect<boolean, RoomError>;
   readonly sendMessage: (
     input: BotSendMessageInput,
@@ -341,6 +355,64 @@ const botFromRow = Effect.fn("BotService.botFromRow")(function* (row: BotRow) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
+  } satisfies Bot;
+});
+
+const hydrateBotRow = Effect.fn("BotService.hydrateBotRow")(function* (
+  sql: SqlClient.SqlClient,
+  row: BotRow,
+) {
+  const base = yield* botFromRow(row);
+  let standaloneThread: BotStandaloneThreadMeta | null = null;
+  if (row.standalone_thread_id !== null) {
+    const threadRows = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string | null;
+      readonly binding_kind: string;
+    }>`
+      SELECT thread_id, project_id, binding_kind
+      FROM bot_threads
+      WHERE bot_id = ${row.bot_id} AND thread_id = ${row.standalone_thread_id}
+      LIMIT 1
+    `.pipe(Effect.orElseSucceed(() => []));
+    const activeThread = threadRows[0];
+    if (activeThread !== undefined) {
+      standaloneThread = {
+        threadId: ThreadId.make(activeThread.thread_id),
+        projectId:
+          activeThread.project_id === null ? null : ProjectId.make(activeThread.project_id),
+        bindingKind: activeThread.binding_kind === "scratch" ? "scratch" : "mounted",
+      };
+    }
+  }
+  const tplRows = yield* sql<{
+    readonly status: string;
+    readonly head_version: number;
+    readonly source_json: string;
+  }>`
+    SELECT status, head_version, source_json
+    FROM bot_templates
+    WHERE template_id = ${row.template_id}
+    LIMIT 1
+  `.pipe(Effect.orElseSucceed(() => []));
+  let latestTemplateVersion: BotTemplateVersionNumber | null = null;
+  let templateUpgradeAvailable = false;
+  const tpl = tplRows[0];
+  if (tpl !== undefined && tpl.status === "active") {
+    const source = yield* Effect.try({
+      try: () => decodeTemplateSourceJson(tpl.source_json),
+      catch: mapSqlError,
+    }).pipe(Effect.option);
+    if (Option.isSome(source) && source.value.kind !== "bot_snapshot") {
+      latestTemplateVersion = BotTemplateVersionNumber.make(Number(tpl.head_version));
+      templateUpgradeAvailable = Number(tpl.head_version) > Number(row.pinned_version);
+    }
+  }
+  return {
+    ...base,
+    standaloneThread,
+    latestTemplateVersion,
+    templateUpgradeAvailable,
   } satisfies Bot;
 });
 
@@ -799,6 +871,7 @@ const makeBotService = Effect.gen(function* () {
   );
   const maybeMcpRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
   const maybeMcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const maybeIsolatedSessions = yield* Effect.serviceOption(IsolatedTurnSessionPort);
   const writeLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock), () =>
     RoomWriteLock.makeRoomWriteLock(),
   );
@@ -837,7 +910,7 @@ const makeBotService = Effect.gen(function* () {
   const requireBotRow = Effect.fn("BotService.requireBotRow")(function* (botId: string) {
     const row = yield* loadRow(sql, botId);
     if (row === undefined) return yield* fail("not_found", `Bot '${botId}' was not found.`);
-    return yield* botFromRow(row);
+    return yield* hydrateBotRow(sql, row);
   });
 
   const requireActiveBotRow = Effect.fn("BotService.requireActiveBotRow")(function* (
@@ -846,7 +919,7 @@ const makeBotService = Effect.gen(function* () {
     const row = yield* loadRow(sql, botId);
     if (row === undefined) return yield* fail("not_found", `Bot '${botId}' was not found.`);
     if (row.status === "deleted") return yield* fail("conflict", `Bot '${botId}' is deleted.`);
-    return yield* botFromRow(row);
+    return yield* hydrateBotRow(sql, row);
   });
 
   const checkReceipt = (
@@ -1107,8 +1180,6 @@ const makeBotService = Effect.gen(function* () {
   ) {
     const replayed = options.replayed === true;
     const threads = resolveThreads();
-    if (threads === undefined) return;
-    const validationContext = yield* loadModelValidationContext(modelValidationDeps);
     const mcpServices = {
       ...(Option.isSome(maybeProviderSessions)
         ? { providerSessions: maybeProviderSessions.value }
@@ -1116,19 +1187,35 @@ const makeBotService = Effect.gen(function* () {
       ...(Option.isSome(maybeMcpRegistry) ? { mcpRegistry: maybeMcpRegistry.value } : {}),
       ...(Option.isSome(maybeMcpGateway) ? { gateway: maybeMcpGateway.value } : {}),
     };
-    for (const fence of plan.stopFences ?? []) {
-      yield* executeThreadStop({
-        fence,
-        effectId: roomStopEffectId(fence),
-        threads,
-        ...mcpServices,
-        stopDelegatedTasks: true,
-        reason: "Bot configuration changed",
-        waitTimeoutMs: ROOM_STOP_WAIT_TIMEOUT_MS,
-      }).pipe(
-        Effect.catchCause(() => Effect.succeed({ status: "unconfirmed" as const, forced: false })),
-      );
+    if (Option.isSome(maybeIsolatedSessions)) {
+      for (const roomId of plan.stopIsolatedRooms ?? []) {
+        yield* maybeIsolatedSessions.value
+          .stopSessionsForRoom(roomId)
+          .pipe(Effect.orElseSucceed(() => []));
+      }
     }
+    if (threads !== undefined) {
+      for (const fence of plan.stopFences ?? []) {
+        yield* executeThreadStop({
+          fence,
+          effectId: roomStopEffectId(fence),
+          threads,
+          ...mcpServices,
+          stopDelegatedTasks: true,
+          reason: plan.stopReason ?? "Bot configuration changed",
+          waitTimeoutMs: ROOM_STOP_WAIT_TIMEOUT_MS,
+        }).pipe(
+          Effect.catchCause(() =>
+            Effect.succeed({ status: "unconfirmed" as const, forced: false }),
+          ),
+        );
+      }
+    }
+    for (const threadId of plan.revokeThreads ?? []) {
+      yield* revokeThreadMcpAccess(threadId, mcpServices).pipe(Effect.ignore);
+    }
+    if (threads === undefined) return;
+    const validationContext = yield* loadModelValidationContext(modelValidationDeps);
     for (const entry of plan.memberships) {
       const live = yield* readRuntimeModeContext(entry.roomId, entry.instanceId);
       const modeSyncAllowed =
@@ -1531,7 +1618,7 @@ const makeBotService = Effect.gen(function* () {
             ORDER BY name_key ASC, bot_id ASC
           `
     ).pipe(Effect.mapError(mapSqlError));
-    const bots = yield* Effect.forEach(rows, botFromRow);
+    const bots = yield* Effect.forEach(rows, (row) => hydrateBotRow(sql, row));
     return { bots };
   });
 
@@ -1643,7 +1730,7 @@ const makeBotService = Effect.gen(function* () {
           `.pipe(Effect.mapError(mapSqlError));
         yield* seedNotes(sql, botId, template.spec, input.copySeedNotes ?? true, now);
         return {
-          value: yield* botFromRow({
+          value: yield* hydrateBotRow(sql, {
             bot_id: botId,
             name,
             name_key: name.toLowerCase(),
@@ -1735,7 +1822,7 @@ const makeBotService = Effect.gen(function* () {
               threads: resolveThreads(),
               validationDeps: modelValidationDeps,
             });
-            const bot = yield* botFromRow({
+            const bot = yield* hydrateBotRow(sql, {
               ...row,
               name: nextName,
               name_key: nextName.toLowerCase(),
@@ -1769,41 +1856,138 @@ const makeBotService = Effect.gen(function* () {
     );
   });
 
+  const captureFenceForThread = Effect.fn("BotService.captureFenceForThread")(function* (
+    threadId: ThreadId,
+    roomMeta?: {
+      readonly roomId: RoomId;
+      readonly epoch: number;
+      readonly routeGeneration: number;
+    },
+  ) {
+    const threads = resolveThreads();
+    const read =
+      threads === undefined
+        ? { records: null, captureUnknown: true as const }
+        : yield* threads
+            .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+            .pipe(
+              Effect.map((records) => ({ records, captureUnknown: false as const })),
+              Effect.catchCause(() =>
+                Effect.succeed({ records: null, captureUnknown: true as const }),
+              ),
+            );
+    return captureThreadStopFence({
+      threadId,
+      records: read.records as unknown as ThreadStopRecords,
+      captureUnknown: read.captureUnknown,
+      ...(roomMeta === undefined ? {} : roomMeta),
+    });
+  });
+
+  const filterRouteStateArray = (
+    raw: string,
+    instanceId: string,
+    keys: ReadonlyArray<string>,
+    checkAuthorInstance = false,
+  ): string => {
+    try {
+      const parsed = decodeUnknownJson(raw);
+      if (!Array.isArray(parsed)) return raw;
+      const kept = parsed.filter((entry) => {
+        if (typeof entry !== "object" || entry === null) return true;
+        const rec = entry as Record<string, unknown>;
+        if (keys.some((k) => rec[k] === instanceId)) return false;
+        if (checkAuthorInstance) {
+          const author = rec["author"];
+          if (
+            typeof author === "object" &&
+            author !== null &&
+            (author as Record<string, unknown>)["kind"] === "bot" &&
+            (author as Record<string, unknown>)["instanceId"] === instanceId
+          ) {
+            return false;
+          }
+        }
+        return true;
+      });
+      return encodeUnknownJson(kept);
+    } catch {
+      return raw;
+    }
+  };
+
   const remove: BotServiceShape["remove"] = Effect.fn("BotService.remove")(function* (input) {
     yield* authorize(BOT_WS_METHODS.botsRemove);
     const mode = input.mode ?? "soft";
+    const removeFromRooms = input.removeFromRooms ?? true;
     return yield* lockBot(input.botId, () =>
       Effect.gen(function* () {
         const outcome = yield* withReceiptOutcome<BotRemoveResult>({
           commandId: input.commandId,
           scopeId: input.botId,
           action: BOT_WS_METHODS.botsRemove,
-          requestPayload: { botId: input.botId, mode },
+          requestPayload: { botId: input.botId, mode, removeFromRooms },
           execute: Effect.fnUntraced(function* (now) {
             const row = yield* loadRow(sql, input.botId);
             if (row === undefined)
               return yield* fail("not_found", `Bot '${input.botId}' was not found.`);
-            yield* sql`
-              DELETE FROM room_member_pending_model_sync
-              WHERE thread_id IN (
-                SELECT thread_id FROM bot_threads WHERE bot_id = ${input.botId}
-              )
-                 OR thread_id = (
-                   SELECT standalone_thread_id FROM bots
-                   WHERE bot_id = ${input.botId} AND standalone_thread_id IS NOT NULL
-                 )
+
+            const activeStandaloneRows = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM bot_threads
+              WHERE bot_id = ${input.botId} AND status = 'active'
             `.pipe(Effect.mapError(mapSqlError));
+            const standaloneThreadIds = Array.from(
+              new Set([
+                ...activeStandaloneRows.map((entry) => entry.thread_id),
+                ...(row.standalone_thread_id === null ? [] : [row.standalone_thread_id]),
+              ]),
+            )
+              .filter((threadId) => !threadId.startsWith("pending:"))
+              .map((threadId) => ThreadId.make(threadId));
+
+            const stopFences: Array<ThreadStopFence> = [];
+            const revokeThreads: Array<ThreadId> = [...standaloneThreadIds];
+            const stopIsolatedRooms: Array<RoomId> = [];
+
+            const captureAndPersistStandaloneStops = Effect.gen(function* () {
+              for (const threadId of standaloneThreadIds) {
+                const fence = yield* captureFenceForThread(threadId);
+                stopFences.push(fence);
+                yield* persistThreadStopIntent(sql, fence, {
+                  stopDelegatedTasks: true,
+                  reason: "Bot deleted",
+                  nowIso: now,
+                }).pipe(Effect.mapError(mapSqlError));
+              }
+            });
+
             if (mode === "hard") {
               const bound = yield* sql<{ readonly instance_id: string }>`
                   SELECT instance_id FROM room_member_instances
-                  WHERE source_bot_id = ${input.botId} LIMIT 1
+                  WHERE source_bot_id = ${input.botId} AND status <> 'removed' LIMIT 1
                 `.pipe(Effect.mapError(mapSqlError));
               if (bound.length > 0) {
                 return yield* fail(
                   "conflict",
-                  `Bot '${input.botId}' still has room memberships and cannot be hard-deleted.`,
+                  `Bot '${input.botId}' still has active room memberships and cannot be hard-deleted.`,
                 );
               }
+              yield* captureAndPersistStandaloneStops;
+              yield* sql`
+                DELETE FROM room_member_pending_model_sync
+                WHERE thread_id IN (
+                  SELECT thread_id FROM bot_threads WHERE bot_id = ${input.botId}
+                )
+                   OR thread_id = (
+                     SELECT standalone_thread_id FROM bots
+                     WHERE bot_id = ${input.botId} AND standalone_thread_id IS NOT NULL
+                   )
+              `.pipe(Effect.mapError(mapSqlError));
+              yield* sql`
+                UPDATE room_member_instances
+                SET source_bot_id = NULL
+                WHERE source_bot_id = ${input.botId} AND status = 'removed'
+              `.pipe(Effect.mapError(mapSqlError));
               yield* sql`DELETE FROM bot_memory_notes WHERE bot_id = ${input.botId}`.pipe(
                 Effect.mapError(mapSqlError),
               );
@@ -1814,19 +1998,211 @@ const makeBotService = Effect.gen(function* () {
                 Effect.mapError(mapSqlError),
               );
               yield* deleteSnapshotTemplateIfUnreferenced(sql, row.template_id);
-              return { value: { botId: input.botId, mode: "hard" as const, deletedAt: null } };
-            }
-            if (row.status === "deleted") {
               return {
-                value: { botId: input.botId, mode: "soft" as const, deletedAt: row.deleted_at },
+                value: { botId: input.botId, mode: "hard" as const, deletedAt: null },
+                ...(stopFences.length > 0 || revokeThreads.length > 0
+                  ? {
+                      postCommit: {
+                        botId: input.botId,
+                        memberships: [],
+                        standalone: null,
+                        stopFences,
+                        revokeThreads,
+                        stopReason: "Bot deleted",
+                      },
+                    }
+                  : {}),
               };
             }
-            yield* sql`UPDATE bots SET status = 'deleted', deleted_at = ${now}, updated_at = ${now} WHERE bot_id = ${input.botId}`.pipe(
-              Effect.mapError(mapSqlError),
-            );
-            return { value: { botId: input.botId, mode: "soft" as const, deletedAt: now } };
+
+            yield* sql`
+              DELETE FROM room_member_pending_model_sync
+              WHERE thread_id IN (
+                SELECT thread_id FROM bot_threads WHERE bot_id = ${input.botId}
+              )
+                 OR thread_id = (
+                   SELECT standalone_thread_id FROM bots
+                   WHERE bot_id = ${input.botId} AND standalone_thread_id IS NOT NULL
+                 )
+            `.pipe(Effect.mapError(mapSqlError));
+            yield* captureAndPersistStandaloneStops;
+
+            if (removeFromRooms) {
+              const activeMemberships = yield* sql<{
+                readonly room_id: string;
+                readonly instance_id: string;
+                readonly epoch: number;
+                readonly route_generation: number;
+              }>`
+                SELECT rmi.room_id, rmi.instance_id, r.epoch, r.route_generation
+                FROM room_member_instances rmi
+                JOIN rooms r ON r.room_id = rmi.room_id
+                WHERE rmi.source_bot_id = ${input.botId} AND rmi.status <> 'removed'
+              `.pipe(Effect.mapError(mapSqlError));
+
+              if (activeMemberships.length > 0) {
+                const seqRows = yield* sql<{ readonly seq: number }>`
+                  SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
+                `.pipe(Effect.orElseSucceed(() => [{ seq: 0 }]));
+                const removedAtSequence = seqRows[0]?.seq ?? 0;
+
+                for (const membership of activeMemberships) {
+                  const roomId = RoomId.make(membership.room_id);
+                  const routeRows = yield* sql<{
+                    readonly pending_json: string;
+                    readonly open_asks_json: string;
+                    readonly open_tells_json: string;
+                  }>`
+                    SELECT pending_json, open_asks_json, open_tells_json
+                    FROM room_route_state
+                    WHERE room_id = ${roomId}
+                    LIMIT 1
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  yield* sql`
+                    UPDATE room_member_instances
+                    SET
+                      status = 'removed',
+                      removed_at = ${now},
+                      removed_at_sequence = ${removedAtSequence},
+                      current_thread_id = NULL,
+                      updated_at = ${now}
+                    WHERE room_id = ${roomId} AND instance_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  const ownedThreads = yield* sql<{ readonly thread_id: string }>`
+                    SELECT thread_id
+                    FROM room_instance_threads
+                    WHERE room_id = ${roomId} AND instance_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  yield* sql`
+                    UPDATE room_instance_threads
+                    SET binding_status = 'detached'
+                    WHERE room_id = ${roomId} AND instance_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  let memberThreadsToStop: Array<string> = ownedThreads.map((t) => t.thread_id);
+                  for (const owned of ownedThreads) {
+                    if (!owned.thread_id.startsWith("pending:")) {
+                      revokeThreads.push(ThreadId.make(owned.thread_id));
+                      yield* sql`
+                        INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                          thread_id, room_id, instance_id, deleted_at
+                        ) VALUES (${owned.thread_id}, ${roomId}, ${membership.instance_id}, ${now})
+                      `.pipe(Effect.mapError(mapSqlError));
+                    }
+                    yield* sql`
+                      DELETE FROM room_timeline_run_owners
+                      WHERE room_id = ${roomId} AND thread_id = ${owned.thread_id}
+                    `.pipe(Effect.mapError(mapSqlError));
+                  }
+
+                  yield* sql`
+                    DELETE FROM room_member_pending_model_sync
+                    WHERE room_id = ${roomId} AND instance_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+                  yield* sql`
+                    DELETE FROM room_member_pending_mode_raise
+                    WHERE room_id = ${roomId} AND instance_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+                  yield* sql`
+                    DELETE FROM room_delivered_entries
+                    WHERE room_id = ${roomId} AND member_id = ${membership.instance_id}
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  if (routeRows[0] !== undefined) {
+                    yield* sql`
+                      UPDATE room_route_state
+                      SET
+                        pending_json = ${filterRouteStateArray(routeRows[0].pending_json, membership.instance_id, ["targetMemberId", "senderMemberId"], true)},
+                        open_asks_json = ${filterRouteStateArray(routeRows[0].open_asks_json, membership.instance_id, ["targetMemberId", "askerMemberId"])},
+                        open_tells_json = ${filterRouteStateArray(routeRows[0].open_tells_json, membership.instance_id, ["targetMemberId", "senderMemberId"])},
+                        updated_at = ${now}
+                      WHERE room_id = ${roomId}
+                    `.pipe(Effect.mapError(mapSqlError));
+                  }
+
+                  yield* sql`
+                    UPDATE rooms
+                    SET route_generation = route_generation + 1, updated_at = ${now}
+                    WHERE room_id = ${roomId}
+                  `.pipe(Effect.mapError(mapSqlError));
+
+                  const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                    roomId,
+                    nowIso: now,
+                  }).pipe(Effect.mapError(mapSqlError));
+                  if (roomDispatchRows.length > 0) {
+                    memberThreadsToStop = [
+                      ...new Set([
+                        ...memberThreadsToStop,
+                        ...roomDispatchRows.map((entry) => entry.thread_id),
+                      ]),
+                    ];
+                  }
+
+                  const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                    roomId,
+                    stopReason: "member_removed",
+                    nowIso: now,
+                    onlyInvolvingInstanceId: membership.instance_id,
+                  }).pipe(Effect.mapError(mapSqlError));
+                  if (cancelledRounds.cancelledRoundIds.length > 0) {
+                    stopIsolatedRooms.push(roomId);
+                  }
+                  if (cancelledRounds.affectedThreadIds.length > 0) {
+                    memberThreadsToStop = [
+                      ...new Set([...memberThreadsToStop, ...cancelledRounds.affectedThreadIds]),
+                    ];
+                  }
+
+                  const nextRouteGeneration = membership.route_generation + 1;
+                  for (const threadId of memberThreadsToStop) {
+                    if (threadId.startsWith("pending:")) continue;
+                    const fence = yield* captureFenceForThread(ThreadId.make(threadId), {
+                      roomId,
+                      epoch: membership.epoch,
+                      routeGeneration: nextRouteGeneration,
+                    });
+                    stopFences.push(fence);
+                    yield* persistThreadStopIntent(sql, fence, {
+                      stopDelegatedTasks: true,
+                      reason: "Bot deleted",
+                      nowIso: now,
+                    }).pipe(Effect.mapError(mapSqlError));
+                  }
+                }
+              }
+            }
+
+            if (row.status !== "deleted") {
+              yield* sql`UPDATE bots SET status = 'deleted', deleted_at = ${now}, updated_at = ${now} WHERE bot_id = ${input.botId}`.pipe(
+                Effect.mapError(mapSqlError),
+              );
+            }
+            const deletedAt = row.status === "deleted" ? row.deleted_at : now;
+            return {
+              value: { botId: input.botId, mode: "soft" as const, deletedAt },
+              ...(stopFences.length > 0 || revokeThreads.length > 0 || stopIsolatedRooms.length > 0
+                ? {
+                    postCommit: {
+                      botId: input.botId,
+                      memberships: [],
+                      standalone: null,
+                      stopFences,
+                      revokeThreads: Array.from(new Set(revokeThreads)),
+                      stopIsolatedRooms: Array.from(new Set(stopIsolatedRooms)),
+                      stopReason: "Bot deleted",
+                    },
+                  }
+                : {}),
+            };
           }),
         });
+        if (outcome.postCommit !== undefined) {
+          yield* applyClampPlan(outcome.postCommit, { replayed: outcome.replayed });
+        }
         return outcome.value;
       }),
     );
@@ -1863,7 +2239,7 @@ const makeBotService = Effect.gen(function* () {
                     name_key = ${nextName.toLowerCase()}, updated_at = ${now}
                 WHERE bot_id = ${input.botId}
               `.pipe(Effect.mapError(mapSqlError));
-            const bot = yield* botFromRow({
+            const bot = yield* hydrateBotRow(sql, {
               ...row,
               name: nextName,
               name_key: nextName.toLowerCase(),
@@ -1911,6 +2287,20 @@ const makeBotService = Effect.gen(function* () {
       }),
     );
   });
+
+  const previewUpgrade: BotServiceShape["previewUpgrade"] = Effect.fn("BotService.previewUpgrade")(
+    function* (input) {
+      yield* authorize(BOT_WS_METHODS.botsPreviewUpgrade);
+      const bot = yield* requireActiveBotRow(input.botId);
+      const template = yield* loadTemplate(sql, bot.templateId, input.targetVersion);
+      return diffTemplateUpgrade(bot.baseline, template.spec, bot.overrides, {
+        roomCeiling: "full-access",
+        ...(serverSettings.managedPolicy?.limits?.maxRuntimeMode === undefined
+          ? {}
+          : { orgCeiling: serverSettings.managedPolicy.limits.maxRuntimeMode }),
+      });
+    },
+  );
 
   const upgrade: BotServiceShape["upgrade"] = Effect.fn("BotService.upgrade")(function* (input) {
     yield* authorize(BOT_WS_METHODS.botsUpgrade);
@@ -1990,7 +2380,7 @@ const makeBotService = Effect.gen(function* () {
               threads: resolveThreads(),
               validationDeps: modelValidationDeps,
             });
-            const bot = yield* botFromRow({
+            const bot = yield* hydrateBotRow(sql, {
               ...row,
               pinned_version: template.version,
               baseline_json: nextBaselineJson,
@@ -2077,6 +2467,56 @@ const makeBotService = Effect.gen(function* () {
     });
     return outcome.value;
   });
+
+  const updateNote: BotServiceShape["updateNote"] = Effect.fn("BotService.updateNote")(
+    function* (input) {
+      yield* authorize(BOT_WS_METHODS.botsUpdateNote);
+      const outcome = yield* withReceiptOutcome<BotNote>({
+        commandId: input.commandId,
+        scopeId: input.botId,
+        action: BOT_WS_METHODS.botsUpdateNote,
+        requestPayload: {
+          botId: input.botId,
+          noteId: input.noteId,
+          text: input.text.trim(),
+        },
+        execute: Effect.fnUntraced(function* () {
+          const row = yield* loadRow(sql, input.botId);
+          if (row === undefined)
+            return yield* fail("not_found", `Bot '${input.botId}' was not found.`);
+          if (row.status === "deleted")
+            return yield* fail("conflict", `Bot '${input.botId}' is deleted.`);
+          const text = input.text.trim();
+          if (text.length === 0) return yield* fail("invalid_request", "Bot memory text is empty.");
+          const notes = yield* readBotNotes(input.botId);
+          const existing = notes.find((note) => note.noteId === input.noteId);
+          if (existing === undefined) {
+            return yield* fail("not_found", `Bot note '${input.noteId}' was not found.`);
+          }
+          if (notes.some((note) => note.noteId !== input.noteId && note.text === text)) {
+            return yield* fail("conflict", "An identical Bot memory note already exists.");
+          }
+          const otherBytes = notes
+            .filter((note) => note.noteId !== input.noteId)
+            .reduce((sum, note) => sum + byteLength(note.text), 0);
+          if (otherBytes + byteLength(text) > BOT_MEMORY_MAX_BYTES) {
+            return yield* fail(
+              "invalid_request",
+              `Bot memory is limited to ${BOT_MEMORY_MAX_BYTES} bytes.`,
+            );
+          }
+          yield* sql`
+            UPDATE bot_memory_notes
+            SET text = ${text}
+            WHERE note_id = ${input.noteId} AND bot_id = ${input.botId}
+          `.pipe(Effect.mapError(mapSqlError));
+          return { value: { ...existing, text } };
+        }),
+      });
+      return outcome.value;
+    },
+  );
+
   const removeNote: BotServiceShape["removeNote"] = Effect.fn("BotService.removeNote")(
     function* (input) {
       yield* authorize(BOT_WS_METHODS.botsRemoveNote);
@@ -2259,9 +2699,11 @@ const makeBotService = Effect.gen(function* () {
     update,
     remove,
     restore,
+    previewUpgrade,
     upgrade,
     listNotes,
     addNote,
+    updateNote,
     removeNote,
     sendMessage,
     rotateSession,
