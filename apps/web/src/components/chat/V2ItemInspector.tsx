@@ -1,4 +1,5 @@
-import { T, Var, useGT } from "gt-react";
+import { serverTextLabel } from "@n9tools/client-runtime/contract-labels";
+import { T, Var, useGT, useMessages } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
   EnvironmentId,
@@ -97,6 +98,10 @@ function SyntaxTokens({
 
 const monoClassName =
   "font-mono text-(length:--font-size-code,var(--text-2xs)) leading-relaxed whitespace-pre-wrap break-words select-text";
+
+function NoticeText({ message }: { message: string }) {
+  return <StructuredValue value={serverTextLabel(message, useMessages())} />;
+}
 
 function StructuredValue({
   value,
@@ -570,7 +575,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           output={outputState.output ?? (outputState.empty ? item.summary : null)}
         />
       ) : null}
-      {item.type === "system_notice" ? <StructuredValue value={item.message} /> : null}
+      {item.type === "system_notice" ? <NoticeText message={item.message} /> : null}
       {item.type === "error" ? <StructuredValue value={item.failure.message} /> : null}
       {item.type === "todo_list" ? (
         <StructuredValue

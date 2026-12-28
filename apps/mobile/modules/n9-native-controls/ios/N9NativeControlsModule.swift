@@ -42,6 +42,7 @@ public final class N9NativeControlsModule: Module {
       ViewName("SidebarTabBar")
       Events("onSelectionChange", "onCompose")
       Prop("tabs") { (view: N9SidebarTabBarView, value: [String]) in view.tabs = value }
+      Prop("tabLabels") { (view: N9SidebarTabBarView, value: [String]) in view.tabLabels = value }
       Prop("selectedTab") { (view: N9SidebarTabBarView, value: String) in view.selectedTab = value }
       Prop("selectedColor") { (view: N9SidebarTabBarView, value: UIColor) in view.selectedColor = value }
       Prop("showsCompose") { (view: N9SidebarTabBarView, value: Bool) in view.showsCompose = value }

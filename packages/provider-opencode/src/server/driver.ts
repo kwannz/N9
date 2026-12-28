@@ -2,6 +2,7 @@ import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/sna
 import {
   ProviderDriverKind,
   settingsSecretLiteral,
+  type ServerProvider,
   type ServerProviderModel,
 } from "@n9tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
@@ -64,6 +65,8 @@ import {
 } from "./status.ts";
 import { makeManagedServerProvider } from "@n9tools/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { withoutProjectConfig } from "./projectIsolation.ts";
+import { openCodeProjectStartsPrograms } from "./projectPrograms.ts";
 import {
   makeOpenCodeRuntimeProbe,
   probeOpenCodeRuntime,
@@ -394,21 +397,28 @@ export const OpenCodeDriver: ProviderDriver<
           config: effectiveConfig,
         }),
     });
-    const openCode2Server = yield* OpenCode2Server.make({
-      binaryPath: effectiveConfig.binaryPath,
-      serverUrl: effectiveConfig.serverUrl,
-      serverPassword: effectiveConfig.serverPassword,
-      directory: host.paths.cwd,
-      environment: processEnv,
-    }).pipe(
-      Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
-      Effect.provideService(
-        OpenCode2Client.OpenCode2Client,
-        yield* OpenCode2Client.makeLazy.pipe(
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-        ),
-      ),
+    // `n9` can be started inside a clone, whose settings OpenCode would load to list its models.
+    // Models a project defines come from the scan of its own folder.
+    const machineCwd = host.paths.providerStatusCacheDir;
+    const openCode2Client = yield* OpenCode2Client.makeLazy.pipe(
+      Effect.provideService(HttpClient.HttpClient, httpClient),
     );
+    const makeOpenCode2Server = (environment: NodeJS.ProcessEnv) =>
+      OpenCode2Server.make({
+        binaryPath: effectiveConfig.binaryPath,
+        serverUrl: effectiveConfig.serverUrl,
+        serverPassword: effectiveConfig.serverPassword,
+        directory: machineCwd,
+        environment,
+      }).pipe(
+        Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, openCodeRuntime),
+        Effect.provideService(OpenCode2Client.OpenCode2Client, openCode2Client),
+      );
+    const openCode2Server = yield* makeOpenCode2Server(processEnv);
+    const isolatedOpenCode2Server =
+      effectiveConfig.serverUrl.trim().length > 0
+        ? undefined
+        : yield* makeOpenCode2Server(withoutProjectConfig(processEnv));
     const openCodeV2Adapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
@@ -416,7 +426,7 @@ export const OpenCodeDriver: ProviderDriver<
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("./v2/adapter.ts"),
       create: ({ make }) =>
-        make(instanceId).pipe(
+        make(instanceId, isolatedOpenCode2Server).pipe(
           Effect.provideService(OpenCode2Server.OpenCode2Server, openCode2Server),
         ),
     });
@@ -429,7 +439,7 @@ export const OpenCodeDriver: ProviderDriver<
     const catalogWatch = yield* makeOpenCode2CatalogWatch(processEnv);
     // An external server may not have the host's cwd; without a location it uses its own default.
     const machineDirectory = (connection: OpenCode2Server.OpenCode2Connection) =>
-      connection.external ? undefined : host.paths.cwd;
+      connection.external ? undefined : machineCwd;
     const followMachineCatalog = (connection: OpenCode2Server.OpenCode2Connection) =>
       catalogWatch.follow(
         connection.url,
@@ -566,7 +576,7 @@ export const OpenCodeDriver: ProviderDriver<
       );
     const serverOwner = yield* OpenCodeServerOwner.make({
       binaryPath: effectiveConfig.binaryPath,
-      directory: host.paths.cwd,
+      directory: machineCwd,
       ...(effectiveConfig.serverPassword ? { serverPassword: effectiveConfig.serverPassword } : {}),
       environment: processEnv,
     });
@@ -651,7 +661,7 @@ export const OpenCodeDriver: ProviderDriver<
             : Effect.void,
         provider: checkOpenCodeProviderStatus(
           effectiveConfig,
-          host.paths.cwd,
+          machineCwd,
           runtimeProbe.refresh,
           loadOpenCode2Models,
           processEnv,
@@ -714,6 +724,22 @@ export const OpenCodeDriver: ProviderDriver<
           ...commandInventory,
         })),
       );
+    // Opening a composer asks for a workspace before anybody sends a message, and OpenCode starts a
+    // project's MCP servers and plugins to answer. Such a project gets the machine's lists instead.
+    const mayScanProject = (cwd: string) =>
+      host.trustsFolder(cwd, DRIVER_KIND).pipe(
+        Effect.flatMap((trusted) =>
+          trusted
+            ? Effect.map(openCodeProjectStartsPrograms(cwd), (starts) => !starts)
+            : Effect.succeed(false),
+        ),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, pathService),
+      );
+    const unlessProjectStartsPrograms =
+      (cwd: string) =>
+      <E, R>(scan: Effect.Effect<ServerProvider, E, R>) =>
+        Effect.flatMap(mayScanProject(cwd), (may) => (may ? scan : snapshot.getSnapshot));
     const loadWorkspaceForCwd = (cwd: string) =>
       effectiveConfig.serverUrl.trim().length > 0
         ? Effect.scoped(
@@ -900,6 +926,7 @@ export const OpenCodeDriver: ProviderDriver<
                             Effect.tap((settled) =>
                               catalogWatch.follow(url, events, read, {
                                 cwd,
+                                mayRead: mayScanProject(cwd),
                                 ...Option.match(settled, {
                                   onNone: () => ({}),
                                   onSome: (catalog) => ({ settled: catalog }),
@@ -974,14 +1001,22 @@ export const OpenCodeDriver: ProviderDriver<
                   ),
                 }),
               ),
+              unlessProjectStartsPrograms(cwd),
             ),
       workspaceRescans: Stream.merge(catalogWatch.rescans, Stream.fromQueue(skillRescans)),
       invalidateCaches: openCode2Server.forget,
       // On Windows a running server locks the executable the installer must replace.
-      beforeUpdate: Effect.all([serverOwner.closeIdle, openCode2Server.closeIdle], {
-        concurrency: "unbounded",
-        discard: true,
-      }),
+      beforeUpdate: Effect.all(
+        [
+          serverOwner.closeIdle,
+          openCode2Server.closeIdle,
+          isolatedOpenCode2Server?.closeIdle ?? Effect.void,
+        ],
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      ),
       afterUpdate,
       orchestrationAdapter,
       textGeneration,

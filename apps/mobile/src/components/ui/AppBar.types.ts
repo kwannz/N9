@@ -91,6 +91,8 @@ export interface AppBarProps {
    */
   readonly refresh?: Pick<AppBarAction, "accessibilityLabel" | "disabled" | "onPress">;
   readonly menus?: ReadonlyArray<AppBarMenu>;
+  /** iOS: on a phone, actions and menus share one menu, so the title keeps its room. */
+  readonly groupsTrailingOnPhone?: boolean;
   readonly search?: AppBarSearch;
   readonly onBack?: () => void;
   /** Back runs `onBack` and swipe-back is off, so a `usePreventRemove` guard sees it first. */

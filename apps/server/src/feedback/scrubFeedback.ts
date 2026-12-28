@@ -1,12 +1,11 @@
+import { SECRET_PATTERNS } from "@n9tools/shared/secretRedaction";
+
 const FEEDBACK_TEXT_MAX_CHARS = 300;
 
 const REDACTED = "[redacted]";
 
 const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 
-const TOKEN_PREFIX =
-  /\b(?:sk-|sk_live_|pk_live_|rk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xapp-|npm_|hf_|AIza|AKIA|ASIA)[A-Za-z0-9_-]{8,}/gu;
-const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;
 // Where an absolute path starts: `/a/`, `~/` or `~\`, `file://`, a drive, UNC, or a redacted known
@@ -111,7 +110,19 @@ export function scrubFeedbackText(
     ),
   ].map((value) => new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(value)}(?![A-Za-z0-9_])`, "gu"));
   // Secrets and known values on the original text, before either can break the other's match.
-  scrubbed = redactAll(scrubbed, [CREDENTIAL_URL, TOKEN_PREFIX, JWT, EMAIL, ...known])
+  scrubbed = redactAll(scrubbed, [
+    CREDENTIAL_URL,
+    SECRET_PATTERNS.TOKEN_PREFIX,
+    SECRET_PATTERNS.JWT,
+    EMAIL,
+    // Shared whole-span credential patterns the known-value/entropy passes can miss: a short
+    // low-entropy Cookie or Authorization value, a PEM block, or a compound key=value.
+    SECRET_PATTERNS.AUTHORIZATION_HEADER,
+    SECRET_PATTERNS.COOKIE_HEADER,
+    SECRET_PATTERNS.PRIVATE_KEY_BLOCK,
+    SECRET_PATTERNS.SECRET_KV,
+    ...known,
+  ])
     .replaceAll(QUOTED_PATH, (quoted) => `${quoted[0]}${REDACTED}${quoted[0]}`)
     .replaceAll(PATH, REDACTED)
     .replaceAll(LONG_RUN, (run) =>

@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { BearerConnectionProfile } from "./catalog.ts";
@@ -41,10 +42,36 @@ const target = {
 
 describe("SSH route onboarding", () => {
   it.effect.each([
-    { failure: "ConnectionBlockedError", provisionedId: EnvironmentId.make("different-machine") },
-  ] as const)("releases the unsaved route after $failure", ({ failure, provisionedId }) =>
+    {
+      name: "changes nothing on the host when this device cannot save",
+      failure: "ConnectionPersistenceError",
+      writable: false,
+      provisionedId: environmentId,
+      expected: [],
+    },
+    {
+      name: "signs out and closes the tunnel when saving fails after all",
+      failure: "ConnectionPersistenceError",
+      writable: true,
+      provisionedId: environmentId,
+      expected: ["provision", "end bearer-token at http://127.0.0.1:3201", "keep tunnel: false"],
+    },
+    {
+      name: "signs out and closes the tunnel when the host is another machine",
+      failure: "ConnectionBlockedError",
+      writable: true,
+      provisionedId: EnvironmentId.make("different-machine"),
+      expected: ["provision", "end bearer-token at http://127.0.0.1:3201", "keep tunnel: false"],
+    },
+  ] as const)("$name", ({ failure, writable, provisionedId, expected }) =>
     Effect.gen(function* () {
-      const settlements: boolean[] = [];
+      const steps: string[] = [];
+      const storageUnavailable = Effect.fail(
+        new Persistence.ConnectionPersistenceError({
+          operation: "register-connection",
+          message: "Storage unavailable",
+        }),
+      );
       const dependencies = Layer.mergeAll(
         Layer.succeed(ClientCapabilities.ClientPresentation, { metadata: {} }),
         FetchHttpClient.layer,
@@ -54,13 +81,8 @@ describe("SSH route onboarding", () => {
           listPinned: Effect.succeed([]),
         }),
         Layer.mock(Persistence.ConnectionRegistrationStore)({
-          register: () =>
-            Effect.fail(
-              new Persistence.ConnectionPersistenceError({
-                operation: "register-connection",
-                message: "Storage unavailable",
-              }),
-            ),
+          assertWritable: writable ? Effect.void : storageUnavailable,
+          register: () => storageUnavailable,
         }),
         Layer.mock(Persistence.EnvironmentCacheStore)({}),
         Layer.mock(ConnectionProfileStore.ConnectionProfileStore)({
@@ -69,23 +91,34 @@ describe("SSH route onboarding", () => {
         Layer.mock(ConnectionCredentialStore.ConnectionCredentialStore)({}),
         Layer.mock(ClientCapabilities.SshEnvironmentGateway)({
           provision: () =>
-            Effect.succeed({
-              environmentId: provisionedId,
-              label: "Devbox",
-              bootstrap: {
-                target,
-                httpBaseUrl: "http://127.0.0.1:3201",
-                wsBaseUrl: "ws://127.0.0.1:3201",
-                pairingToken: "pairing-token",
-              },
-              bearerToken: "bearer-token",
-              finishTunnelClaim: (retain) =>
-                Effect.sync(() => {
-                  settlements.push(retain);
-                }),
+            Effect.sync(() => {
+              steps.push("provision");
+              return {
+                environmentId: provisionedId,
+                label: "Devbox",
+                bootstrap: {
+                  target,
+                  httpBaseUrl: "http://127.0.0.1:3201",
+                  wsBaseUrl: "ws://127.0.0.1:3201",
+                  pairingToken: "pairing-token",
+                },
+                bearerToken: "bearer-token",
+                finishTunnelClaim: (retain: boolean) =>
+                  Effect.sync(() => {
+                    steps.push(`keep tunnel: ${retain}`);
+                  }),
+              };
             }),
         }),
         Layer.mock(Connectivity.Connectivity)({ status: Effect.succeed("online") }),
+        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+          endDirectSession: ({ expectedEnvironmentId, httpBaseUrl, credential }) =>
+            Effect.sync(() => {
+              assert.strictEqual(expectedEnvironmentId, provisionedId);
+              assert(credential._tag === "BearerConnectionCredential");
+              steps.push(`end ${credential.token} at ${httpBaseUrl}`);
+            }),
+        }),
         Layer.mock(ConnectionDriver.ConnectionDriver)({ connect: () => Effect.never }),
         Layer.mock(ConnectionWakeups.ConnectionWakeups)({ changes: Stream.never }),
       );
@@ -105,7 +138,7 @@ describe("SSH route onboarding", () => {
           [saved],
         );
         assert.strictEqual(error._tag, failure);
-        assert.deepStrictEqual(settlements, [false]);
+        assert.deepStrictEqual(steps, [...expected]);
       }).pipe(Effect.provide(layer));
     }),
   );

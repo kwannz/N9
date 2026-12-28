@@ -90,8 +90,10 @@ export class SshEnvironmentGateway extends Context.Service<
       readonly target: DesktopSshEnvironmentTarget;
       readonly bearerToken?: string;
     }) => Effect.Effect<PreparedSshEnvironment, ConnectionAttemptError>;
+    /** With `forget`, the host also ends the session of that saved token. */
     readonly disconnect: (
       target: DesktopSshEnvironmentTarget,
+      options?: { readonly forget: string | undefined },
     ) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@n9tools/client-runtime/platform/capabilities/SshEnvironmentGateway") {}

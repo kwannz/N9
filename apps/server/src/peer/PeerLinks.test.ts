@@ -161,6 +161,14 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       const notFound = yield* probe(a, undefined, "refuse").pipe(Effect.flip);
       expect(notFound).toMatchObject({ code: "thread_not_found", message: "No such thread." });
 
+      // Linking again with less access ends the broader session on B, wherever its token went.
+      const narrower = yield* b.auth.issuePairingCredential({
+        access: "read-only",
+        purpose: "peer-link",
+      });
+      yield* a.links.link({ url: b.url, pairingCode: narrower.credential, access: "read-only" });
+      expect((yield* linkedSessions(b)).length).toBe(1);
+
       // Unlinking ends the session on B too, instead of leaving a live credential behind.
       expect(yield* a.links.unlink(box.environmentId)).toEqual({ removed: true, endedThere: true });
       expect(yield* linkedSessions(b)).toEqual([]);

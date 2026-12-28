@@ -145,6 +145,8 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { WORKSPACE_MODE_OPTIONS } from "./chat/WorkspaceModeSwitcher";
+import { switchWorkspaceMode } from "./chat/workspaceModeStore";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
@@ -321,7 +323,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import * as Option from "effect/Option";
 import { connectSshEnvironment as connectSshEnvironmentAtom } from "../connection/onboarding";
 import { desktopSshHostsStateAtom } from "../state/desktopSshHosts";
-import { formatDesktopSshTarget } from "./settings/EnvironmentRow";
+import { environmentTransportLabel, formatDesktopSshTarget } from "./settings/EnvironmentRow";
 import { formatDesktopSshConnectionError } from "./settings/ConnectionsSettings.logic";
 import {
   type AddProjectSshHostChoice,
@@ -916,6 +918,7 @@ function OpenCommandPaletteDialog(props: {
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
           isConnected: canCreateProjectInEnvironment(environment.connection.phase),
           status: connectionStatusText(environment.connection, messages),
+          route: environmentTransportLabel(environment, null, messages),
         };
       });
 
@@ -1774,7 +1777,7 @@ function OpenCommandPaletteDialog(props: {
     description: option.isConnected
       ? option.isPrimary
         ? gt`This device`
-        : option.environmentId
+        : option.route
       : option.status,
     disabled: !option.isConnected,
     icon: <EnvironmentMachineIcon kind={option.machine} className={ITEM_ICON_CLASS} />,
@@ -1999,7 +2002,7 @@ function OpenCommandPaletteDialog(props: {
           toastManager.add({
             type: "error",
             title: gt`Could not change process mode`,
-            description: error instanceof Error ? error.message : gt`An error occurred.`,
+            description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
           });
         }
       },
@@ -2049,7 +2052,7 @@ function OpenCommandPaletteDialog(props: {
             toastManager.add({
               type: "error",
               title: gt`Could not start the process`,
-              description: error instanceof Error ? error.message : gt`An error occurred.`,
+              description: thrownErrorMessage(error, m) ?? gt`An error occurred.`,
             });
           }
         },
@@ -2528,6 +2531,18 @@ function OpenCommandPaletteDialog(props: {
       run: async () => {
         await navigate({ to: "/workflows" });
       },
+    });
+  }
+
+  for (const { mode, label, title, Icon, command } of WORKSPACE_MODE_OPTIONS) {
+    actionItems.push({
+      kind: "action",
+      value: `action:workspace-mode:${mode}`,
+      searchTerms: [messages(label), mode, "mode", "workspace", "switch"],
+      title: messages(title),
+      icon: <Icon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: command,
+      run: async () => switchWorkspaceMode(router, mode),
     });
   }
 

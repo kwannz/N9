@@ -47,6 +47,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -71,6 +72,7 @@ import { mergeProviderInstanceEnvironment } from "@n9tools/provider-core/server/
 import { n9OrchestrationSystemPrompt } from "@n9tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@n9tools/provider-core/server/runtimeInstructions";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
+import { externalServerNeedsTrust, openCode1WithoutProjectConfig } from "./projectIsolation.ts";
 import { readableProviderErrorMessage } from "./providerErrorMessage.ts";
 import * as IdAllocator from "@n9tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
@@ -1198,6 +1200,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const messageIdClock = yield* Ref.make({ epochMillis: -1, counter: 0 });
@@ -1230,6 +1233,17 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const scope = yield* Effect.scope;
         const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
+        const untrusted = input.runtimePolicy.untrustedFolder;
+        if (
+          untrusted !== undefined &&
+          untrusted.files.length > 0 &&
+          options.settings.serverUrl.trim().length > 0
+        ) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: OPENCODE_PROVIDER,
+            detail: externalServerNeedsTrust(untrusted.files),
+          });
+        }
         const connection = yield* runtime.connectToOpenCodeServer({
           binaryPath: options.settings.binaryPath,
           directory: cwd,
@@ -1237,7 +1251,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ...(settingsSecretLiteral(options.settings.serverPassword)
             ? { serverPassword: settingsSecretLiteral(options.settings.serverPassword) }
             : {}),
-          environment: options.environment,
+          environment:
+            untrusted === undefined
+              ? options.environment
+              : yield* openCode1WithoutProjectConfig(options.environment, cwd).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ),
         });
         const broken = brokenVersionDetail({
           name: "OpenCode",
@@ -5259,6 +5279,7 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
 
 export type OpenCodeAdapterV2DriverEnv =
   | FileSystem.FileSystem
+  | Path.Path
   | OpenCodeRuntime.OpenCodeRuntime
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions

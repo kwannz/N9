@@ -2,7 +2,12 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
-import { ProjectId } from "@n9tools/contracts";
+import {
+  type AuthMcpClientAccess,
+  AuthSessionId,
+  mcpClientScopes,
+  ProjectId,
+} from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -14,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -50,6 +56,11 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import { runMigrations } from "../persistence/Migrations.ts";
+import AuthSessionsMigration from "../persistence/Migrations/031_AuthAuthorizationScopes.ts";
+import WorkflowRunLinkOriginMigration from "../persistence/ForkMigrations/F017_WorkflowRunLinkOrigin.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1140,27 +1151,29 @@ const stampedBetween = (stamp: string, from: DateTime.Utc, to: DateTime.Utc) => 
   return DateTime.toEpochMillis(from) <= at && at <= DateTime.toEpochMillis(to);
 };
 
+const workflowSchema = Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
+  Effect.andThen(WorkflowRunTagsMigration),
+  Effect.andThen(WorkflowMailSenderMigration),
+  Effect.andThen(WorkflowPoolsMigration),
+  Effect.andThen(WorkflowRunSubjectMigration),
+  Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+  Effect.andThen(WorkflowRunTagIndexMigration),
+  Effect.andThen(WorkflowRunResultPreviewsMigration),
+  Effect.andThen(AuthSessionsMigration),
+  Effect.andThen(WorkflowRunLinkOriginMigration),
+);
+
 const harness = Effect.fnUntraced(function* (
   store?: typeof WorkflowStore.layer,
   agentService: (agents: ReturnType<typeof fakeAgents>) => WorkflowAgents["Service"] = (agents) =>
     agents.service,
+  schema: Effect.Effect<unknown, never, SqlClient.SqlClient> = Effect.orDie(workflowSchema),
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-workflows-" });
   const database = NodeSqliteClient.layer({ filename: path.join(directory, "state.sqlite") });
-  yield* Effect.provide(
-    Effect.andThen(WorkflowsMigration, WorkflowSkippedRunsMigration).pipe(
-      Effect.andThen(WorkflowRunTagsMigration),
-      Effect.andThen(WorkflowMailSenderMigration),
-      Effect.andThen(WorkflowPoolsMigration),
-      Effect.andThen(WorkflowRunSubjectMigration),
-      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
-      Effect.andThen(WorkflowRunTagIndexMigration),
-      Effect.andThen(WorkflowRunResultPreviewsMigration),
-    ),
-    database,
-  );
+  yield* Effect.provide(schema, database);
   const counts = yield* Ref.make<Record<string, number>>({});
   const failures = yield* Ref.make(0);
   const latch: Latch = {
@@ -2418,6 +2431,99 @@ it.effect("stops a cancelled workflow's agent when its linked environment return
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("revoking a link cancels the runs it started, with what they started", () =>
+  Effect.gen(function* () {
+    const { boot, agents, database } = yield* harness();
+    const payload = Schema.Struct({ project: Schema.String });
+    const work = workflow("work", { version: 1, payload }, (input) =>
+      Effect.as(agent("work", { brief: "Work.", project: input.project }), null),
+    );
+    const fork = workflow("fork", { version: 1, payload }, (input, run) =>
+      Effect.gen(function* () {
+        yield* step(
+          "beside",
+          { returns: Schema.Struct({ runId: Schema.String }) },
+          start(work, input, { key: `${run.id}/beside` }),
+        );
+        yield* invoke("inside", work, input);
+        return null;
+      }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const linkOrigin = {
+          sessionId: "session:desk",
+          label: "Desk",
+          access: "full-access" as const,
+        };
+        yield* Effect.provide(
+          SqlClient.SqlClient.pipe(
+            Effect.flatMap(
+              (sql) => sql`
+                INSERT INTO auth_sessions
+                  (session_id, subject, scopes, method, issued_at, expires_at)
+                VALUES ('session:desk', 'mcp-client', '[]', 'bearer-access-token', '2026', '2027')
+              `,
+            ),
+          ),
+          database,
+        );
+        yield* workflows.start("fork", { project: "p1" }, { idempotencyKey: "link", linkOrigin });
+        yield* workflows.start("fork", { project: "p1" }, { idempotencyKey: "own" });
+        // One agent beside each and one inside each.
+        const agentRuns = yield* workflows.list().pipe(
+          Effect.map((all) => all.filter((run) => run.workflow === "work")),
+          Effect.repeat({
+            until: (all) => all.length === 4,
+            schedule: Schedule.spaced("1 second"),
+          }),
+        );
+        const links = yield* Effect.forEach(agentRuns, (run) =>
+          agents
+            .started(run.runId, "work/0")
+            .pipe(Effect.map((input) => [run.runId, input.link] as const)),
+        );
+        const link = { origin: linkOrigin, caller: { sessionId: "session:desk" } };
+        const linked = links.filter(([, its]) => its !== undefined);
+        assert.deepStrictEqual(
+          linked.map(([, its]) => its),
+          [link, link],
+        );
+
+        yield* Effect.provide(
+          SqlClient.SqlClient.pipe(
+            Effect.flatMap(
+              (sql) => sql`
+                UPDATE auth_sessions SET revoked_at = '2026' WHERE session_id = 'session:desk'
+              `,
+            ),
+          ),
+          database,
+        );
+        yield* workflows.cancelForRevokedLinks;
+        const after = yield* workflows.list();
+        const cancelled = after.filter((run) => run.status === "cancelled");
+        assert.deepStrictEqual(
+          cancelled
+            .filter((run) => run.workflow === "work")
+            .map((run) => run.runId)
+            .toSorted(),
+          linked.map(([runId]) => runId).toSorted(),
+        );
+        assert.lengthOf(cancelled, 3);
+        assert.lengthOf(after, 6);
+        assert.lengthOf(agents.interrupted, 2);
+        const refused = yield* workflows
+          .start("work", { project: "p1" }, { idempotencyKey: "late", linkOrigin })
+          .pipe(Effect.flip);
+        assert.include(refused.message, "revoked");
+      }),
+      [work, fork],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("cancelling a run stops its agent, and a turn a person stopped is not tried again", () =>
   Effect.gen(function* () {
     const { boot, agents } = yield* harness();
@@ -2935,6 +3041,49 @@ it.effect("a daily schedule written another way after a restart keeps its next t
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a corrected clock does not hold back a schedule or start one time twice", () =>
+  Effect.gen(function* () {
+    const { boot, database } = yield* harness();
+    const db = <A, E>(query: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>) =>
+      Effect.flatMap(SqlClient.SqlClient, query).pipe(Effect.provide(database));
+    const definitions = [
+      workflow(
+        "poll",
+        { version: 1, payload: Tick, triggers: [every("1 hour"), daily("09:00")] },
+        () => Effect.void,
+      ),
+    ] as never;
+    const sweepAt = (at: number) =>
+      TestClock.setTime(at).pipe(
+        Effect.andThen(
+          boot(
+            Effect.flatMap(Workflows.Workflows, (workflows) => workflows.sweep),
+            definitions,
+          ),
+        ),
+        Effect.andThen(
+          db((sql) => sql<{ next_at: string }>`SELECT next_at FROM workflow_triggers`),
+        ),
+        Effect.map((rows) => rows.map(({ next_at }) => Date.parse(next_at))),
+      );
+    const runs = db((sql) => sql`SELECT idempotency_key FROM workflow_runs`);
+    const hour = 3_600_000;
+    const nine = Math.max(...(yield* sweepAt(Date.parse("2026-07-01T12:00:00.000Z"))));
+    // The daily time comes while the clock is right, then the clock turns out to be ahead.
+    yield* sweepAt(nine + 60_000);
+    const before = (yield* runs).length;
+    const behind = nine - 8 * hour;
+    for (const next of yield* sweepAt(behind)) assert.isAtMost(next, nine);
+    yield* sweepAt(behind + hour);
+    assert.equal((yield* runs).length, before + 1);
+    yield* sweepAt(nine + 60_000);
+    const daily9 = (yield* db(
+      (sql) => sql`SELECT 1 FROM workflow_runs WHERE idempotency_key LIKE '%daily%'`,
+    )).length;
+    assert.equal(daily9, 1);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("does not run an issue trigger again after its skipped run is pruned", () =>
   Effect.gen(function* () {
     const definition = workflow(
@@ -3038,6 +3187,110 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         assert.isTrue((yield* workflows.hooks)[0]?.path.endsWith(`/${token}`));
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("revoking a link that could read a hook's address leaves the old address dead", () =>
+  Effect.gen(function* () {
+    // Set, it runs once inside a delivery, after its address was looked up and before its run.
+    let beforeRun: Effect.Effect<void> = Effect.void;
+    const store = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (made) => ({
+        ...made,
+        runStarted: (run: Parameters<typeof made.runStarted>[0]) =>
+          Effect.suspend(() => {
+            // A run's own first step writes its row again, which is no delivery.
+            if (run.hook === undefined) return made.runStarted(run);
+            const now = beforeRun;
+            beforeRun = Effect.void;
+            return Effect.andThen(now, made.runStarted(run));
+          }),
+      })),
+    );
+    const { boot, database } = yield* harness(store, undefined, Effect.orDie(runMigrations()));
+    const link = (id: string, access: AuthMcpClientAccess) =>
+      Effect.gen(function* () {
+        const sessions = yield* AuthSessions.AuthSessionRepository;
+        const sessionId = AuthSessionId.make(`session:${id}`);
+        yield* sessions.create({
+          sessionId,
+          subject: "mcp-client",
+          scopes: mcpClientScopes(access),
+          method: "bearer-access-token",
+          client: {
+            label: "N9 · Desk",
+            ipAddress: null,
+            userAgent: null,
+            deviceType: "bot",
+            os: null,
+            browser: null,
+          },
+          issuedAt: DateTime.makeUnsafe(0),
+          expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+        });
+        return sessions
+          .revoke({ sessionId, revokedAt: DateTime.makeUnsafe(1) })
+          .pipe(Effect.orDie, Effect.asVoid);
+      }).pipe(
+        Effect.provide(
+          AuthSessions.layer.pipe(Layer.provide(database), Layer.provide(NodeCrypto.layer)),
+        ),
+      );
+    const deliver = (path: string, key: string) =>
+      Effect.gen(function* () {
+        const [hookId, token] = path.split("/").slice(-2).map(decodeURIComponent);
+        return yield* (yield* Workflows.Workflows).deliver({
+          hookId: hookId!,
+          token: token!,
+          request: { method: "POST", headers: { "x-delivery": key }, query: "", body: "hello" },
+        });
+      });
+    const address = Effect.gen(function* () {
+      return (yield* (yield* Workflows.Workflows).hooks)[0]!.path;
+    });
+    const last = yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const revokeLimited = yield* link("limited", "auto");
+        const revokeFull = yield* link("full", "full-access");
+        const revokeRacing = yield* link("racing", "full-access");
+        const first = yield* address;
+        assert.isTrue(Option.isSome(yield* deliver(first, "before")));
+
+        // It could never read the address, so whoever posts to it is not disturbed.
+        yield* revokeLimited;
+        assert.equal(yield* address, first);
+        assert.isTrue(Option.isSome(yield* deliver(first, "unaffected")));
+
+        yield* revokeFull;
+        const second = yield* address;
+        assert.notEqual(second, first);
+        // Nor is a read that was still under way told the new one.
+        const late = yield* workflows.hooks.pipe(
+          Effect.provideService(DispatchCaller, { sessionId: "session:full" }),
+          Effect.flip,
+        );
+        assert.include(late.message, "revoked");
+        assert.isTrue(Option.isNone(yield* deliver(first, "after")));
+        // Nor does the old address answer for a run it once started.
+        assert.isTrue(Option.isNone(yield* deliver(first, "before")));
+        assert.isTrue(Option.isSome(yield* deliver(second, "moved")));
+
+        // The revocation lands inside a delivery that already passed the look at its address.
+        beforeRun = revokeRacing;
+        assert.isTrue(Option.isNone(yield* deliver(second, "racing")));
+        const third = yield* address;
+        assert.isTrue(Option.isSome(yield* deliver(third, "moved again")));
+        assert.lengthOf(yield* workflows.list(), 4);
+        return third;
+      }),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        assert.equal(yield* address, last);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),

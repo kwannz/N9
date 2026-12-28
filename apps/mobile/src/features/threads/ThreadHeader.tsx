@@ -168,6 +168,7 @@ export function ThreadHeader(props: {
       }
       actions={actions}
       menus={menus}
+      groupsTrailingOnPhone
       hideBottomBorder
     />
   );

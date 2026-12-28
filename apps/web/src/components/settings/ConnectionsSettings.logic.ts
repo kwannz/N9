@@ -439,18 +439,20 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
+  e2eeHostKey?: string,
 ): string {
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
-      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential, e2eeHostKey) ??
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, e2eeHostKey)
     );
   }
-  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, e2eeHostKey);
 }
 
 export function resolveCurrentOriginPairingUrl(
   credential: string,
+  e2eeHostKey?: string,
   currentHref: string = window.location.href,
 ): string | null {
   const url = new URL("/pair", currentHref);
@@ -458,7 +460,7 @@ export function resolveCurrentOriginPairingUrl(
   if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
     return null;
   }
-  return setPairingTokenOnUrl(url, credential).toString();
+  return setPairingTokenOnUrl(url, credential, e2eeHostKey).toString();
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {
@@ -520,6 +522,14 @@ export function connectDeviceName(
 ): string {
   return client?.label ?? client?.os ?? client?.browser ?? resolve(msg("this device"));
 }
+
+export const clientSessionName = ({
+  client,
+  subject,
+}: {
+  readonly client: AuthClientMetadata;
+  readonly subject: string;
+}): string => client.label ?? ([client.os, client.browser].filter(Boolean).join(" · ") || subject);
 
 /** How an N9 Connect device describes itself. It can say anything, so the code is what to trust. */
 export function describeConnectDeviceClient(

@@ -23,6 +23,7 @@ import {
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
 import * as E2eeIdentity from "../e2ee/E2eeIdentity.ts";
+import * as TriggerAddresses from "../persistence/TriggerAddresses.ts";
 import { authScopesFlag } from "./authScopes.ts";
 import {
   authLocationFlags,
@@ -364,6 +365,7 @@ const sessionRevokeCommand = Command.make("revoke", {
   Command.withHandler((flags) =>
     runWithEnvironmentAuth(flags, (environmentAuth) =>
       Effect.gen(function* () {
+        const known = yield* TriggerAddresses.readableBy([flags.sessionId]);
         const revoked = yield* changeAccess({
           viaServer: (client) =>
             client.auth
@@ -376,6 +378,15 @@ const sessionRevokeCommand = Command.make("revoke", {
             ? `Revoked session ${flags.sessionId}.\n`
             : `No active session found for ${flags.sessionId}.\n`,
         );
+        if (revoked && known.length > 0) {
+          yield* Console.log(
+            `It knew these webhook addresses, so they changed and the old ones no longer work:\n${known
+              .map(({ kind, id }) => `  ${kind === "workflow" ? decodeURIComponent(id) : id}`)
+              .join(
+                "\n",
+              )}\nSee the new ones with \`n9 workflow hooks\`, or in N9 under Settings > Sharing & access.\n`,
+          );
+        }
       }),
     ),
   ),

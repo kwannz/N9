@@ -4,6 +4,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as Mime from "effect/http/Mime";
 import {
   AuthDiagnosticsReadScope,
+  AuthSourceControlWriteScope,
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -70,7 +71,10 @@ import {
   composeGithubIssueDocument,
   LOCAL_REPORT_GITHUB_ISSUE_PATH,
   MAX_REPORT_ISSUE_BODY_BYTES,
+  parseGithubIssueConfirm,
   parseReportGithubIssueBody,
+  storeGithubIssuePreview,
+  takeGithubIssuePreview,
   uploadGithubIssue,
 } from "./githubIssueUploader.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
@@ -83,6 +87,7 @@ import {
 } from "./assets/AttachmentUpload.ts";
 import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as SessionStore from "./auth/SessionStore.ts";
 import { isDirectRouteRequest } from "./auth/utils.ts";
 import { traceRelayRequest } from "./cloud/traceRelayRequest.ts";
 import {
@@ -738,6 +743,7 @@ const authenticateRawRouteWithScope =
     if (!session.scopes.includes(scope)) {
       return yield* failEnvironmentScopeRequired(scope);
     }
+    return session;
   });
 
 export const layerServerEnvironmentHttpApi = HttpApiBuilder.group(
@@ -1029,7 +1035,7 @@ export const layerLocalReportGithubIssueRoute = HttpRouter.add(
       );
     }
 
-    yield* authenticateRawRouteWithScope(AuthDiagnosticsReadScope);
+    const session = yield* authenticateRawRouteWithScope(AuthDiagnosticsReadScope);
 
     const contentLengthHeader = request.headers["content-length"];
     if (contentLengthHeader !== undefined) {
@@ -1056,6 +1062,32 @@ export const layerLocalReportGithubIssueRoute = HttpRouter.add(
       );
     }
 
+    // Confirm sends only the id of a composed preview; the body uploaded is the stored one the
+    // user saw, never a body the client sends back, so what is previewed equals what is sent.
+    const confirm = parseGithubIssueConfirm(bodyText.value);
+    if (confirm !== null) {
+      // Composing only reads diagnostics. Confirming opens a public issue as the host's GitHub
+      // account, so it needs what opening any other issue needs.
+      if (!session.scopes.includes(AuthSourceControlWriteScope)) {
+        return yield* failEnvironmentScopeRequired(AuthSourceControlWriteScope);
+      }
+      const nowMs = yield* Clock.currentTimeMillis;
+      const record = takeGithubIssuePreview(confirm.previewId, nowMs);
+      if (record === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { uploaded: false, reason: "expired", fallbackUrl: "", collectedServerFailures: 0 },
+          { headers: LOCAL_PICK_FOLDER_NO_STORE },
+        );
+      }
+      const environment = yield* HostProcess.Environment;
+      const githubToken =
+        environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
+      const result = yield* Effect.promise((signal) =>
+        uploadGithubIssue({ ...record, githubToken, nowMs, signal }),
+      );
+      return HttpServerResponse.jsonUnsafe(result, { headers: LOCAL_PICK_FOLDER_NO_STORE });
+    }
+
     const parsedBody = parseReportGithubIssueBody(bodyText.value);
     if (!parsedBody.ok) {
       return HttpServerResponse.jsonUnsafe(
@@ -1067,7 +1099,6 @@ export const layerLocalReportGithubIssueRoute = HttpRouter.add(
     const config = yield* ServerConfig.ServerConfig;
     const platform = yield* HostProcess.Platform;
     const arch = yield* HostProcess.Architecture;
-    const environment = yield* HostProcess.Environment;
     const traceDiagnostics = yield* TraceDiagnostics.readTraceDiagnostics({
       traceFilePath: config.serverTracePath,
       maxFiles: config.traceMaxFiles,
@@ -1079,22 +1110,29 @@ export const layerLocalReportGithubIssueRoute = HttpRouter.add(
       serverPlatform: `${platform}/${arch}`,
       traceDiagnostics,
     });
-    const githubToken =
-      environment.GH_TOKEN?.trim() || environment.GITHUB_TOKEN?.trim() || undefined;
     const nowMs = yield* Clock.currentTimeMillis;
-    const result = yield* Effect.promise((signal) =>
-      uploadGithubIssue({
+    // A preview request composes and stores the final document but uploads nothing; the client
+    // shows this exact body and confirms with the returned id to send it.
+    const previewId = storeGithubIssuePreview(
+      {
         title: document.title,
         body: document.body,
         fingerprint: document.fingerprint,
         collectedServerFailures: document.collectedServerFailures,
         fallbackUrl: document.fallbackUrl,
-        githubToken,
-        nowMs,
-        signal,
-      }),
+      },
+      nowMs,
     );
-    return HttpServerResponse.jsonUnsafe(result, { headers: LOCAL_PICK_FOLDER_NO_STORE });
+    return HttpServerResponse.jsonUnsafe(
+      {
+        previewId,
+        title: document.title,
+        body: document.body,
+        fallbackUrl: document.fallbackUrl,
+        collectedServerFailures: document.collectedServerFailures,
+      },
+      { headers: LOCAL_PICK_FOLDER_NO_STORE },
+    );
   }).pipe(
     Effect.catchTags({
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
@@ -1122,6 +1160,11 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     if (!claims) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    const sessions = yield* SessionStore.SessionStore;
+    const { sessionId } = claims;
+    if (sessionId !== undefined && !(yield* sessions.isActive(sessionId))) {
+      return HttpServerResponse.text("Not Found", { status: 404 });
+    }
 
     const contentLengthHeader = request.headers["content-length"];
     if (
@@ -1146,7 +1189,7 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
     // and keeps its time limit. The request stream stays in the route scope until the response
     // is sent.
     const scope = yield* Effect.scope;
-    const stored = yield* storeAttachmentUpload(
+    const store = storeAttachmentUpload(
       claims,
       Stream.fromPull(
         Effect.suspend(() => {
@@ -1155,10 +1198,25 @@ export const layerAttachmentUploadRoute = HttpRouter.add(
         }).pipe(Effect.provideService(Scope.Scope, scope)),
       ),
     );
+    const stored = yield* sessionId === undefined
+      ? store
+      : Effect.raceFirst(
+          store,
+          sessions
+            .awaitInvalidation(sessionId)
+            .pipe(Effect.as({ ok: false as const, status: 404, detail: "Not Found" })),
+        );
     return stored.ok
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(stored.detail, { status: stored.status });
-  }),
+  }).pipe(
+    Effect.catchTags({
+      SessionCredentialVerificationError: (cause) =>
+        Effect.logError("Failed to check the session of an attachment upload.", { cause }).pipe(
+          Effect.as(HttpServerResponse.text("Internal Server Error", { status: 500 })),
+        ),
+    }),
+  ),
   SIGNED_URL_ROUTE_OPTIONS,
 );
 

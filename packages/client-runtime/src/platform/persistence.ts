@@ -89,6 +89,8 @@ export class ConnectionRegistrationStore extends Context.Service<
       enabled: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly forgetRemoved: Effect.Effect<void, ConnectionPersistenceError>;
+    /** Saves the stored connections unchanged, so it fails where a new one could not be saved. */
+    readonly assertWritable: Effect.Effect<void, ConnectionPersistenceError>;
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,

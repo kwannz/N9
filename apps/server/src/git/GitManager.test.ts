@@ -56,6 +56,7 @@ import {
   decodeJsonReply,
 } from "@n9tools/provider-core/server/textGenerationOperations";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
@@ -652,6 +653,8 @@ function makeManager(input?: {
   textGeneration?: Partial<FakeGitTextGeneration>;
   providers?: ReadonlyArray<ServerProvider>;
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Collects the checkouts recorded as holding another repository's commits. */
+  keptSeparate?: Array<string>;
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   gitConfigReads?: string[];
   gitCommands?: string[];
@@ -766,6 +769,9 @@ function makeManager(input?: {
   const layerManager = Layer.mergeAll(
     Layer.succeed(TextGeneration.TextGeneration, textGeneration),
     Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
+    Layer.mock(FolderTrust.FolderTrust)({
+      keepSeparate: (checkout) => Effect.sync(() => void input?.keptSeparate?.push(checkout)),
+    }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input?.providers ?? []),
     }),
@@ -5220,7 +5226,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const localBranches = (yield* runGit(repoDir, ["branch", "--list"])).stdout;
       expect(localBranches).not.toContain("feature/no-pull-ref");
 
+      const keptSeparate: Array<string> = [];
       const { manager } = yield* makeManager({
+        keptSeparate,
         providerScenario: {
           pullRequest: {
             number: 78,
@@ -5240,6 +5248,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         mode: "worktree",
       });
 
+      expect(keptSeparate).toEqual([]);
       expect(result.branch).toBe("feature/no-pull-ref");
       const worktreeHead = (yield* runGit(result.worktreePath as string, [
         "rev-parse",
@@ -5276,7 +5285,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         // A local branch owning a parent of the generated `n9code/pr-<n>/<head>` ref must not block checkout.
         if (blocker !== null) yield* runGit(repoDir, ["branch", blocker]);
 
+        const keptSeparate: Array<string> = [];
         const { manager } = yield* makeManager({
+          keptSeparate,
           providerScenario: {
             pullRequest: {
               number: 81,
@@ -5304,6 +5315,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           mode: "worktree",
         });
 
+        // A fork's commits do not share what the user answered for the main checkout.
+        expect(keptSeparate).toEqual([result.worktreePath]);
         expect(result.worktreePath).not.toBeNull();
         const upstreamRef = (yield* runGit(result.worktreePath as string, [
           "rev-parse",

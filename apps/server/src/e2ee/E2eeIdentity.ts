@@ -25,10 +25,10 @@ const fromSecretKey = (secretKey: Uint8Array) => {
   return E2eeIdentity.of({ keyPair, hostKeyParam: encodeHostKeyParam(keyPair.publicKey) });
 };
 
-const make = Effect.gen(function* () {
-  const secrets = yield* ServerSecretStore.ServerSecretStore;
-  return fromSecretKey(yield* secrets.getOrCreateRandom(SECRET_NAME, 32));
-});
+export const read = (secrets: ServerSecretStore.ServerSecretStore["Service"]) =>
+  secrets.getOrCreateRandom(SECRET_NAME, 32).pipe(Effect.map(fromSecretKey));
+
+const make = ServerSecretStore.ServerSecretStore.pipe(Effect.flatMap(read));
 
 export const layer = Layer.effect(E2eeIdentity, make);
 

@@ -7,6 +7,7 @@ import { m } from "~/i18n/messages";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { switchWorkspaceMode, type WorkspaceMode } from "../components/chat/workspaceModeStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
@@ -144,8 +145,18 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       if (environmentId && canOperatePreview(environmentId)) dispatchPreviewAction(action);
     };
 
+  const modeCommand =
+    (mode: WorkspaceMode): CommandHandler =>
+    (event) => {
+      claim(event);
+      switchWorkspaceMode(router, mode);
+    };
+
   return registerCommands(
     {
+      "workspaceMode.coding": modeCommand("coding"),
+      "workspaceMode.agentBot": modeCommand("agentbot-anc"),
+      "workspaceMode.canvas": modeCommand("canvas"),
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {
         const environmentId = scratch.scratchEnvironmentId(readRouteEnvironmentId());

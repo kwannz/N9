@@ -1,6 +1,7 @@
 import {
   OrchestrationV2ProviderFailureClass,
   type ModelSelection,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -11,6 +12,7 @@ import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type { DispatchCallerValue } from "../orchestration-v2/DispatchCaller.ts";
 import type { IssueAddress } from "./WorkflowForge.ts";
 
 export class WorkflowAgentError extends Schema.TaggedError<WorkflowAgentError>()(
@@ -192,6 +194,11 @@ export const launchOnContinue = new WorkflowAgentError({
 export const isProjectPath = (project: string) =>
   project.startsWith("/") || isWindowsDrivePath(project);
 
+export interface AgentLink {
+  readonly origin: OrchestrationV2LinkOrigin;
+  readonly caller: DispatchCallerValue;
+}
+
 /** Where agent steps run. The server implements it with threads; tests stand in for it. */
 export class WorkflowAgents extends Context.Service<
   WorkflowAgents,
@@ -217,6 +224,8 @@ export class WorkflowAgents extends Context.Service<
       readonly issue?: IssueAddress | undefined;
       /** How a new thread starts. Refused with `thread`, which keeps how it started. */
       readonly launch?: AgentLaunch | undefined;
+      /** The linked environment this turn works for. Nothing starts for one that was revoked. */
+      readonly link?: AgentLink | undefined;
     }) => Effect.Effect<AgentTurn, WorkflowAgentError>;
     /**
      * Wait for the turn to end and return what it produced. With `quiet`, a turn that ended

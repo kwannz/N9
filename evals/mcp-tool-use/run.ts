@@ -73,6 +73,7 @@ import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
+import { CanvasToolkit } from "../../apps/server/src/mcp/toolkits/canvas/tools.ts";
 import { RoomToolkit } from "../../apps/server/src/mcp/toolkits/rooms/tools.ts";
 import { ProjectToolkit } from "../../apps/server/src/mcp/toolkits/project/tools.ts";
 import {
@@ -412,6 +413,8 @@ export const McpToolUseCase = Schema.Struct({
     dynamicWorkflows: Schema.optional(Schema.Boolean),
     /** True: agent computer use is on, as it is by default in N9, so the computer_* tools are listed. */
     computer: Schema.optional(Schema.Boolean),
+    /** True: the user has opened the thread's canvas, so N9 lists canvas_edit beside canvas_read. */
+    canvas: Schema.optional(Schema.Boolean),
     /** P77: the per-turn permission note N9 appends to a human message that allows workflows. */
     workflowPermission: Schema.optional(
       Schema.Struct({
@@ -569,6 +572,7 @@ const n9SourceTools: ReadonlyArray<Tool.Any> = [
   HtmlToolkit,
   MessageToolkit,
   RoomToolkit,
+  CanvasToolkit,
   DynamicWorkflowToolkit,
   ComputerToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
@@ -633,6 +637,8 @@ const hiddenUnlessDynamicWorkflow = enabledWhen(dynamicWorkflowToolVisible);
 // N9 lists the desktop app tools unless the user turned agent computer use off. Cases opt in with
 // `setup.computer`, so the others keep running without them.
 const hiddenWithoutComputer = enabledWhen(McpInvocationContext.hiddenWithoutComputer);
+// N9 lists canvas_edit only once a thread's canvas was open. Cases opt in with `setup.canvas`.
+const hiddenUnlessCanvasOffered = enabledWhen(McpInvocationContext.hiddenUnlessCanvasOffered);
 /**
  * `tools` is N9 as shipped. `raw` takes away N9's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -653,6 +659,7 @@ const visibleN9Tools = (options: {
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly dynamicWorkflows?: boolean;
   readonly computer?: boolean;
+  readonly canvas?: boolean;
   readonly arm?: Arm;
 }) =>
   n9Tools.filter(
@@ -662,6 +669,7 @@ const visibleN9Tools = (options: {
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       (options.dynamicWorkflows === true || !hiddenUnlessDynamicWorkflow.has(tool.name)) &&
       (options.computer === true || !hiddenWithoutComputer.has(tool.name)) &&
+      (options.canvas === true || !hiddenUnlessCanvasOffered.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
   );
 
@@ -804,6 +812,8 @@ export const buildBase = (
     readonly dynamicWorkflows?: boolean;
     /** True: agent computer use is on, so N9 lists the desktop app tools. */
     readonly computer?: boolean;
+    /** True: the thread's canvas was open, so N9 lists canvas_edit. */
+    readonly canvas?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -920,6 +930,8 @@ const buildCodexBase = (
     readonly dynamicWorkflows?: boolean;
     /** True: agent computer use is on, so N9 lists the desktop app tools. */
     readonly computer?: boolean;
+    /** True: the thread's canvas was open, so N9 lists canvas_edit. */
+    readonly canvas?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -3686,6 +3698,7 @@ const main = Effect.gen(function* () {
     agentFeedback: Contracts.AgentFeedbackMode = "off",
     dynamicWorkflows = false,
     computer = false,
+    canvas = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3701,6 +3714,7 @@ const main = Effect.gen(function* () {
               agentFeedback,
               dynamicWorkflows,
               computer,
+              canvas,
               arm: flags.arm,
             }),
           ),
@@ -3718,6 +3732,7 @@ const main = Effect.gen(function* () {
               agentFeedback,
               dynamicWorkflows,
               computer,
+              canvas,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3729,21 +3744,15 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}:${setup.computer === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${setup.dynamicWorkflows === true}:${setup.computer === true}:${setup.canvas === true}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off:false:false", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:false:false:false", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback, dynamicWorkflows, computer] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
+    const [role, device, browser, forge, feedback, dynamicWorkflows, computer, canvas] = key.split(
+      ":",
+    ) as [McpToolUseCase["setup"]["role"], string, string, string, string, string, string, string];
     bases.set(
       key,
       yield* buildFor(
@@ -3754,6 +3763,7 @@ const main = Effect.gen(function* () {
         feedback as Contracts.AgentFeedbackMode,
         dynamicWorkflows === "true",
         computer === "true",
+        canvas === "true",
       ),
     );
   }

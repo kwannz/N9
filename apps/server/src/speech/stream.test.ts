@@ -8,10 +8,25 @@ import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@n9tools/contracts";
-import type { SpeechService, SpeechStream } from "./SpeechService.ts";
-import { runSpeechSocket } from "./stream.ts";
+import {
+  AuthOrchestrationOperateScope,
+  SPEECH_STREAM_PATH,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+} from "@n9tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import type * as NetAddress from "effect/net/NetAddress";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import { SpeechService, type SpeechStream } from "./SpeechService.ts";
+import { runSpeechSocket, speechStreamRouteLayer } from "./stream.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
 
@@ -200,6 +215,74 @@ it.live("processes pipelined audio before the finish command", () => {
     },
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });
+
+const layerRealAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "n9-speech-stream-test-" })),
+);
+
+it.live("stops a recording when its session is revoked", () =>
+  Effect.gen(function* () {
+    const feeding = yield* Deferred.make<void>();
+    const released = yield* Deferred.make<void>();
+    const unused = Effect.die("not used by the live socket");
+    const layerSpeech = Layer.succeed(SpeechService, {
+      status: unused,
+      models: () => unused,
+      downloadModel: () => unused,
+      selectModel: () => unused,
+      cancelDownload: () => unused,
+      removeModel: () => unused,
+      linkModels: () => unused,
+      prepareModel: unused,
+      unloadModel: () => unused,
+      transcribe: () => unused,
+      updateAcceleration: () => unused,
+      updateModelUnloadTimeout: () => unused,
+      startStream: () =>
+        Effect.acquireRelease(
+          Effect.succeed({
+            feed: () => Deferred.succeed(feeding, undefined).pipe(Effect.andThen(Effect.never)),
+            finish: Effect.never,
+          }),
+          () => Deferred.succeed(released, undefined),
+        ),
+    });
+    yield* Layer.build(
+      HttpRouter.serve(speechStreamRouteLayer, {
+        disableLogger: true,
+        disableListenLog: true,
+      }).pipe(Layer.provide(layerSpeech)),
+    );
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sessions = yield* SessionStore.SessionStore;
+    const { sessionId } = yield* sessions.issue({ scopes: [AuthOrchestrationOperateScope] });
+    const { token } = yield* sessions.issueWebSocketToken(sessionId);
+    const server = yield* HttpServer.HttpServer;
+    const address = server.address as NetAddress.InetAddress;
+    const host = address._tag === "InetAddressV6" ? "[::1]" : "127.0.0.1";
+    const connection = client(
+      `ws://${host}:${address.port}${SPEECH_STREAM_PATH}?wsTicket=${encodeURIComponent(token)}`,
+    );
+    const closed = new Promise((resolve) => connection.socket.addEventListener("close", resolve));
+    yield* Effect.addFinalizer(() => Effect.sync(() => connection.socket.close()));
+    expect(yield* Effect.promise(() => connection.next())).toEqual({ type: "ready" });
+    // Audio in progress holds off the idle timeout, so only the revocation can end this one.
+    connection.socket.send(new Float32Array([0.25]));
+    yield* Deferred.await(feeding);
+
+    expect(yield* auth.revokeSession(sessionId)).toBe(true);
+    yield* Deferred.await(released);
+    yield* Effect.promise(() => closed);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(layerRealAuth),
+    Effect.provide([NodeHttpServer.layerTest, NodeServices.layer, NodeCrypto.layer]),
+  ),
+);
 
 it.effect("releases the stream when a started client goes silent", () =>
   Effect.gen(function* () {

@@ -3,7 +3,7 @@ import { groupIconFallbacks } from "@n9tools/client-runtime/state/project-groupi
 import type { ContextMenuSource } from "@n9tools/contracts";
 import { ChevronDownIcon, FolderIcon, PlusIcon } from "lucide-react";
 import { T, useGT, Var } from "gt-react";
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -35,7 +35,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   /** Right under a heading, so it needs no gap above. */
   first: boolean;
   onToggle: (group: SidebarProjectSnapshot) => void;
-  onNewThread: (group: SidebarProjectSnapshot) => void;
+  onNewThread?: (group: SidebarProjectSnapshot) => void;
+  /** Drawn in place of the new-thread button. */
+  action?: ReactNode;
   onContextMenu: (
     group: SidebarProjectSnapshot,
     position: { x: number; y: number },
@@ -117,26 +119,28 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       </button>
       {/* Sits over the count, which hides on hover or focus, and left of the chevron. */}
       <span className="absolute inset-y-0 right-6 flex items-center opacity-0 focus-within:opacity-100 group-hover/project-folder:opacity-100 pointer-coarse:opacity-100">
-        <SharedTooltipTrigger
-          render={
-            <Button
-              data-sidebar-action-for={rowId}
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`New thread in ${{ project: group.displayName }}`}
-              onClick={() => props.onNewThread(group)}
-            />
-          }
-          label={
-            <>
-              <T>
-                New thread in <Var>{group.displayName}</Var>
-              </T>
-            </>
-          }
-        >
-          <PlusIcon aria-hidden />
-        </SharedTooltipTrigger>
+        {props.action ?? (
+          <SharedTooltipTrigger
+            render={
+              <Button
+                data-sidebar-action-for={rowId}
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`New thread in ${{ project: group.displayName }}`}
+                onClick={() => props.onNewThread?.(group)}
+              />
+            }
+            label={
+              <>
+                <T>
+                  New thread in <Var>{group.displayName}</Var>
+                </T>
+              </>
+            }
+          >
+            <PlusIcon aria-hidden />
+          </SharedTooltipTrigger>
+        )}
       </span>
     </li>
   );

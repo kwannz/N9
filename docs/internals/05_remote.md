@@ -42,6 +42,29 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Commands need full access on both sides.** `n9_terminal_run` has no mode of its own once a
   process starts, so the sending side checks its thread and the receiving side checks the link and
   `N9-Mode-Limit` again before it spawns. The receiving side serves it to linked callers only.
+- **Revoking a link ends its work.** Every end of the link's session that is not an expiry stops the
+  threads carrying that `linkOrigin`, also when it was revoked while the server was down. A person's
+  message after the revocation, or an unfenced move, makes a thread this environment's own.
+  Commands from an outside client, or from an agent in a thread a link started, check that link in
+  the transaction that commits them; keep that check there, not earlier. A scheduled task keeps the
+  link that made it, runs only while that link stands, and becomes this environment's own when a
+  person here saves it or turns it on again.
+  A workflow run keeps the link that started it and hands it to the runs and agents it starts; a
+  dynamic workflow run goes by its thread. Both are cancelled for good.
+- **A webhook address changes with the access that could read it.** A paired device that acts as the
+  user here (sends to agents, types in terminals or manages access) reads every address, itself or
+  through an agent. Full access as a link or app reads every workflow hook; a scheduled task's address
+  is told only to the link that made it, whoever has the task now. The transaction that ends the
+  session replaces those addresses, and the transaction that stores a delivery checks the address
+  again. A new tool or subscription that returns an address must fit this rule, check after reading
+  it that the session still stands, or
+  [`TriggerAddresses`](../../apps/server/src/persistence/TriggerAddresses.ts) must learn of it.
+- **A client that ends its own session changes the addresses too.** Whoever holds a lost phone could
+  otherwise remove the environment and leave nothing here to revoke. Two cases change nothing: a
+  process that made its session and never let the token out, such as a CLI command, and a client that
+  replaces its session by proving the old one (a browser's cookie, the desktop app's own bootstrap)
+  and still reads as much. Never take a label, user agent or IP address as that proof. Linking again
+  ends the old link from the other side, so it counts as leaving, whatever access the new one has.
 - **Namespace idempotency keys.** All callers on the linking side share one session on the receiving
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**

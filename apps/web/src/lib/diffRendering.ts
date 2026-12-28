@@ -2,6 +2,7 @@ import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import {
   getResolvedOrResolveTheme,
   hasResolvedThemes,
+  i18n as diffMessages,
   parseDiffFromFile,
   processFile,
   registerCustomTheme,
@@ -9,16 +10,35 @@ import {
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@n9tools/shared/themePalettes";
-import { msg } from "gt-react";
+import { msg, onCurrentMessagesChange } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import { getActiveLocale, m, type MessageResolver } from "../i18n/messages";
+import { DEFAULT_LOCALE } from "../i18n/locales";
 import {
   getAppliedThemeSyntax,
   notifyThemeSyntaxListeners,
   subscribeToThemeSyntax,
 } from "../themePalette";
 import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
+
+function translateDiffMessages(): void {
+  const locale = getActiveLocale();
+  // The library's own English also covers the singular.
+  if (locale === DEFAULT_LOCALE) return diffMessages.set();
+  diffMessages.set({
+    locale,
+    messages: {
+      // `{count}` is the library's placeholder, not GT's, so it stays in the text.
+      unmodifiedLines: m(msg("{count} unmodified lines")),
+      unknownUnmodifiedLines: m(msg("More unchanged context may be available")),
+      expandAll: m(msg({ context: "expands hidden diff lines" })`Expand all`),
+      noNewlineAtEndOfFile: m(msg("No newline at end of file")),
+    },
+  });
+}
+translateDiffMessages();
+onCurrentMessagesChange(translateDiffMessages);
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.
 export const DIFF_THEME_NAMES = {

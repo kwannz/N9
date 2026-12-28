@@ -222,6 +222,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
             onSessionInit: (cwd) => Queue.offer(workspaceRescans, cwd).pipe(Effect.asVoid),
             modelCatalog,
             routeModelCatalog: modelRoutes.route,
+            trustsFolder: (cwd) => host.trustsFolder(cwd, DRIVER_KIND),
+            cliVersion: Effect.suspend(() => readCurrentSnapshot).pipe(
+              Effect.map((current) => current?.version),
+            ),
           },
         ),
     });
@@ -229,7 +233,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("../../textGeneration/ClaudeTextGeneration.ts")).pipe(
         Effect.flatMap(({ makeClaudeTextGeneration }) =>
-          makeClaudeTextGeneration(effectiveConfig, processEnv, modelCatalog, modelRoutes.route),
+          makeClaudeTextGeneration(
+            effectiveConfig,
+            processEnv,
+            modelCatalog,
+            modelRoutes.route,
+            (cwd) => host.trustsFolder(cwd, DRIVER_KIND),
+          ),
         ),
       ),
     });
@@ -571,7 +581,19 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       snapshotForCwd: (cwd: string) =>
         snapshot.getSnapshot.pipe(
           Effect.flatMap((machineSnapshot) =>
-            probeClaudeWorkspaceSnapshot(effectiveConfig, machineSnapshot, cwd, processEnv),
+            host
+              .trustsFolder(cwd, DRIVER_KIND)
+              .pipe(
+                Effect.flatMap((trusted) =>
+                  probeClaudeWorkspaceSnapshot(
+                    effectiveConfig,
+                    machineSnapshot,
+                    cwd,
+                    processEnv,
+                    trusted,
+                  ),
+                ),
+              ),
           ),
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provideService(FileSystem.FileSystem, fileSystem),

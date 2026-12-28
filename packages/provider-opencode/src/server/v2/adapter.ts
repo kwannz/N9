@@ -68,6 +68,8 @@ import * as ProviderHost from "@n9tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
+import { externalServerNeedsTrust } from "../projectIsolation.ts";
+import { type FolderTrustSide, makeFolderTrustSession } from "./folderTrustSession.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
@@ -784,7 +786,14 @@ const stepTokenUsage = (step: Tokens, maxTokens: number | undefined, updatedAt: 
   updatedAt: DateTime.formatIso(updatedAt),
 });
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  /**
+   * A second process that never reads project config, for folders nobody trusted. Absent when the
+   * user runs the server: N9 cannot change what that one loads.
+   */
+  isolatedServer?: OpenCode2Server.OpenCode2Server["Service"],
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -800,12 +809,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const userMcpPrefixFor = (threadId: string) =>
     userMcpServerPrefix(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
 
-  const borrow = Effect.gen(function* () {
+  const borrowFrom = Effect.fnUntraced(function* (
+    lender: OpenCode2Server.OpenCode2Server["Service"],
+  ) {
     const lent = yield* Deferred.make<
       OpenCode2Server.OpenCode2Connection,
       OpenCodeRuntime.OpenCodeRuntimeError
     >();
-    yield* server
+    yield* lender
       .withConnection((connection) =>
         Deferred.succeed(lent, connection).pipe(Effect.andThen(Effect.never)),
       )
@@ -819,6 +830,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const openSession = Effect.fn("OpenCode2Adapter.openSession")(function* (
     input: Parameters<ProviderAdapter.ProviderAdapterV2["Service"]["openSession"]>[0],
     initial: {
+      readonly borrow: ReturnType<typeof borrowFrom>;
       readonly connection: OpenCode2Server.OpenCode2Connection;
       readonly scope: Scope.Closeable;
     },
@@ -940,6 +952,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const announced = new Map<string, EventOf<"session.created">["data"]>();
     const strays = new Map<string, ThreadState>();
     const busy = new Set<string>();
+    /** Sessions whose thread moved to another OpenCode process, so they must not run in this one. */
+    const leftSessions = new Set<string>();
     const commandStarts = new Map<string, Deferred.Deferred<void>>();
     const pending = new Map<RuntimeRequestId, PendingRequest>();
     const lock = yield* Semaphore.make(1);
@@ -3527,6 +3541,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           event.type === "session.execution.started" ||
           event.type === "unreadable.execution.started"
         ) {
+          if (leftSessions.has(sessionId)) {
+            // Work it left behind can still report and wake it. Its thread runs elsewhere now.
+            yield* client.session
+              .interrupt({ sessionID: Session.ID.make(sessionId) })
+              .pipe(
+                Effect.timeout(INTERRUPT_TIMEOUT),
+                Effect.ignore({ log: true }),
+                Effect.forkIn(sessionScope),
+              );
+            return;
+          }
           // Executions are serial: a second start proves the unsettled run lost its end.
           const state = threads.get(sessionId);
           if (state !== undefined) state.starts += 1;
@@ -4016,7 +4041,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       // Release the borrow on every failure, including reconnect interruption, so spawned servers can idle-stop.
       const scope = yield* Scope.make();
       const { next, stream } = yield* Effect.gen(function* () {
-        const next = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+        const next = yield* initial.borrow.pipe(Effect.provideService(Scope.Scope, scope));
         const events = next.events.pipe(Effect.provideService(Scope.Scope, scope));
         return { next, stream: yield* whileAlive(next.processExit, events) };
       }).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
@@ -4295,6 +4320,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       directory: string,
     ) => {
       providerThread = withReportedModel(providerThread, native.model);
+      leftSessions.delete(native.id);
       const existing = threads.get(native.id);
       if (existing !== undefined) {
         existing.providerThread = providerThread;
@@ -4740,6 +4766,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           harness: "OpenCode",
           model: turnInput.modelSelection.model,
           runtimePolicy: turnInput.runtimePolicy,
+          ...(turnInput.runtimePolicy.untrustedFolder === undefined
+            ? {}
+            : { unloadedInstructionFile: "AGENTS.md" }),
         }),
         n9OrchestrationSystemPrompt(
           mcpAvailable,
@@ -4970,6 +4999,26 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* stopStrays(state);
     });
 
+    /** After `stopBackground`: what a Stop leaves for the session's next wake, which never comes here. */
+    const dropLeftWork = Effect.fnUntraced(function* (state: ThreadState) {
+      for (const session of sessionsOf(state)) {
+        for (const [jobID, job] of session.imageJobs) {
+          if (job.status !== "running") continue;
+          yield* client.experimental.job
+            .cancel({ id: jobID })
+            .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
+          yield* lock.withPermit(
+            imageReport(session, {
+              text: "Image generation cancelled.",
+              metadata: { jobID, state: "cancelled" },
+            }),
+          );
+        }
+        // OpenCode keeps the reports in the conversation, where the next turn finds them.
+        session.reports.clear();
+      }
+    });
+
     const listSkills = (location: { readonly directory: string }) =>
       client.skill.list({ location }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
@@ -5159,7 +5208,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .pipe(Effect.asVoid);
     });
 
-    const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+    const runtime: FolderTrustSide = {
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
@@ -5719,6 +5768,23 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           )),
         );
       }),
+      leaveThread: Effect.fn("OpenCode2Adapter.leaveThread")(function* ({ providerThread }) {
+        const nativeId = providerThread.nativeThreadRef?.nativeId;
+        if (nativeId == null) return;
+        const state = threads.get(nativeId);
+        if (state?.active !== undefined) {
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver,
+            detail: `OpenCode session ${nativeId} is still running a turn`,
+          });
+        }
+        leftSessions.add(nativeId);
+        if (state !== undefined) {
+          yield* stopBackground(state);
+          yield* dropLeftWork(state);
+        }
+        yield* runtime.unloadThread?.({ providerThread }) ?? Effect.void;
+      }),
       respondToRuntimeRequest: Effect.fn("OpenCode2Adapter.respondToRuntimeRequest")(
         function* (requestInput) {
           const entry = pending.get(requestInput.requestId);
@@ -5974,10 +6040,36 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     // spawned server is not idle-stopped under a long tool call.
     openSession: Effect.fn("OpenCode2Adapter.borrowAndOpenSession")(
       function* (input) {
-        const scope = yield* Scope.make();
-        yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
-        const connection = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
-        return yield* openSession(input, { connection, scope });
+        const openSide = Effect.fnUntraced(
+          function* (
+            untrusted: boolean,
+            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          ) {
+            const files = runtimePolicy.untrustedFolder?.files ?? [];
+            if (untrusted && isolatedServer === undefined && files.length > 0) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: externalServerNeedsTrust(files),
+              });
+            }
+            const lender = untrusted ? (isolatedServer ?? server) : server;
+            const borrow = borrowFrom(lender);
+            const scope = yield* Scope.make();
+            yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
+            const connection = yield* borrow.pipe(Effect.provideService(Scope.Scope, scope));
+            return yield* openSession({ ...input, runtimePolicy }, { borrow, connection, scope });
+          },
+          Effect.mapError((cause) =>
+            isProviderAdapterError(cause)
+              ? cause
+              : new ProviderAdapter.ProviderAdapterOpenSessionError({
+                  driver,
+                  providerSessionId: input.providerSessionId,
+                  cause,
+                }),
+          ),
+        );
+        return yield* makeFolderTrustSession(input.runtimePolicy, openSide);
       },
       (effect, input) =>
         effect.pipe(

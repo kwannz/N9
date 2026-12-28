@@ -74,6 +74,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   maxRuntimeMode: Schema.optional(RuntimeMode),
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
+  /**
+   * Set when `cwd`, or another folder of the thread, brings agent settings nobody has trusted: an
+   * adapter must then start its agent without the settings, MCP servers, hooks and plugins of any
+   * of them. `files` names what the server found, for the user; the rest is withheld all the same.
+   */
+  untrustedFolder: Schema.optional(Schema.Struct({ files: Schema.Array(Schema.String) })),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
@@ -701,6 +707,8 @@ export interface ProviderAdapterV2RollbackThreadInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly target: ProviderAdapterV2RollbackTarget;
   readonly providerThreadTurns: ReadonlyArray<OrchestrationV2ProviderTurn>;
+  /** The thread may not be loaded yet, and loading it must follow the policy it would run under. */
+  readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
 }
 
 export interface ProviderAdapterV2ForkThreadInput {

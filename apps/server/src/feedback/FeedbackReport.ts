@@ -197,6 +197,7 @@ const N9_CLI_COMMANDS: ReadonlyArray<string> = [
   "n9 update",
   "n9 install",
   "n9 uninstall",
+  "n9 telemetry",
   "n9 theme",
   "n9 theme set",
   "n9 theme clear",

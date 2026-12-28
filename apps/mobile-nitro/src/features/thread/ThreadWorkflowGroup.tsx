@@ -71,6 +71,7 @@ import {
 } from "./threadAgentsPresentation.ts";
 import { useSubagentStop } from "./useSubagentStop.ts";
 import { useWorkflowStopUndo } from "./useWorkflowStopUndo.ts";
+import { useApprovalTapGuard } from "./approvalTapGuard.ts";
 
 const NO_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 
@@ -628,6 +629,7 @@ function WorkflowApprovalCard(props: {
   const [busy, setBusy] = useState<"once" | "always" | "deny" | null>(null);
   const [settled, setSettled] = useState(false);
   const deciding = useRef(false);
+  const answer = useApprovalTapGuard();
   const hitstop = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detail = useAtomValue(
     dynamicWorkflowEnvironment.get({
@@ -760,14 +762,14 @@ function WorkflowApprovalCard(props: {
           tone="primary"
           label={m(msg({ context: "workflow approval, allow this run only" })`Once`)}
           disabled={!buttons.canOnce || busy !== null}
-          onPress={() => decide("once")}
+          onPress={() => answer(() => decide("once"))}
         />
         {buttons.showAlways ? (
           <Button
             compact
             label={m(msg({ context: "workflow approval, allow every matching run" })`Always`)}
             disabled={!buttons.canAlways || busy !== null}
-            onPress={() => decide("always")}
+            onPress={() => answer(() => decide("always"))}
           />
         ) : null}
         <Button
@@ -775,7 +777,7 @@ function WorkflowApprovalCard(props: {
           tone="text"
           label={m(msg({ context: "verb, refuse a workflow run" })`Deny`)}
           disabled={!buttons.canDeny || busy !== null}
-          onPress={() => decide("deny")}
+          onPress={() => answer(() => decide("deny"))}
         />
       </View>
     </View>

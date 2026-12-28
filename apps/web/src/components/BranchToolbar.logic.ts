@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type WorktreeSubmodules,
 } from "@n9tools/contracts";
+import { serverTextLabel } from "@n9tools/client-runtime/contract-labels";
 import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@n9tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
@@ -23,7 +24,8 @@ const isGitCommandError = Schema.is(GitCommandError);
 // rather than the message's operation and cwd prefix.
 export function toBranchActionErrorMessage(error: unknown): string {
   if (isGitCommandError(error)) {
-    return error.reason === undefined ? error.detail : `${error.detail} (${error.reason})`;
+    const detail = serverTextLabel(error.detail, m);
+    return error.reason === undefined ? detail : `${detail} (${error.reason})`;
   }
   return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }

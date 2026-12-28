@@ -35,6 +35,7 @@ import { stageBundledClaude } from "./lib/bundled-claude.ts";
 import { stageBundledPi } from "./lib/bundled-pi.ts";
 import { stageComputerUseScript } from "./lib/computer-use-script.ts";
 import { signWithJsign } from "./lib/windows-jsign.ts";
+import { requireThirdPartyNotices, THIRD_PARTY_NOTICES } from "./lib/third-party-notices.ts";
 import { windowsSystemTar } from "./lib/windows-tar.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 
@@ -606,6 +607,10 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
 
   yield* Effect.log(`[cli-archive] Staging ${stem}...`);
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
+  yield* fs.copyFile(
+    path.join(repoRoot, THIRD_PARTY_NOTICES),
+    path.join(contentDir, THIRD_PARTY_NOTICES),
+  );
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageBundledPi({ directoryPath: path.join(contentDir, BUNDLED_PI_DIRECTORY) });
@@ -655,6 +660,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
     yield* fs.chmod(executablePath, 0o755);
   }
 
+  yield* requireThirdPartyNotices({ repoRoot, directory: contentDir });
   yield* fs.makeDirectory(input.outputDir, { recursive: true });
   const archivePath = path.join(
     input.outputDir,

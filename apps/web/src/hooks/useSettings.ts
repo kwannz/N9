@@ -298,6 +298,12 @@ export function isClientSettingsHydrated(): boolean {
 }
 
 /** Failed reads reject and remain retryable so defaults cannot overwrite saved preferences. */
+/** Only for settings that cannot be read, and only when the user asks: it overwrites them. */
+export async function resetUnreadableClientSettings(): Promise<void> {
+  await defaultClientSettingsPersistence(DEFAULT_CLIENT_SETTINGS);
+  await ensureClientSettingsHydrated();
+}
+
 export function ensureClientSettingsHydrated(): Promise<void> {
   return hydrateClientSettings();
 }

@@ -8,6 +8,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -119,6 +120,9 @@ export function baseSshArgs(
     `BatchMode=${input?.batchMode ?? "no"}`,
     "-o",
     "ConnectTimeout=10",
+    // N9 answers every prompt of one ssh the same way, so asking again only adds failed logins.
+    "-o",
+    "NumberOfPasswordPrompts=1",
     // N9 always supplies its own remote command or only forwards ports, so a host
     // alias's RemoteCommand or RequestTTY must not hijack the session.
     "-o",
@@ -134,6 +138,24 @@ export function baseSshArgs(
 export function controlMasterArgs(controlPath: string): string[] {
   return ["-F", "none", "-o", `ControlPath=${controlPath}`, "-o", "ProxyCommand=false"];
 }
+
+const isSshCommandError = Schema.is(SshCommandError);
+
+// The user's config still applies here, for settings such as SendEnv.
+const sharedConnectionArgs = (controlPath: string): string[] => [
+  "-o",
+  `ControlPath=${controlPath}`,
+  "-o",
+  "ControlMaster=no",
+  "-o",
+  "ProxyCommand=false",
+];
+
+/** ssh could not run a command over a shared connection, and nothing ran on the host. */
+export const isSharedConnectionUnusable = (error: unknown): boolean =>
+  isSshCommandError(error) &&
+  error.exitCode === 255 &&
+  /mux_client_request_session|Control socket connect|closed by UNKNOWN port/u.test(error.stderr);
 
 export function getLastNonEmptyOutputLine(stdout: string): string | null {
   return (
@@ -190,7 +212,7 @@ function terminalArg(value: string, platform: NodeJS.Platform): string {
 
 // ssh prints this for unknown and changed host keys when it cannot ask. The app
 // never answers host key prompts, so the user checks the fingerprint in a terminal.
-function hostKeyVerificationMessage(input: {
+export function hostKeyVerificationMessage(input: {
   readonly target: DesktopSshEnvironmentTarget;
   readonly hostSpec: string;
   readonly stderr: string;
@@ -270,11 +292,15 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
     ...baseSshArgs(target, {
       batchMode: input.batchMode ?? (input.interactiveAuth ? "no" : "yes"),
     }),
+    ...(input.controlPath === undefined ? [] : sharedConnectionArgs(input.controlPath)),
     // Cold installs need a long command budget; a lost connection must fail sooner.
     "-o",
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
+    // A host's configured forwards belong to the user's own sessions, and one that is already
+    // open would make these fail or fill the error output.
+    ...(input.remoteCommandArgs === undefined ? [] : ["-o", "ClearAllForwardings=yes"]),
     ...(input.preHostArgs ?? []),
     "--",
     hostSpec,
@@ -417,10 +443,11 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   );
 });
 
-export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(function* (
+/** The target, and everything `ssh -G` says about how ssh would reach it. */
+export const resolveSshConfig = Effect.fn("ssh/command.resolveSshConfig")(function* (
   alias: string,
 ): Effect.fn.Return<
-  DesktopSshEnvironmentTarget,
+  { readonly target: DesktopSshEnvironmentTarget; readonly config: string },
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
@@ -439,22 +466,26 @@ export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(functi
     },
     { preHostArgs: ["-G"] },
   ).pipe(
-    Effect.map((result) => parseSshResolveOutput(trimmedAlias, result.stdout)),
-    Effect.tap((target) =>
+    Effect.map((result) => ({
+      target: parseSshResolveOutput(trimmedAlias, result.stdout),
+      config: result.stdout,
+    })),
+    Effect.tap(({ target }) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
     ),
     Effect.catch((cause) =>
       Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }).pipe(
         Effect.as({
-          alias: trimmedAlias,
-          hostname: trimmedAlias,
-          username: null,
-          port: null,
+          target: { alias: trimmedAlias, hostname: trimmedAlias, username: null, port: null },
+          config: "",
         }),
       ),
     ),
   );
 });
+
+export const resolveSshTarget = (alias: string) =>
+  resolveSshConfig(alias).pipe(Effect.map(({ target }) => target));
 
 /** The control path of the user's signed-in ControlMaster for `target`, or null when none is live. */
 export const findLiveControlPath = Effect.fn("ssh/command.findLiveControlPath")(function* (

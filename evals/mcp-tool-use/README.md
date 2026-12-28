@@ -35,6 +35,10 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
 
+## Canvas cases
+
+`cases/canvas.ndjson` covers `canvas_read`, which every thread lists, and `canvas_edit`, which N9 lists once a thread's canvas has been open. A case opts in to `canvas_edit` with `setup.canvas: true`. The results are canned snapshots, and the failures are the handler's own texts. `canvas-reorder-leaves-cards` and `canvas-never-opened-asks-user` come from failures seen in N9 with a real model; the rest were written with the tools. The cases have only been built with `--dry-run` so far, never run on a model.
+
 ## Device manager cases
 
 `cases/device-manager.ndjson` ports nine mechanisms from the [device-routing investigation described in #25661](https://github.com/pingdotgg/n9code/pull/25661) and adds seven cases from n9dotgg’s 2026-10-26 fleet device investigation, and two from [#36192](https://github.com/pingdotgg/n9code/issues/36192). All prompts, files, hosts and prior turns are authored Acme data; the fleet cases cite finding ids without carrying source transcripts or identifiers.

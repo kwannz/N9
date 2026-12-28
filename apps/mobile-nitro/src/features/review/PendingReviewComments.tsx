@@ -1,3 +1,4 @@
+import { msg } from "gt-i18n";
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@n9tools/contracts";
 import { isFileQuoteReviewComment } from "@n9tools/shared/reviewCommentFormat";
@@ -9,12 +10,14 @@ import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useMessages } from "../../i18n/messages.ts";
 
 /** apps/mobile's review comment chips in the draft: each opens review, or comes out of the draft. */
 export function PendingReviewComments(props: {
   readonly threadRef: ScopedThreadRef;
   readonly onOpenReview: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const comments = useAtomValue(pendingReviewCommentsAtom(props.threadRef));
   if (comments.length === 0) return null;
@@ -47,6 +50,7 @@ export function PendingReviewComments(props: {
             </Text>
           </Pressable>
           <Pressable
+            accessibilityLabel={m(msg`Remove ${{ name: record.label }}`)}
             onPress={() => removeReviewComment(props.threadRef, record.contextId)}
             layout={{ width: 32, height: 36, alignItems: "center", justifyContent: "center" }}
           >

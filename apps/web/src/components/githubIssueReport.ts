@@ -3,6 +3,7 @@
 // 核心不变量：所有敏感凭证与用户主目录名先脱敏再截断；路由仅保留 pathname 且剥离 query/hash；最终 URL 长度始终 <= 8192；错误缓存最多保留 5 条且连续去重。
 import type { OrchestrationV2ProviderFailureClass } from "@n9tools/contracts";
 import { CLI_RELEASES_PAGE_URL } from "@n9tools/shared/cliRelease";
+import { redactSecrets } from "@n9tools/shared/secretRedaction";
 
 import { APP_VERSION } from "../branding";
 
@@ -20,10 +21,6 @@ const MAX_TITLE_SUMMARY_CHARS = 80;
 const TRUNCATION_SUFFIX = "\n…(truncated)";
 const INLINE_TRUNCATION_SUFFIX = "…(truncated)";
 
-const BEARER_PATTERN = /\bBearer\s+[A-Za-z0-9._~+/=-]+/giu;
-const SK_KEY_PATTERN = /\bsk-[A-Za-z0-9_-]{8,}/gu;
-const SECRET_KV_PATTERN =
-  /\b((?:api[_-]?key|token|secret|password)["']?\s*[=:]\s*["']?)(?!\[REDACTED\](?:[\s&"',;}]|$))[^\s&"',;}]+/giu;
 const HOME_DIR_POSIX_PATTERN = /(^|[^A-Za-z0-9])(\/(?:Users|home)\/)[^/\\\s"'`:;,()<>?#]+/gu;
 const HOME_DIR_WIN_PATTERN = /([A-Za-z]:(?:\\\\|\\|\/)Users(?:\\\\|\\|\/))[^/\\\s"'`:;,()<>?#]+/giu;
 
@@ -46,10 +43,7 @@ function clipWithSuffix(text: string, maxChars: number, suffix = TRUNCATION_SUFF
 }
 
 export function redactErrorForGithubIssue(raw: string): string {
-  return raw
-    .replace(BEARER_PATTERN, "Bearer [REDACTED]")
-    .replace(SK_KEY_PATTERN, "[REDACTED]")
-    .replace(SECRET_KV_PATTERN, "$1[REDACTED]")
+  return redactSecrets(raw)
     .replace(HOME_DIR_POSIX_PATTERN, "$1$2[REDACTED]")
     .replace(HOME_DIR_WIN_PATTERN, "$1[REDACTED]");
 }
@@ -332,8 +326,8 @@ export function buildGithubErrorIssueUrl(input: {
   const rawDiagnosis =
     input.errorCode && input.errorCode.trim().length > 0
       ? input.errorCode
-      : (input.errorClass ?? "provider_error");
-  const diagnosisCode = sanitizeMetaValue(rawDiagnosis, MAX_META_CHARS) ?? "provider_error";
+      : (input.errorClass ?? "app_error");
+  const diagnosisCode = sanitizeMetaValue(rawDiagnosis, MAX_META_CHARS) ?? "app_error";
   const redactedFull = redactErrorForGithubIssue(input.error);
   const maxErrorChars = Math.min(redactedFull.length, MAX_GITHUB_ISSUE_ERROR_CHARS);
   const summarySource =
@@ -449,7 +443,8 @@ export interface GithubIssueUploadResponse {
     | "rate_limited"
     | "unauthenticated"
     | "upload_failed"
-    | "unsupported";
+    | "unsupported"
+    | "cancelled";
   readonly issueUrl?: string;
   readonly fallbackUrl: string;
   readonly collectedServerFailures: number;
@@ -466,25 +461,44 @@ function isLoopbackHost(hostname: string): boolean {
   );
 }
 
-export async function reportGithubIssueViaServer(
+/** The server's composed, final report — the exact title and body it will upload on confirm. */
+export type GithubIssuePreviewResult =
+  | {
+      readonly kind: "preview";
+      readonly previewId: string;
+      readonly title: string;
+      readonly body: string;
+      readonly fallbackUrl: string;
+      readonly collectedServerFailures: number;
+    }
+  | { readonly kind: "unsupported"; readonly fallbackUrl: string }
+  | {
+      readonly kind: "error";
+      readonly reason: "unauthenticated" | "upload_failed";
+      readonly fallbackUrl: string;
+    };
+
+const REPORT_ROUTE = "/api/local/report-github-issue";
+
+/**
+ * Asks the server to compose the final report without sending it. The returned title and body are
+ * exactly what a confirm uploads, so the UI can show the user what will be sent.
+ */
+export async function previewGithubIssueViaServer(
   input: GithubDiagnosticsIssueInput = {},
-): Promise<GithubIssueUploadResponse> {
+): Promise<GithubIssuePreviewResult> {
   const parts = buildGithubDiagnosticsParts(input);
   const fallbackUrl = buildBoundedGithubIssueUrl(parts.title, parts.maxBodyBudget, parts.buildBody);
   if (typeof window === "undefined" || !isLoopbackHost(window.location.hostname)) {
-    return {
-      uploaded: false,
-      reason: "unsupported",
-      fallbackUrl,
-      collectedServerFailures: 0,
-    };
+    return { kind: "unsupported", fallbackUrl };
   }
   try {
-    const response = await fetch("/api/local/report-github-issue", {
+    const response = await fetch(REPORT_ROUTE, {
       method: "POST",
       credentials: "same-origin",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
+        action: "preview",
         title: parts.title,
         body: parts.buildBody(parts.maxBodyBudget),
         ...(parts.source ? { source: parts.source } : {}),
@@ -494,9 +508,62 @@ export async function reportGithubIssueViaServer(
     });
     if (!response.ok) {
       return {
-        uploaded: false,
+        kind: "error",
         reason:
           response.status === 401 || response.status === 403 ? "unauthenticated" : "upload_failed",
+        fallbackUrl,
+      };
+    }
+    const payload = (await response.json()) as {
+      previewId?: unknown;
+      title?: unknown;
+      body?: unknown;
+      fallbackUrl?: unknown;
+      collectedServerFailures?: unknown;
+    };
+    if (
+      typeof payload.previewId !== "string" ||
+      typeof payload.title !== "string" ||
+      typeof payload.body !== "string"
+    ) {
+      // An older server uploaded directly; fall back to the prefilled form rather than auto-send.
+      return { kind: "unsupported", fallbackUrl };
+    }
+    return {
+      kind: "preview",
+      previewId: payload.previewId,
+      title: payload.title,
+      body: payload.body,
+      fallbackUrl:
+        typeof payload.fallbackUrl === "string" &&
+        payload.fallbackUrl.startsWith(`${GITHUB_ISSUES_NEW_URL}?`)
+          ? payload.fallbackUrl
+          : fallbackUrl,
+      collectedServerFailures:
+        typeof payload.collectedServerFailures === "number" ? payload.collectedServerFailures : 0,
+    };
+  } catch {
+    return { kind: "error", reason: "upload_failed", fallbackUrl };
+  }
+}
+
+/** Uploads the previewed report. The server sends the stored body for `previewId`, nothing else. */
+export async function confirmGithubIssueUpload(
+  previewId: string,
+  fallbackUrl: string,
+): Promise<GithubIssueUploadResponse> {
+  try {
+    const response = await fetch(REPORT_ROUTE, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "confirm", previewId }),
+    });
+    if (!response.ok) {
+      return {
+        uploaded: false,
+        // 403 is this client's access here, not a missing GitHub sign-in on the host.
+        reason: response.status === 401 ? "unauthenticated" : "upload_failed",
         fallbackUrl,
         collectedServerFailures: 0,
       };

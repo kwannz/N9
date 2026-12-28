@@ -3,6 +3,8 @@
 // 不变量：N9_RELEASE_BASE_URL 严格按 readN9Env 优先于 N9CODE_RELEASE_BASE_URL；重定向劫持绝不回退，校验和不匹配（如认证页）允许回退并重验 HTTPS SHA256SUMS。
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- only Node can create the NTFS junction this test needs.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous writes keep a download on the test clock.
+import * as NodeFS from "node:fs";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -58,6 +60,26 @@ const releaseHttpClient = (checksums: string, requests: string[] = []) =>
     requests.push(request.url);
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
+  });
+/** Archive writes that end within the step that makes them, so one clock adjust reaches the next wait. */
+const syncWrites = (fs: FileSystem.FileSystem): FileSystem.FileSystem => ({
+  ...fs,
+  open: (filePath) =>
+    fs.open(filePath, { flag: "w" }).pipe(
+      Effect.map((file) => ({
+        ...file,
+        writeAll: (chunk) => Effect.sync(() => NodeFS.appendFileSync(filePath, chunk)),
+        truncate: () => Effect.sync(() => NodeFS.truncateSync(filePath)),
+      })),
+    ),
+});
+/** Checks that what is unpacked is the release's archive, byte for byte. */
+const unpackingRunner = (fs: FileSystem.FileSystem, path: Path.Path, archive: Uint8Array) =>
+  ProcessRunner.ProcessRunner.of({
+    run: (input) =>
+      Effect.sync(() =>
+        assert.isTrue(NodeFS.readFileSync(input.args[1]!).equals(Buffer.from(archive))),
+      ).pipe(Effect.andThen(extractingRunner(fs, path).run(input))),
   });
 const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
   ProcessRunner.ProcessRunner.of({
@@ -115,7 +137,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       ]);
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
-      assert.isFalse(yield* fs.exists(path.join(paths.versionDir, "n9-runtime-archive")));
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(paths.versionDir)), [version]);
     }),
   );
 
@@ -154,7 +176,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: syncWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -232,7 +254,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
             ),
           );
         }),
-        runner: extractingRunner(fs, path),
+        runner: unpackingRunner(fs, path, archiveBytes),
         validate: () => Effect.void,
         onProgress: (event) => progress.push(event),
       }).pipe(Effect.forkScoped);
@@ -278,7 +300,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: syncWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -312,7 +334,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           );
           return Effect.succeed(Object.create(response, { stream: { value: trickle } }));
         }),
-        runner: extractingRunner(fs, path),
+        runner: unpackingRunner(fs, path, archive),
         validate: () => Effect.void,
       }).pipe(Effect.forkScoped);
       yield* Deferred.await(requested);
@@ -368,7 +390,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: syncWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -381,7 +403,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           const response = HttpClientResponse.fromWeb(request, new Response(null));
           return Effect.succeed(Object.create(response, { stream: { value: body } }));
         }),
-        runner: extractingRunner(fs, path),
+        runner: unpackingRunner(fs, path, archive),
         validate: () => Effect.void,
         onProgress: (event) => progress.push(event),
       }).pipe(Effect.forkScoped);

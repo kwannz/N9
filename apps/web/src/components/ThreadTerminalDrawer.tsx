@@ -839,6 +839,15 @@ function TerminalSessionViewport({
         writeTerminalOutputUpdate(terminal, initialOutput);
       }
       outputCursorRef.current = initialOutput.cursor;
+      // Shown once per outage, since every key fails while it lasts, and taken off the screen after.
+      let inputFailureNotice: string | null = null;
+      const clearInputFailureNotice = (session: Pick<TerminalSessionState, "output">) => {
+        if (inputFailureNotice === null) return;
+        inputFailureNotice = null;
+        const redraw = readTerminalOutputUpdate(session.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
+        writeTerminalOutputUpdate(terminal, redraw);
+        outputCursorRef.current = redraw.cursor;
+      };
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
       synchronizedStatusRef.current = null;
       synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
@@ -872,6 +881,7 @@ function TerminalSessionViewport({
             session,
             outputCursorRef.current,
           );
+          if (session.version !== previous.version) clearInputFailureNotice(session);
         }),
       );
       if (
@@ -1063,6 +1073,8 @@ function TerminalSessionViewport({
         const report = (message: string) => {
           if (reported || terminalRef.current !== terminal) return;
           reported = true;
+          if (message === inputFailureNotice) return;
+          inputFailureNotice = message;
           writeSystemMessage(terminal, message);
         };
         return writeInput(
@@ -1083,7 +1095,12 @@ function TerminalSessionViewport({
               ...(kind ? {} : framing),
               ...(expectedPid === undefined ? {} : { expectedPid }),
             });
-            if (result._tag === "Success") return true;
+            if (result._tag === "Success") {
+              if (terminalRef.current === terminal) {
+                clearInputFailureNotice(appAtomRegistry.get(terminalSessionAtom));
+              }
+              return true;
+            }
             const error = squashAtomCommandFailure(result);
             if (isTerminalProcessChanged(error)) return "not-dispatched";
             const latestSession =

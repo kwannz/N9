@@ -25,7 +25,13 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  pairingOrigin,
+  parsePairingUrl,
+  type ParsedPairingUrl,
+} from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
@@ -102,6 +108,8 @@ function PairingForm({
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   // Kept across host edits: dropping it would quietly pair without encryption.
   const [hostE2eeKey, setHostE2eeKey] = useState(initialPairing.hostE2eeKey);
+  const [keyOrigin, setKeyOrigin] = useState(() => pairingOrigin(initialPairing.host));
+  const keyMismatch = hostE2eeKey !== undefined && pairingOrigin(hostInput) !== keyOrigin;
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -139,12 +147,20 @@ function PairingForm({
     setOwnAttempt(true);
   };
 
+  const fill = (pairing: ParsedPairingUrl) => {
+    setHostInput(pairing.host);
+    setCodeInput(pairing.code);
+    setHostE2eeKey(pairing.hostE2eeKey);
+    setKeyOrigin(pairingOrigin(pairing.host));
+  };
+
   const handleHostChange = (value: string) => {
+    // Split a pasted link only: splitting at the first typed character of its code would leave the
+    // rest of the code in the address.
+    const pasted = value.length - hostInput.length > 1;
     const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-      setHostE2eeKey(pairing.hostE2eeKey);
+    if (pasted && pairing.code) {
+      fill(pairing);
     } else {
       setHostInput(value);
       if (!value.trim()) setHostE2eeKey(undefined);
@@ -183,10 +199,7 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const pairing = parsePairingUrl(pairingUrl);
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-      setHostE2eeKey(pairing.hostE2eeKey);
+      fill(parsePairingUrl(pairingUrl));
       onChangeConnectionPairingUrl(pairingUrl);
       setScannerPaused(true);
       setScannerLocked(false);
@@ -316,6 +329,26 @@ function PairingForm({
                 }}
               />
             </View>
+            {hostE2eeKey === undefined ? null : (
+              <View className="flex-row items-center gap-2 pl-4 pr-2">
+                <Text
+                  className={cn(
+                    "flex-1 text-sm leading-normal",
+                    keyMismatch ? "text-danger-foreground" : "text-foreground-muted",
+                  )}
+                >
+                  {keyMismatch
+                    ? gt`Encrypted with the key from ${{ origin: keyOrigin }}, not this address.`
+                    : gt`End-to-end encrypted with the scanned host key.`}
+                </Text>
+                <Button
+                  tone="text"
+                  size="compact"
+                  label={gt`Remove key`}
+                  onPress={() => setHostE2eeKey(undefined)}
+                />
+              </View>
+            )}
             <Text
               accessibilityLiveRegion="polite"
               className={cn(

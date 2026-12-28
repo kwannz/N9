@@ -146,6 +146,7 @@ import {
 } from "./composerAttachmentFiles";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { readEnvironmentScope, readPreparedConnection } from "../../state/session";
+import { ensureFolderTrustAnswered } from "../../folderTrust";
 import { ensureWorktreeLayoutApproved } from "../../worktreeLayoutApproval";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import {
@@ -809,7 +810,7 @@ export function useComposerSend(input: ComposerSendInput) {
         const error = squashAtomCommandFailure(started);
         setThreadError(
           activeThread.id,
-          error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+          thrownErrorMessage(error, m) ?? m(msg("Could not start a side chat.")),
         );
       }
       if (sendsDraft) {
@@ -1159,6 +1160,50 @@ export function useComposerSend(input: ComposerSendInput) {
       setThreadError(
         threadIdForSend,
         m(msg("Select a base branch before sending in New worktree mode.")),
+      );
+      return;
+    }
+    // Agents load settings from the thread's folder and every one the project tracks. The answer
+    // is the user's, and takes as long as they do.
+    const draftBeforeTrust = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+    sendInFlightRef.current = true;
+    const folderTrust = await ensureFolderTrustAnswered({
+      environmentId,
+      cwds: [
+        activeThread.worktreePath ?? activeProject.workspaceRoot,
+        ...(activeProject.trackedFolders ?? [])
+          .filter((folder) => folder.discovered !== true)
+          .map((folder) =>
+            /^(?:[\\/]|[A-Za-z]:)/.test(folder.path)
+              ? folder.path
+              : `${activeProject.workspaceRoot}/${folder.path}`,
+          ),
+      ],
+      drivers:
+        multipleModelSelections === null
+          ? [ctxSelectedProvider]
+          : multipleModelSelections.flatMap(({ instanceId }) =>
+              providerInstanceEntries
+                .filter((entry) => entry.instanceId === instanceId)
+                .map((entry) => entry.driverKind),
+            ),
+    }).finally(() => {
+      sendInFlightRef.current = false;
+    });
+    if (folderTrust.status === "cancelled") return;
+    if (folderTrust.status === "blocked") {
+      setThreadError(threadIdForSend, folderTrust.message);
+      return;
+    }
+    if (
+      composerDraftContentChanged(
+        draftBeforeTrust,
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      )
+    ) {
+      setThreadError(
+        threadIdForSend,
+        m(msg("Draft changed while preparing this message. Review it and send again.")),
       );
       return;
     }
@@ -1958,9 +2003,8 @@ export function useComposerSend(input: ComposerSendInput) {
                           stackedThreadToast({
                             type: "error",
                             title:
-                              error instanceof Error
-                                ? error.message
-                                : m(msg("Failed to copy failed message to the clipboard.")),
+                              thrownErrorMessage(error, m) ??
+                              m(msg("Failed to copy failed message to the clipboard.")),
                           }),
                         );
                       });

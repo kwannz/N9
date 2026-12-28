@@ -705,13 +705,19 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
     rescans: Stream.fromQueue(rescans),
     /**
      * Call beside each catalog read. `read` must not borrow the server. A `directory` read
-     * reports the catalog its scan settled on, if any, and is rescanned once that changes.
+     * reports the catalog its scan settled on, if any, and is rescanned once that changes. Each
+     * read of it asks `mayRead` first: reading a directory makes OpenCode load its settings, and
+     * the answer can change after the scan. One that may no longer be read is dropped and rescanned.
      */
     follow: <E, SE>(
       server: string,
       subscribe: Effect.Effect<Stream.Stream<{ readonly type: string }, SE>, E, Scope.Scope>,
       read: Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError>,
-      directory?: { readonly cwd: string; readonly settled?: ReadonlyArray<OpenCode2Model> },
+      directory?: {
+        readonly cwd: string;
+        readonly mayRead: Effect.Effect<boolean>;
+        readonly settled?: ReadonlyArray<OpenCode2Model>;
+      },
     ) =>
       Effect.suspend(() => {
         const started = following?.server !== server;
@@ -722,12 +728,20 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
         if (directory === undefined) {
           watching.machine = { read, previous: watching.machine?.previous };
         } else {
-          const { cwd, settled } = directory;
+          const { cwd, mayRead, settled } = directory;
           const previous = settled?.length
             ? catalogFingerprint(settled)
             : watching.directories.get(cwd)?.previous;
           watching.directories.delete(cwd);
-          watching.directories.set(cwd, { read, previous });
+          const watched: WatchedCatalog = {
+            previous,
+            read: Effect.flatMap(mayRead, (allowed) => {
+              if (allowed) return read;
+              if (watching.directories.get(cwd) === watched) watching.directories.delete(cwd);
+              return Queue.offer(rescans, cwd).pipe(Effect.as([]));
+            }),
+          };
+          watching.directories.set(cwd, watched);
           for (const oldest of watching.directories.keys()) {
             if (watching.directories.size <= WATCHED_DIRECTORIES) break;
             watching.directories.delete(oldest);

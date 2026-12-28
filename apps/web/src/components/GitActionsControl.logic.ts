@@ -121,6 +121,39 @@ export function formatGitActionElapsed(
   return resolve(msg`${{ minutes }}m ${{ seconds }}s`);
 }
 
+/** Names what the action did from its step results; the server's own `toast.title` is English. */
+export function gitActionResultTitle(
+  result: Pick<GitRunStackedActionResult, "commit" | "push" | "pr" | "toast">,
+  terminology: ChangeRequestTerminology,
+  resolve: MessageResolver = m,
+): string {
+  const term = changeRequestTermKind(terminology);
+  if (result.pr.status === "created") {
+    return resolve(
+      msg`Created ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
+    );
+  }
+  if (result.pr.status === "opened_existing") {
+    return resolve(
+      msg`Opened existing ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
+    );
+  }
+  const commit = result.commit.commitSha?.slice(0, 7);
+  if (result.push.status === "pushed") {
+    const branch = result.push.upstreamBranch ?? result.push.branch;
+    if (branch === undefined) return result.toast.title;
+    return commit === undefined
+      ? resolve(msg`Pushed to ${{ branch }}`)
+      : resolve(msg`Pushed ${{ commit }} to ${{ branch }}`);
+  }
+  if (result.commit.status === "created" && commit !== undefined) {
+    return resolve(msg`Committed ${{ commit }}`);
+  }
+  if (result.push.status === "skipped_up_to_date") return resolve(msg("Already pushed"));
+  if (result.commit.status === "skipped_no_changes") return resolve(msg("Nothing to commit"));
+  return result.toast.title;
+}
+
 export function buildMenuItems(
   gitStatus: VcsStatusResult | null,
   isBusy: boolean,

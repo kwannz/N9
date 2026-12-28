@@ -26,6 +26,10 @@ Configure whether `Enter` sends or requires `mod+Enter` in **Settings â†’ Chat â
 
 In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right` to return to search or move into effort levels, and `Up`/`Down`/`Enter` to select.
 
+## Workspace modes
+
+`Ctrl+Shift+1`, `Ctrl+Shift+2` and `Ctrl+Shift+3` switch the open thread to Coding, AgentBot (ANC) and Canvas. They use `Ctrl` on macOS too, because `Cmd+Shift+3` takes a screenshot.
+
 ## Copy pull request and thread references
 
 - `mod+shift+c`: Copies the open PR's URL (or copies a thread chip link when no PR is open).

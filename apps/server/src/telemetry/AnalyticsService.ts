@@ -1,463 +1,165 @@
-// N9 ingest retains events and deduplicates retries by UUID.
+// 职责：把内部使用事件换成白名单字段，攒批发给当前登录的 Berserk 网关（OTLP/HTTP JSON 日志，`<网关>/v1/logs`），用用户自己的 Key。
+// 边界：字段只由 telemetryFields.ts 决定；不发给任何别的地址；桌面、命令行与网页共用这一个发送处和同一项设置。
+// 不变量：只有“开关开着且已答复过当前版本的提示”才发送，两项每次发送前都从磁盘重读；任一不满足即清空队列；
+// 失败的一批直接丢弃、不重试；队列有上限；关闭动作本身不触发发送，退出时的最后一次发送受同样条件约束。
+import { TELEMETRY_NOTICE_VERSION, type ServerSettings } from "@n9tools/contracts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { isCiEnvironment, isDoNotTrackSet } from "@n9tools/shared/otelEnvironment";
+import { isRelayTracingEnabled } from "@n9tools/shared/otelEnvironment";
 import { N9_PRODUCT_ANALYTICS_ENABLED } from "@n9tools/shared/personalBuild";
-import type { ClientOs } from "@n9tools/contracts";
+import * as SecretResolver from "@n9tools/secret-provider-core/server/SecretResolver";
 import * as Clock from "effect/Clock";
-import * as Config from "effect/Config";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
-import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Random from "effect/Random";
-import * as Ref from "effect/Ref";
-import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import { gatewayCredential } from "../gateway/gatewayCredential.ts";
+import { gatewayGroupsOf } from "../gateway/gatewayInstances.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as ServerSettings from "../serverSettings.ts";
-import { getTelemetryIdentity, type TelemetryOwner } from "./Identify.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
+import { telemetryBody, telemetryRecord, type TelemetryRecord } from "./telemetryFields.ts";
 
-interface BufferedAnalyticsEvent {
-  readonly uuid: string;
-  readonly event: string;
-  readonly properties?: Readonly<Record<string, unknown>>;
-  readonly capturedAt: string;
-  /** Sent under its own id, without the install id, so it links to nothing else. */
-  readonly anonymous?: true;
-}
-
-interface DeliveryState {
-  readonly failedBatch: ReadonlyArray<BufferedAnalyticsEvent>;
-  readonly batchAttempts: number;
-  readonly firstFailedAt: number;
-  readonly failures: number;
-  readonly retryAt: number;
-}
-
-// Retry delays shorter than this still wait for the next background check.
-const FLUSH_INTERVAL_MS = 10_000;
-// A hung send would hold the flush lock for the next background flush.
+const FLUSH_INTERVAL = "2 minutes";
+/** With no network the newest events are kept and nothing more is held. */
+export const MAX_QUEUED = 200;
 const SEND_TIMEOUT = "10 seconds";
 // Quit and restart wait for this flush; events it cannot send in time are dropped.
 const SHUTDOWN_FLUSH_TIMEOUT = "1 second";
-// A failed batch is tried again until it has failed for this long. Ingest answers 503 when it
-// cannot store a batch, and a broken Cloudflare location can take about 5 minutes to fail over.
-// The waiting batch holds newer events back; `maxBufferedEvents` bounds them meanwhile.
-const MAX_BATCH_RETRY_MS = 30 * 60_000;
-const RETRY_BASE_DELAY_MS = 2_000;
-// Clients can report any number of owner ids; past this many per observer, new ones
-// are not sent. Each observer has its own cap, so client reports never crowd out the
-// server's own.
-const MAX_RECORDED_OWNERS = 1_000;
-const RETRY_MAX_DELAY_MS = 300_000;
-// These statuses reject the batch itself; unlike 408/429, retrying cannot help.
-const REJECTED_BATCH_STATUSES = new Set([400, 401, 413]);
+/** A gateway without the route, or one that refuses the key, is left alone for a day. */
+const REFUSED_PAUSE_MS = 24 * 60 * 60_000;
 
-/** `random` is in [0, 1). */
-function retryDelayMs(failures: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failures - 1));
-  return Math.round(ceiling / 2 + (ceiling / 2) * random);
-}
+/** True unless the environment or CI switches telemetry off; those users are not asked either. */
+export const environmentAllowsTelemetry = (env: Readonly<Record<string, string | undefined>>) =>
+  N9_PRODUCT_ANALYTICS_ENABLED &&
+  // The login shell may still set an opt-out, so wait until its environment is known.
+  env.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
+  isRelayTracingEnabled(env);
 
-// The build owner's ingest target; a build without one sends nothing.
-declare const __N9CODE_BUILD_TELEMETRY_HOST__: string | undefined;
-declare const __N9CODE_BUILD_TELEMETRY_KEY__: string | undefined;
-const BUILD_TELEMETRY_HOST =
-  typeof __N9CODE_BUILD_TELEMETRY_HOST__ === "undefined" ? "" : __N9CODE_BUILD_TELEMETRY_HOST__;
-const BUILD_TELEMETRY_KEY =
-  typeof __N9CODE_BUILD_TELEMETRY_KEY__ === "undefined" ? "" : __N9CODE_BUILD_TELEMETRY_KEY__;
-
-const TelemetryEnvConfig = Config.all({
-  ingestKey: Config.String("N9CODE_TELEMETRY_KEY").pipe(Config.withDefault(BUILD_TELEMETRY_KEY)),
-  ingestHost: Config.String("N9CODE_TELEMETRY_HOST").pipe(Config.withDefault(BUILD_TELEMETRY_HOST)),
-  enabled: Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(Config.option),
-  flushBatchSize: Config.Number("N9CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
-  maxBufferedEvents: Config.Number("N9CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
-    Config.withDefault(1_000),
-  ),
-  wslDistroName: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
-});
-
-// Users name or import their own distros, so only well-known families are reported.
-const WSL_DISTRO_FAMILIES = [
-  ["ubuntu", "Ubuntu"],
-  ["debian", "Debian"],
-  ["kali", "Kali"],
-  ["opensuse", "openSUSE"],
-  ["suse", "SUSE"],
-  ["sles", "SUSE"],
-  ["oraclelinux", "OracleLinux"],
-  ["almalinux", "AlmaLinux"],
-  ["rockylinux", "RockyLinux"],
-  ["fedora", "Fedora"],
-  ["archlinux", "Arch"],
-  ["alpine", "Alpine"],
-  ["nixos", "NixOS"],
-  ["pengwin", "Pengwin"],
-  ["docker-desktop", "docker-desktop"],
-] as const;
-
-const wslDistroFamily = (distroName: string): string | undefined => {
-  const name = distroName.trim().toLowerCase();
-  if (name === "") return undefined;
-  return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";
-};
+const consented = (settings: ServerSettings) =>
+  settings.productAnalyticsEnabled && settings.telemetryNoticeSeen >= TELEMETRY_NOTICE_VERSION;
 
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
-    /** Whether the event was queued to send; false when telemetry is off. */
+    /** Whether the event was queued; false when telemetry is off or the event is not on the list. */
     readonly record: (
       event: string,
       properties?: Readonly<Record<string, unknown>>,
       options?: { readonly anonymous?: boolean },
     ) => Effect.Effect<boolean>;
-
     readonly flush: Effect.Effect<void>;
-
-    /**
-     * Records `install.owner_observed` for each owner of this install that the
-     * server read itself or a connecting client reported. Each owner is sent once
-     * per server process, so reconnects and repeated reads are free.
-     */
-    readonly recordOwners: (
-      owners: ReadonlyArray<TelemetryOwner>,
-      observedBy: "server" | "client",
-    ) => Effect.Effect<void>;
   }
 >()("n9/telemetry/AnalyticsService") {}
 
-function serverOsFromNodePlatform(platform: string): ClientOs {
-  switch (platform) {
-    case "darwin":
-      return "macOS";
-    case "win32":
-      return "Windows";
-    case "linux":
-      return "Linux";
-    case "android":
-      return "Android";
-    default:
-      return "other";
-  }
-}
-
-// Builds without analytics or an ingest target buffer nothing, send nothing, and start no flush fiber.
-const disabledService = AnalyticsService.of({
-  record: Effect.fn("AnalyticsService.record")(() => Effect.succeed(false)),
-  flush: Effect.void,
-  recordOwners: Effect.fn("AnalyticsService.recordOwners")(() => Effect.void),
-});
-
 /** @public */
 export const make = Effect.gen(function* () {
-  if (!N9_PRODUCT_ANALYTICS_ENABLED) return disabledService;
-  const telemetryConfig = yield* TelemetryEnvConfig;
-  if (telemetryConfig.ingestHost === "" || telemetryConfig.ingestKey === "") return disabledService;
   const hostEnvironment = yield* HostProcess.Environment;
-  const awaitingShellConsent = hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  const enabledByDefault = !isCiEnvironment(hostEnvironment);
-  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
-  // A managed policy can switch analytics off over the environment, never on.
+  const platform = yield* HostProcess.Platform;
+  const settings = yield* ServerSettingsModule.ServerSettingsService;
+  const secrets = yield* SecretResolver.SecretResolver;
+  const httpClient = yield* HttpClient.HttpClient;
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
-  const settings = yield* ServerSettings.ServerSettingsService;
-  const optedIn = settings.getSettings.pipe(
-    Effect.map((current) => current.productAnalyticsEnabled),
-    Effect.orElseSucceed(() => false),
-  );
-  // A cached PATH does not establish consent from the current login shell.
-  const environmentAllows = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
-      return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
-    if (hostEnvironment.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
-      return Effect.succeed(false);
-    const preference = hostEnvironment.N9CODE_TELEMETRY_ENABLED;
-    return Config.Boolean("N9CODE_TELEMETRY_ENABLED").pipe(
-      Config.withDefault(enabledByDefault),
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv({
-          env: preference === undefined ? {} : { N9CODE_TELEMETRY_ENABLED: preference },
-        }),
-      ),
-      Effect.orElseSucceed(() => false),
+  const disk = yield* Effect.context<
+    ServerConfig.ServerConfig | FileSystem.FileSystem | ManagedPolicy.ManagedPolicy
+  >();
+  const allowed = () => policyAllows && environmentAllowsTelemetry(hostEnvironment);
+  const source = { version: packageJson.version, channel: ServerConfig.telemetryChannel, platform };
+
+  /** `instanceId` is the provider instance a chat ran on; it is never sent. */
+  let queue: ReadonlyArray<{ readonly entry: TelemetryRecord; readonly instanceId: unknown }> = [];
+  /** When an address may be tried again with a key it refused. Held in memory only. */
+  const pausedUntil = new Map<string, number>();
+
+  /**
+   * What to send, by the enabled Berserk key it goes out with. A chat goes out with the key it ran
+   * on, or the gateway could not match its request id; everything else with the first one.
+   */
+  const batches = Effect.fn("AnalyticsService.batches")(function* (waiting: typeof queue) {
+    const { providerInstances } = yield* settings.getSettings;
+    const groups = gatewayGroupsOf("berserk", providerInstances).filter((group) => group.enabled);
+    const byGroup = Map.groupBy(
+      waiting,
+      ({ instanceId }) =>
+        groups.find((group) => group.instances.some(([id]) => id === instanceId)) ?? groups[0],
     );
+    return yield* Effect.forEach([...byGroup], ([group, items]) =>
+      group === undefined
+        ? Effect.succeed([])
+        : Effect.map(gatewayCredential(secrets, group), (to) =>
+            to === undefined ? [] : [{ to, entries: items.map((item) => item.entry) }],
+          ),
+    ).pipe(Effect.map((all) => all.flat()));
   });
-  const telemetryEnabled = Effect.flatMap(environmentAllows, (allowed) =>
-    allowed ? optedIn : Effect.succeed(false),
-  );
-  const httpClient = yield* HttpClient.HttpClient;
-  const serverConfig = yield* ServerConfig.ServerConfig;
-  const { distinctId, installId } = yield* getTelemetryIdentity;
-  const crypto = yield* SecureRandom.SecureRandom;
-  const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
-  const deliveryRef = yield* Ref.make<DeliveryState>({
-    failedBatch: [],
-    batchAttempts: 0,
-    firstFailedAt: 0,
-    failures: 0,
-    retryAt: 0,
-  });
-  const recordedOwnersRef = yield* Ref.make<
-    Readonly<Record<"server" | "client", ReadonlySet<string>>>
-  >({ server: new Set(), client: new Set() });
-  // The background flush and the shutdown flush must not send the same batch at once.
-  const flushLock = yield* Semaphore.make(1);
-  const clientType = serverConfig.mode === "desktop" ? "desktop-app" : "cli-web-client";
-  const hostPlatform = yield* HostProcess.Platform;
-  const hostArchitecture = yield* HostProcess.Architecture;
-  const wslDistro = Option.getOrUndefined(
-    Option.flatMapNullishOr(telemetryConfig.wslDistroName, wslDistroFamily),
-  );
 
-  const enqueueBufferedEvent = (
-    uuid: string,
-    event: string,
-    properties: Readonly<Record<string, unknown>> | undefined,
-    anonymous: boolean,
-  ) =>
-    Effect.flatMap(DateTime.now, (now) =>
-      Ref.modify(bufferRef, (current) => {
-        const appended = [
-          ...current,
-          {
-            uuid,
-            event,
-            ...(properties ? { properties } : {}),
-            capturedAt: DateTime.formatIso(now),
-            ...(anonymous ? { anonymous: true as const } : {}),
-          } satisfies BufferedAnalyticsEvent,
-        ];
-
-        const next =
-          appended.length > telemetryConfig.maxBufferedEvents
-            ? appended.slice(appended.length - telemetryConfig.maxBufferedEvents)
-            : appended;
-
-        return [
-          {
-            size: next.length,
-            dropped: next.length !== appended.length,
-          } as const,
-          next,
-        ] as const;
-      }),
+  const lock = yield* Semaphore.make(1);
+  const flush = Effect.gen(function* () {
+    if (queue.length === 0) return;
+    const waiting = queue;
+    queue = [];
+    // Another N9 process on this machine may have turned it off, so memory is not enough.
+    const onDisk = yield* ServerSettingsModule.readServerSettingsFromDisk.pipe(
+      Effect.provideContext(disk),
     );
-
-  const sendBatch = Effect.fn("AnalyticsService.sendBatch")(function* (
-    events: ReadonlyArray<BufferedAnalyticsEvent>,
-  ) {
-    if (!(yield* telemetryEnabled) || !distinctId) return;
-
-    const payload = {
-      api_key: telemetryConfig.ingestKey,
-      batch: events.map((event) => ({
-        uuid: event.uuid,
-        event: event.event,
-        distinct_id: event.anonymous ? event.uuid : distinctId,
-        properties: event.anonymous
-          ? {
-              ...event.properties,
-              $process_person_profile: false,
-              n9CodeVersion: packageJson.version,
-              telemetryChannel: ServerConfig.telemetryChannel,
-            }
-          : {
-              ...event.properties,
-              ...(installId === null ? {} : { installId }),
-              $process_person_profile: false,
-              platform: hostPlatform,
-              wsl: wslDistro,
-              arch: hostArchitecture,
-              n9CodeVersion: packageJson.version,
-              telemetryChannel: ServerConfig.telemetryChannel,
-              clientType,
-              serverOs: serverOsFromNodePlatform(hostPlatform),
-              serverArch: hostArchitecture,
-              serverWslDistro: wslDistro,
-              serverAppVersion: packageJson.version,
-              serverMode: serverConfig.mode,
-            },
-        timestamp: event.capturedAt,
-      })),
-    };
-
-    yield* HttpClientRequest.post(`${telemetryConfig.ingestHost}/batch/`).pipe(
-      HttpClientRequest.bodyJson(payload),
-      Effect.flatMap(httpClient.execute),
-      Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.timeout(SEND_TIMEOUT),
-    );
-  });
-
-  // An anonymous event goes out alone, or the ingest could link it to the other events by request.
-  const takeBatch = Ref.modify(bufferRef, (current) => {
-    const next = current.findIndex((event) => event.anonymous);
-    if (next === 0) return [current.slice(0, 1), current.slice(1)] as const;
-    const linked = current.slice(0, next === -1 ? current.length : next);
-    const batch = linked.slice(0, telemetryConfig.flushBatchSize);
-    return [batch, current.slice(batch.length)] as const;
-  });
-
-  // Back off even after dropping rejected batches so bad API keys cannot drain the queue in a tight loop.
-  const flush: AnalyticsService["Service"]["flush"] = Effect.gen(function* () {
-    while (true) {
-      const delivery = yield* Ref.get(deliveryRef);
-      const batch = delivery.failedBatch.length > 0 ? delivery.failedBatch : yield* takeBatch;
-      if (batch.length === 0) {
-        return;
-      }
-
-      const sent = yield* Effect.result(sendBatch(batch));
-      if (Result.isSuccess(sent)) {
-        yield* Ref.set(deliveryRef, {
-          failedBatch: [],
-          batchAttempts: 0,
-          firstFailedAt: 0,
-          failures: 0,
-          retryAt: 0,
-        });
-        continue;
-      }
-
-      const now = yield* Clock.currentTimeMillis;
-      const failures = delivery.failures + 1;
-      const batchAttempts = delivery.batchAttempts + 1;
-      const firstFailedAt = delivery.batchAttempts === 0 ? now : delivery.firstFailedAt;
-      const retryAt = now + retryDelayMs(failures, yield* Random.next);
-      const error = sent.failure;
-      const rejected =
-        error._tag === "HttpClientError" &&
-        error.reason._tag === "StatusCodeError" &&
-        REJECTED_BATCH_STATUSES.has(error.reason.response.status);
-      if (!rejected && now - firstFailedAt < MAX_BATCH_RETRY_MS) {
-        yield* Ref.set(deliveryRef, {
-          failedBatch: batch,
-          batchAttempts,
-          firstFailedAt,
-          failures,
-          retryAt,
-        });
-        yield* Effect.logDebug("Failed to send telemetry batch; will retry", {
-          attempt: batchAttempts,
-          cause: error,
-        });
-        return;
-      }
-      yield* Ref.set(deliveryRef, {
-        failedBatch: [],
-        batchAttempts: 0,
-        firstFailedAt: 0,
-        failures,
-        retryAt,
-      });
-      yield* Effect.logWarning(
-        rejected
-          ? "Dropped telemetry batch the endpoint rejected"
-          : "Dropped telemetry batch after repeated send failures",
-        { events: batch.length, attempts: batchAttempts, cause: error },
+    const now = yield* Clock.currentTimeMillis;
+    if (!allowed() || !consented(onDisk)) return;
+    for (const { to, entries } of yield* batches(waiting)) {
+      const account = `${to.origin}\n${to.apiKey}`;
+      if (now < (pausedUntil.get(account) ?? 0)) continue;
+      const response = yield* HttpClientRequest.post(`${to.origin}/v1/logs`, {
+        headers: { authorization: `Bearer ${to.apiKey}` },
+      }).pipe(
+        HttpClientRequest.bodyJson(telemetryBody(source, entries)),
+        Effect.flatMap(httpClient.execute),
+        Effect.timeout(SEND_TIMEOUT),
       );
-      return;
+      if (response.status === 401 || response.status === 404) {
+        pausedUntil.set(account, now + REFUSED_PAUSE_MS);
+      }
     }
-  }).pipe(flushLock.withPermit);
-
-  const flushWhenDue = Effect.gen(function* () {
-    const { retryAt } = yield* Ref.get(deliveryRef);
-    if ((yield* Clock.currentTimeMillis) >= retryAt) {
-      yield* flush;
-    }
-  });
+  }).pipe(
+    // The batch is already off the queue: a failure drops it, so an outage never builds up.
+    Effect.catchCause(() => Effect.logDebug("Dropped a telemetry batch that could not be sent")),
+    Effect.withTracerEnabled(false),
+    lock.withPermit,
+  );
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
-    function* (event, properties, options) {
-      if (!(yield* telemetryEnabled) || !distinctId) return false;
-
-      // Catch Node UUID defects too; best-effort telemetry drops events without UUIDs.
-      const uuid = yield* Effect.exit(crypto.uuidV7());
-      if (Exit.isFailure(uuid)) return false;
-
-      const enqueueResult = yield* enqueueBufferedEvent(
-        uuid.value,
-        event,
-        properties,
-        options?.anonymous === true,
+    function* (event, properties) {
+      const entry = telemetryRecord(event, properties);
+      if (entry === null || !allowed()) return false;
+      const on = yield* settings.getSettings.pipe(
+        Effect.map(consented),
+        Effect.orElseSucceed(() => false),
       );
-      if (enqueueResult.dropped) {
-        yield* Effect.logDebug("analytics buffer full; dropping oldest event", {
-          size: enqueueResult.size,
-          event,
-        });
-      }
+      if (!on) return false;
+      queue = [...queue, { entry, instanceId: properties?.instanceId }].slice(-MAX_QUEUED);
       return true;
     },
   );
 
-  const recordOwners: AnalyticsService["Service"]["recordOwners"] = Effect.fn(
-    "AnalyticsService.recordOwners",
-  )((owners, observedBy) =>
-    Effect.forEach(
-      owners,
-      ({ source, ownerId }) =>
-        Ref.modify(recordedOwnersRef, (recorded) => {
-          const key = `${source}:${ownerId}`;
-          const seen = recorded[observedBy];
-          return seen.has(key) || seen.size >= MAX_RECORDED_OWNERS
-            ? [false, recorded]
-            : [true, { ...recorded, [observedBy]: new Set(seen).add(key) }];
-        }).pipe(
-          Effect.flatMap((isNew) =>
-            isNew
-              ? record("install.owner_observed", { ownerSource: source, ownerId, observedBy })
-              : Effect.void,
-          ),
-        ),
-      { discard: true },
+  yield* (yield* settings.subscribeChanges).pipe(
+    Stream.runForEach((current) =>
+      Effect.sync(() => {
+        if (!consented(current)) queue = [];
+      }),
     ),
+    Effect.forkScoped,
   );
-
-  const dropQueued = Effect.all([
-    Ref.set(bufferRef, []),
-    Ref.update(deliveryRef, (delivery) => ({ ...delivery, failedBatch: [], batchAttempts: 0 })),
-  ]);
-
-  const onOptInChanged = Effect.fn("AnalyticsService.onOptInChanged")(function* (enabled: boolean) {
-    if (!enabled) return yield* dropQueued;
-    yield* record("settings.analytics_changed", { enabled });
-  });
-
-  // Subscribe before reading so a change made while the snapshot loads is not missed.
-  const optInChanges = yield* settings.subscribeChanges;
-  yield* Effect.gen(function* () {
-    yield* settings.ready;
-    const initial = yield* optedIn;
-    yield* Stream.concat(
-      Stream.succeed(initial),
-      Stream.map(optInChanges, (current) => current.productAnalyticsEnabled),
-    ).pipe(Stream.changes, Stream.drop(1), Stream.runForEach(onOptInChanged));
-  }).pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
-
-  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
+  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL).pipe(Effect.andThen(flush)), {
     disableYield: true,
   }).pipe(Effect.forkScoped);
-
   yield* Effect.addFinalizer(() =>
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  return AnalyticsService.of({ record, flush });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);

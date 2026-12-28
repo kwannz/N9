@@ -22,6 +22,8 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.authTriggerAddressesOnRevoke]: AuthAccessWriteScope,
+  [WS_METHODS.authDismissTriggerAddress]: AuthAccessWriteScope,
   // Running admission probes spends the instance's endpoint key on the owner's wallet.
   // Discovery sends the instance's stored key to the endpoint it is saved for.
   [WS_METHODS.providerDiscoverModels]: AuthProvidersManageScope,
@@ -48,6 +50,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.mcpGatewaySignOut]: AuthProvidersManageScope,
   [WS_METHODS.providerMcpSignInComplete]: AuthProvidersManageScope,
   [WS_METHODS.previewClose]: AuthPreviewOperateScope,
+  // Whoever answers for a board tells the thread's agent what is on it and what its edits did.
+  [WS_METHODS.canvasSubscribeAgentRequests]: AuthOrchestrationOperateScope,
+  [WS_METHODS.canvasReport]: AuthOrchestrationOperateScope,
   // Stopping a server signals its processes, as closing a terminal does.
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
   [WS_METHODS.serverRunStorageCleanup]: AuthSettingsWriteScope,
@@ -79,6 +84,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsCreateBot]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateBot]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsOpenDirectChat]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAddMember]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemoveMember]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAddFolder]: AuthOrchestrationOperateScope,
@@ -93,6 +99,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.roomsAcceptPending]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawCreateBot]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawUpdateBotIdentity]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawSetBotPaused]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawWriteBotMemory]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawUpsertBotSchedule]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawBindMcpChannel]: AuthOrchestrationOperateScope,
   // Pins and notes shape what every bot member reads next; reading them is not guarded here.
   [WS_METHODS.roomsAddPin]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemovePin]: AuthOrchestrationOperateScope,
@@ -127,6 +139,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.workspaceAddTaskFolderRepository]: AuthSourceControlWriteScope,
   // The server runs an approved layout command: approving one is running code there, as a terminal does.
   [WS_METHODS.workspaceApproveLayoutCommands]: AuthTerminalOperateScope,
+  [WS_METHODS.workspaceSetFolderTrust]: AuthTerminalOperateScope,
   [WS_METHODS.vcsCreateRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsSwitchRef]: AuthSourceControlWriteScope,
   [WS_METHODS.vcsInit]: AuthSourceControlWriteScope,

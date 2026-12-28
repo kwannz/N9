@@ -119,6 +119,7 @@ function layerProviderHost(input: {
         changes: Stream.empty,
         subscribe: Effect.succeed(Stream.empty),
       },
+      trustsFolder: () => Effect.succeed(true),
       shouldRunBackgroundWork: () => Effect.succeed(input.runBackgroundWork),
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,

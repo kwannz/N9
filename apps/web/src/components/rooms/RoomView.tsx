@@ -79,6 +79,7 @@ import {
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
+import { setThreadWorkspaceMode } from "../chat/workspaceModeStore";
 import { RoomComposer } from "./RoomComposer";
 
 const HIGHLIGHT_MS = 1_400;
@@ -126,6 +127,7 @@ export function RoomView(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly onAddMember: () => void;
+  readonly onManageBots?: () => void;
   /** Called once the room is deleted, so the host can move off it. */
   readonly onDeleted: () => void;
   readonly compact?: boolean;
@@ -405,6 +407,11 @@ export function RoomView(props: {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId as ThreadId);
       return;
     }
+    // The thread may be the one behind this room, or remembered in another mode.
+    setThreadWorkspaceMode(
+      { environmentId: props.environmentId, threadId: threadId as ThreadId },
+      "coding",
+    );
     void navigate({
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: threadId as ThreadId },
@@ -506,7 +513,7 @@ export function RoomView(props: {
             className={
               props.compact
                 ? "min-w-0 flex-1 truncate font-semibold text-sm"
-                : "min-w-0 flex-1 truncate font-semibold text-lg"
+                : "min-w-40 flex-1 truncate font-semibold text-lg"
             }
           >
             {room.name}
@@ -532,6 +539,12 @@ export function RoomView(props: {
             <PanelRightIcon aria-hidden />
             <T>Context</T>
           </Button>
+          {props.onManageBots === undefined ? null : (
+            <Button size="compact" variant="outline" onClick={props.onManageBots}>
+              <BotIcon aria-hidden />
+              <T>Manage bots</T>
+            </Button>
+          )}
           {archived ? (
             <>
               <Button

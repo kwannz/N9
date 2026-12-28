@@ -31,6 +31,7 @@ export const NAVIGATION_TAB_ICONS: Readonly<Record<NavigationTab, string>> = {
 
 function IconActionButton(props: {
   readonly icon: string;
+  readonly label: string;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -38,9 +39,9 @@ function IconActionButton(props: {
   const disabled = props.disabled === true;
   return (
     <Pressable
-      onPress={() => {
-        if (!disabled) props.onPress();
-      }}
+      accessibilityLabel={props.label}
+      disabled={disabled}
+      onPress={props.onPress}
       layout={{
         width: 34,
         height: 34,
@@ -84,6 +85,7 @@ export function NavigationTabsScreen() {
       <GroupedSection title={m(msg("Tab order"))}>
         {order.map((tab, index) => {
           const isHidden = hidden.includes(tab);
+          const tabLabel = m(NAVIGATION_TAB_SETTINGS_LABELS[tab]);
           const enabledIndex = enabled.indexOf(tab);
           const status = isHidden
             ? m(msg({ context: "navigation tab visibility status" })`Hidden`)
@@ -129,6 +131,9 @@ export function NavigationTabsScreen() {
               </View>
               <IconActionButton
                 icon={isHidden ? "eye.slash" : "eye"}
+                label={
+                  isHidden ? m(msg`Show ${{ tab: tabLabel }}`) : m(msg`Hide ${{ tab: tabLabel }}`)
+                }
                 onPress={() => {
                   void savePreferences({
                     hiddenNavigationTabs: toggleNavigationTabVisibility(
@@ -140,6 +145,7 @@ export function NavigationTabsScreen() {
               />
               <IconActionButton
                 icon="arrow.up"
+                label={m(msg`Move ${{ tab: tabLabel }} up`)}
                 disabled={index === 0}
                 onPress={() => {
                   void savePreferences({
@@ -149,6 +155,7 @@ export function NavigationTabsScreen() {
               />
               <IconActionButton
                 icon="arrow.down"
+                label={m(msg`Move ${{ tab: tabLabel }} down`)}
                 disabled={index === order.length - 1}
                 onPress={() => {
                   void savePreferences({

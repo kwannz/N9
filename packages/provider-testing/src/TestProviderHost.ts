@@ -56,6 +56,7 @@ export const layer = (
           providerStatusCacheDir,
           attachmentsDir,
         },
+        trustsFolder: () => Effect.succeed(true),
         settings: {
           get: Ref.get(settings),
           withSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),

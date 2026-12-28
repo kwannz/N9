@@ -75,6 +75,7 @@ import {
   type SplitInspectorConfig,
   useCanUseInspectorSheet,
   useCanUseSplitInspector,
+  useIsSplitExpanded,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -140,7 +141,7 @@ import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
-import { PendingApprovalCard } from "./RequestCards.tsx";
+import { PendingApprovalCard, ScreenBoundScroll } from "./RequestCards.tsx";
 import {
   ThreadAgentsScreen,
   ThreadInlineWorkflowCards,
@@ -396,6 +397,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const inspectorPreview = props?.inspectorPreview;
   const params = inspectorPreview ?? routeParams;
   const { environmentId, threadId } = params;
+  const splitExpanded = useIsSplitExpanded();
   const canUseInspectorColumn = useCanUseSplitInspector() && inspectorPreview === undefined;
   const canUseInspector = useCanUseInspectorSheet() && inspectorPreview === undefined;
   const split = useOptionalSplitView();
@@ -1563,6 +1565,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             minimization="automatic"
+            groupsTrailing={!splitExpanded && inspectorPreview === undefined}
             title={{
               text: shell?.title ?? params.title,
               // A running git action shows here, like apps/mobile's progress toast.
@@ -1752,12 +1755,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     }
                   />
                   {approval ? (
-                    <PendingApprovalCard
-                      key={approval.requestId}
-                      threadRef={threadRef}
-                      approval={approval}
-                      canOperate={canOperate}
-                    />
+                    <ScreenBoundScroll key={approval.requestId}>
+                      <PendingApprovalCard
+                        threadRef={threadRef}
+                        approval={approval}
+                        canOperate={canOperate}
+                      />
+                    </ScreenBoundScroll>
                   ) : null}
                 </>
               }

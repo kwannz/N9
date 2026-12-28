@@ -67,7 +67,8 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   connection: OpenCode2Server.OpenCode2Connection,
   input: TextGenerationOperations.Request<Schema.Top>,
 ) {
-  const { resolveAttachmentPath } = yield* ProviderHost.ProviderHost;
+  const host = yield* ProviderHost.ProviderHost;
+  const { resolveAttachmentPath } = host;
   const fileSystem = yield* FileSystem.FileSystem;
   const { client } = connection;
   const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
@@ -155,9 +156,13 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
   // The limit covers creating the session and sending the prompt as well, since
   // either request can stall while the event stream stays connected.
   const generate = Effect.gen(function* () {
+    // The request carries everything it needs, so an untrusted folder's settings stay unread.
+    const directory = (yield* host.trustsFolder(input.cwd, "opencode"))
+      ? input.cwd
+      : host.paths.providerStatusCacheDir;
     const session = yield* client.session.create({
       title: `N9 ${input.operation}`,
-      location: Location.PublicRef.make({ directory: AbsolutePath.make(input.cwd) }),
+      location: Location.PublicRef.make({ directory: AbsolutePath.make(directory) }),
       model: Model.Ref.make({
         providerID: Provider.ID.make(parsed.providerID),
         id: Model.ID.make(parsed.modelID),

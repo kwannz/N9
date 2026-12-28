@@ -3,6 +3,7 @@
 // 核心不变量：提交前或回滚的事务绝不发布事件；发布与提交按序串行化；不可追踪事务 fail-closed。
 import {
   CommandId,
+  linkOriginIsFenced,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -43,11 +44,30 @@ import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { callerStanding, DispatchCaller } from "./DispatchCaller.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+/** Created threads lose an unfenced link origin; later events of the batch repeat the thread. */
+const withoutUnfencedOrigin = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+  const created = new Set(
+    events.flatMap((event) => (event.type === "thread.created" ? [event.threadId] : [])),
+  );
+  return events.map((event): OrchestrationV2DomainEvent => {
+    if (
+      !created.has(event.threadId) ||
+      !("linkOrigin" in event.payload) ||
+      event.payload.linkOrigin === undefined ||
+      linkOriginIsFenced(event.payload.linkOrigin)
+    )
+      return event;
+    const { linkOrigin: _linkOrigin, ...payload } = event.payload;
+    return { ...event, payload } as OrchestrationV2DomainEvent;
+  });
+};
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -1175,6 +1195,36 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const refuse = Effect.fnUntraced(function* (error: string) {
+            const receipt: CommandReceiptStore.CommandReceiptV2 = {
+              commandId: input.commandId,
+              threadId: input.threadId,
+              commandType: input.commandType,
+              acceptedAt: input.acceptedAt,
+              resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+              status: "rejected",
+              error,
+            };
+            yield* commandReceipts.upsert(receipt);
+            return {
+              receipt,
+              storedEvents: [],
+              committed: false as const,
+              cancelledEffectIds: [],
+            };
+          });
+
+          // In this transaction, so whatever a revoked client still started is committed before
+          // the revocation, and stopping its work finds it (`RevokedLinkWork`).
+          const standing = yield* callerStanding(yield* DispatchCaller).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+          if (standing === "revoked") return yield* refuse("This client's access was revoked.");
+          // What a person here starts through a thread they took over is not the old link's work.
+          // A fence outlives its link: it limits what the thread's own content can lead to.
+          const events =
+            standing === "takenOver" ? withoutUnfencedOrigin(input.events) : input.events;
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1186,32 +1236,16 @@ const layerBase: Layer.Layer<
                 SELECT 1 FROM orchestration_v2_projection_threads
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
-              if (source.length === 0) {
-                const receipt: CommandReceiptStore.CommandReceiptV2 = {
-                  commandId: input.commandId,
-                  threadId: input.threadId,
-                  commandType: input.commandType,
-                  acceptedAt: input.acceptedAt,
-                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
-                  status: "rejected",
-                  error: "Cannot fork a missing or deleted thread.",
-                };
-                yield* commandReceipts.upsert(receipt);
-                return {
-                  receipt,
-                  storedEvents: [],
-                  committed: false as const,
-                  cancelledEffectIds: [],
-                };
-              }
+              if (source.length === 0)
+                return yield* refuse("Cannot fork a missing or deleted thread.");
             }
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,

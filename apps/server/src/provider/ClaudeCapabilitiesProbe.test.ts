@@ -21,6 +21,17 @@ import {
 
 vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
+// A repository's own settings can name these commands, so a workspace scan must blank every one.
+const signInCommandsOff = {
+  apiKeyHelper: "",
+  awsAuthRefresh: "",
+  awsCredentialExport: "",
+  customHeadersHelper: "",
+  gcpAuthRefresh: "",
+  otelHeadersHelper: "",
+  proxyAuthHelper: "",
+};
+
 const hostPath = process.env.PATH;
 
 const decodeClaudeSettings = Schema.decodeEffect(ClaudeSettings);
@@ -39,6 +50,21 @@ it("drops strict MCP mode, and only that, next to an administrator's managed-mcp
   assert.equal(options.strictMcpConfig, undefined);
   assert.deepEqual(options.mcpServers, {});
   assert.equal(options.env?.ENABLE_CLAUDEAI_MCP_SERVERS, "false");
+});
+
+it("lists only the user's commands for a folder that brings settings nobody trusted", () => {
+  const sourcesFor = (untrustedFolder: boolean) =>
+    buildClaudeCapabilitiesProbeQueryOptions({
+      executablePath: "/usr/bin/claude",
+      abortController: new AbortController(),
+      environment: { HOME: "/home/user" },
+      cwd: "/workspace",
+      managedMcpConfig: false,
+      spawnVia: undefined,
+      untrustedFolder,
+    }).settingSources;
+  assert.deepEqual(sourcesFor(true), ["user"]);
+  assert.deepEqual(sourcesFor(false), ["user", "project", "local"]);
 });
 
 it.effect("keeps the machine's slash commands while a workspace probe fails", () =>
@@ -103,6 +129,10 @@ it.effect("keeps slash commands whose argument hint Claude Code sends as an arra
       ["compact", "review", "mem:backup-setup"],
     );
     assert.strictEqual(snapshot.slashCommandsPending, false);
+    assert.deepEqual(query.mock.calls[0]?.[0].options?.settings, {
+      disableAllHooks: true,
+      ...signInCommandsOff,
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -134,7 +164,11 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
       false,
     );
 
-    assert.deepEqual(JSON.parse(launched?.file ?? ""), { disableAllHooks: true, env });
+    assert.deepEqual(JSON.parse(launched?.file ?? ""), {
+      disableAllHooks: true,
+      env,
+      ...signInCommandsOff,
+    });
     assert.equal(launched?.options?.env?.PATH, hostPath);
     assert.notInclude(JSON.stringify(launched?.options), "synthetic-secret");
     assert.notInclude(JSON.stringify(launched?.options), "/evil");

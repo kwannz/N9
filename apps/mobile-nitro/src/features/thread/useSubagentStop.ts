@@ -95,6 +95,7 @@ export function useSubagentStop(props: {
   };
 
   return {
+    label: workflow ? m(msg("Stop a workflow")) : m(msg("Stop agent")),
     disabled: busy,
     onPress: () => {
       if (!busy) void stop();

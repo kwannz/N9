@@ -79,10 +79,11 @@ const context = (
   runId: string,
   segment: ProviderTurnSegment,
   model = "gpt-6-sol",
+  instanceId = "berserk-claude-1",
 ): ProviderTurnAnalyticsContext => ({
   runId: RunId.make(runId),
   modelSelection: {
-    instanceId: ProviderInstanceId.make("codex"),
+    instanceId: ProviderInstanceId.make(instanceId),
     model,
     options: [
       { id: "reasoningEffort", value: "xhigh" },
@@ -162,6 +163,7 @@ describe("provider usage reporting", () => {
         expect(requests[0]?.[1]).toEqual({
           reportVersion: 2,
           provider: "codex",
+          instanceId: "berserk-claude-1",
           requestKind: "user",
           terminalStatus: "completed",
           lifecycleObserved: true,
@@ -187,6 +189,61 @@ describe("provider usage reporting", () => {
           durationMs: 8_000,
         });
         expect(requests[1]?.[1]).toMatchObject({ providerTurns: 0, usageStatus: "unavailable" });
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect(
+    "reports a failed Berserk run's kind and request id, and no other provider's runs",
+    () => {
+      const recorded: Array<Readonly<Record<string, unknown>>> = [];
+      const layerTest = layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(AnalyticsService.AnalyticsService)({
+              record: (event, properties = {}) =>
+                Effect.sync(() => {
+                  if (event === "provider.request.completed") recorded.push(properties);
+                  return true;
+                }),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          ),
+        ),
+      );
+      return Effect.gen(function* () {
+        const analytics = yield* ProviderTurnAnalytics;
+        for (const instanceId of ["berserk-claude-1", "codex", "noexp-claude-1"]) {
+          const run = context(instanceId, "initial", "gpt-6-sol", instanceId);
+          const runId = RunId.make(instanceId);
+          yield* analytics.runStarted({ runId, driver: "claudeAgent", context: run });
+          yield* analytics.outputObserved(runId);
+          const failed = turn("root", undefined, "failed");
+          yield* analytics.turnCompleted({
+            driver: "claudeAgent",
+            context: run,
+            providerTurn: failed,
+          });
+          yield* analytics.runSettled({
+            ...settled(instanceId),
+            status: "failed",
+            failure: {
+              class: "provider_error",
+              message: "API Error: 503 busy in /Users/jane/secret",
+              code: "api_error_503",
+              retryable: null,
+              requestId: `req_${"a".repeat(32)}`,
+            },
+          });
+        }
+        expect(recorded).toHaveLength(1);
+        expect(recorded[0]).toMatchObject({
+          terminalStatus: "failed",
+          errorCode: "overloaded",
+          requestId: `req_${"a".repeat(32)}`,
+          firstTokenMs: 0,
+        });
+        expect(JSON.stringify(recorded)).not.toContain("jane");
       }).pipe(Effect.provide(layerTest));
     },
   );

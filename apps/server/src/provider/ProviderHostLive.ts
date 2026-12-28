@@ -13,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ServerLifecycleEvents from "../serverLifecycleEvents.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
 import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
@@ -34,6 +35,8 @@ export const layer = Layer.effect(
     const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
     // Optional like the services above; without it the bundled policy still applies.
     const manifest = yield* Effect.serviceOption(ModelManifest.ModelManifest);
+    // Optional like the services above; without it no folder counts as trusted.
+    const folderTrust = yield* Effect.serviceOption(FolderTrust.FolderTrust);
     const currentManifest = Option.match(manifest, {
       onNone: () => Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       onSome: (service) => service.current,
@@ -55,6 +58,10 @@ export const layer = Layer.effect(
         changes: serverSettings.streamChanges,
         subscribe: serverSettings.subscribeChanges,
       },
+      trustsFolder: Option.match(folderTrust, {
+        onNone: () => () => Effect.succeed(false),
+        onSome: (service) => service.isTrusted,
+      }),
       shouldRunBackgroundWork: backgroundPolicy.shouldRunScopeWork,
       ...Option.match(lifecycleEvents, {
         onNone: () => ({}),

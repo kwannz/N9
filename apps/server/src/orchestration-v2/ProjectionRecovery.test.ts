@@ -5,6 +5,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   ProjectId,
@@ -138,6 +139,45 @@ const createRun = Effect.fn(function* (
   });
   return runId;
 });
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s leaves a run whose worktree was never ready retryable instead of cancelled",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const threads: Array<{ readonly threadId: ThreadId; readonly retryable: boolean }> = [];
+      for (const type of ["worktree", "root"] as const) {
+        for (const worktreePath of [null, "/worktrees/ready"]) {
+          const threadId = yield* createThread(`setup:${trigger}:${type}:${worktreePath}`, {
+            worktreePath,
+          });
+          yield* createRun(threadId, "preparing", {
+            startedAt: null,
+            workspacePreparation:
+              type === "worktree" ? { type, baseRef: "main", startFromOrigin: false } : { type },
+          });
+          threads.push({ threadId, retryable: type === "worktree" && worktreePath === null });
+        }
+      }
+
+      yield* recovery.reconcile(trigger);
+
+      for (const { threadId, retryable } of threads) {
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.equal(projection.runs[0]?.status, retryable ? "failed" : "cancelled", threadId);
+        assert.equal(
+          projection.turnItems.some(
+            (item) =>
+              item.type === "error" &&
+              item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+          ),
+          retryable,
+          threadId,
+        );
+      }
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
 
 it.effect.each(["startup", "shutdown"] as const)(
   "%s cancels queued buffered wakes and holds durable messages",
@@ -1372,4 +1412,34 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
       "a root startup recovery cancelled left its provider turn running",
     );
   }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s recovers every other thread when one thread's records cannot be read",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const sql = yield* SqlClient.SqlClient;
+      const threads: Array<ThreadId> = [];
+      for (const name of ["before", "damaged", "after"]) {
+        const threadId = yield* createThread(`${trigger}:unreadable:${name}`);
+        yield* createRun(threadId, "running");
+        threads.push(threadId);
+      }
+      const [before, damaged, after] = threads;
+      yield* sql`
+        UPDATE orchestration_v2_projection_runs SET payload_json = '{"id":1}'
+        WHERE thread_id = ${damaged!}
+      `;
+
+      const summary = yield* recovery.reconcile(trigger);
+
+      assert.equal(summary.terminalizedRuns, 2);
+      assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [damaged!]);
+      for (const threadId of [before!, after!]) {
+        const { runs } = yield* projections.getThreadProjection(threadId);
+        assert.notEqual(runs[0]?.status, "running");
+      }
+    }).pipe(Effect.provide(layerRecoveryTest)),
 );

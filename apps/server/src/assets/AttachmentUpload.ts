@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import {
   ATTACHMENT_UPLOAD_URL_TTL_MS,
   type AttachmentCreateUploadUrlInput,
+  AuthSessionId,
   AttachmentUploadSigningKeyError,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
 } from "@n9tools/contracts";
@@ -50,6 +51,8 @@ const AttachmentUploadClaims = Schema.Struct({
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
   expiresAt: Schema.Number,
+  /** The session that asked for the URL, which stops working with it. Absent for a thread's agent. */
+  sessionId: Schema.optionalKey(AuthSessionId),
 });
 export type AttachmentUploadClaims = typeof AttachmentUploadClaims.Type;
 
@@ -67,6 +70,7 @@ function decodeClaims(encodedPayload: string): AttachmentUploadClaims | null {
 
 export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(function* (
   input: AttachmentCreateUploadUrlInput,
+  sessionId?: AuthSessionId,
 ) {
   const config = yield* ServerConfig.ServerConfig;
   const nowMs = yield* Clock.currentTimeMillis;
@@ -104,6 +108,7 @@ export const issueAttachmentUploadUrl = Effect.fn("AttachmentUpload.issueUrl")(f
       mimeType: input.mimeType,
       sizeBytes: input.sizeBytes,
       expiresAt,
+      ...(sessionId === undefined ? {} : { sessionId }),
     }),
   );
 

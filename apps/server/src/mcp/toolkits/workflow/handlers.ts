@@ -8,6 +8,7 @@ import {
   ProcessStartGuards,
 } from "../../../workflows/process/startGuards.ts";
 import * as Workflows from "../../../workflows/Workflows.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { WORKFLOW_READ_ACTIONS, WorkflowToolkit } from "./tools.ts";
@@ -87,10 +88,15 @@ export const layer = McpToolAccess.toLayer(WorkflowToolkit, {
               idempotencyKey,
             })
             .pipe(Effect.mapError((error) => invalid(error.message)));
+          const linkOrigin = callerLinkOrigin({
+            scope: yield* McpInvocationContext.McpInvocationContext,
+            caller: undefined,
+          });
           const start = () =>
             workflows
               .start(enriched.workflow, enriched.payload, {
                 idempotencyKey: enriched.idempotencyKey,
+                linkOrigin,
               })
               .pipe(Effect.mapError(refused));
           const threadId = processThreadId(enriched.workflow, enriched.payload);

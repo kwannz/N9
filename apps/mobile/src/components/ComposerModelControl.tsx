@@ -7,7 +7,7 @@ import {
 import type { ModelOption } from "../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../lib/providerOptions";
 import { AppText as Text } from "./ui/AppText";
-import { ComposerInlineControl } from "./ComposerToolbar";
+import { COMPOSER_TOOLBAR_MAX_FONT_SCALE, ComposerInlineControl } from "./ComposerToolbar";
 import { ProviderIcon, ProviderInstanceIcon, providerInstanceNameLabel } from "./ProviderIcon";
 
 export function ComposerModelControl(props: {
@@ -96,6 +96,7 @@ export function ComposerModelControl(props: {
                 ? "text-sm text-foreground-muted"
                 : "text-xs text-foreground-muted"
             }
+            maxFontSizeMultiplier={COMPOSER_TOOLBAR_MAX_FONT_SCALE}
             numberOfLines={1}
           >
             {shortLabel}
@@ -108,6 +109,7 @@ export function ComposerModelControl(props: {
                 ? "text-sm text-foreground-muted"
                 : "text-xs text-foreground-muted"
             }
+            maxFontSizeMultiplier={COMPOSER_TOOLBAR_MAX_FONT_SCALE}
             numberOfLines={1}
           >
             {summary}

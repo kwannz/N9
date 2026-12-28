@@ -130,7 +130,7 @@ function decodedRelayClientError(message: string) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
-    const detail = (failed && relayRequestFailureDetail(failed)) ?? cause.message;
+    const detail = (failed && relayRequestFailureDetail(failed, m)) ?? cause.message;
     return new CloudEnvironmentLinkError({
       message: detail ? m(msg`${{ message }}: ${{ detail }}`) : message,
       cause,

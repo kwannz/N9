@@ -382,6 +382,9 @@ export function useThreadActions() {
       refresh: true,
     },
   );
+  const readWorktreeStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+    reportFailure: false,
+  });
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
@@ -693,13 +696,52 @@ export function useThreadActions() {
     const automaticWorktreeCleanup = environmentSettings
       ? resolveWorktreeCleanup(environmentSettings, thread.projectId).worktreeOnDelete
       : false;
-    if (canDeleteWorktree && localApi && !automaticWorktreeCleanup) {
+    if (
+      canDeleteWorktree &&
+      orphanedWorktreePath !== null &&
+      localApi &&
+      !automaticWorktreeCleanup
+    ) {
+      const status = await readWorktreeStatus({
+        environmentId: threadRef.environmentId,
+        input: { cwd: orphanedWorktreePath, omitResult: false },
+      });
+      // A folder that is not read as a repository reports no changes, so it proves nothing.
+      const local =
+        status._tag === "Success" && "hasWorkingTreeChanges" in status.value && status.value.isRepo
+          ? status.value
+          : null;
+      const warnings =
+        local === null
+          ? [
+              m(
+                msg(
+                  "Could not check it for uncommitted changes. Deleting the worktree may lose them for good.",
+                ),
+              ),
+            ]
+          : [
+              ...(local.hasWorkingTreeChanges
+                ? [m(msg("It has uncommitted changes. Deleting the worktree loses them for good."))]
+                : []),
+              // Removal keeps branches, so only a detached HEAD can hold the last link to a commit.
+              ...(local.refName === null
+                ? [
+                    m(
+                      msg(
+                        "It is not on a branch. Commits that no branch contains are lost for good.",
+                      ),
+                    ),
+                  ]
+                : []),
+            ];
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
             m(msg("This thread is the only one linked to this worktree:")),
             displayWorktreePath ?? orphanedWorktreePath,
             "",
+            ...(warnings.length === 0 ? [] : [...warnings, ""]),
             m(msg("Delete the worktree too?")),
           ].join("\n"),
           { variant: "destructive" },

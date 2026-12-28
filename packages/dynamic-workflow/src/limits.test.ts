@@ -65,7 +65,7 @@ it("keeps the queue running after a task rejects", async () => {
 
 it("resolves the default concurrency from the CPU count and validates overrides", () => {
   const defaultConcurrency = computeDefaultConcurrency();
-  expect(defaultConcurrency).toBeGreaterThanOrEqual(1);
+  expect(defaultConcurrency).toBeGreaterThanOrEqual(2);
   expect(defaultConcurrency).toBeLessThanOrEqual(16);
   expect(resolveConcurrency(1)).toBe(1);
   expect(resolveConcurrency(MAX_CONCURRENCY)).toBe(MAX_CONCURRENCY);

@@ -94,6 +94,14 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSuccess: (target, registry, result) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, result.room.id)),
     }),
+    openDirectChat: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:rooms:open-direct-chat",
+      tag: WS_METHODS.roomsOpenDirectChat,
+      scheduler: commandScheduler,
+      concurrency: serialPerEnvironment,
+      onSuccess: (target, registry, result) =>
+        Effect.sync(() => refreshRoom(registry, target.environmentId, result.room.id)),
+    }),
     addMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:add-member",
       tag: WS_METHODS.roomsAddMember,

@@ -413,6 +413,63 @@ describe("RemoteEnvironmentAuthorization", () => {
     }),
   );
 
+  it.effect("ends a session only on the host it belongs to, renewing an expired token first", () =>
+    Effect.gen(function* () {
+      const end = (host: object) =>
+        Effect.gen(function* () {
+          const harness = yield* makeHarness({
+            responses: [accessToken("renewed-direct-token"), Response.json({ revoked: true })],
+            descriptor: host,
+          });
+          const ended = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.pipe(
+            Effect.flatMap((remote) =>
+              remote.endDirectSession({
+                expectedEnvironmentId: ENVIRONMENT_ID,
+                httpBaseUrl: ENDPOINT.httpBaseUrl,
+                credential: new DpopConnectionCredential({
+                  accessToken: "expired-direct-token",
+                  expiresAtEpochMs: 0,
+                }),
+              }),
+            ),
+            Effect.provide(harness.layer),
+            Effect.exit,
+          );
+          return {
+            ended: ended._tag,
+            proofs: yield* Ref.get(harness.proofInputs),
+            requests: harness.fetch.calls.map(([url, init]) => [
+              new URL(String(url)).pathname,
+              new Headers(init.headers).get("authorization"),
+            ]),
+          };
+        });
+
+      expect(yield* end(DESCRIPTOR)).toEqual({
+        ended: "Success",
+        proofs: [
+          { method: "POST", url: `${ENDPOINT.httpBaseUrl}/oauth/token` },
+          // The host refuses a proof that does not name the token it comes with.
+          {
+            method: "POST",
+            url: `${ENDPOINT.httpBaseUrl}/api/auth/session/revoke`,
+            accessToken: "renewed-direct-token",
+          },
+        ],
+        requests: [
+          ["/.well-known/n9/environment", null],
+          ["/oauth/token", null],
+          ["/api/auth/session/revoke", "DPoP renewed-direct-token"],
+        ],
+      });
+      expect(yield* end({ ...DESCRIPTOR, environmentId: "another-machine" })).toEqual({
+        ended: "Failure",
+        proofs: [],
+        requests: [["/.well-known/n9/environment", null]],
+      });
+    }),
+  );
+
   it.effect.each([
     {
       label: "DPoP key mismatch",

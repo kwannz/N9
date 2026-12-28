@@ -1,6 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeCrypto from "node:crypto";
+import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -186,6 +188,80 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
     return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
   } catch {
     return false;
+  } finally {
+    await handle.close();
+  }
+}
+
+const isDiskFull = (error: unknown) =>
+  ["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+async function writeAt(handle: NodeFSP.FileHandle, contents: Buffer) {
+  for (let offset = 0; offset < contents.length;) {
+    offset += (await handle.write(contents, offset, contents.length - offset, offset)).bytesWritten;
+  }
+  await handle.truncate(contents.length);
+}
+
+/**
+ * Writes the new text beside the file and renames it over it, so a full disk or a crash leaves
+ * the old text whole. A file that a rename would detach from its other names or its owner, or
+ * whose folder takes no new file, is written in place without first giving up its blocks.
+ */
+async function saveFile(filePath: string, contents: string) {
+  // Opened first: a rename would replace a file this user may not write.
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_WRONLY |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      // Opening a FIFO without a reader then fails instead of hanging.
+      (NodeFS.constants.O_NONBLOCK ?? 0),
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return undefined;
+  });
+  try {
+    const old = await handle?.stat();
+    if (old === undefined || (old.isFile() && old.nlink === 1)) {
+      const staged = NodePath.join(
+        NodePath.dirname(filePath),
+        `.n9-save-${NodeCrypto.randomUUID()}`,
+      );
+      try {
+        await NodeFSP.writeFile(staged, contents, { flag: "wx", flush: true });
+        if (old !== undefined) {
+          const { uid, gid } = await NodeFSP.stat(staged);
+          if (uid !== old.uid || gid !== old.gid) await NodeFSP.chown(staged, old.uid, old.gid);
+          await NodeFSP.chmod(staged, old.mode & 0o7777);
+        }
+        // Windows does not rename over an open file.
+        await handle?.close();
+        await NodeFSP.rename(staged, filePath);
+        return;
+      } catch (error) {
+        await NodeFSP.rm(staged, { force: true }).catch(() => undefined);
+        if (old === undefined || isDiskFull(error)) throw error;
+      }
+    }
+    await saveInPlace(filePath, Buffer.from(contents));
+  } finally {
+    await handle?.close();
+  }
+}
+
+async function saveInPlace(filePath: string, contents: Buffer) {
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_WRONLY | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const old = await NodeFSP.readFile(filePath).catch(() => undefined);
+    try {
+      await writeAt(handle, contents);
+    } catch (cause) {
+      if (old !== undefined) await writeAt(handle, old).catch(() => undefined);
+      throw cause;
+    }
   } finally {
     await handle.close();
   }
@@ -719,14 +795,7 @@ export const make = Effect.gen(function* () {
     );
     yield* Effect.tryPromise({
       // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
-        }),
+      try: () => saveFile(realTargetPath, contents),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,

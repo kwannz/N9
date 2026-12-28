@@ -14,6 +14,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ThreadToolOverrides } from "./agentTools.ts";
 import type { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
@@ -57,6 +58,10 @@ export const RoomBot = Schema.Struct({
    * folders of the room it acts in. Set by a person only, never by bot.json.
    */
   admin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A paused bot starts no new turn; work queued for it waits. Set by a person only. */
+  paused: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** MCP server and skill switches its member threads take over. Set by a person only. */
+  toolOverrides: ThreadToolOverrides.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   /** Folder slug under the N9 bots root, when this bot is backed by files on disk. */
@@ -609,6 +614,14 @@ export const RoomCreateInput = Schema.Struct({
   hostName: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomCreateInput = typeof RoomCreateInput.Type;
+
+/** The one direct chat a bot has in a project; the rooms primary key keeps it unique. */
+export const directRoomId = (projectId: ProjectId, botId: BotId): RoomId =>
+  RoomId.make(`room:direct:${projectId}:${botId}`);
+
+/** Opens the bot's direct chat in this project, making it on first use. */
+export const RoomOpenDirectChatInput = Schema.Struct({ projectId: ProjectId, botId: BotId });
+export type RoomOpenDirectChatInput = typeof RoomOpenDirectChatInput.Type;
 
 export const RoomAddMemberInput = Schema.Struct({
   roomId: RoomId,

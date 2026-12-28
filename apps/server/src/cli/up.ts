@@ -214,7 +214,7 @@ const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints
       ? []
       : [
           serviceInstalled
-            ? "Remote access is off. N9 still runs here in the background."
+            ? `Remote access is off. N9 still runs here in the background. Turn it on: \`${hints.up} --lan\`.`
             : `Remote access is off. Run \`${hints.run}\` to use N9 here.`,
         ]),
   ].join("\n");
@@ -293,7 +293,9 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     }
   }
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !routes.connect && !routes.lan) {
+  // `--yes` asks for the default setup, which without N9 Connect is the service alone.
+  const serviceAlone = flags.yes && before.connect === null;
+  if (!before.service.installed && !routes.connect && !routes.lan && !serviceAlone) {
     if (current.connect || before.connectRevoked) {
       yield* disconnectCloud({ clearAuthorization: false });
     }
@@ -464,7 +466,9 @@ export const upCommand = Command.make("up", {
   ...projectLocationFlags,
   connect: Flag.Boolean("connect").pipe(
     Flag.withDescription(
-      "Allow access through N9 Connect with your N9 account. Turn off with --no-connect.",
+      hasCloudPublicConfig
+        ? "Allow access through N9 Connect with your N9 account. Turn off with --no-connect."
+        : "Unavailable in this build.",
     ),
     Flag.optional,
   ),
@@ -476,7 +480,7 @@ export const upCommand = Command.make("up", {
   ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets N9 Connect. A restart stops running agent turns.",
+      `Ask nothing. Keep the access settings; a new machine gets ${hasCloudPublicConfig ? "N9 Connect" : "the background service, reachable only from itself"}. A restart stops running agent turns.`,
     ),
     Flag.withDefault(false),
   ),
@@ -488,7 +492,9 @@ export const upCommand = Command.make("up", {
   ),
   Command.withExamples([
     { command: "n9 up", description: "Choose remote access." },
-    { command: "n9 up --connect", description: "Turn on N9 Connect. Keep other settings." },
+    ...(hasCloudPublicConfig
+      ? [{ command: "n9 up --connect", description: "Turn on N9 Connect. Keep other settings." }]
+      : []),
     { command: "n9 up --lan", description: "Allow LAN access with pairing codes." },
     { command: "n9 up --no-lan", description: "Stop LAN access." },
     { command: "n9 up --yes", description: "Take the defaults with no questions." },

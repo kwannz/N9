@@ -182,6 +182,7 @@ import {
 } from "./composerAttachmentInsertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { isElementOfAnyWindow } from "../lib/ownerWindow";
 
 export interface ComposerPromptEditorHandle {
   focus: () => void;
@@ -568,7 +569,7 @@ const ComposerCitationExtension = Node.create({
             // Tiptap hands a mousedown on the source link to ProseMirror, which would select the
             // chip, so the next keystroke would replace the citation.
             mousedown: (_view, event) =>
-              event.target instanceof Element &&
+              isElementOfAnyWindow(event.target) &&
               event.target.closest("[data-composer-citation-chip] a[href]") !== null,
           },
         },
@@ -703,8 +704,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
-          !(event.target instanceof HTMLElement) ||
-          event.target.dataset.citationCommentTrigger === undefined
+          !isElementOfAnyWindow(event.target) ||
+          !event.target.hasAttribute("data-citation-comment-trigger")
         ) {
           return;
         }
@@ -776,7 +777,7 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
         if (
           editor.isEditable ||
           (event.key !== "Backspace" && event.key !== "Delete") ||
-          !(event.target instanceof globalThis.Node) ||
+          !isElementOfAnyWindow(event.target) ||
           !event.currentTarget.contains(event.target)
         ) {
           return;
@@ -1173,7 +1174,7 @@ function createComposerExtensions(richText: boolean) {
               return ReactNodeViewRenderer(ComposerCodeBlockNodeView, {
                 // Tiptap shields only the button; header clicks would move ProseMirror's selection.
                 stopEvent: ({ event }) =>
-                  event.target instanceof Element &&
+                  isElementOfAnyWindow(event.target) &&
                   event.target.closest(".chat-markdown-codeblock-header") !== null,
               });
             },
@@ -1644,7 +1645,7 @@ function ComposerPromptEditorTiptapInner(
             ) {
               return false;
             }
-            const selection = window.getSelection();
+            const selection = view.dom.ownerDocument.getSelection();
             if (
               selection?.anchorNode &&
               view.dom.contains(selection.anchorNode) &&
@@ -1739,10 +1740,9 @@ function ComposerPromptEditorTiptapInner(
             const citation = $citationEnd.nodeBefore;
             if (citation?.type.name === "composer-citation") {
               const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
-              const commentButton =
-                chip instanceof HTMLElement
-                  ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
-                  : null;
+              const commentButton = isElementOfAnyWindow(chip)
+                ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
+                : null;
               if (commentButton) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1755,7 +1755,11 @@ function ComposerPromptEditorTiptapInner(
             event.stopPropagation();
             return true;
           }
-          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          if (
+            event.key === "Enter" &&
+            isElementOfAnyWindow(event.target) &&
+            event.target.matches("input")
+          ) {
             event.preventDefault();
             return true;
           }
@@ -2114,7 +2118,9 @@ function ComposerPromptEditorTiptapInner(
     };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = Boolean(
+      rootElement && rootElement.ownerDocument.activeElement === rootElement,
+    );
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     const restoreSavedDraftState = (localSetAside: { key: string; state: EditorState } | null) => {
@@ -2443,7 +2449,7 @@ function ComposerPromptEditorTiptapInner(
           return false;
         }
         const rootElement = editor?.view.dom;
-        const selection = window.getSelection();
+        const selection = rootElement?.ownerDocument.getSelection();
         if (
           !rootElement ||
           !selection ||
@@ -2649,16 +2655,17 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
     return boundingRect.height > 0 ? boundingRect : null;
   }
 
-  if (!(container instanceof HTMLElement)) return null;
+  if (!isElementOfAnyWindow(container)) return null;
   const neighbour =
     container.childNodes[Math.max(0, range.startOffset - 1)] ??
-    container.childNodes[range.startOffset];
-  if (neighbour instanceof HTMLElement) {
+    container.childNodes[range.startOffset] ??
+    null;
+  if (isElementOfAnyWindow(neighbour)) {
     const neighbourRect = neighbour.getBoundingClientRect();
     if (neighbourRect.height > 0) return neighbourRect;
-  } else if (neighbour instanceof Text && neighbour.data.length > 0) {
+  } else if (neighbour?.nodeType === 3 && neighbour.textContent) {
     const isBeforeCaret = neighbour === container.childNodes[range.startOffset - 1];
-    const probeStart = isBeforeCaret ? neighbour.data.length - 1 : 0;
+    const probeStart = isBeforeCaret ? neighbour.textContent.length - 1 : 0;
     const probeRange = document.createRange();
     probeRange.setStart(neighbour, probeStart);
     probeRange.setEnd(neighbour, probeStart + 1);

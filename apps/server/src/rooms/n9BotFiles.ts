@@ -1,5 +1,6 @@
 // 职责：在 botsRootDir 与 SQLite 的 bots/bot_notes 之间双向同步 N9 Bot 文件，并管理内存态磁盘元数据。
-// 边界：只读写安全子目录下的 bot.json、SOUL.md、MEMORY.md；不触碰 AGENTS.md、memory/**、specs/** 等其它历史文件，也不改 DB schema。
+// 边界：同步只涉及安全子目录下的 bot.json、SOUL.md、MEMORY.md；IDENTITY.md、AGENTS.md 只在用户查看或保存时读写，不参与同步；
+//       不触碰 memory/**、specs/** 等其它历史文件，也不改 DB schema。
 // 核心不变量：子目录 slug 必须安全且解析后严格是 root 直接子级；磁盘读前先 lstat 拒绝软链；写回用同目录临时文件 + 异步 rename 原子替换；
 // 三文件 mtime 水位未变时扫描不读文件也不查 SQL；记事正文统一折行后入库并按 created_at, note_id 稳定排序。
 // oxlint-disable effecttsgo/node-builtin-import -- Bot 文件同步需要目录扫描、lstat 防护与同目录临时文件 + rename 的原子写回。
@@ -27,6 +28,7 @@ const BOT_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 const BOT_DIR_SLUG = /^[A-Za-z0-9._-]+$/u;
 const MEMORY_DESCRIPTION_PREFIX = "One line per fact, newest first.";
 const IMPORTED_RUNTIME_MODE: RuntimeMode = "approval-required";
+export const N9_BOT_SYNCED_FILE_MAX_BYTES = 1024 * 1024;
 const DEFAULT_MODEL: ModelSelection = {
   instanceId: ProviderInstanceId.make("claudeAgent"),
   model: "claude-sonnet-4-5",
@@ -128,10 +130,14 @@ export const resolveBotDirectory = (botsRootDir: string, slug: string): string |
   return NodePath.dirname(candidate) === root ? candidate : null;
 };
 
+/** Files a person reads and saves whole; the sync never looks at them. */
+export type N9BotWorkspaceFile = "IDENTITY.md" | "AGENTS.md";
+type N9BotSyncedFile = "bot.json" | "SOUL.md" | "MEMORY.md";
+
 const resolveBotFilePath = (
   botsRootDir: string,
   slug: string,
-  fileName: "bot.json" | "SOUL.md" | "MEMORY.md",
+  fileName: N9BotSyncedFile | N9BotWorkspaceFile,
 ): string | null => {
   const directory = resolveBotDirectory(botsRootDir, slug);
   if (directory === null) return null;
@@ -227,10 +233,11 @@ interface RawBotJson {
   readonly avatar?: string;
 }
 
-const parseBotJson = (raw: string): RawBotJson => {
+/** Null when the file is broken, as in the middle of an edit; its id is unknown until it is whole. */
+const parseBotJson = (raw: string): RawBotJson | null => {
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     const record = parsed as Record<string, unknown>;
     const fields: { id?: string; name?: string; agent?: string; avatar?: string } = {};
     for (const key of ["id", "name", "agent", "avatar"] as const) {
@@ -239,7 +246,7 @@ const parseBotJson = (raw: string): RawBotJson => {
     }
     return fields;
   } catch (_error) {
-    return {};
+    return null;
   }
 };
 
@@ -271,9 +278,11 @@ const lstatRegularFile = async (path: string): Promise<RegularFileStat> => {
   return { mtimeMs: stats.mtimeMs, skipped: null };
 };
 
+/** Null for a file N9 cannot read as text; decoding it loosely would write the damage back. */
 const readRegularTextFile = async (path: string): Promise<string | null> => {
   try {
-    return await NodeFSP.readFile(path, "utf8");
+    if ((await NodeFSP.stat(path)).size > N9_BOT_SYNCED_FILE_MAX_BYTES) return null;
+    return new TextDecoder("utf-8", { fatal: true }).decode(await NodeFSP.readFile(path));
   } catch (_error) {
     return null;
   }
@@ -363,9 +372,22 @@ const scanN9BotsDirectory = async (
         continue;
       }
       const botJsonRaw = botStat.mtimeMs === null ? null : await readRegularTextFile(botJsonPath);
-      const botJson = botJsonRaw === null ? {} : parseBotJson(botJsonRaw);
+      const botJson =
+        botStat.mtimeMs === null ? {} : botJsonRaw === null ? null : parseBotJson(botJsonRaw);
+      if (botJson === null) {
+        warnings.push(`Skipped ${dirent.name} until its bot.json can be read`);
+        continue;
+      }
       const soul = soulStat.mtimeMs === null ? null : await readRegularTextFile(soulPath);
       const memory = memoryStat.mtimeMs === null ? null : await readRegularTextFile(memoryPath);
+      for (const [fileName, stat, text] of [
+        ["SOUL.md", soulStat, soul],
+        ["MEMORY.md", memoryStat, memory],
+      ] as const) {
+        if (stat.mtimeMs !== null && text === null) {
+          warnings.push(`Left ${fileName} in ${dirent.name} alone: too large or not UTF-8 text`);
+        }
+      }
       result.push({
         entry: {
           slug: dirent.name,
@@ -436,11 +458,30 @@ export async function renameWithRetry(input: RenameWithRetryInput): Promise<void
 const sleep = (milliseconds: number): Promise<void> =>
   Effect.runPromise(Effect.sleep(Duration.millis(milliseconds)));
 
-const atomicWriteBotFile = Effect.fn("n9BotFiles.atomicWriteBotFile")(function* (
+export const N9_BOT_WORKSPACE_FILE_MAX_BYTES = 64 * 1024;
+
+/** Null when the file is missing, a link, not a plain file, or too large to be hand-written text. */
+export const readN9BotWorkspaceFile = Effect.fn("n9BotFiles.readWorkspaceFile")(function* (
+  botsRootDir: string,
+  slug: string,
+  fileName: N9BotWorkspaceFile,
+) {
+  const directory = resolveBotDirectory(botsRootDir, slug);
+  const target = resolveBotFilePath(botsRootDir, slug, fileName);
+  if (directory === null || target === null) return null;
+  return yield* Effect.promise(async () => {
+    if ((await lstatOrUndefined(directory))?.isDirectory() !== true) return null;
+    const stats = await lstatOrUndefined(target);
+    if (stats?.isFile() !== true || stats.size > N9_BOT_WORKSPACE_FILE_MAX_BYTES) return null;
+    return readRegularTextFile(target);
+  });
+});
+
+export const atomicWriteBotFile = Effect.fn("n9BotFiles.atomicWriteBotFile")(function* (
   botsRootDir: string,
   state: N9BotFileSyncState,
   slug: string,
-  fileName: "bot.json" | "SOUL.md" | "MEMORY.md",
+  fileName: N9BotSyncedFile | N9BotWorkspaceFile,
   content: string,
 ) {
   const directory = resolveBotDirectory(botsRootDir, slug);
@@ -463,6 +504,14 @@ const atomicWriteBotFile = Effect.fn("n9BotFiles.atomicWriteBotFile")(function* 
       ) {
         return false;
       }
+      if (
+        existingTarget !== undefined &&
+        fileName !== "IDENTITY.md" &&
+        fileName !== "AGENTS.md" &&
+        (await readRegularTextFile(target)) === null
+      ) {
+        return false;
+      }
       tempFileCounter += 1;
       const temp = NodePath.join(directory, `.${fileName}.${process.pid}.${tempFileCounter}.tmp`);
       try {
@@ -477,6 +526,7 @@ const atomicWriteBotFile = Effect.fn("n9BotFiles.atomicWriteBotFile")(function* 
         await NodeFSP.rm(temp, { force: true }).catch(() => {});
         throw error;
       }
+      if (fileName === "IDENTITY.md" || fileName === "AGENTS.md") return true;
       const writtenStats = await NodeFSP.stat(target);
       const written = writtenStats.mtimeMs;
       state.writtenAt.set(fileKey(botsRootDir, slug, fileName), written);
@@ -509,7 +559,7 @@ const wasSelfWritten = (
   mtimeMs: number,
 ): boolean => {
   const recorded = state.writtenAt.get(fileKey(botsRootDir, slug, fileName));
-  return recorded !== undefined && mtimeMs <= recorded;
+  return mtimeMs === recorded;
 };
 
 const isoToMillis = (value: string): number =>
@@ -518,9 +568,10 @@ const isoToMillis = (value: string): number =>
 const isoFromMillis = (millis: number): string =>
   DateTime.formatIso(DateTime.makeUnsafe(Math.floor(millis)));
 
-const shouldSyncByMtime = (fileMtimeMs: number, updatedAt: string): boolean => {
+/** A save dated after `now` was made under a clock set ahead, so it cannot outrank the file. */
+const shouldSyncByMtime = (fileMtimeMs: number, updatedAt: string, now: string): boolean => {
   const updatedMs = isoToMillis(updatedAt);
-  return updatedMs === 0 || fileMtimeMs >= updatedMs;
+  return updatedMs === 0 || updatedMs > isoToMillis(now) || fileMtimeMs >= updatedMs;
 };
 
 const slugBaseForBot = (name: string, botId: string): string => {
@@ -625,16 +676,17 @@ export interface UpdateN9BotFilesInput {
   readonly avatar?: string;
 }
 
-const readBotJsonObject = async (directory: string): Promise<Record<string, unknown>> => {
-  const raw = await readSafeTextFile(NodePath.join(directory, "bot.json"));
-  if (raw === null) return {};
+/** Null when the file is there but broken: writing it anew would drop what the person had in it. */
+const readBotJsonObject = async (directory: string): Promise<Record<string, unknown> | null> => {
+  const path = NodePath.join(directory, "bot.json");
+  if ((await lstatOrUndefined(path)) === undefined) return {};
   try {
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse((await readSafeTextFile(path)) ?? "");
     return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
-      : {};
+      : null;
   } catch (_error) {
-    return {};
+    return null;
   }
 };
 
@@ -654,6 +706,7 @@ export const updateN9BotFilesOnDisk = Effect.fn("n9BotFiles.updateN9BotFilesOnDi
   }
   if (input.nameChanged) {
     const existing = yield* Effect.promise(() => readBotJsonObject(directory));
+    if (existing === null) return;
     const next: Record<string, unknown> = { ...existing, name: input.name };
     if (typeof existing.id !== "string" || existing.id.trim().length === 0) next.id = input.botId;
     if (
@@ -689,10 +742,17 @@ export const writeN9BotMemoryFile = Effect.fn("n9BotFiles.writeN9BotMemoryFile")
   input: WriteN9BotMemoryInput,
 ) {
   const target = resolveBotFilePath(input.botsRootDir, input.sourceDir, "MEMORY.md");
+  // A note keeps a bounded copy of a long line, so several lines can share one note; the file
+  // keeps each of them whole.
+  const wholeLines = new Map<string, Set<string>>();
   const preservedHeadings = yield* Effect.promise(async () => {
     if (target === null) return [];
     const existing = await readSafeTextFile(target);
     if (existing === null) return [];
+    for (const line of parseN9BotMemory(existing)) {
+      const note = normalizeN9BotNoteText(line);
+      if (note !== null) wholeLines.set(note, (wholeLines.get(note) ?? new Set()).add(line));
+    }
     const headings = new Set<string>();
     for (const line of existing.split(/\r?\n/u)) {
       const heading = line.trim();
@@ -702,7 +762,12 @@ export const writeN9BotMemoryFile = Effect.fn("n9BotFiles.writeN9BotMemoryFile")
     }
     return [...headings];
   });
-  const notesBlock = formatN9BotMemory(input.notesNewestFirst).slice(N9_BOT_MEMORY_HEADER.length);
+  const notesBlock = input.notesNewestFirst
+    .map(normalizeN9BotNoteText)
+    .filter((note): note is string => note !== null)
+    .flatMap((note) => [...(wholeLines.get(note) ?? [note])])
+    .map((line) => `- ${line}\n`)
+    .join("");
   const content =
     preservedHeadings.length === 0
       ? `${N9_BOT_MEMORY_HEADER}${notesBlock}`
@@ -737,45 +802,47 @@ const uniqueBotName = (base: string, usedNames: ReadonlySet<string>): string => 
 };
 
 /** 对齐磁盘 MEMORY.md 与 bot_notes：删除磁盘已移除的行，追加缺失行，顺序稳定且不覆盖历史格式。 */
-const reconcileBotMemoryNotes = Effect.fn("n9BotFiles.reconcileBotMemoryNotes")(function* (input: {
-  readonly botId: BotId;
-  readonly memories: ReadonlyArray<string>;
-  readonly now: string;
-}): Effect.fn.Return<boolean, SqlError.SqlError, SqlClient.SqlClient> {
-  const desiredTexts: Array<string> = [];
-  const desiredSet = new Set<string>();
-  for (const rawText of input.memories) {
-    const text = normalizeN9BotNoteText(rawText);
-    if (text === null || desiredSet.has(text)) continue;
-    desiredSet.add(text);
-    desiredTexts.push(text);
-  }
-  const existing = yield* readBotNotes({ botId: input.botId });
-  const survivingTexts = new Set<string>();
-  let changed = false;
-  for (const note of existing) {
-    const normalized = normalizeN9BotNoteText(note.text) ?? note.text.trim();
-    if (desiredSet.has(normalized)) {
-      survivingTexts.add(normalized);
-      continue;
+export const reconcileBotMemoryNotes = Effect.fn("n9BotFiles.reconcileBotMemoryNotes")(
+  function* (input: {
+    readonly botId: BotId;
+    readonly memories: ReadonlyArray<string>;
+    readonly now: string;
+  }): Effect.fn.Return<boolean, SqlError.SqlError, SqlClient.SqlClient> {
+    const desiredTexts: Array<string> = [];
+    const desiredSet = new Set<string>();
+    for (const rawText of input.memories) {
+      const text = normalizeN9BotNoteText(rawText);
+      if (text === null || desiredSet.has(text)) continue;
+      desiredSet.add(text);
+      desiredTexts.push(text);
     }
-    const removed = yield* deleteBotNote({ botId: input.botId, noteId: note.noteId });
-    if (removed) changed = true;
-  }
-  const baseMs = isoToMillis(input.now);
-  for (const [index, text] of desiredTexts.entries()) {
-    if (survivingTexts.has(text)) continue;
-    const appended = yield* appendBotNote({
-      noteId: `note:${NodeCrypto.randomUUID()}`,
-      botId: input.botId,
-      text,
-      source: "person",
-      createdAt: isoFromMillis(baseMs - (index + 1) * 1_000),
-    });
-    if (appended.created) changed = true;
-  }
-  return changed;
-});
+    const existing = yield* readBotNotes({ botId: input.botId });
+    const survivingTexts = new Set<string>();
+    let changed = false;
+    for (const note of existing) {
+      const normalized = normalizeN9BotNoteText(note.text) ?? note.text.trim();
+      if (desiredSet.has(normalized)) {
+        survivingTexts.add(normalized);
+        continue;
+      }
+      const removed = yield* deleteBotNote({ botId: input.botId, noteId: note.noteId });
+      if (removed) changed = true;
+    }
+    const baseMs = isoToMillis(input.now);
+    for (const [index, text] of desiredTexts.entries()) {
+      if (survivingTexts.has(text)) continue;
+      const appended = yield* appendBotNote({
+        noteId: `note:${NodeCrypto.randomUUID()}`,
+        botId: input.botId,
+        text,
+        source: "person",
+        createdAt: isoFromMillis(baseMs - (index + 1) * 1_000),
+      });
+      if (appended.created) changed = true;
+    }
+    return changed;
+  },
+);
 
 interface SyncBotRow {
   readonly bot_id: string;
@@ -887,7 +954,7 @@ export const syncN9BotsFromDisk = Effect.fn("n9BotFiles.syncN9BotsFromDisk")(fun
         entry.soulMtimeMs !== null &&
         entry.soul !== row.persona &&
         !wasSelfWritten(botsRootDir, input.state, entry.slug, "SOUL.md", entry.soulMtimeMs) &&
-        shouldSyncByMtime(entry.soulMtimeMs, row.updated_at)
+        shouldSyncByMtime(entry.soulMtimeMs, row.updated_at, input.now)
       ) {
         persona = entry.soul;
         changed = true;

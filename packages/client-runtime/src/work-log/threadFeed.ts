@@ -90,7 +90,7 @@ import {
 } from "@n9tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, plural, part, type M, type Msg } from "gt-i18n";
-import { runStopReasonLabel } from "../contractLabels.ts";
+import { runStopReasonLabel, serverTextLabel } from "../contractLabels.ts";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
@@ -679,15 +679,19 @@ function itemSummary(
   toolPresentation: N9McpToolPresentation | null,
   resolve: M,
 ): string {
-  if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  if (item.type === "notification") return serverTextLabel(item.summary, resolve);
+  if (item.type === "system_notice") return serverTextLabel(item.message, resolve);
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
+  // The server stores a fixed English title on these.
+  if (item.type === "run_interrupt_request") return resolve(msg("Interrupt requested"));
+  if (item.type === "run_interrupt_result") return resolve(msg("Run interrupted"));
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
+  if (title && item.type === "error") return serverTextLabel(title, resolve);
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);
   switch (item.type) {
     case "reasoning":
@@ -718,10 +722,6 @@ function itemSummary(
       return resolve(msg("Input requested"));
     case "checkpoint":
       return resolve(msg("Checkpoint captured"));
-    case "run_interrupt_request":
-      return resolve(msg("Interrupt requested"));
-    case "run_interrupt_result":
-      return resolve(msg("Run interrupted"));
     case "error":
       return item.failure.class === "usage_limit"
         ? resolve(msg("Usage limit reached"))
@@ -803,9 +803,9 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "run_interrupt_result":
       return item.message ? runStopReasonLabel(item.message, resolve) : null;
     case "system_notice":
-      return item.message || null;
+      return item.message ? serverTextLabel(item.message, resolve) : null;
     case "error":
-      return item.failure.message;
+      return serverTextLabel(item.failure.message, resolve);
     case "compaction":
     case "handoff":
       return item.summary ?? null;

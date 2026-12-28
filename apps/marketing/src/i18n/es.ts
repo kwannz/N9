@@ -183,7 +183,7 @@ export const es: Messages = {
           },
           {
             q: "¿N9 recopila telemetría?",
-            a: "Esta versión no envía eventos de uso, informes de errores ni trazas de conexión.",
+            a: "Sí, para la pasarela Berserk en la que inicias sesión: versión, sistema operativo, nombres de funciones, duraciones, tipos de error e identificadores de solicitud, vinculados a tu cuenta. Nunca prompts, respuestas, código, rutas de archivos ni nombres de repositorios. N9 avisa antes, y puedes desactivarlo en el aviso, en Ajustes o con `n9 telemetry off`.",
           },
         ],
       },
@@ -227,7 +227,7 @@ export const es: Messages = {
       },
       {
         lead: "Tu código se queda en local.",
-        rest: "Sin telemetría ni relay alojado en esta versión.",
+        rest: "Los datos de uso nunca incluyen código y se desactivan con un solo interruptor.",
       },
       {
         lead: "La velocidad es una función.",

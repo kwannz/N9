@@ -1,3 +1,4 @@
+import { serverTextLabel } from "@n9tools/client-runtime/contract-labels";
 import type { ThreadStructureRuntime } from "@n9tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@n9tools/client-runtime/state/models";
@@ -319,8 +320,8 @@ function providerErrorPresentation(
       label:
         item.failure.class === "usage_limit"
           ? resolve(msg("Usage limit reached"))
-          : item.title?.trim() || resolve(msg("Provider error")),
-      detail: item.failure.message,
+          : serverTextLabel(item.title?.trim() || "Provider error", resolve),
+      detail: serverTextLabel(item.failure.message, resolve),
     };
   }
   const progress =
@@ -471,7 +472,7 @@ function projectedWorkEntry(
     case "system_notice":
       return {
         ...common,
-        label: item.message,
+        label: serverTextLabel(item.message, resolve),
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
@@ -631,7 +632,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           id: item.id,
           createdAt,
           runId: item.runId,
-          label: item.summary,
+          label: serverTextLabel(item.summary, input.resolve ?? m),
           tone: "info",
           itemType: item.type,
           structuredPayload: item,

@@ -221,6 +221,8 @@ function AutoSettleDaysField(props: {
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Pressable
+        accessibilityLabel={m(msg`Decrease ${{ label: m(msg("Days before auto-settle")) }}`)}
+        disabled={!canDecrease}
         onPress={() => {
           if (canDecrease) props.onValueChange(clampAutoSettleDays(props.value - 1));
         }}
@@ -246,6 +248,8 @@ function AutoSettleDaysField(props: {
         </Text>
       </Pressable>
       <Pressable
+        accessibilityLabel={m(msg`Increase ${{ label: m(msg("Days before auto-settle")) }}`)}
+        disabled={!canIncrease}
         onPress={() => {
           if (canIncrease) props.onValueChange(clampAutoSettleDays(props.value + 1));
         }}
@@ -1002,7 +1006,7 @@ function MaintenanceSections(props: {
           m(msg("Share usage data")),
           m(
             msg(
-              "Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.",
+              "Sends usage data to your Berserk gateway, linked to your account: version, OS, feature names, durations, error kinds and request ids. Never prompts, replies, code, file paths, repository names or commands.",
             ),
           ),
           props.telemetryDenial,

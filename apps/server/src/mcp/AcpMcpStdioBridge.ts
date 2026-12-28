@@ -1,5 +1,6 @@
 // Relay JSON-RPC verbatim; schema decoding would reject foreign payloads.
 // oxlint-disable effecttsgo/global-json-in-effect
+import { readN9Env } from "@n9tools/shared/n9Env";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -376,15 +377,16 @@ export async function runAcpMcpCliFastPath(
   command: "acp-mcp-bridge" | "acp-mcp-call",
   args: ReadonlyArray<string>,
 ): Promise<void> {
-  const endpoint = process.env.N9_ACP_MCP_ENDPOINT;
-  const authorization = process.env.N9_ACP_MCP_AUTHORIZATION;
+  // The entry point has already moved N9_<X> to N9CODE_<X>.
+  const endpoint = readN9Env(process.env, "ACP_MCP_ENDPOINT");
+  const authorization = readN9Env(process.env, "ACP_MCP_AUTHORIZATION");
   if (endpoint === undefined || authorization === undefined) {
     process.stderr.write(`${command} requires N9_ACP_MCP_ENDPOINT and N9_ACP_MCP_AUTHORIZATION.\n`);
     process.exitCode = 2;
     return;
   }
   if (command === "acp-mcp-bridge") {
-    const toolExposure = parseMcpToolExposureMode(process.env.N9_ACP_MCP_TOOL_EXPOSURE);
+    const toolExposure = parseMcpToolExposureMode(readN9Env(process.env, "ACP_MCP_TOOL_EXPOSURE"));
     await Effect.runPromise(
       runAcpMcpStdioBridge({
         endpoint,

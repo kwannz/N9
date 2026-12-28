@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -201,6 +202,10 @@ const make = Effect.gen(function* () {
   // `Required`, here and below: tests may leave out optional methods, the server may not.
   const agents: Required<WorkflowAgents["Service"]> = {
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
+      const forLink = <A, E, R>(dispatch: Effect.Effect<A, E, R>) =>
+        input.link === undefined
+          ? dispatch
+          : Effect.provideService(dispatch, DispatchCaller, input.link.caller);
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
       if (environment !== undefined) return yield* linked.start(input, environment, id, here);
@@ -236,7 +241,7 @@ const make = Effect.gen(function* () {
             createdBy: "system",
             creationSource: "server",
           })
-          .pipe(Effect.mapError(failed("Could not send to the thread")));
+          .pipe(forLink, Effect.mapError(failed("Could not send to the thread")));
         yield* showIssue(input.issue, threadId);
         return { threadId, turnId: sent.run.id };
       }
@@ -289,8 +294,9 @@ const make = Effect.gen(function* () {
           createdBy: "system",
           creationSource: "server",
           workflowRun: { environmentId: here, ...input.origin },
+          ...(input.link === undefined ? {} : { linkOrigin: input.link.origin }),
         })
-        .pipe(Effect.mapError(failed("Could not start the thread")));
+        .pipe(forLink, Effect.mapError(failed("Could not start the thread")));
       const run = launched.projection.runs.find(
         (candidate) => candidate.userMessageId === messageId,
       );
@@ -372,23 +378,24 @@ const make = Effect.gen(function* () {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
           const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
           const usage = yield* usageOf(threadId, attemptIds);
-          // The shell read before the wait predates the failure, so re-read its classification.
-          const failureClass =
+          // The shell read before the wait predates the failure, so re-read what it says of it.
+          const failure =
             ending === "failed"
               ? yield* threads.getThreadShell(threadId).pipe(
                   Effect.map((current) =>
                     current !== null &&
                     current.latestRunId !== null &&
                     String(current.latestRunId) === run.id
-                      ? (current.lastErrorClass ?? null)
+                      ? current
                       : null,
                   ),
                   Effect.orElseSucceed(() => null),
                 )
               : null;
+          const failureClass = failure?.lastErrorClass ?? null;
           return {
             ending,
-            detail: run.status,
+            detail: failure?.lastError?.trim().slice(0, 500) || run.status,
             reply: "",
             ...(failureClass === null ? {} : { failureClass }),
             ...branchOf(shell.branch),

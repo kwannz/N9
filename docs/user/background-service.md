@@ -34,6 +34,7 @@ N9_HOST=127.0.0.1
 ```
 
 - `PATH`, `N9_HOME`, `N9CODE_BOOT_SERVICE_UNIT`, and `N9CODE_SERVICE_LAUNCHER_CONTEXT` cannot be overridden here.
+- Set `N9_PORT` on a machine other devices use. Without it, N9 takes another free port when a different program holds 3773, and paired devices no longer find it; the service log says so.
 - Run `n9 service restart` after editing (and `chmod 600 ~/.n9/service.env` if it holds secrets).
 
 ## Platform support

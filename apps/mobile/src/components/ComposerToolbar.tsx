@@ -20,6 +20,9 @@ import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
+/** Text in the 44 pt toolbar row grows no further, or the row would cut it off. */
+export const COMPOSER_TOOLBAR_MAX_FONT_SCALE = 1.6;
+
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
@@ -106,6 +109,7 @@ export function ComposerInlineControl(props: {
                     ? "text-foreground"
                     : "text-foreground-muted",
               )}
+              maxFontSizeMultiplier={COMPOSER_TOOLBAR_MAX_FONT_SCALE}
               numberOfLines={1}
               ellipsizeMode={props.labelEllipsizeMode}
             >

@@ -31,6 +31,8 @@ import WorkflowRunSubjectMigration from "../../persistence/Migrations/119_Workfl
 import WorkflowOpenedRunReceiptsMigration from "../../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import AuthSessionsMigration from "../../persistence/Migrations/031_AuthAuthorizationScopes.ts";
+import WorkflowRunLinkOriginMigration from "../../persistence/ForkMigrations/F017_WorkflowRunLinkOrigin.ts";
 import type { ApprovedSpec } from "../process/clarifySpec.ts";
 import { type AgentResult, WorkflowAgents } from "../WorkflowAgents.ts";
 import * as WorkflowEngine from "../WorkflowEngine.ts";
@@ -302,6 +304,8 @@ const runSingleWorkflow = (
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
+        Effect.andThen(AuthSessionsMigration),
+        Effect.andThen(WorkflowRunLinkOriginMigration),
       ),
       database,
     );

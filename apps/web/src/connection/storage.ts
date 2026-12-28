@@ -841,6 +841,9 @@ export const layer = Layer.effectContext(
             .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause)));
         },
       ),
+      assertWritable: catalog
+        .update((document) => document)
+        .pipe(Effect.mapError((cause) => persistenceError("register-connection", cause))),
       forgetRemoved: catalog
         .update(forgetRemovedConnectionsInCatalog)
         .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),

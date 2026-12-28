@@ -58,6 +58,7 @@ import {
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import { requireDesktopThirdPartyNotices, THIRD_PARTY_NOTICES } from "./lib/third-party-notices.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -2994,6 +2995,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      {
+        from: (yield* Path.Path).join(yield* RepoRoot, THIRD_PARTY_NOTICES),
+        to: THIRD_PARTY_NOTICES,
+      },
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -4466,6 +4471,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
+  yield* requireDesktopThirdPartyNotices({ repoRoot, stageDistDir });
   if (options.platform === "win") {
     yield* validateWindowsPackagedPayload({
       stageDistDir,

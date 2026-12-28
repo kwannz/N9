@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { isPrivateNetworkHost, isTailnetHost } from "./hostClassification.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -76,6 +77,16 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
+const HAS_SCHEME = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//;
+
+/** N9 serves plain HTTP on a local network; a public or MagicDNS name sits behind TLS. */
+const defaultScheme = (bareHost: string): "http" | "https" => {
+  const host = parseUrl(`http://${bareHost}`)?.hostname;
+  return host !== undefined && isPrivateNetworkHost(host) && !isTailnetHost(host)
+    ? "http"
+    : "https";
+};
+
 export const normalizeRemoteBaseUrl = (
   rawValue: string,
   source: RemoteBackendUrlInvalidError["source"],
@@ -86,9 +97,9 @@ export const normalizeRemoteBaseUrl = (
   }
 
   const withoutLeadingSlashes = trimmed.replace(/^\/+/, "");
-  const normalizedInput = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//.test(withoutLeadingSlashes)
+  const normalizedInput = HAS_SCHEME.test(withoutLeadingSlashes)
     ? withoutLeadingSlashes
-    : `https://${withoutLeadingSlashes}`;
+    : `${defaultScheme(withoutLeadingSlashes)}://${withoutLeadingSlashes}`;
   let url: URL;
   try {
     url = new URL(normalizedInput);
@@ -169,10 +180,14 @@ export const stripPairingTokenFromUrl = (url: URL): URL => {
   return next;
 };
 
-export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
+/** `e2eeHostKey` pins the host's E2EE key for clients that encrypt; a fragment never reaches a server. */
+export const setPairingTokenOnUrl = (url: URL, credential: string, e2eeHostKey?: string): URL => {
   const next = new URL(url.toString());
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
-  next.hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]).toString();
+  next.hash = new URLSearchParams([
+    [PAIRING_TOKEN_PARAM, credential],
+    ...(e2eeHostKey === undefined ? [] : [["e2ee", e2eeHostKey]]),
+  ]).toString();
   return next;
 };
 

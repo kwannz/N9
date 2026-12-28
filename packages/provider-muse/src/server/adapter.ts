@@ -31,6 +31,7 @@ import { formatDuration } from "@n9tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Queue from "effect/Queue";
@@ -98,6 +99,7 @@ import type * as ProviderContinuationRequests from "@n9tools/provider-core/serve
 import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
+  ProviderProcessExitedError,
 } from "@n9tools/provider-core/server/failure";
 import {
   makeSubagentChildThread,
@@ -1757,6 +1759,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               cwd,
               environment,
               runtimeMode: input.runtimePolicy.runtimeMode,
+              untrustedFolder: input.runtimePolicy.untrustedFolder !== undefined,
               onProcessExit: (exit) => {
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
               },
@@ -1766,13 +1769,24 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             },
             options.createHost,
           ).pipe(
-            Effect.mapError(
-              (error) =>
-                new ProviderAdapter.ProviderAdapterOpenSessionError({
-                  driver: MUSE_PROVIDER,
-                  providerSessionId: input.providerSessionId,
-                  cause: error.cause,
-                }),
+            // The SDK reports a host that ended as a broken pipe or an early end of input.
+            Effect.catch((error) =>
+              Deferred.await(processExited).pipe(
+                Effect.timeoutOption("1 second"),
+                Effect.flatMap((exit) =>
+                  Effect.fail(
+                    new ProviderAdapter.ProviderAdapterOpenSessionError({
+                      driver: MUSE_PROVIDER,
+                      providerSessionId: input.providerSessionId,
+                      cause: Option.match(exit, {
+                        onNone: () => error.cause,
+                        onSome: ({ code, signal }) =>
+                          new ProviderProcessExitedError({ code, signal, cause: error.cause }),
+                      }),
+                    }),
+                  ),
+                ),
+              ),
             ),
           ),
           (created) =>
@@ -2159,6 +2173,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                         model: session.model ?? undefined,
                         reasoningEffort: effort,
                         runtimePolicy: turnInput.runtimePolicy,
+                        ...(turnInput.runtimePolicy.untrustedFolder === undefined
+                          ? {}
+                          : { unloadedInstructionFile: "AGENTS.md" }),
                       }) +
                       (hasBrowserTools ? `\n${N9_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "") +
                       (hasComputerTools ? `\n${N9_CODE_COMPUTER_TOOL_INSTRUCTIONS}\n` : ""),

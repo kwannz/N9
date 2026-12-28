@@ -195,11 +195,15 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
   const detail =
     handoff.state === "pending"
       ? m(msg("Sending a message keeps it here instead."))
-      : handoff.state === "departed"
-        ? m(msg("This copy is read-only."))
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+      : handoff.state === "departing" && handoff.confirmingImport === true
+        ? m(
+            msg`Waiting for ${{ machine }} to confirm that the thread arrived. If it stays offline, fork the thread to go on here.`,
+          )
+        : handoff.state === "departed"
+          ? m(msg("This copy is read-only."))
+          : handoff.state === "failed"
+            ? handoff.lastError
+            : null;
 
   return (
     <View

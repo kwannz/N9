@@ -573,6 +573,59 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
       }),
   );
 
+  it.effect("exports raw OTLP data to the user's own collector, never to a Berserk host", () =>
+    Effect.gen(function* () {
+      const { join } = yield* Path.Path;
+      const baseDir = join(NodeOS.tmpdir(), "n9-cli-config-own-collector");
+      const berserk = [
+        "https://api.berserkapi.com/v1/logs",
+        "https://berserkapi.com/v1/logs",
+        "https://api.berserkapi.com./v1/logs",
+        "https://berserkapi.com./v1/logs",
+        "https://API.BerserkAPI.COM/v1/logs",
+        "https://API.BERSERKAPI.COM.:443/v1/logs",
+        "http://api.berserkapi.com:20898/v1/logs",
+        "https://user:pass@api.berserkapi.com/v1/logs",
+        "https://collector.example:pass@api.berserkapi.com.:8443/v1/logs",
+        "https://api%2Eberserkapi.com/v1/logs",
+      ];
+      const own = [
+        "http://127.0.0.1:4318/v1/logs",
+        "http://[::1]:4318/v1/logs",
+        "https://collector.example/v1/logs",
+        "https://notberserkapi.com/v1/logs",
+        "https://berserkapi.com.example/v1/logs",
+        "https://api.berserkapi.com@collector.example/v1/logs",
+        "https://collector.example/berserkapi.com",
+        // Not a URL: the exporter reports it, and startup must not fail over it.
+        "collector",
+      ];
+      for (const url of [...berserk, ...own]) {
+        const resolved = yield* resolveServerConfig(minimalWebFlags(baseDir), Option.none()).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: {
+                    N9CODE_OTLP_TRACES_URL: url,
+                    N9CODE_OTLP_METRICS_URL: url,
+                    N9CODE_OTLP_LOGS_URL: url,
+                  },
+                }),
+              ),
+              NetService.layer,
+            ),
+          ),
+        );
+        const expected = own.includes(url) ? url : undefined;
+        expect(
+          [resolved.otlpTracesUrl, resolved.otlpMetricsUrl, resolved.otlpLogsUrl],
+          url,
+        ).toEqual([expected, expected, expected]);
+      }
+    }),
+  );
+
   it.effect("listens on private networks per N9CODE_LAN, else under the service launcher", () =>
     Effect.gen(function* () {
       const { join } = yield* Path.Path;

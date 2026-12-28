@@ -91,25 +91,25 @@ export class ThreadImportService extends Context.Service<
   }
 >()("n9/orchestration-v2/ThreadImportService") {}
 
+/** The thread an import of `source` creates, the same on every retry and on both machines. */
+export const importedThreadId = Effect.fn("importedThreadId")(function* (
+  source: OrchestratorMcpThreadImportInput["source"],
+) {
+  const crypto = yield* Digest.Digest;
+  const digest = yield* crypto
+    .digest(
+      Digest.sha256,
+      new TextEncoder().encode(`${source.environmentId}\n${source.threadId}\n${source.handoffId}`),
+    )
+    .pipe(Effect.orDie);
+  return ThreadId.make(`thread:import:${Hex.encode(digest).slice(0, 32)}`);
+});
+
 const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
   const imports = yield* KeyedLock.make<ThreadId>();
-
-  /** The thread an import of `source` creates here, the same on every retry. */
-  const importedThreadId = (source: OrchestratorMcpThreadImportInput["source"]) =>
-    crypto
-      .digest(
-        Digest.sha256,
-        new TextEncoder().encode(
-          `${source.environmentId}\n${source.threadId}\n${source.handoffId}`,
-        ),
-      )
-      .pipe(
-        Effect.map((digest) => ThreadId.make(`thread:import:${Hex.encode(digest).slice(0, 32)}`)),
-        Effect.orDie,
-      );
 
   const historyEvents = (
     threadId: ThreadId,
@@ -127,7 +127,9 @@ const make = Effect.gen(function* () {
   const importThread: ThreadImportService["Service"]["importThread"] = Effect.fn(
     "ThreadImportService.importThread",
   )(function* (input) {
-    const threadId = yield* importedThreadId(input.source);
+    const threadId = yield* importedThreadId(input.source).pipe(
+      Effect.provideService(Digest.Digest, crypto),
+    );
     const created = yield* imports.withLock(
       threadId,
       Effect.gen(function* () {

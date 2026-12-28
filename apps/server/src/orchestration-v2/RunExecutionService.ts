@@ -1432,6 +1432,7 @@ export const layer: Layer.Layer<
           status: input.terminal.status,
           completedAt,
           childrenRunning: hasOpenSubagentProjection && cascadedSubagentEvents.length === 0,
+          failure: input.terminal.failure,
         });
         yield* input.refreshAfterTurn;
         return true;

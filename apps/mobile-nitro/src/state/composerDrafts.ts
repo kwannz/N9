@@ -65,6 +65,9 @@ async function readSavedDrafts(): Promise<Record<string, ComposerDraft>> {
   );
 }
 
+/** What left the composers in sends the server has not confirmed, oldest first. */
+const sending = new Set<{ readonly key: string; readonly draft: ComposerDraft }>();
+
 const joinTexts = (ahead: string, behind: string) =>
   ahead === "" || ahead === behind ? behind : behind === "" ? ahead : `${ahead}\n\n${behind}`;
 
@@ -77,6 +80,11 @@ const joinRecords = (
     ...preferred,
     ...others.filter((record) => !preferred.some((kept) => kept.contextId === record.contextId)),
   ].slice(0, COMPOSER_CONTEXT_MAX_RECORDS);
+
+const joinDrafts = (ahead: ComposerDraft, behind: ComposerDraft): ComposerDraft => ({
+  text: joinTexts(ahead.text, behind.text),
+  records: joinRecords(ahead.records, behind.records),
+});
 
 /** Rejects when the file could not be read; the next call reads it again. */
 function load(): Promise<void> {
@@ -106,8 +114,11 @@ function save(): Promise<void> {
   // Only after a successful read, so a save never drops drafts the file holds.
   const saved = writes.then(load).then(() => {
     const drafts = Object.fromEntries(
-      Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, draft]) =>
-        draft.text.trim() === "" && draft.records.length === 0
+      Object.entries(appAtomRegistry.get(state).drafts).flatMap(([key, current]) => {
+        const draft = [...sending]
+          .filter((sent) => sent.key === key)
+          .reduceRight((behind, sent) => joinDrafts(sent.draft, behind), current);
+        return draft.text.trim() === "" && draft.records.length === 0
           ? []
           : [
               [
@@ -119,8 +130,8 @@ function save(): Promise<void> {
                     : {}),
                 },
               ] as const,
-            ],
-      ),
+            ];
+      }),
     );
     return writeDurableFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
   });
@@ -205,6 +216,7 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     key.startsWith(`${environmentId}:`),
   );
   if (removed.length === 0) return;
+  for (const sent of sending) if (removed.includes(sent.key)) sending.delete(sent);
   for (const key of removed) clearComposerDraft(key);
   // Not left to the timer: a restart does not repeat this cleanup.
   await save();
@@ -216,10 +228,23 @@ export function restoreComposerDraft(
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
-  update(key, (draft) => ({
-    text: joinTexts(text, draft.text),
-    records: joinRecords(records, draft.records),
-  }));
+  update(key, (draft) => joinDrafts({ text, records }, draft));
+}
+
+/**
+ * Keeps a send's text in the saved draft until it settles, so an app killed while the server has
+ * not answered reopens with it. Call before clearing the draft; the result ends the hold.
+ */
+export function holdSentDraft(
+  key: string,
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): () => void {
+  const sent = { key, draft: { text, records } };
+  sending.add(sent);
+  return () => {
+    if (sending.delete(sent)) void save().catch(() => undefined);
+  };
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

@@ -584,6 +584,21 @@ export const layer = HttpApiBuilder.group(
         ),
       )
       .handle(
+        "revokeCurrentSession",
+        Effect.fn("environment.auth.revokeCurrentSession")(
+          function* (args) {
+            yield* annotateEnvironmentRequest(args.endpoint.identifier);
+            const session = yield* EnvironmentAuthenticatedPrincipal;
+            return {
+              revoked: yield* serverAuth.revokeSession(session.sessionId, { endedBy: "client" }),
+            };
+          },
+          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+            failEnvironmentInternal("client_session_revoke_failed", error),
+          ),
+        ),
+      )
+      .handle(
         "approveConnectDevice",
         Effect.fn("environment.auth.approveConnectDevice")(
           function* (args) {

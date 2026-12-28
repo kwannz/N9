@@ -1216,7 +1216,9 @@ describe("AssetAccess", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      // As deep as the platform's PATH_MAX allows: 4096 on Linux, 1024 on macOS.
+      const depth = (yield* HostProcess.Platform) === "linux" ? 16 : 4;
+      const directory = path.join(root, ...Array.from({ length: depth }, () => "d".repeat(200)));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
       yield* fileSystem.writeFileString(filePath, "png bytes");

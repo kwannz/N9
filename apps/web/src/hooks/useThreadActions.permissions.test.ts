@@ -60,6 +60,7 @@ const state = vi.hoisted(() => ({
   onArchivedSnapshotRead: undefined as (() => void) | undefined,
   archivedSnapshotFails: false,
   sessionLookupFails: false,
+  worktreeStatus: "clean" as "clean" | "changed" | "unreadable" | "not-a-repo" | "detached",
 }));
 
 vi.mock("react", async (original) => ({
@@ -86,6 +87,15 @@ vi.mock("../state/use-atom-command", () => ({
   useAtomCommand:
     (action: string) =>
     async (request: { environmentId: string; input: { threadId?: string } }) => {
+      if (action === "readWorktreeStatus") {
+        return state.worktreeStatus === "unreadable"
+          ? AsyncResult.failure(Cause.fail(new Error("Git index is locked")))
+          : AsyncResult.success({
+              isRepo: state.worktreeStatus !== "not-a-repo",
+              refName: state.worktreeStatus === "detached" ? null : "feature",
+              hasWorkingTreeChanges: state.worktreeStatus === "changed",
+            });
+      }
       state.requests.push({ action, ...request });
       const scope =
         action === "removeWorktree" ? AuthSourceControlWriteScope : AuthOrchestrationOperateScope;
@@ -155,7 +165,11 @@ vi.mock("../state/threads", () => ({
   ),
 }));
 vi.mock("../state/vcs", () => ({
-  vcsEnvironment: { removeWorktree: "removeWorktree", refreshStatus: "refreshStatus" },
+  vcsEnvironment: {
+    removeWorktree: "removeWorktree",
+    refreshStatus: "refreshStatus",
+    refreshLocalStatusForPicker: "readWorktreeStatus",
+  },
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
@@ -364,6 +378,7 @@ beforeEach(() => {
   state.onArchivedSnapshotRead = undefined;
   state.archivedSnapshotFails = false;
   state.sessionLookupFails = false;
+  state.worktreeStatus = "clean";
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
   useDiffPanelStore.setState(useDiffPanelStore.getInitialState(), true);
   usePreviewMiniPlayerStore.setState(usePreviewMiniPlayerStore.getInitialState(), true);
@@ -553,6 +568,24 @@ describe("thread action permissions", () => {
     state.familyLookupFails = true;
     await expectWorktreeDelete("kept");
   });
+
+  it.each([
+    ["clean", null],
+    ["detached", "It is not on a branch."],
+    ["changed", "It has uncommitted changes."],
+    ["unreadable", "Could not check it for uncommitted changes."],
+    ["not-a-repo", "Could not check it for uncommitted changes."],
+  ] as const)(
+    "names what deleting a worktree whose status is %s can lose",
+    async (status, warning) => {
+      state.worktreeStatus = status;
+      seedWorktreeThread();
+      await expectWorktreeDelete("removed");
+      const message = state.confirm.mock.calls[0]?.[0] ?? "";
+      expect(message.includes("for good")).toBe(warning !== null);
+      expect(message).toContain(warning ?? "Delete the worktree too?");
+    },
+  );
 
   it("keeps the worktree when a regular fork child shares it", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);

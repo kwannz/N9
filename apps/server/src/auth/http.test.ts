@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthAdministrativeClientScopes,
   AuthTokenExchangeGrantType,
   AuthEnvironmentBootstrapTokenType,
   AuthAccessTokenType,
@@ -316,5 +317,47 @@ it.effect("reports expired and revoked sessions on 401 without revealing unverif
       reason: "invalid_credential",
     });
     expect(forgedReply.body).not.toHaveProperty("credentialFailureReason");
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("ends the caller's own session and no other, whatever the request names", () =>
+  Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(layerRoutes, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.provideMerge(layerEnvironmentAuth),
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(NodeHttpServer.layerTest),
+      ),
+    );
+    const serverAuth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const client = Context.get(services, HttpClient.HttpClient);
+    const sessions = [
+      yield* serverAuth.issueSession({ scopes: AuthAdministrativeClientScopes }),
+      yield* serverAuth.issueSession({ scopes: ["orchestration:read"] }),
+      yield* serverAuth.issueSession(),
+    ];
+    const active = serverAuth
+      .listSessions()
+      .pipe(Effect.map((all) => new Set(all.map((session) => session.sessionId))));
+    const revoke = (token: string | undefined, sessionId: string) =>
+      client.execute(
+        HttpClientRequest.post("/api/auth/session/revoke", {
+          urlParams: { sessionId },
+          headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
+        }).pipe(HttpClientRequest.bodyJsonUnsafe({ sessionId })),
+      );
+
+    const last = sessions.at(-1)!;
+    const left = new Set(yield* active);
+    for (const session of sessions) {
+      // Every caller but the last one names someone else's session.
+      const response = yield* revoke(session.token, last.sessionId);
+      expect(yield* response.json).toEqual({ revoked: true });
+      expect(left.delete(session.sessionId)).toBe(true);
+      expect(yield* active).toEqual(left);
+      expect((yield* revoke(session.token, last.sessionId)).status).toBe(401);
+      expect((yield* revoke("forged.token", last.sessionId)).status).toBe(401);
+      expect(yield* active).toEqual(left);
+    }
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -117,6 +117,13 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      # Nitro UI's CLI runs on Bun. Nothing else builds this app before a release does.
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+
+      - name: Bundle the Nitro mobile app
+        run: vp run --filter @n9tools/mobile-nitro bundle:ci
+
       # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
         run: vpr check

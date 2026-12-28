@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  linkOriginIsFenced,
   NodeId,
   ProjectId,
   ProviderDriverKind,
@@ -16,6 +17,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2TurnItem,
@@ -36,6 +38,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { DispatchCaller } from "./DispatchCaller.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
@@ -48,7 +51,7 @@ const layer = EventSink.layer.pipe(
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ),
   ),
-  Layer.provide(Sqlite.layerMemory),
+  Layer.provideMerge(Sqlite.layerMemory),
 );
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>
@@ -134,6 +137,244 @@ it.effect("rejects a planned fork whose source was deleted before it committed",
     assert.isFalse(replayed.committed);
     const missing = yield* projections.getThread(targetId).pipe(Effect.flip);
     assert.instanceOf(missing, ProjectionStore.ProjectionStoreThreadNotFoundError);
+  }).pipe(Effect.provide(layer)),
+);
+
+const launchedThread = (
+  id: ThreadId,
+  now: DateTime.Utc,
+  linkOrigin?: OrchestrationV2LinkOrigin,
+): OrchestrationV2AppThread => {
+  const providerInstanceId = ProviderInstanceId.make("codex");
+  return {
+    id,
+    projectId: ProjectId.make("project"),
+    title: "Launched",
+    createdBy: "agent",
+    creationSource: "mcp",
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    ...(linkOrigin === undefined ? {} : { linkOrigin }),
+    lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    lastVisitedAt: null,
+  };
+};
+
+it.effect("commits a client's command exactly while its session is not revoked", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    // Client 2 has no session row, as in open access; `null` is this environment itself.
+    const step = fc.oneof(
+      {
+        weight: 3,
+        arbitrary: fc.record({
+          kind: fc.constant("commit" as const),
+          client: fc.constantFrom(0, 1, 2, null),
+        }),
+      },
+      {
+        weight: 1,
+        arbitrary: fc.record({
+          kind: fc.constant("revoke" as const),
+          client: fc.constantFrom(0, 1),
+        }),
+      },
+    );
+    const seen = { committed: 0, refused: 0 };
+    const check = Effect.fnUntraced(function* (
+      steps: ReadonlyArray<{ kind: "commit" | "revoke"; client: number | null }>,
+      run: number,
+    ) {
+      const session = (client: number) => `session:${run}:${client}`;
+      for (const client of [0, 1])
+        yield* sql`
+          INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+          VALUES (${session(client)}, 'mcp-client', '[]', 'bearer-access-token', '2026', '2027')
+        `;
+      const revoked = new Set<number | null>();
+      // The order of commits and revocations is all a race can vary: each is one transaction.
+      yield* Effect.forEach(
+        steps,
+        Effect.fnUntraced(function* ({ kind, client }, index) {
+          if (kind === "revoke") {
+            yield* sql`UPDATE auth_sessions SET revoked_at = '2026' WHERE session_id = ${session(client!)}`;
+            revoked.add(client);
+            return;
+          }
+          const threadId = ThreadId.make(`thread:${run}:${index}`);
+          const allowed = !revoked.has(client);
+          const result = yield* sink
+            .commitCommand({
+              commandId: CommandId.make(`command:${run}:${index}`),
+              commandType: "thread.create",
+              threadId,
+              acceptedAt: now,
+              effects: [],
+              events: [
+                {
+                  id: EventId.make(`event:${run}:${index}`),
+                  type: "thread.created",
+                  threadId,
+                  occurredAt: now,
+                  payload: launchedThread(threadId, now),
+                },
+              ],
+            })
+            .pipe(
+              Effect.provideService(
+                DispatchCaller,
+                client === null ? undefined : { sessionId: session(client) },
+              ),
+            );
+          seen[allowed ? "committed" : "refused"] += 1;
+          assert.equal(result.committed, allowed);
+          assert.equal(result.receipt.status, allowed ? "accepted" : "rejected");
+          assert.equal((yield* projections.getThreadShell(threadId)) !== null, allowed);
+        }),
+        { discard: true },
+      );
+    });
+    const plans = fc.sample(fc.array(step, { minLength: 2, maxLength: 12 }), {
+      seed: 98211,
+      numRuns: 60,
+    });
+    yield* Effect.forEach(plans, check, { discard: true });
+    assert.isAbove(seen.committed, 20);
+    assert.isAbove(seen.refused, 20);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("commits an agent's command for its thread's link only while that link stands", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const origins = [
+      undefined,
+      { access: "full-access" as const },
+      { access: "auto" as const },
+      { access: "auto" as const, adopted: true as const },
+    ];
+    // What was written to the agent's thread, against a revocation at 12:00.
+    const messages = {
+      none: undefined,
+      personBefore: { at: "2026-06-01T11:00:00.000Z", payload: { createdBy: "user" } },
+      personAfter: { at: "2026-06-01T13:00:00.000Z", payload: { createdBy: "user" } },
+      agentAfter: { at: "2026-06-01T13:00:00.000Z", payload: { createdBy: "agent" } },
+      scheduleAfter: {
+        at: "2026-06-01T13:00:00.000Z",
+        payload: { createdBy: "user", scheduledTaskId: "scheduled-task:1" },
+      },
+    };
+    const cases = origins.flatMap((origin) =>
+      [false, true].flatMap((moved) =>
+        [false, true].flatMap((revoked) =>
+          Object.entries(messages).map(([written, message]) => ({
+            origin,
+            moved,
+            revoked,
+            written,
+            message,
+          })),
+        ),
+      ),
+    );
+    yield* Effect.forEach(
+      cases,
+      Effect.fnUntraced(function* ({ origin, moved, revoked, written, message }, index) {
+        const sessionId = `session:${index}`;
+        const linkOrigin = origin && { sessionId, label: "Desk", ...origin };
+        const agent = ThreadId.make(`thread:${moved ? "import:" : ""}agent:${index}`);
+        yield* sql`
+          INSERT INTO auth_sessions
+            (session_id, subject, scopes, method, issued_at, expires_at, revoked_at)
+          VALUES (${sessionId}, 'mcp-client', '[]', 'bearer-access-token', '2026', '2027',
+            ${revoked ? "2026-06-01T12:00:00.000Z" : null})
+        `;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`agent:${index}`),
+              type: "thread.created",
+              threadId: agent,
+              occurredAt: now,
+              payload: launchedThread(agent, now, linkOrigin),
+            },
+          ],
+        });
+        if (message !== undefined)
+          yield* sql`INSERT INTO orchestration_v2_projection_messages ${sql.insert({
+            message_id: `message:${index}`,
+            thread_id: agent,
+            role: "user",
+            streaming: 0,
+            created_at: message.at,
+            updated_at: message.at,
+            payload_json: JSON.stringify(message.payload),
+          })}`;
+
+        const child = ThreadId.make(`thread:child:${index}`);
+        const payload = launchedThread(child, now, linkOrigin);
+        const result = yield* sink
+          .commitCommand({
+            commandId: CommandId.make(`launch:${index}`),
+            commandType: "thread.create",
+            threadId: child,
+            acceptedAt: now,
+            effects: [],
+            events: [
+              {
+                id: EventId.make(`child:${index}`),
+                type: "thread.created",
+                threadId: child,
+                occurredAt: now,
+                payload,
+              },
+              {
+                id: EventId.make(`child-titled:${index}`),
+                type: "thread.metadata-updated",
+                threadId: child,
+                occurredAt: now,
+                payload: { ...payload, title: "Titled" },
+              },
+            ],
+          })
+          .pipe(Effect.provideService(DispatchCaller, { threadId: agent }));
+
+        const isOwn =
+          origin === undefined ||
+          (moved && (origin.access === "full-access" || "adopted" in origin));
+        const takenOver = !isOwn && revoked && written === "personAfter";
+        const name = JSON.stringify({ origin, moved, revoked, written });
+        assert.equal(result.committed, isOwn || !revoked || takenOver, name);
+        const shell = yield* projections.getThreadShell(child);
+        assert.equal(shell !== null, result.committed, name);
+        if (shell === null) return;
+        // Work a person here started through it is not the old link's; a fence still holds.
+        const fenced =
+          origin !== undefined && linkOriginIsFenced({ sessionId, label: "", ...origin });
+        assert.deepEqual(shell.linkOrigin, takenOver && !fenced ? undefined : linkOrigin, name);
+      }),
+      { discard: true },
+    );
   }).pipe(Effect.provide(layer)),
 );
 

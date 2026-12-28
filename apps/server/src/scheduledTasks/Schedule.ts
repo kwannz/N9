@@ -76,6 +76,35 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   );
 }
 
+/** Smaller steps back are ordinary (WSL2 makes them) and must not hand out a slot twice. */
+export const CLOCK_SET_BACK_MS = 60 * MINUTE_MS;
+
+/** A last run at most this far ahead is trusted; if it was wrong, a daily task loses two days. */
+const TRUSTED_SET_BACK_MS = 48 * 60 * MINUTE_MS;
+
+/**
+ * The next run after the clock was set back from `lastRunAt`. Fixed times up to that run already
+ * ran and are passed over. A run from further ahead was more likely on a wrong clock: it takes out
+ * one time at most, or the task would wait for that date.
+ */
+export function nextRunAfterSetBack(
+  schedule: ScheduledTaskSchedule,
+  lastRunAt: DateTime.DateTime | null,
+  now: DateTime.DateTime,
+): DateTime.DateTime | null {
+  let next = nextScheduledRunAt(schedule, now);
+  if (next === null || lastRunAt === null || schedule.type !== "fixed_time") return next;
+  if (DateTime.isLessThan(lastRunAt, next)) return next;
+  if (DateTime.toEpochMillis(lastRunAt) - DateTime.toEpochMillis(now) <= TRUSTED_SET_BACK_MS) {
+    while (next !== null && !DateTime.isLessThan(lastRunAt, next)) {
+      next = nextScheduledRunAt(schedule, next);
+    }
+    return next;
+  }
+  const following = nextScheduledRunAt(schedule, next);
+  return following !== null && DateTime.isLessThan(lastRunAt, following) ? following : next;
+}
+
 const MISSED_FIXED_TIME_GRACE_MS = 10 * MINUTE_MS;
 
 export function isMissedFixedTimeRun(

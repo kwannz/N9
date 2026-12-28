@@ -447,6 +447,7 @@ function PendingFeedbackRequest(props: {
             <RequestNote>{feedbackConversationHint(props.item.conversationTrace, m)}</RequestNote>
           </View>
           <Switch
+            label={m(msg("Include the conversation"))}
             value={includeConversation}
             disabled={disabled}
             onChange={setIncludeConversation}

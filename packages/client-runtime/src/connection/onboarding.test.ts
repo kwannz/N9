@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -69,6 +70,7 @@ function layerPairingHttp(
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
     readonly exchangeGate?: { readonly reached: () => void; readonly release: Promise<void> };
     readonly accessTokenRenewal?: boolean;
+    readonly storageUnavailable?: boolean;
   },
 ) {
   const grantScopes = options?.grantScopes ?? AuthStandardClientScopes;
@@ -187,6 +189,15 @@ function layerPairingOnboarding(
       listPinned: Effect.succeed([]),
     }),
     Layer.mock(Persistence.ConnectionRegistrationStore)({
+      assertWritable:
+        options?.storageUnavailable === true
+          ? Effect.fail(
+              new Persistence.ConnectionPersistenceError({
+                operation: "register-connection",
+                message: "Storage unavailable",
+              }),
+            )
+          : Effect.void,
       register: () => Effect.void,
       setEnabled: () => Effect.void,
       setPinned: () => Effect.void,
@@ -202,6 +213,9 @@ function layerPairingOnboarding(
       Connectivity.Connectivity,
       Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
     ),
+    Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+      endDirectSession: () => Effect.void,
+    }),
     Layer.mock(ConnectionDriver.ConnectionDriver)({ connect: () => Effect.never }),
     Layer.succeed(
       ConnectionWakeups.ConnectionWakeups,
@@ -543,6 +557,23 @@ describe("connection onboarding", () => {
     }).pipe(Effect.provide(layerPairingOnboarding({ failExchange: true }))),
   );
 
+  it.effect("keeps the pairing credential when this device cannot save the connection", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const error = yield* preparePairingRegistration({
+        host: "remote.example.test",
+        pairingCode: "pairing-token",
+      }).pipe(
+        Effect.provide(layerPairingOnboarding({ storageUnavailable: true }, calls)),
+        Effect.flip,
+      );
+      expect(error).toMatchObject({ _tag: "ConnectionPersistenceError" });
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://remote.example.test/.well-known/n9/environment",
+      ]);
+    }),
+  );
+
   it.effect("rejects an incompatible server without consuming the pairing credential", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
@@ -672,6 +703,50 @@ describe("connection onboarding", () => {
         },
         credential: { token: "bearer-token" },
       });
+    }),
+  );
+
+  it.effect("editing an address keeps a token off plain HTTP it was not paired over", () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment-paired");
+      const connectionId = "bearer:environment-paired";
+      const edit = (from: string, to: string, hostE2eeKey?: string) =>
+        prepareBearerConnectionUpdate({
+          input: { environmentId, httpBaseUrl: to },
+          entry: Option.some({
+            target: new BearerConnectionTarget({ environmentId, label: "Box", connectionId }),
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId,
+                environmentId,
+                label: "Box",
+                httpBaseUrl: from,
+                wsBaseUrl: from.replace("http", "ws"),
+                ...(hostE2eeKey === undefined ? {} : { hostE2eeKey }),
+              }),
+            ),
+            enabled: true,
+          }),
+          credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
+        }).pipe(
+          Effect.as("saved"),
+          Effect.orElseSucceed(() => "refused"),
+        );
+      const secure = ["https://box.example/", "http://127.0.0.1:3773/", "http://box.tail1.ts.net/"];
+      const clear = ["http://192.168.1.9:3773/", "http://box.example/", "http://100.65.1.2:3773/"];
+      for (const from of secure) {
+        for (const to of clear) {
+          expect([from, to, yield* edit(from, to)]).toEqual([from, to, "refused"]);
+          expect([from, to, yield* edit(from, to, "key")]).toEqual([from, to, "saved"]);
+        }
+      }
+      for (const from of [...secure, ...clear]) {
+        for (const to of secure) {
+          expect([from, to, yield* edit(from, to)]).toEqual([from, to, "saved"]);
+        }
+      }
+      expect(yield* edit(clear[0]!, clear[1]!)).toBe("saved");
+      expect(yield* edit(clear[2]!, "http://100.65.1.3:3773/")).toBe("saved");
     }),
   );
 });
@@ -816,7 +891,9 @@ describe("pairing directly over N9 Connect", () => {
           Layer.mergeAll(
             layerClientPresentation,
             RpcHttp.layerRemoteHttpClient(fetchFn),
+            Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
             Layer.mock(EnvironmentRegistry.EnvironmentRegistry)({
+              assertCanSave: Effect.void,
               entries,
               networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
               run: (_environmentId, effect) =>

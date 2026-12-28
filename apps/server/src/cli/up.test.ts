@@ -192,6 +192,15 @@ it.layer(
       envAfter: "N9CODE_LAN=true\n",
     },
     {
+      label: "the default setup of a new machine is the service, closed to the network",
+      installed: false,
+      env: "",
+      args: ["--yes"],
+      installs: 1,
+      restarts: 0,
+      envAfter: "N9CODE_LAN=false\n",
+    },
+    {
       label: "a failed update keeps service.env matching the old service",
       // The old service still runs, so no foreground server is offered.
       prints: ["Fix that, then run `n9 up --base-dir <baseDir>` again."],

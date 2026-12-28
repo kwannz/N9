@@ -744,6 +744,8 @@ it("keeps a paused finalize resumable while fire-and-forget nested work is pendi
   let innerAgents = 0;
   const run = startWorkflow({
     script: script(`void workflow("inner", {}); await agent("outer"); return "outer"`),
+    // Both agents are at work at once; the default follows the machine's cores.
+    maxConcurrency: 2,
     agentPort: {
       async agent(request) {
         if (request.prompt === "outer") {
@@ -1824,4 +1826,21 @@ return { spent: budget.spent(), remaining: budget.remaining(), total: budget.tot
   const result = await run.result;
   expect(result.status).toBe("completed");
   expect(result.value).toEqual({ spent: 12, remaining: 88, total: 100 });
+});
+
+it("fails the call when an optional property has an invalid pattern", async () => {
+  const usage = { inputTokens: 3, outputTokens: 4 };
+  const result = await runWorkflow({
+    script: script(
+      `return await agent("x", { schema: { type: "object", properties: { id: { type: "string", pattern: "(" } } } })`,
+    ),
+    agentPort: {
+      async agent() {
+        return { status: "ok", value: { id: "a" }, usage };
+      },
+    },
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toContain("pattern is not a valid regular expression");
+  expect(result.journal[0]).toMatchObject({ status: "failed", usage });
 });

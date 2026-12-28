@@ -2,6 +2,7 @@ import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
 import {
   CommandId,
   isProviderNativeSubagentThread,
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
   type RunAttemptId,
@@ -58,6 +59,17 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 }
 
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
+
+const isProjectionReadError = Schema.is(ProjectionStore.ProjectionStoreReadError);
+
+/** One thread's stored records do not decode. A failed query is not this: it can hit any thread. */
+const isUnreadableThread = (error: unknown): boolean => {
+  if (!isProviderRuntimeRecoveryError(error) || error.operation !== "read-projections")
+    return false;
+  let cause: unknown = error.cause;
+  while (isProjectionReadError(cause)) cause = cause.cause;
+  return Schema.isSchemaError(cause);
+};
 
 const MAX_RESENDS = 3;
 
@@ -162,13 +174,14 @@ function resolveStaleBackgroundItemProviderInstanceId(
 const cancelledItem = (
   item: OrchestrationV2ThreadProjection["turnItems"][number],
   now: DateTime.Utc,
+  status: "cancelled" | "failed" = "cancelled",
 ): OrchestrationV2ThreadProjection["turnItems"][number] =>
   item.type === "secret_request" && item.secretStatus === "pending"
     ? { ...item, status: "cancelled", secretStatus: "cancelled", completedAt: now, updatedAt: now }
     : {
         ...item,
         ...("streaming" in item ? { streaming: false } : {}),
-        status: "cancelled",
+        status,
         completedAt: now,
         updatedAt: now,
       };
@@ -692,6 +705,13 @@ export const make = Effect.gen(function* () {
         });
       }
       for (const run of runs) {
+        // Failed, so the thread offers a retry and later messages wait for the worktree.
+        // Cancelled would let them start in the project checkout.
+        const worktreeSetupCut =
+          run.status === "preparing" &&
+          run.startedAt === null &&
+          run.workspacePreparation?.type === "worktree" &&
+          projection.thread.worktreePath === null;
         events.push({
           id: yield* allocateEventId(),
           type: "run.updated",
@@ -699,7 +719,12 @@ export const make = Effect.gen(function* () {
           runId: run.id,
           providerInstanceId: run.providerInstanceId,
           occurredAt: now,
-          payload: { ...run, status: "cancelled", queuePosition: null, completedAt: now },
+          payload: {
+            ...run,
+            status: worktreeSetupCut ? "failed" : "cancelled",
+            queuePosition: null,
+            completedAt: now,
+          },
         });
         for (const attempt of projection.attempts.filter(
           (candidate) =>
@@ -804,7 +829,11 @@ export const make = Effect.gen(function* () {
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: cancelledItem(item, now),
+            payload: cancelledItem(
+              item,
+              now,
+              worktreeSetupCut && item.type === "command_execution" ? "failed" : "cancelled",
+            ),
           });
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
@@ -828,13 +857,28 @@ export const make = Effect.gen(function* () {
             parentItemId: null,
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
-            status: "completed",
-            title: trigger === "startup" ? "Server restarted" : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
-            type: "system_notice",
-            message: detail,
+            ...(worktreeSetupCut
+              ? {
+                  status: "failed",
+                  title: "Workspace preparation failed",
+                  type: "error",
+                  failure: {
+                    class: "validation_error",
+                    code: ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+                    message:
+                      "The server stopped before the worktree was ready. Retry to set it up.",
+                    retryable: false,
+                  },
+                }
+              : {
+                  status: "completed",
+                  title: trigger === "startup" ? "Server restarted" : "Server shut down",
+                  type: "system_notice",
+                  message: detail,
+                }),
           },
         });
       }
@@ -1130,6 +1174,37 @@ export const make = Effect.gen(function* () {
     let retiredEffects = 0;
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
+    const reconcileThread = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      cancelledEffectIds: Array<string>,
+    ) {
+      const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "read-projections",
+              threadId,
+              cause,
+            }),
+        ),
+      );
+      const enabled =
+        continueAfterRestart !== null &&
+        resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+          .continueThreadsAfterServerUpdate;
+      const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
+      for (const session of projection.providerSessions) {
+        if (session.status !== "stopped" && session.status !== "error") {
+          stoppedThisPass.set(session.id, session);
+        }
+      }
+      cancelledEffectIds.push(...result.cancelledEffectIds);
+      resends.push(...result.resends);
+      terminalizedRuns += result.terminalizedRuns;
+      stoppedSessions += result.stoppedSessions;
+      closedRequests += result.closedRequests;
+      retiredEffects += result.retiredEffects;
+    });
     const grouped = trigger === "shutdown" && threadIds.length > 1;
     const groupSize = grouped ? 32 : 1;
     for (let offset = 0; offset < threadIds.length; offset += groupSize) {
@@ -1137,32 +1212,16 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
-            Effect.mapError(
-              (cause) =>
-                new ProviderRuntimeRecoveryError({
-                  operation: "read-projections",
-                  threadId,
-                  cause,
-                }),
+          yield* reconcileThread(threadId, cancelledEffectIds).pipe(
+            // Every read precedes the thread's one commit, so nothing is half written. Failing
+            // instead would keep the server from starting because of a single damaged thread.
+            Effect.catchIf(isUnreadableThread, (cause) =>
+              Effect.logError("Skipped a thread whose stored records cannot be read", {
+                threadId,
+                cause,
+              }),
             ),
           );
-          const enabled =
-            continueAfterRestart !== null &&
-            resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-              .continueThreadsAfterServerUpdate;
-          const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
-          for (const session of projection.providerSessions) {
-            if (session.status !== "stopped" && session.status !== "error") {
-              stoppedThisPass.set(session.id, session);
-            }
-          }
-          cancelledEffectIds.push(...result.cancelledEffectIds);
-          resends.push(...result.resends);
-          terminalizedRuns += result.terminalizedRuns;
-          stoppedSessions += result.stoppedSessions;
-          closedRequests += result.closedRequests;
-          retiredEffects += result.retiredEffects;
         }
       });
       yield* (grouped ? eventSink.withProviderBatch(reconcileGroup) : reconcileGroup).pipe(

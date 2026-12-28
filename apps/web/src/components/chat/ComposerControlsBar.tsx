@@ -292,6 +292,7 @@ export function ComposerControlsBar(props: {
         "group/model-trigger",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+        "@max-[18rem]/composer-surface:min-w-9",
       )}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}
@@ -366,7 +367,7 @@ export function ComposerControlsBar(props: {
       {showScent ? (
         <div
           data-composer-scent
-          className="flex min-w-7 max-w-44 shrink items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground"
+          className="flex min-w-7 max-w-44 shrink items-center @max-[18rem]/composer-surface:hidden gap-1.5 overflow-hidden text-2xs text-muted-foreground"
         >
           {branchControl}
           {scentChangedFiles === null || scentChangedFiles === 0 ? null : (

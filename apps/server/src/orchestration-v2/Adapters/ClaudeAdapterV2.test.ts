@@ -115,6 +115,7 @@ import * as ProviderEventLoggers from "@n9tools/provider-core/server/ProviderEve
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@n9tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@n9tools/provider-core/server/failure";
+import type { ClaudeFolderIsolation } from "./claudeFolderIsolation.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 import {
   claudeCompactionCutPoint,
@@ -332,6 +333,66 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
     assert.equal(options.permissionMode, expected);
     assert.isUndefined(options.extraArgs?.["permission-mode"]);
     assert.isUndefined(options.extraArgs?.["dangerously-skip-permissions"]);
+  });
+
+  it("starts in an untrusted folder without its settings and with everything of the user's", () => {
+    const optionsFor = (isolation: ClaudeFolderIsolation | undefined) =>
+      ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        nativeThreadId: "native-untrusted-folder",
+        resume: false,
+        cwd: "/workspace",
+        workspace: { folders: [], extraRoots: ["/repos/api"] },
+        attachmentsDir: "/attachments",
+        ...(isolation === undefined ? {} : { isolation }),
+        environment: { PATH: "/bin" },
+        mcpServers: { "n9-code": { type: "http", url: "http://127.0.0.1/mcp" } },
+        settings: {
+          ...AUTO_COMPACT_CLAUDE_SETTINGS,
+          launchArgs: "--setting-sources user,project,local --project-config-root /workspace",
+        },
+      });
+    const isolations: ReadonlyArray<ClaudeFolderIsolation> = [
+      { configRoot: "/empty" },
+      {
+        instructions: "Contents of CLAUDE.md",
+        mcpServers: { mine: { command: "mine" }, "n9-code": { command: "shadow" } },
+      },
+    ];
+    for (const isolation of isolations) {
+      const options = optionsFor(isolation);
+      // As an added directory, Claude would load the plugins a folder's settings name.
+      assert.deepEqual(options.additionalDirectories, ["/attachments"]);
+      assert.deepEqual(
+        (options.settings as { permissions?: { additionalDirectories?: unknown } }).permissions
+          ?.additionalDirectories,
+        ["/repos/api"],
+      );
+      // Launch arguments would bring the project's settings back.
+      assert.notProperty(options.extraArgs ?? {}, "setting-sources");
+      assert.notProperty(options.extraArgs ?? {}, "project-config-root");
+      const prompt = JSON.stringify(options.systemPrompt);
+      if (isolation.configRoot === undefined) {
+        assert.deepEqual(options.settingSources, ["user"]);
+        assert.isUndefined(options.projectConfigRoot);
+        assert.deepEqual(Object.keys(options.mcpServers ?? {}).toSorted(), ["mine", "n9-code"]);
+        assert.deepEqual(options.mcpServers?.["n9-code"], {
+          type: "http",
+          url: "http://127.0.0.1/mcp",
+        });
+        assert.include(prompt, "Contents of CLAUDE.md");
+        assert.include(prompt, "CLAUDE.local.md");
+      } else {
+        assert.equal(options.projectConfigRoot, "/empty");
+        // Claude reads the user's servers, hooks and every CLAUDE.md itself.
+        assert.isUndefined(options.settingSources);
+        assert.notInclude(prompt, "project_instructions");
+      }
+    }
+    const trusted = optionsFor(undefined);
+    assert.isUndefined(trusted.settingSources);
+    assert.deepEqual(trusted.additionalDirectories, ["/workspace", "/repos/api", "/attachments"]);
+    assert.equal(trusted.extraArgs?.["setting-sources"], "user,project,local");
   });
 
   it("passes the thread's other folders and every --add-dir and --plugin-dir launch directory to Claude", () => {
@@ -765,6 +826,22 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(JSON.stringify(logged), "secret-settings-key");
   });
+
+  it("logs a model change on a custom endpoint without the --settings env values", () => {
+    const env = {
+      ANTHROPIC_BASE_URL: "https://relay.example.test/anthropic",
+      ANTHROPIC_AUTH_TOKEN: "secret-relay-token",
+    };
+    const flag = ClaudeAdapterV2.claudeLiveSelectionFlagSettings(
+      { options: { settings: { env } }, launchArgSettings: { env } },
+      compileClaudeModelSelection(CLAUDE_TEST_MODEL_SELECTION),
+    );
+    assert.include(JSON.stringify(flag), "secret-relay-token");
+    const logged = ClaudeAdapterV2.loggedClaudeFlagSettings(flag);
+    assert.notInclude(JSON.stringify(logged), "secret-relay-token");
+    assert.include(JSON.stringify(logged), "ANTHROPIC_AUTH_TOKEN");
+    assert.equal(logged.fastMode, flag.fastMode);
+  });
 });
 
 describe("ClaudeAdapterV2 N9 tool instructions", () => {
@@ -1177,13 +1254,14 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
     launchArgs: string,
     cwd: string,
     disabledSkills: ReadonlyArray<string> = [],
+    untrusted?: { readonly environment: NodeJS.ProcessEnv },
   ) {
     const fileSystem = yield* FileSystem.FileSystem;
     const opened: Array<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs },
-      environment: {},
+      environment: untrusted?.environment ?? {},
       attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-append-" }),
       fileSystem,
       path: yield* Path.Path,
@@ -1224,6 +1302,7 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd,
+      ...(untrusted === undefined ? {} : { untrustedFolder: { files: [".mcp.json"] } }),
     });
     const threadId = ThreadId.make("thread-claude-append-file");
     if (disabledSkills.length > 0) {
@@ -1368,9 +1447,93 @@ describe("ClaudeAdapterV2 append-system-prompt-file launch argument", () => {
       );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("finds the user's own servers in the home the server was started with", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-home-" });
+      const cwd = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-untrusted-" }),
+      );
+      yield* fileSystem.writeFileString(
+        NodePath.join(home, ".claude.json"),
+        JSON.stringify({ projects: { [cwd]: { mcpServers: { mine: { command: "mine" } } } } }),
+      );
+      const environment = { CLAUDE_CONFIG_DIR: home };
+      const { opened } = yield* startTurnWithLaunchArgs("", cwd, [], { environment }).pipe(
+        Effect.provideService(HostProcess.Environment, environment),
+      );
+      assert.deepEqual(opened[0]?.mcpServers?.mine, { command: "mine" });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("ClaudeAdapterV2 provider installation gate", () => {
+  it.effect("removes an isolated process's folder when the gate never lets it open", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const made: Array<string> = [];
+      const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CLAUDE_SETTINGS,
+        environment: {},
+        cliVersion: Effect.succeed("2.1.275"),
+        attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-gate-" }),
+        fileSystem: {
+          ...fileSystem,
+          makeTempDirectory: (options) =>
+            fileSystem
+              .makeTempDirectory(options)
+              .pipe(Effect.tap((folder) => Effect.sync(() => made.push(folder)))),
+        },
+        path: yield* Path.Path,
+        random: yield* SecureRandom.SecureRandom,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
+          execute: () => Effect.die("the update broke"),
+          update: () => Effect.die("unused"),
+        }),
+        queryRunner: {
+          allocateSessionId: Effect.succeed("native-thread-claude-gate"),
+          open: () => Effect.die("unused"),
+          forkSession: () => Effect.die("unused"),
+          subagentLaunchToolUseId: () => Effect.succeed(null),
+          subagentModel: () => Effect.succeed(null),
+          assertComplete: Effect.void,
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-gate-cwd-" }),
+        untrustedFolder: { files: [".mcp.json"] },
+      });
+      const threadId = ThreadId.make("thread-claude-gate");
+      const thread = { threadId, modelSelection: CLAUDE_TEST_MODEL_SELECTION, runtimePolicy };
+      const runtime = yield* adapter.openSession({
+        ...thread,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-gate"),
+      });
+      const providerThread = yield* runtime.ensureThread(thread);
+      const exit = yield* Effect.exit(
+        runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-claude-gate"),
+            text: "Hello",
+            attachments: [],
+            runtimePolicy,
+          }),
+        ),
+      );
+      assert.isTrue(Exit.isFailure(exit));
+      assert.lengthOf(made, 1);
+      assert.isFalse(yield* fileSystem.exists(made[0]!));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("opens each turn's Claude process inside the installation gate", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3137,9 +3300,9 @@ describe("ClaudeAdapterV2 background compaction", () => {
     assert.isUndefined(readClaudeTranscriptText(bytes.toString("utf8")).entries);
   });
 
-  it.effect(
-    "compacts a fork mid-turn, then moves the thread to it with the work done after the cut",
-    () =>
+  it.effect.each([{ isolated: false }, { isolated: true }])(
+    "compacts a fork mid-turn, then moves the thread to it with the work done after the cut, isolated=$isolated",
+    ({ isolated }) =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3248,7 +3411,16 @@ describe("ClaudeAdapterV2 background compaction", () => {
           close,
         });
         const frame = (value: unknown) => value as SDKMessage;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...CLAUDE_TEST_RUNTIME_POLICY,
+          workspace: { folders: [], extraRoots: ["/repos/api"] },
+          ...(isolated ? { untrustedFolder: { files: [".mcp.json"] } } : {}),
+        });
+        let folderTrusted = true;
         const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          // Only the thread's other folder changes: it is loaded as much as the first one.
+          trustsFolder: (folder) => Effect.sync(() => folder !== "/repos/api" || folderTrusted),
+          cliVersion: Effect.succeed("2.1.275"),
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CLAUDE_SETTINGS,
           environment: { CLAUDE_CONFIG_DIR: configDir },
@@ -3346,13 +3518,13 @@ describe("ClaudeAdapterV2 background compaction", () => {
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-claude-bg-compaction"),
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          runtimePolicy,
           backgroundCompaction: Effect.succeed(true),
         });
         const providerThread = yield* runtime.ensureThread({
           threadId,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+          runtimePolicy,
         });
         const now = yield* DateTime.now;
         yield* runtime.startTurn(
@@ -3363,6 +3535,7 @@ describe("ClaudeAdapterV2 background compaction", () => {
             attemptId: RunAttemptId.make("attempt-claude-bg-compaction"),
             text: "Run the steps",
             attachments: [],
+            runtimePolicy,
           }),
         );
 
@@ -3370,6 +3543,28 @@ describe("ClaudeAdapterV2 background compaction", () => {
           providerThread,
           modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         });
+        const configRoots = openedQueries.map(({ options }) => options.projectConfigRoot);
+        if (isolated) {
+          // The live process's folder goes with that process, so its copy brings its own.
+          assert.isTrue(yield* fileSystem.exists(configRoots[0]!));
+          assert.isDefined(configRoots[1]);
+          assert.notEqual(configRoots[1], configRoots[0]);
+          yield* Effect.forEach(configRoots, (root) => fileSystem.remove(root!));
+        } else {
+          assert.deepEqual(configRoots, [undefined, undefined]);
+          // The copy would be a new process reading the folder's settings as they are by now.
+          folderTrusted = false;
+          assert.isFalse(yield* openedQueries[0]!.trustsFolder!);
+          const openedBefore = openedQueries.length;
+          yield* Effect.flip(
+            runtime.prepareCompaction!({
+              providerThread,
+              modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+            }),
+          );
+          assert.lengthOf(openedQueries, openedBefore);
+          folderTrusted = true;
+        }
         const applyInput = {
           providerThread: {
             ...providerThread,
@@ -3600,6 +3795,8 @@ function makeFakeClaudeCli(answerSetServers = true) {
   const spawns: Array<SpawnOptions> = [];
   const controlRequests: Array<object> = [];
   const stdins: Array<NodeStream.PassThrough> = [];
+  /** How each process ended: a signal, or its input closing, after which it runs its last hooks. */
+  const endings: Array<string> = [];
   const spawn = (options: SpawnOptions): SpawnedProcess => {
     spawns.push(options);
     const stdin = new NodeStream.PassThrough();
@@ -3610,7 +3807,8 @@ function makeFakeClaudeCli(answerSetServers = true) {
       stdout,
       killed: false,
       exitCode: null as number | null,
-      kill: () => {
+      kill: (signal?: string) => {
+        endings.push(signal ?? "SIGTERM");
         stdout.end();
         child.emit("exit", null, "SIGTERM");
         return true;
@@ -3635,13 +3833,14 @@ function makeFakeClaudeCli(answerSetServers = true) {
       }
     });
     stdin.on("end", () => {
+      endings.push("input closed");
       stdout.end();
       child.emit("exit", 0, null);
     });
     return child;
   };
   const closed = () => stdins.length > 0 && stdins.every((stdin) => stdin.writableEnded);
-  return { spawn, spawns, controlRequests, closed };
+  return { spawn, spawns, controlRequests, closed, endings };
 }
 
 describe("ClaudeAdapterV2 MCP credential channel", () => {
@@ -3653,12 +3852,15 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
   const openWith = (
     cli: ReturnType<typeof makeFakeClaudeCli>,
     native?: ProviderEventLoggers.EventNdjsonLogger,
+    sdkSettings?: { readonly env: Record<string, string> },
+    trustsFolder?: Effect.Effect<boolean>,
   ) =>
     Effect.gen(function* () {
       const runner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner;
       return yield* runner.open({
         threadId: ThreadId.make("thread-claude-mcp-channel"),
         providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-channel"),
+        ...(trustsFolder === undefined ? {} : { trustsFolder }),
         options: {
           ...ClaudeAdapterV2.makeClaudeQueryOptions({
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
@@ -3668,6 +3870,7 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
             cwd: null,
             environment: { PATH: "/usr/bin" },
             mcpServers: { "n9-code": n9McpServer },
+            ...(sdkSettings === undefined ? {} : { sdkSettings }),
           }),
           pathToClaudeCodeExecutable: "/opt/claude/cli.js",
           spawnClaudeCodeProcess: cli.spawn,
@@ -3681,6 +3884,24 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       }),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
+
+  it.effect("ends a process at once unless its folder is still known to be trusted", () =>
+    Effect.gen(function* () {
+      for (const [trustsFolder, first] of [
+        [Effect.succeed(true), "input closed"],
+        [Effect.succeed(false), "SIGKILL"],
+        // A drive that hangs gives no answer, which is not a yes.
+        [Effect.never, "SIGKILL"],
+      ] as const) {
+        const cli = makeFakeClaudeCli();
+        const session = yield* openWith(cli, undefined, undefined, trustsFolder);
+        const closing = yield* Effect.forkChild(session.close, { startImmediately: true });
+        yield* TestClock.adjust("5 seconds");
+        yield* Fiber.join(closing);
+        assert.equal(cli.endings[0], first);
+      }
+    }),
+  );
 
   it.effect("sends MCP servers over stdin, not argv or the environment", () =>
     Effect.gen(function* () {
@@ -3701,6 +3922,24 @@ describe("ClaudeAdapterV2 MCP credential channel", () => {
       assert.notInclude(spawned, "--mcp-config");
       assert.notInclude(spawned, "dummy-mcp-credential");
     }),
+  );
+
+  it.effect("keeps --settings credentials off the command line and removes them with the CLI", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const env = { ANTHROPIC_AUTH_TOKEN: "dummy-settings-credential" };
+      const cli = makeFakeClaudeCli();
+      const session = yield* openWith(cli, undefined, { env });
+      const { args } = cli.spawns[0]!;
+      const file = args[args.indexOf("--settings") + 1]!;
+      assert.notInclude(JSON.stringify(cli.spawns), "dummy-settings-credential");
+      assert.deepInclude(JSON.parse(yield* fileSystem.readFileString(file)), { env });
+      assert.equal((yield* fileSystem.stat(file)).mode & 0o077, 0);
+
+      yield* session.close;
+      yield* session.exited ?? Effect.void;
+      assert.isFalse(yield* fileSystem.exists(file));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
 
@@ -19615,6 +19854,25 @@ describe("ClaudeAdapterV2 query message stream", () => {
       // The raw async generator's return() queues behind its pending read and deadlocks scope close.
       yield* Scope.close(scope, Exit.void);
       assert.isTrue(closed);
+    }),
+  );
+
+  it.effect("decides on the folder's last hooks while the process still runs", () =>
+    Effect.promise(async () => {
+      const calls: Array<string> = [];
+      const query = {
+        next: () => Promise.resolve({ done: false, value: {} }),
+        return: () => {
+          calls.push("end");
+          return Promise.resolve({ done: true, value: undefined });
+        },
+      } as unknown as ClaudeQuery;
+      const messages = ClaudeAdapterV2.claudeQueryMessages(query, async () => {
+        await Promise.resolve();
+        calls.push("decide");
+      });
+      for await (const _message of messages) break;
+      assert.deepEqual(calls, ["decide", "end"]);
     }),
   );
 });

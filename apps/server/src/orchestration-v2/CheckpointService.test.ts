@@ -388,10 +388,15 @@ it.effect(
                   }
                   return (yield* Ref.get(heads)).get(cwd) ?? startHead;
                 }),
+              // Each read sees the rules a turn has changed since.
+              readIgnoreRules: (cwd) =>
+                Ref.get(heads).pipe(Effect.map((current) => (current.get(cwd) ?? startHead)[0]!)),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
-              captureHeadCheckpoint: ({ cwd, head, checkpointRef }) =>
-                record(`snapshot ${cwd} at ${head[0]}`).pipe(
+              captureHeadCheckpoint: ({ cwd, head, checkpointRef, ignoreRules = head[0] }) =>
+                record(
+                  `snapshot ${cwd} at ${head[0]}${ignoreRules === head[0] ? "" : " with later rules"}`,
+                ).pipe(
                   Effect.andThen(
                     Ref.update(refs, (current) => new Set([...current, checkpointRef])),
                   ),

@@ -186,7 +186,7 @@ export const de: Messages = {
           },
           {
             q: "Sammelt N9 Telemetriedaten?",
-            a: "Dieser Build sendet keine Nutzungsereignisse, Absturzberichte oder Verbindungs-Traces.",
+            a: "Ja, für das Berserk-Gateway, bei dem du angemeldet bist: Version, Betriebssystem, Funktionsnamen, Dauer, Fehlerarten und Anfrage-IDs, verknüpft mit deinem Konto. Niemals Prompts, Antworten, Code, Dateipfade oder Repository-Namen. N9 weist vorher darauf hin; abschalten kannst du es im Hinweis, in den Einstellungen oder mit `n9 telemetry off`.",
           },
         ],
       },
@@ -230,7 +230,7 @@ export const de: Messages = {
       },
       {
         lead: "Dein Code bleibt lokal.",
-        rest: "Keine Telemetrie, kein gehostetes Relay in diesem Build.",
+        rest: "Nutzungsdaten enthalten nie Code und lassen sich mit einem Schalter abstellen.",
       },
       {
         lead: "Geschwindigkeit ist ein Feature.",

@@ -321,6 +321,7 @@ it.effect("posts a room task through the room and skips while the room cannot ta
                       } as never),
                 ),
               ),
+            pausedRecipientsReason: () => Effect.succeed(null),
             // A room stopped between the check and the post refuses inside its own lock.
             postHumanMessage: (post) =>
               Ref.get(stoppedDuringPost).pipe(
@@ -417,6 +418,7 @@ it.effect("a server stop during a room post records the run instead of posting i
               Effect.succeed({
                 room: { id, projectId: "project-room-home", paused: false, archivedAt: null },
               } as never),
+            pausedRecipientsReason: () => Effect.succeed(null),
             postHumanMessage: () =>
               Ref.update(posts, (count) => count + 1).pipe(
                 Effect.andThen(Deferred.succeed(posting, undefined)),
@@ -458,4 +460,141 @@ it.effect("a server stop during a room post records the run instead of posting i
       ),
     ),
   ),
+);
+
+it.effect("a task bound to a bot's thread waits out a busy bot and skips a paused one", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const refusal = yield* Ref.make<RoomError | null>(
+      new RoomError({ code: "conflict", message: "red is busy." }),
+    );
+    const refused = yield* Queue.unbounded<void>();
+    const sends = yield* Queue.unbounded<string>();
+    const botLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          dependencies,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () =>
+              Effect.succeed({
+                projectId: input.projectId,
+                deletedAt: null,
+                archivedAt: null,
+              } as never),
+            getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
+            getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
+            sendToThread: ({ text }) => Queue.offer(sends, text).pipe(Effect.as({} as never)),
+          }),
+          Layer.mock(RoomService.RoomService)({
+            startInMemberThread: <A, E, R>({ send }: { readonly send: Effect.Effect<A, E, R> }) =>
+              Ref.get(refusal).pipe(
+                Effect.flatMap((error): Effect.Effect<A, E | RoomError, R> =>
+                  error === null
+                    ? send
+                    : Queue.offer(refused, undefined).pipe(Effect.andThen(Effect.fail(error))),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          threadId: "thread-bot",
+          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
+        }),
+      );
+      yield* TestClock.adjust("66 seconds");
+      // The check before the run and the start itself both saw the busy bot.
+      yield* Queue.take(refused);
+      yield* Queue.take(refused);
+      expect(yield* Queue.size(sends)).toBe(0);
+      yield* Ref.set(refusal, null);
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Queue.take(sends)).toBe(input.prompt);
+      expect(yield* Queue.size(sends)).toBe(0);
+
+      yield* Ref.set(refusal, new RoomError({ code: "paused", message: "red is paused." }));
+      yield* service.findSettled(task.id);
+      const skipped = yield* service.runNow({ id: task.id });
+      expect(skipped.task).toMatchObject({
+        lastRunStatus: "skipped",
+        lastRunError: "red is paused.",
+      });
+      expect(yield* Queue.size(sends)).toBe(0);
+    }).pipe(Effect.provide(botLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// The server starts while the machine's clock is hours ahead, and is corrected before a restart.
+it.effect.each([
+  {
+    schedule: { type: "interval", everyMs: 1_800_000 },
+    ahead: "2026-07-01T14:00:00.000Z",
+    next: "2026-07-01T06:30:00.000Z",
+  },
+  {
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    ahead: "2026-07-01T14:00:00.000Z",
+    next: "2026-07-01T09:00:00.000Z",
+  },
+  // The 09:00 slot already ran on the wrong clock, so it does not run twice.
+  {
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+    ahead: "2026-07-01T08:59:58.000Z",
+    next: "2026-07-02T09:00:00.000Z",
+  },
+] as const)("a corrected clock does not hold back a $schedule.type task", (row) =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "UTC");
+    yield* TestClock.setTime(Date.parse(row.ahead));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const finished = yield* Effect.forkChild(
+        service.subscribeList().pipe(
+          Stream.filter(({ tasks }) => tasks[0]?.runCount === 1),
+          Stream.runHead,
+        ),
+      );
+      yield* Effect.yieldNow;
+      const { task } = yield* service.upsert(yield* decodeInput({ ...input, ...row }));
+      if (row.ahead < "2026-07-01T09") {
+        yield* TestClock.adjust("6 seconds");
+        yield* Fiber.join(finished);
+      } else expect(Date.parse(task.nextRunAt!)).toBeGreaterThan(Date.parse(row.next));
+    }).pipe(Effect.provide(serviceLayer));
+
+    yield* TestClock.setTime(Date.parse("2026-07-01T06:00:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* TestClock.adjust("6 seconds");
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(row.next);
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+// 01:30 happens twice on this night: at 05:30Z, and again at 06:30Z once clocks go back at 06:00Z.
+it.effect("a fixed-time task runs once through the repeated hour of a fall-back night", () =>
+  Effect.gen(function* () {
+    vi.stubEnv("TZ", "America/New_York");
+    yield* TestClock.setTime(Date.parse("2026-11-01T05:29:00.000Z"));
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeInput({ ...input, schedule: { type: "fixed_time", timeOfDay: "01:30" } }),
+      );
+      const runs = new Set<string>();
+      for (let second = 0; second < 130 * 60; second += 5) {
+        yield* TestClock.adjust("5 seconds");
+        const [task] = (yield* service.list()).tasks;
+        if (task?.lastRunAt) runs.add(task.lastRunAt);
+      }
+      expect([...runs]).toEqual(["2026-11-01T05:30:00.000Z"]);
+      const [task] = (yield* service.list()).tasks;
+      expect(task).toMatchObject({ runCount: 1, nextRunAt: "2026-11-02T06:30:00.000Z" });
+    }).pipe(Effect.provide(serviceLayer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

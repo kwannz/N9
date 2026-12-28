@@ -93,6 +93,7 @@ const service = DynamicWorkflowService.DynamicWorkflowService.of({
   approve: () => Effect.die("unused"),
   deny: () => Effect.die("unused"),
   stop: () => Effect.die("unused"),
+  stopForRevokedLinks: Effect.die("unused"),
   pause: () => Effect.die("unused"),
   resumePaused: () => Effect.die("unused"),
   stopAgent: () => Effect.die("unused"),

@@ -1,4 +1,9 @@
-import { type ChatAttachment, MessageId, OrchestratorMcpFailure } from "@n9tools/contracts";
+import {
+  AuthSessionId,
+  type ChatAttachment,
+  MessageId,
+  OrchestratorMcpFailure,
+} from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
 import * as AssetSigner from "../../../assets/AssetSigner.ts";
 import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
@@ -6,6 +11,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as RoomService from "../../../rooms/RoomService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
 import {
@@ -13,6 +19,7 @@ import {
   dispatchFailure,
   newCommandId,
   readThread,
+  sendUnlessBotPaused,
   unavailable,
 } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
@@ -42,17 +49,21 @@ export const layer = McpToolAccess.toLayer(
   Effect.gen(function* () {
     const assetSigner = yield* AssetSigner.AssetSigner;
     const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+    const rooms = yield* RoomService.RoomService;
     return {
       // A pending upload belongs to its caller until a send claims it, so
       // linked callers may stage the uploads their own sends need.
       n9_attachment_prepare_upload: McpToolAccess.writes(
         (input) =>
           Effect.gen(function* () {
-            const result = yield* Upload.issueAttachmentUploadUrl(input.upload).pipe(
+            const scope = yield* McpInvocationContext.McpInvocationContext;
+            const result = yield* Upload.issueAttachmentUploadUrl(
+              input.upload,
+              scope.client === undefined ? undefined : AuthSessionId.make(scope.client.sessionId),
+            ).pipe(
               Effect.provideService(AssetSigner.AssetSigner, assetSigner),
               Effect.mapError(unavailable),
             );
-            const scope = yield* McpInvocationContext.McpInvocationContext;
             yield* uploadOwners.record(
               result.attachmentId,
               McpInvocationContext.pendingUploadOwner(scope),
@@ -105,7 +116,7 @@ export const layer = McpToolAccess.toLayer(
             );
             const commandId = yield* newCommandId();
             const messageId = MessageId.make(commandId);
-            const result = yield* ThreadMessageIntake.sendToThread({
+            const send = ThreadMessageIntake.sendToThread({
               projectId: projection.thread.projectId,
               threadId: projection.thread.id,
               commandId,
@@ -128,6 +139,7 @@ export const layer = McpToolAccess.toLayer(
                     : dispatchFailure(error),
               ),
             );
+            const result = yield* sendUnlessBotPaused(rooms, projection.thread.id, send);
             return {
               threadId: projection.thread.id,
               messageId,

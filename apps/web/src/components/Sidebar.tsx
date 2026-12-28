@@ -265,6 +265,9 @@ import {
 } from "./ThreadGroupDialog";
 import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { setThreadWorkspaceMode, useThreadWorkspace } from "./chat/workspaceModeStore";
+import { useRoomsLabsEnabled } from "./rooms/roomLabs";
+import { SidebarBotProjects } from "./sidebar/SidebarBotProjects";
 import { SidebarBotCard } from "./sidebar/SidebarBotCard";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -623,10 +626,15 @@ function useSidebarThreads(input: {
   } = shelves;
   const isRouteRow = (thread: EnvironmentThreadShell) =>
     threadShellKey(thread) === routeRowThreadKey;
-  const folders =
-    folderGroups === null
-      ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty);
+  const foldersKeeping = (keep: typeof keepEmpty) =>
+    folderGroups === null ? null : groupSidebarThreadsByProject(folderGroups, activeThreads, keep);
+  const busyFolders = foldersKeeping(keepEmpty);
+  // Before any project has a thread, a missing one reads as a project that failed to add.
+  const folders = busyFolders?.every(
+    (folder) => folder.group.isScratch || folder.threads.length === 0,
+  )
+    ? foldersKeeping((group) => !group.archived)
+    : busyFolders;
   const projectFolders =
     folders
       ?.filter((folder) => !folder.group.isScratch)
@@ -1221,6 +1229,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeDraftRedirect,
   );
   const routeThreadKey = routeThreadRef ? scopedThreadKey(routeThreadRef) : null;
+  // An unsent draft has a mode too, though no row of its own.
+  const modeThreadRef =
+    routeThreadRef ??
+    (routeDraftThread === null
+      ? null
+      : scopeThreadRef(routeDraftThread.environmentId, routeDraftThread.threadId));
+  const threadMode = useThreadWorkspace(modeThreadRef).mode;
+  const showsBots =
+    useRoomsLabsEnabled() &&
+    (modeThreadRef === null ? routeUtilityPathname === "/rooms" : threadMode === "agentbot-anc");
 
   // A selection made under one scope can hold threads the next scope hides.
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
@@ -1492,7 +1510,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     sections,
     keepEmptyFolders: (group) =>
       scopedProjectGroups.length > 0 ||
-      ((showEmptyProjects || group.pinned) && !group.archived && !group.isScratch),
+      ((showEmptyProjects ||
+        group.pinned ||
+        // The open draft's project, such as one added a moment ago.
+        group.memberProjectRefs.some(
+          (ref) =>
+            ref.environmentId === routeDraftThread?.environmentId &&
+            ref.projectId === routeDraftThread.projectId,
+        )) &&
+        !group.archived &&
+        !group.isScratch),
   });
 
   const setThreadGroups = useSetThreadGroups();
@@ -1727,6 +1754,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
     const query = threadSearch.query;
+    // A result is a conversation, whatever mode the thread was left in.
+    setThreadWorkspaceMode(ref, "coding");
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
@@ -3674,6 +3703,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (dialog.group === null) sectionActions.createGroup(dialog.section, draft);
     else sectionActions.editGroup(dialog.section, dialog.group.id, draft);
   };
+  const projectsBar = (count: number, indicator?: ReactNode) => (
+    <SidebarSectionBar
+      key={sidebarSectionRowId("projects")}
+      as="li"
+      section="projects"
+      count={count}
+      collapsed={sections.collapsed.includes("projects")}
+      indicator={indicator}
+      onToggle={() => sectionActions.toggleSection("projects")}
+    >
+      <SidebarProjectsMenu
+        canGroup={hasProjectFolders}
+        onNewProject={openAddProjectCommandPalette}
+        onNewGroup={() => openProjectGroupDialog(null)}
+      />
+    </SidebarSectionBar>
+  );
+  const botProjects = (scopedProjectGroups.length === 0 ? scopeGroups : scopedProjectGroups).filter(
+    (group) => !group.isScratch,
+  );
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
@@ -3813,7 +3862,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             )
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
-          {showEmptyState ? (
+          {showEmptyState && !showsBots ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
               {projects.length === 0 ? (
                 noProjects
@@ -3841,10 +3890,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               )}
             </div>
           ) : null}
-          {!isSearchingThreads && !sidebarGroupByProject && projects.length > 0 ? (
+          {!isSearchingThreads && showsBots ? (
+            <SidebarBotProjects
+              threadRef={modeThreadRef}
+              projects={botProjects}
+              sectionBar={projectsBar(botProjects.length)}
+              emptyState={noProjects}
+              onEditGroup={openProjectGroupDialog}
+              onContextMenu={handleProjectFolderContextMenu}
+            />
+          ) : null}
+          {!isSearchingThreads && !showsBots && !sidebarGroupByProject && projects.length > 0 ? (
             <SidebarProjectsHeader />
           ) : null}
-          {!isSearchingThreads ? (
+          {!isSearchingThreads && !showsBots ? (
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
@@ -4157,21 +4216,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const chatsRow = sidebarSectionRowId("chats");
                         const projectsCollapsed = sections.collapsed.includes("projects");
                         items.push(
-                          <SidebarSectionBar
-                            key={projectsRow}
-                            as="li"
-                            section="projects"
-                            count={projectFolders?.length ?? 0}
-                            collapsed={projectsCollapsed}
-                            indicator={<SidebarHiddenThreadsDot threads={hiddenProjectThreads} />}
-                            onToggle={() => sectionActions.toggleSection("projects")}
-                          >
-                            <SidebarProjectsMenu
-                              canGroup={hasProjectFolders}
-                              onNewProject={openAddProjectCommandPalette}
-                              onNewGroup={() => openProjectGroupDialog(null)}
-                            />
-                          </SidebarSectionBar>,
+                          projectsBar(
+                            projectFolders?.length ?? 0,
+                            <SidebarHiddenThreadsDot threads={hiddenProjectThreads} />,
+                          ),
                         );
                         if (
                           !hasProjectFolders &&

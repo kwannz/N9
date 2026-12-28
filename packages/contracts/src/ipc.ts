@@ -1213,7 +1213,11 @@ export interface DesktopBridge {
     options?: DesktopSshEnvironmentEnsureOptions,
   ) => Promise<DesktopSshEnvironmentBootstrap>;
   releaseSshTunnelClaim: (claim: string) => Promise<void>;
-  disconnectSshEnvironment: (target: DesktopSshEnvironmentTarget) => Promise<void>;
+  /** `revokeSessionId` also signs this app out of the host. */
+  disconnectSshEnvironment: (
+    target: DesktopSshEnvironmentTarget,
+    options?: { readonly revokeSessionId?: string },
+  ) => Promise<void>;
   fetchSshEnvironmentDescriptor: (httpBaseUrl: string) => Promise<ExecutionEnvironmentDescriptor>;
   bootstrapSshBearerSession: (
     httpBaseUrl: string,

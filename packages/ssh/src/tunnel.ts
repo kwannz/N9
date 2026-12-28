@@ -23,22 +23,26 @@ import {
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@n9tools/shared/databaseMigrationLog";
 import { redactConfiguredUrl } from "@n9tools/shared/httpObservability";
+import * as HostProcess from "@n9tools/shared/HostProcess";
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import * as NetService from "@n9tools/shared/Net";
 import { extractJsonObject, fromLenientJson } from "@n9tools/shared/schemaJson";
 import { satisfiesSemverRange } from "@n9tools/shared/semver";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Schedule from "effect/Schedule";
+import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -54,6 +58,9 @@ import {
   getLastNonEmptyOutputLine,
   remoteStateKey,
   resolveSshCommand,
+  hostKeyVerificationMessage,
+  isSharedConnectionUnusable,
+  resolveSshConfig,
   resolveSshTarget,
   runSshCommand,
   shellSingleQuote,
@@ -77,8 +84,10 @@ const SSH_READY_TIMEOUT_MS = 20_000;
 const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
+const PING_INTERVAL_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
+const PING_ECHO_TAIL_CHARS = 256;
 // sshd refuses each forwarded channel this way; ExitOnForwardFailure does not catch it.
 const FORWARD_REFUSED_PATTERN = /channel \d+: open failed: administratively prohibited/;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
@@ -86,14 +95,14 @@ const REMOTE_MIGRATION_GRACE_MS = 120_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
-const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // A download may run as long as it keeps moving. One that stalls, crawls, or outlives its ceiling
 // fails here and the desktop uploads the archive instead, so waiting longer gains nothing.
 const REMOTE_DOWNLOAD_CONNECT_SECONDS = 30;
 const REMOTE_DOWNLOAD_STALL_SECONDS = 20;
 const REMOTE_DOWNLOAD_MIN_BYTES_PER_SECOND = 50 * 1024;
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 180;
-const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 1_800;
+// Enough for a 400 MB archive at the slowest rate that counts as moving.
+const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 9_000;
 // Verification and extraction have no timeout of their own; the slack covers them on slow disks.
 const remoteArchiveInstallSeconds = (candidateCount: number) =>
   candidateCount * (REMOTE_ARCHIVE_CHECKSUMS_SECONDS + REMOTE_ARCHIVE_DOWNLOAD_SECONDS) + 300;
@@ -102,7 +111,8 @@ const remoteArchiveInstallSeconds = (candidateCount: number) =>
 const REMOTE_DOWNLOAD_FAILED_EXIT_CODE = 76;
 const REMOTE_DOWNLOAD_FAILED_MARKER = "n9-archive-download-failed";
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
-const REMOTE_PID_EXIT_WAIT_MS = 2_000;
+// A server that just started, or runs on a busy host, needs several seconds to end its work.
+const REMOTE_PID_EXIT_WAIT_MS = 15_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
 // a launch for another alias finds it.
 const REMOTE_RUNTIME_RECORD_WAIT_SECONDS = 10;
@@ -164,6 +174,13 @@ export interface SshEnvironmentManagerOptions {
   readonly archiveHttpClient?: Layer.Layer<HttpClient.HttpClient>;
 }
 
+interface SharedConnection {
+  readonly controlPath: string;
+  readonly ssh: Effect.Success<ReturnType<typeof spawnEchoingSsh>>;
+  /** sshd refused a forwarded channel; only the ssh that holds the connection hears of it. */
+  readonly forwardRefused: Deferred.Deferred<void>;
+}
+
 interface SshTunnelEntry {
   readonly key: string;
   readonly target: DesktopSshEnvironmentTarget;
@@ -174,6 +191,12 @@ interface SshTunnelEntry {
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
   readonly process: ChildProcessSpawner.ChildProcessHandle;
+  /** The connection this tunnel and N9's commands share; null when each signs in by itself. */
+  readonly connection: SharedConnection | null;
+  /** What `ssh -G` said when the connection was made. */
+  readonly sshConfig: string;
+  /** Whether the ssh connection itself still answers, without asking the N9 server. */
+  readonly connectionAnswers: Effect.Effect<boolean>;
   readonly scope: Scope.Closeable;
 }
 
@@ -195,6 +218,8 @@ type SshEnvironmentEffectError =
   | SshReadinessError
   | SshPasswordPromptError
   | NetService.NetError;
+
+const isSshCommandError = Schema.is(SshCommandError);
 
 function isNodeScriptRunner(runner: RemoteN9RunnerOptions | undefined): boolean {
   return Boolean(runner?.nodeScriptPath?.trim());
@@ -233,16 +258,13 @@ export interface SshEnvironmentManagerShape {
     SshEnvironmentEffectContext
   >;
   readonly finishTunnelClaim: (claim: string, retain: boolean) => Effect.Effect<void>;
+  /** `revokeSessionId` also ends that session on the host. */
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
+    options?: { readonly revokeSessionId?: string },
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
   /** Closes every tunnel, as the manager's scope finalizer does. */
   readonly closeAllTunnels: Effect.Effect<void>;
-  /**
-   * After a system sleep, an open tunnel's ssh may hold a dead connection it has not noticed
-   * yet. Until each open tunnel answers a probe again, one that does not is replaced.
-   */
-  readonly markTunnelsUnverified: Effect.Effect<void>;
 }
 
 const RemoteLaunchResult = Schema.Struct({
@@ -522,6 +544,15 @@ ensure_remote_node_path() {
 }
 `;
 
+// kill -0 also succeeds for a process that exited but that nobody reaped, which is forever in a
+// container whose PID 1 does not reap. BusyBox ps has no -p. Without either to tell, trust kill -0.
+const PROCESS_RUNNING_SCRIPT = `process_running() {
+  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  case "$(ps -o stat= -p "$1" 2>/dev/null || sed -n 's/^State:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null || true)" in
+    *Z*) return 1 ;;
+  esac
+}`;
+
 const REMOTE_RUNNER_SCRIPT = `#!/bin/sh
 set -eu
 @@N9_NODE_ENV_SCRIPT@@
@@ -556,6 +587,7 @@ case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) N9_EXE_NAME="n9.exe" ;;
   *) N9_EXE_NAME="n9" ;;
 esac
+${PROCESS_RUNNING_SCRIPT}
 n9_runtime_ready() {
   [ -x "$N9_RUNTIME_DIR/$N9_EXE_NAME" ] && [ "$(cat "$N9_RUNTIME_DIR/.install-complete" 2>/dev/null)" = "$N9_ARCHIVE_VERSION" ]
 }
@@ -576,7 +608,7 @@ if ! n9_runtime_ready; then
     N9_LOCK_OWNER="$(cat "$N9_LOCK" 2>/dev/null || true)"
     if [ -n "$N9_LOCK_OWNER" ]; then
       N9_LOCK_UNOWNED=0
-      if ! kill -0 "$N9_LOCK_OWNER" 2>/dev/null; then
+      if ! process_running "$N9_LOCK_OWNER"; then
         rm -rf "$N9_LOCK"
         continue
       fi
@@ -607,7 +639,7 @@ if ! n9_runtime_ready; then
       case "$(uname -m)" in x86_64|amd64) N9_PLATFORM_KEY="win32-x64" ;; esac ;;
   esac
   if [ -z "\${N9_PLATFORM_KEY:-}" ]; then
-    printf 'Remote host %s has no N9 release archive.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
+    printf 'Remote host %s has no N9 release archive. N9 needs Linux on x86_64, macOS on Apple silicon, or Windows on x64.\\n' "$(uname -s) $(uname -m)" >&2; exit 1
   fi
   if [ "$N9_PLATFORM_KEY" = "win32-x64" ]; then
     N9_ARCHIVE="n9-$N9_ARCHIVE_VERSION-$N9_PLATFORM_KEY.zip"
@@ -625,6 +657,18 @@ if ! n9_runtime_ready; then
   n9_download_failed() {
     printf '%s %s\\n' '@@N9_DOWNLOAD_FAILED_MARKER@@' "$N9_PLATFORM_KEY" >&2
     exit @@N9_DOWNLOAD_FAILED_EXIT_CODE@@
+  }
+  # A second download would fill the same disk, so this does not count as a failed download.
+  n9_disk_full() {
+    N9_FREE_KB="$(df -Pk "$HOME/.n9/runtime" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+    printf 'N9 %s could not write to %s on this host. Installing it takes about 1.5 GB and 10,000 files there; %s MB are free. Free some space or link ~/.n9 to a larger disk, then try again.\\n' "$N9_ARCHIVE_VERSION" "$HOME/.n9" "$((\${N9_FREE_KB:-0} / 1024))" >&2
+    exit 1
+  }
+  n9_unpack_failed() {
+    # A full disk fails once per file.
+    printf '%s\\n' "$1" | tail -n 3 >&2
+    case "$1" in *[Ss]pace*|*[Qq]uota*|*"Cannot write"*) n9_disk_full ;; esac
+    exit 1
   }
   n9_url_trusted_redirect() {
     N9_CANDIDATE_URL="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
@@ -658,6 +702,7 @@ if ! n9_runtime_ready; then
       if [ "$N9_CURL_STATUS" -eq 0 ]; then
         return 0
       fi
+      [ "$N9_CURL_STATUS" -ne 23 ] || n9_disk_full
     elif command -v wget >/dev/null 2>&1; then
       # wget's timeout covers DNS, connecting, and each idle read, but not the whole transfer.
       N9_WGET_STATUS=0
@@ -690,11 +735,14 @@ if ! n9_runtime_ready; then
               esac ;;
           esac
         done < "$2.hdrs"
+        # curl prints its reason itself. A line with a URL could hold a signed mirror's token.
+        [ "$N9_WGET_STATUS" -eq 0 ] || grep -E 'ERROR|failed|[Uu]nable|expired' "$2.hdrs" | grep -v '://' | tail -n 2 >&2 || true
         rm -f "$2.hdrs"
       fi
       if [ "$N9_WGET_STATUS" -eq 0 ]; then
         return 0
       fi
+      [ "$N9_WGET_STATUS" -ne 3 ] || n9_disk_full
     else
       printf 'It has neither curl nor wget to download %s.\\n' "$N9_ARCHIVE" >&2
       n9_download_failed
@@ -735,7 +783,7 @@ if ! n9_runtime_ready; then
       N9_UNZIP_DIR="$N9_STAGING/.unzip"
       mkdir -p "$N9_UNZIP_DIR"
       if ! N9_TAR_ERROR="$(unzip -q "$N9_STAGING/$N9_ARCHIVE" -d "$N9_UNZIP_DIR" 2>&1)"; then
-        printf '%s\\n' "$N9_TAR_ERROR" >&2; exit 1
+        n9_unpack_failed "$N9_TAR_ERROR"
       fi
       N9_UNZIP_ROOT="$N9_UNZIP_DIR/n9-$N9_ARCHIVE_VERSION-$N9_PLATFORM_KEY"
       if [ -d "$N9_UNZIP_ROOT" ]; then
@@ -745,11 +793,11 @@ if ! n9_runtime_ready; then
       fi
       rm -rf "$N9_UNZIP_DIR"
     elif ! N9_TAR_ERROR="$(tar -xf "$N9_STAGING/$N9_ARCHIVE" -C "$N9_STAGING" --strip-components=1 2>&1)"; then
-      printf '%s\\n' "$N9_TAR_ERROR" >&2; exit 1
+      n9_unpack_failed "$N9_TAR_ERROR"
     fi
   elif ! N9_TAR_ERROR="$(tar -xzf "$N9_STAGING/$N9_ARCHIVE" -C "$N9_STAGING" --strip-components=1 2>&1)"; then
     # Some tars (BusyBox) gunzip internally, so gzip is only blamed once extraction fails.
-    if command -v gzip >/dev/null 2>&1; then printf '%s\\n' "$N9_TAR_ERROR" >&2
+    if command -v gzip >/dev/null 2>&1; then n9_unpack_failed "$N9_TAR_ERROR"
     else printf 'Remote host needs gzip to unpack %s. Install gzip on it and try again.\\n' "$N9_ARCHIVE" >&2
     fi
     exit 1
@@ -757,8 +805,13 @@ if ! n9_runtime_ready; then
   rm -f "$N9_STAGING/$N9_ARCHIVE" "$N9_STAGING/SHA256SUMS"
   # Prove the binary runs here (libc, arch) before marking it ready, or every
   # later launch would exec a broken install instead of retrying.
-  if ! "$N9_STAGING/$N9_EXE_NAME" --version >/dev/null 2>&1; then
-    printf 'The N9 %s executable does not run on this host.\\n' "$N9_ARCHIVE_VERSION" >&2; exit 1
+  if ! N9_RUN_ERROR="$("$N9_STAGING/$N9_EXE_NAME" --version 2>&1)"; then
+    printf 'The N9 %s executable does not run on this host.\\n' "$N9_ARCHIVE_VERSION" >&2
+    printf '%s\\n' "$N9_RUN_ERROR" | tail -n 5 >&2
+    if [ "$(uname -s)" = "Linux" ]; then
+      printf 'On Linux it needs glibc 2.28 or newer. Alpine and other musl systems need their own n9 %s on PATH.\\n' "$N9_ARCHIVE_VERSION" >&2
+    fi
+    exit 1
   fi
   printf '%s\\n' "$N9_ARCHIVE_VERSION" > "$N9_STAGING/.install-complete"
   rm -rf "$N9_RUNTIME_DIR"
@@ -834,7 +887,10 @@ RUNNER_NEXT="$STATE_DIR/run-n9.next.$$"
 LAUNCH_LOCK="$DEFAULT_SERVER_HOME/ssh-launch/.launch.lock"
 LAUNCH_BREAK_LOCK="$LAUNCH_LOCK.break"
 @@N9_ENSURE_N9_HOME_SCRIPT@@
-mkdir -p "$STATE_DIR"
+if ! mkdir -p "$STATE_DIR"; then
+  printf 'N9 cannot write to %s on this host. Make it writable and check its free space, or link ~/.n9 to another directory, then try again.\\n' "$DEFAULT_SERVER_HOME" >&2
+  exit 1
+fi
 # The state directory and log are for their owner only. A umask set here would reach the server.
 chmod 700 "$STATE_DIR"
 cleanup_launch() {
@@ -853,6 +909,10 @@ cat >"$RUNNER_NEXT" <<'SH'
 @@N9_RUNNER_SCRIPT@@
 SH
 chmod 700 "$RUNNER_NEXT"
+if [ ! -x "$RUNNER_NEXT" ]; then
+  printf 'The file system of %s does not allow programs to run (it is mounted noexec). Remount it with exec, or link ~/.n9 to a directory that allows them.\\n' "$DEFAULT_SERVER_HOME" >&2
+  exit 1
+fi
 N9_ARCHIVE_MODE=@@N9_ARCHIVE_MODE@@
 if [ "$N9_ARCHIVE_MODE" = "1" ]; then
   # The archive ships the helpers below inside the executable; the remote
@@ -881,9 +941,10 @@ discard_stale_launch_lock() {
   fi
   rm -f "$LAUNCH_BREAK_LOCK"
 }
+${PROCESS_RUNNING_SCRIPT}
 launch_pid_alive() {
   case "$1" in "" | 0* | *[!0-9]*) return 1 ;; esac
-  kill -0 "$1" 2>/dev/null
+  process_running "$1"
 }
 # Concurrent launches share this home's owner lock and may share this record.
 # Hold the lock from comparing the runner until the server is recorded and
@@ -977,22 +1038,14 @@ NODE
 wait_for_pid_exit() {
   PID_TO_WAIT="$1"
   WAIT_COUNT=0
-  while kill -0 "$PID_TO_WAIT" 2>/dev/null && [ "$WAIT_COUNT" -lt @@N9_PID_EXIT_WAIT_TICKS@@ ]; do
+  while process_running "$PID_TO_WAIT" && [ "$WAIT_COUNT" -lt @@N9_PID_EXIT_WAIT_TICKS@@ ]; do
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
 }
-# kill -0 also succeeds for a server that exited but was not reaped yet, so
-# a zombie does not count as running. Without ps to tell, trust kill -0.
-server_running() {
-  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
-  case "$(ps -o stat= -p "$1" 2>/dev/null || true)" in
-    *Z*) return 1 ;;
-  esac
-}
 # Only a fresh launch owns this log. A migration can take minutes before HTTP starts.
 server_migrating() {
-  server_running "$REMOTE_PID" &&
+  process_running "$REMOTE_PID" &&
     grep -Fq -e ${shellSingleQuote(DATABASE_MIGRATIONS_STARTED_MESSAGE)} -e ${shellSingleQuote(DATABASE_MIGRATION_PROGRESS_MESSAGE)} "$LOG_FILE" &&
     ! grep -Fq ${shellSingleQuote(DATABASE_MIGRATIONS_FINISHED_MESSAGE)} "$LOG_FILE"
 }
@@ -1211,7 +1264,7 @@ KEPT_MANAGED_SERVER=0
 if [ "$REMOTE_MANAGED" = "external" ]; then
   # A server adopted above has just answered. While it is still alive, probing
   # it again could catch a momentary stall and launch a second server beside it.
-  if server_running "$ADOPTED_PID"; then
+  if process_running "$ADOPTED_PID"; then
     :
   else
     # Only a live runtime record, adopted above, shows this account's server still owns the
@@ -1361,6 +1414,11 @@ if [ -z "$REMOTE_PORT" ]; then
       exit 1
     fi
     printf 'Remote N9 server did not become ready on 127.0.0.1:%s.\\n' "$REMOTE_PORT" >&2
+    SERVER_EXIT=0
+    process_running "$REMOTE_PID" || wait "$REMOTE_PID" 2>/dev/null || SERVER_EXIT=$?
+    if [ "$SERVER_EXIT" -eq 137 ]; then
+      printf 'The host killed it, usually because memory ran out. N9 needs about 500 MB of free memory. Free some there, then try again.\\n' >&2
+    fi
     if [ -s "$LOG_FILE" ]; then
       tail -n 80 "$LOG_FILE" >&2 2>/dev/null || true
     else
@@ -1436,7 +1494,13 @@ PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
 MANAGED_FILE="$STATE_DIR/managed"
 LAUNCHER_ID="@@N9_LAUNCHER_ID@@"
+REVOKE_SESSION_ID="@@N9_REVOKE_SESSION_ID@@"
 RECORDED_LAUNCHER="$(cat "$STATE_DIR/launcher" 2>/dev/null || true)"
+# The session is this desktop's own, whoever owns the server. A failure must not keep it running.
+if [ -n "$REVOKE_SESSION_ID" ] && [ -f "$STATE_DIR/run-n9.sh" ] &&
+  ! "$STATE_DIR/run-n9.sh" auth session revoke --base-dir "$HOME/.n9" "$REVOKE_SESSION_ID" </dev/null >/dev/null 2>&1; then
+  printf 'Could not revoke this app'"'"'s session. Revoke it with n9 auth session revoke %s.\\n' "$REVOKE_SESSION_ID" >&2
+fi
 # Another desktop with the same connection details launched this server.
 if [ -n "$LAUNCHER_ID" ] && [ -n "$RECORDED_LAUNCHER" ] && [ "$RECORDED_LAUNCHER" != "$LAUNCHER_ID" ]; then
   printf '{"stopped":false}\\n'
@@ -1455,12 +1519,17 @@ if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; 
   kill "$REMOTE_PID" 2>/dev/null || true
   WAIT_COUNT=0
   # An exited server that nobody reaps still passes kill -0.
-  while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt 20 ]; do
+  while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt @@N9_PID_EXIT_WAIT_TICKS@@ ]; do
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
+  # A server without working DNS ends its work at once but can take longer than this to exit.
   if managed_server_running "$REMOTE_PID"; then
-    printf 'Remote N9 server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
+    kill -9 "$REMOTE_PID" 2>/dev/null || true
+    sleep 1
+  fi
+  if managed_server_running "$REMOTE_PID"; then
+    printf 'Remote N9 server with PID %s did not stop within %s seconds. Its ownership files were kept.\\n' "$REMOTE_PID" "@@N9_PID_EXIT_WAIT_SECONDS@@" >&2
     exit 1
   fi
 fi
@@ -1635,6 +1704,11 @@ function buildRemotePairingScript(
   });
 }
 
+interface StopRemoteServerOptions {
+  readonly onlyIfIdle?: boolean;
+  readonly revokeSessionId?: string;
+}
+
 // Launcher IDs are interpolated into remote shell commands, so only hex passes.
 const validLauncherId = (launcherId: string | null | undefined) =>
   typeof launcherId === "string" && /^[0-9a-f]{32}$/u.test(launcherId) ? launcherId : null;
@@ -1642,12 +1716,18 @@ const validLauncherId = (launcherId: string | null | undefined) =>
 function buildRemoteStopScript(
   stateKey: string,
   launcherId: string | null,
-  onlyIfIdle: boolean,
+  options: StopRemoteServerOptions,
 ): string {
   return applyScriptPlaceholders(REMOTE_STOP_SCRIPT, {
     N9_STATE_KEY: stateKey,
     N9_LAUNCHER_ID: launcherId ?? "",
-    N9_STOP_ONLY_IDLE: onlyIfIdle ? "1" : "0",
+    // Interpolated into the script, so only an ID passes.
+    N9_REVOKE_SESSION_ID: /^[0-9a-f-]{36}$/u.test(options.revokeSessionId ?? "")
+      ? options.revokeSessionId!
+      : "",
+    N9_STOP_ONLY_IDLE: options.onlyIfIdle === true ? "1" : "0",
+    N9_PID_EXIT_WAIT_TICKS: String(REMOTE_PID_EXIT_WAIT_MS / 100),
+    N9_PID_EXIT_WAIT_SECONDS: String(REMOTE_PID_EXIT_WAIT_MS / 1000),
     N9_MANAGED_SERVER_RUNNING_SCRIPT: REMOTE_MANAGED_SERVER_RUNNING_SCRIPT,
   });
 }
@@ -1658,15 +1738,94 @@ function buildRemoteLogTailScript(stateKey: string): string {
   });
 }
 
+// The first line of a script sent to the login shell. A profile that runs `exec fish` or `exit`
+// hands the script to another program, or to nothing; only the intended sh gets this argument. The
+// comment line is for a profile that reads a line of its input.
+const REMOTE_SCRIPT_STARTED = "n9-script-started";
+const REMOTE_SCRIPT_GUARD = `#
+[ "\${1:-}" = "${REMOTE_SCRIPT_STARTED}" ] || exit 1; shift; printf '%s\\n' '${REMOTE_SCRIPT_STARTED}' >&2
+`;
+
 // Shells known to take `-l -c` with a POSIX-style `exec` read their own login
 // profiles first; any other shell (csh, pwsh, ...) keeps the plain `sh -l` launch.
-const remoteLoginShellArgs = (args = "") => [
+const remoteLoginShellArgs = (args: string) => [
   "sh",
   "-c",
   shellSingleQuote(
-    `case "\${SHELL##*/}" in bash|zsh|ksh|fish|nu) exec "$SHELL" -l -c "exec sh -s${args ? ` -- ${args}` : ""}" ;; *) exec sh -l -s${args ? ` -- ${args}` : ""} ;; esac`,
+    `case "\${SHELL##*/}" in bash|zsh|ksh|fish|nu) exec "$SHELL" -l -c "exec sh -s -- ${args}" ;; *) exec sh -l -s -- ${args} ;; esac`,
   ),
 ];
+
+const SCRIPT_MARKER_LINE = new RegExp(`^${REMOTE_SCRIPT_STARTED}(?:\\r?\\n|$)`, "gmu");
+const withoutScriptMarker = (text: string) => text.replace(SCRIPT_MARKER_LINE, "");
+
+/**
+ * Runs `script` in the account's login environment. When the login profile keeps it from starting,
+ * nothing has run yet, so it runs again without that profile.
+ */
+const runLoginScript = Effect.fn("ssh/tunnel.runLoginScript")(function* (
+  target: DesktopSshEnvironmentTarget,
+  input: {
+    readonly script: string;
+    readonly args?: string;
+    readonly timeoutMs?: number;
+    readonly auth: SshAuth.SshAuthOptions | undefined;
+  },
+) {
+  const { auth, timeoutMs } = input;
+  const args = [REMOTE_SCRIPT_STARTED, ...(input.args === undefined ? [] : [input.args])].join(" ");
+  const run = (remoteCommandArgs: ReadonlyArray<string>) =>
+    Effect.result(
+      runSshCommand(target, {
+        remoteCommandArgs,
+        stdin: `${REMOTE_SCRIPT_GUARD}${input.script}`,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+        ...auth,
+      }),
+    );
+  const outputOf = (result: Effect.Success<ReturnType<typeof run>>) =>
+    Result.isSuccess(result)
+      ? result.success
+      : isSshCommandError(result.failure)
+        ? result.failure
+        : null;
+  // ssh itself exits with 255, and a timeout has no exit code: neither says anything about the
+  // profile. A profile that reads the marker line still runs the script, so output counts too.
+  const neverStarted = (result: Effect.Success<ReturnType<typeof run>>) => {
+    const output = outputOf(result);
+    if (output === null || output.stderr.includes(REMOTE_SCRIPT_STARTED)) return false;
+    return "exitCode" in output
+      ? output.exitCode !== null && output.exitCode !== 255
+      : !output.stdout.includes("{");
+  };
+  let result = yield* run(remoteLoginShellArgs(args));
+  if (neverStarted(result)) {
+    yield* Effect.logWarning("ssh.loginProfile.skipped", {
+      ...sshTargetLogFields(target),
+      stderr: outputOf(result)?.stderr ?? "",
+    });
+    result = yield* run(["sh", "-s", "--", args]);
+    if (neverStarted(result)) {
+      const host = target.alias.trim() || target.hostname.trim();
+      const output = outputOf(result);
+      return yield* new SshLaunchError({
+        message:
+          `${host} did not run N9's command. Its account may not be allowed to run commands, or a startup file such as ~/.bashrc or ~/.zshenv exits or starts another program there. Allow the account to run commands and make that file do so only in interactive shells, then try again.\n\n${[output?.stderr, output?.stdout].map((text) => text?.trim() ?? "").join("\n")}`.trim(),
+        stdout: output?.stdout ?? "",
+      });
+    }
+  }
+  if (Result.isSuccess(result)) return result.success;
+  const error = result.failure;
+  if (!isSshCommandError(error)) return yield* error;
+  const stderr = withoutScriptMarker(error.stderr);
+  const message = withoutScriptMarker(error.message).trim();
+  return yield* new SshCommandError({
+    ...error,
+    stderr,
+    message: message === "" ? `The command on ${target.alias} failed without a message.` : message,
+  });
+});
 
 export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemoteServer")(
   function* (
@@ -1693,15 +1852,13 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...sshRunnerLogFields(runner),
       stateKey,
     });
-    const result = yield* runSshCommand(target, {
-      remoteCommandArgs: remoteLoginShellArgs(launchArgs),
-      stdin: buildRemoteLaunchScript(runner, upload),
+    const result = yield* runLoginScript(target, {
+      args: launchArgs,
+      script: buildRemoteLaunchScript(runner, upload),
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
         : remoteArchiveLaunchTimeoutMs(resolveRunnerReleaseBaseUrls(runner).length),
-      ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-      ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-      ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+      auth: input,
     });
     if (!getLastNonEmptyOutputLine(result.stdout)) {
       return yield* new SshLaunchError({
@@ -1750,7 +1907,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   {
     readonly credential: string;
   },
-  SshCommandError | SshInvalidTargetError | SshPairingError,
+  SshCommandError | SshInvalidTargetError | SshLaunchError | SshPairingError,
   ChildProcessSpawner.ChildProcessSpawner | Digest.Digest | FileSystem.FileSystem | Path.Path
 > {
   const stateKey = yield* remoteStateKey(target);
@@ -1758,15 +1915,12 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     ...sshTargetLogFields(target),
     stateKey,
   });
-  const result = yield* runSshCommand(target, {
-    remoteCommandArgs: remoteLoginShellArgs(),
-    stdin: buildRemotePairingScript(stateKey, runner, upload),
+  const result = yield* runLoginScript(target, {
+    script: buildRemotePairingScript(stateKey, runner, upload),
     ...(isNodeScriptRunner(runner)
       ? {}
       : { timeoutMs: remoteArchiveLaunchTimeoutMs(resolveRunnerReleaseBaseUrls(runner).length) }),
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    auth: input,
   });
   if (!getLastNonEmptyOutputLine(result.stdout)) {
     return yield* new SshPairingError({
@@ -1799,8 +1953,6 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   };
 });
 
-const isSshCommandError = Schema.is(SshCommandError);
-
 const REMOTE_DOWNLOAD_FAILED_LINE = new RegExp(
   `^${REMOTE_DOWNLOAD_FAILED_MARKER} (${CLI_ARCHIVE_PLATFORM_KEYS.join("|")})$`,
   "mu",
@@ -1828,7 +1980,7 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   target: DesktopSshEnvironmentTarget,
   input?: SshAuth.SshAuthOptions,
   launcherId?: string | null,
-  options?: { readonly onlyIfIdle?: boolean },
+  options: StopRemoteServerOptions = {},
 ): Effect.fn.Return<
   void,
   SshCommandError | SshInvalidTargetError,
@@ -1841,14 +1993,8 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
   });
   yield* runSshCommand(target, {
     remoteCommandArgs: ["sh", "-s"],
-    stdin: buildRemoteStopScript(
-      stateKey,
-      validLauncherId(launcherId),
-      options?.onlyIfIdle === true,
-    ),
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    stdin: buildRemoteStopScript(stateKey, validLauncherId(launcherId), options),
+    ...input,
   });
   yield* Effect.logInfo("ssh.remoteServer.stop.succeeded", {
     ...sshTargetLogFields(target),
@@ -1868,9 +2014,7 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
     remoteCommandArgs: ["sh", "-s"],
     stdin: buildRemoteLogTailScript(yield* remoteStateKey(target)),
     timeoutMs: 10_000,
-    ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
-    ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
-    ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    ...input,
   });
   return result.stdout.trim();
 });
@@ -1959,60 +2103,21 @@ const reserveLocalTunnelPort = Effect.fn("ssh/tunnel.reserveLocalTunnelPort")(fu
   return yield* net.reserveLoopbackPort();
 });
 
-// ssh only binds the forward after it connects, which can take ConnectTimeout per dead address.
-const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(function* (input: {
-  readonly target: DesktopSshEnvironmentTarget;
-  readonly localPort: number;
-}) {
-  const net = yield* NetService.NetService;
-  yield* net.hasListenerOnHost(input.localPort, "127.0.0.1").pipe(
-    Effect.repeat({
-      schedule: Schedule.spaced(Duration.millis(SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS)),
-      until: (listening) => listening,
-    }),
-    Effect.timeoutOrElse({
-      duration: Duration.millis(SSH_TUNNEL_CONNECT_TIMEOUT_MS),
-      orElse: () =>
-        Effect.fail(
-          new SshReadinessError({
-            message: `SSH connection to ${input.target.alias} did not come up within ${SSH_TUNNEL_CONNECT_TIMEOUT_MS}ms.`,
-          }),
-        ),
-    }),
-  );
-});
-
 export type TunnelStderrClass = "forwardingRefused" | null;
 
 export function classifyTunnelStderr(stderr: string): TunnelStderrClass {
   return FORWARD_REFUSED_PATTERN.test(stderr) ? "forwardingRefused" : null;
 }
 
-const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
-  readonly key: string;
-  readonly resolvedTarget: DesktopSshEnvironmentTarget;
-  readonly remotePort: number;
-  readonly remoteHost: "127.0.0.1" | "::1";
-  readonly localPort: number;
-  readonly httpBaseUrl: string;
-  readonly wsBaseUrl: string;
+/** An ssh whose remote `cat` echoes, so its connection can be checked and ends with this process. */
+const spawnEchoingSsh = Effect.fn("ssh/tunnel.spawnEchoingSsh")(function* (input: {
+  readonly target: DesktopSshEnvironmentTarget;
+  readonly args: ReadonlyArray<string>;
   readonly authOptions: SshAuth.SshAuthOptions;
-  /** Forward through this live ControlMaster instead of signing in again. */
-  readonly controlPath: string | null;
-  readonly remoteServerKind: "external" | "managed" | null;
-  readonly updateWaiting: "busy" | "unknown" | null;
   readonly scope: Scope.Closeable;
-}): Effect.fn.Return<
-  SshTunnelEntry,
-  SshCommandError | SshInvalidTargetError | SshReadinessError,
-  | ChildProcessSpawner.ChildProcessSpawner
-  | Digest.Digest
-  | FileSystem.FileSystem
-  | Path.Path
-  | HttpClient.HttpClient
-  | NetService.NetService
-> {
-  const hostSpec = yield* buildSshHostSpecEffect(input.resolvedTarget);
+  readonly onStderr: (tail: string) => Effect.Effect<unknown>;
+}) {
+  const { target, scope } = input;
   const childEnvironment = yield* SshAuth.buildSshChildEnvironment({
     ...(input.authOptions.authSecret === undefined
       ? {}
@@ -2032,13 +2137,244 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         }),
     ),
   );
+  const sshCommand = yield* resolveSshCommand;
+  const hostSpec = yield* buildSshHostSpecEffect(target);
+  const args = [...input.args, "-T", "--", hostSpec, "sh -c 'exec cat'"];
+  const command = [sshCommand, ...args];
+  const platform = yield* HostProcess.Platform;
+  const hostKeyMessage = (stderr: string) =>
+    hostKeyVerificationMessage({ target, hostSpec, stderr, platform });
+  const pings = yield* Queue.unbounded<Uint8Array>();
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const child = yield* spawner
+    .spawn(
+      ChildProcess.make(sshCommand, args, {
+        env: childEnvironment,
+        extendEnv: true,
+        stdin: { stream: Stream.fromQueue(pings), endOnDone: true },
+      }),
+    )
+    .pipe(
+      Effect.provideService(Scope.Scope, scope),
+      Effect.mapError(
+        (cause) =>
+          new SshCommandError({
+            command,
+            exitCode: null,
+            stderr: "",
+            message:
+              cause instanceof Error
+                ? cause.message
+                : `Failed to spawn SSH tunnel for ${target.alias}.`,
+            cause,
+          }),
+      ),
+    );
+  let pingCount = 0;
+  const expected = new Map<string, Deferred.Deferred<void>>();
+  /** Open while the connection has let a whole ping timeout pass without an echo. */
+  const silent = yield* Latch.make(false);
+  let echoTail = "";
+  yield* child.stdout.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Effect.suspend(() => {
+        echoTail = (echoTail + chunk).slice(-PING_ECHO_TAIL_CHARS);
+        silent.closeUnsafe();
+        return Effect.forEach(
+          [...expected].filter(([line]) => echoTail.includes(line)),
+          ([, echoed]) => Deferred.succeed(echoed, undefined),
+          { discard: true },
+        );
+      }),
+    ),
+    Effect.ignore,
+    Effect.forkIn(scope),
+  );
+  const ping = Effect.fnUntraced(function* (timeoutMs: number) {
+    const line = `n9-ping-${(pingCount += 1)}\n`;
+    const echoed = yield* Deferred.make<void>();
+    expected.set(line, echoed);
+    yield* Queue.offer(pings, new TextEncoder().encode(line));
+    return yield* Deferred.await(echoed).pipe(
+      Effect.timeoutOption(timeoutMs),
+      Effect.map(Option.isSome),
+      Effect.ensuring(Effect.sync(() => expected.delete(line))),
+    );
+  });
+  // A reconnect asks whether the connection is dead only after the app saw it stall. Watching all
+  // along has the answer by then, on the same evidence.
+  const watch = Effect.gen(function* () {
+    yield* Effect.sleep(PING_INTERVAL_MS);
+    const startedAt = yield* Clock.monotonicTimeNanos;
+    const answered = yield* ping(SSH_TUNNEL_READY_PROBE_TIMEOUT_MS);
+    const waitedMs = Number((yield* Clock.monotonicTimeNanos) - startedAt) / 1e6;
+    // A timer this late means the computer slept, which says nothing about the connection.
+    if (!answered && waitedMs < SSH_TUNNEL_READY_PROBE_TIMEOUT_MS + PING_INTERVAL_MS) {
+      yield* silent.open;
+    }
+  }).pipe(Effect.forever, Effect.forkIn(scope));
+  const answers = Effect.raceFirst(
+    silent.await.pipe(Effect.as(false)),
+    ping(SSH_TUNNEL_READY_PROBE_TIMEOUT_MS),
+  );
+  // Readiness cancels the exit waiter, but diagnostics must drain until the connection closes.
+  let stderrTail = "";
+  const stderrDrain = yield* child.stderr.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Effect.suspend(() => {
+        stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
+        return input.onStderr(stderrTail);
+      }),
+    ),
+    // Diagnostics are best-effort: a failed read must not hide the real exit.
+    Effect.ignore,
+    Effect.forkIn(scope),
+  );
+  const exitFailure = Effect.all(
+    [Fiber.join(stderrDrain), child.exitCode.pipe(Effect.map(Number))],
+    { concurrency: "unbounded" },
+  ).pipe(
+    Effect.mapError(
+      (cause) =>
+        new SshCommandError({
+          command,
+          exitCode: null,
+          stderr: "",
+          message:
+            cause instanceof Error
+              ? cause.message
+              : `Failed to monitor SSH tunnel for ${target.alias}.`,
+          cause,
+        }),
+    ),
+    Effect.flatMap(([, exitCode]) => {
+      const stderr = stderrTail;
+      const error = new SshCommandError({
+        command,
+        exitCode,
+        stderr,
+        message:
+          hostKeyMessage(stderr) ??
+          normalizeSshErrorMessage(
+            stderr,
+            `SSH tunnel exited unexpectedly for ${target.alias} (exit ${exitCode}).`,
+          ),
+      });
+      return Effect.logWarning("ssh.tunnel.process.exited", {
+        ...sshTargetLogFields(target),
+        command,
+        pid: child.pid,
+        exitCode,
+        stderr,
+      }).pipe(Effect.andThen(Effect.fail(error)));
+    }),
+  );
+  return { child, command, ping, watch, answers, exitFailure, stderrTail: () => stderrTail };
+});
+
+/**
+ * Signs in once and keeps that connection for the tunnel and every command, so a host that asks
+ * for a one-time code asks once. ssh checks the host key by the user's own settings, and a later
+ * command reuses this very connection or fails. The connection lasts as long as `scope` and this
+ * process. Null when this computer or the host cannot share one; each step then signs in itself.
+ */
+const openSharedConnection = Effect.fn("ssh/tunnel.openSharedConnection")(function* (input: {
+  readonly target: DesktopSshEnvironmentTarget;
+  readonly authOptions: SshAuth.SshAuthOptions;
+  readonly scope: Scope.Closeable;
+}) {
+  const { target, scope } = input;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // mkdtemp makes the directory private to this account, and ssh does the same for the socket.
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "n9-ssh-" }).pipe(
+    Effect.provideService(Scope.Scope, scope),
+    Effect.orElseSucceed(() => null),
+  );
+  const controlPath = directory === null ? "" : path.join(directory, "c");
+  // ssh reads % and spaces in a control path as syntax.
+  if (!/^[\w./+-]+$/u.test(controlPath)) return null;
+  const forwardRefused = yield* Deferred.make<void>();
+  const ssh = yield* spawnEchoingSsh({
+    target,
+    scope,
+    authOptions: input.authOptions,
+    args: [
+      ...baseSshArgs(target, { batchMode: input.authOptions.batchMode ?? "no" }),
+      "-o",
+      "ControlMaster=yes",
+      "-o",
+      `ControlPath=${controlPath}`,
+      "-o",
+      "ControlPersist=no",
+      "-o",
+      "ClearAllForwardings=yes",
+      "-o",
+      "ServerAliveInterval=15",
+      "-o",
+      "ServerAliveCountMax=3",
+    ],
+    onStderr: (tail) =>
+      classifyTunnelStderr(tail) === "forwardingRefused"
+        ? Deferred.succeed(forwardRefused, undefined)
+        : Effect.void,
+  });
+  const connected = yield* Effect.raceFirst(
+    ssh.ping(SSH_TUNNEL_CONNECT_TIMEOUT_MS),
+    ssh.exitFailure,
+  ).pipe(
+    // Only 255 is ssh's own failure. The shell on the host ended otherwise, and the launch script
+    // explains that better. A socket ssh cannot create is no reason to give up on the host.
+    Effect.catchIf(
+      (error) => error.exitCode !== 255 || /unix_listener|ControlPath/u.test(error.stderr),
+      () => Effect.succeed(false),
+    ),
+  );
+  if (!connected) return null;
+  return { controlPath, ssh, forwardRefused } satisfies SharedConnection;
+});
+
+const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: {
+  readonly key: string;
+  readonly resolvedTarget: DesktopSshEnvironmentTarget;
+  readonly remotePort: number;
+  readonly remoteHost: "127.0.0.1" | "::1";
+  readonly localPort: number;
+  readonly httpBaseUrl: string;
+  readonly wsBaseUrl: string;
+  readonly authOptions: SshAuth.SshAuthOptions;
+  /** Forward through this live ControlMaster instead of signing in again. */
+  readonly controlPath: string | null;
+  readonly connection: SharedConnection | null;
+  readonly sshConfig: string;
+  readonly remoteServerKind: "external" | "managed" | null;
+  readonly updateWaiting: "busy" | "unknown" | null;
+  readonly scope: Scope.Closeable;
+}): Effect.fn.Return<
+  SshTunnelEntry,
+  SshCommandError | SshInvalidTargetError | SshReadinessError,
+  | ChildProcessSpawner.ChildProcessSpawner
+  | Digest.Digest
+  | FileSystem.FileSystem
+  | Path.Path
+  | HttpClient.HttpClient
+  | NetService.NetService
+> {
   const remoteForwardTarget = `${input.remoteHost === "::1" ? "[::1]" : input.remoteHost}:${input.remotePort}`;
+  // Without an address, the user's GatewayPorts decides, which can open the port to the network.
+  const localForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
+  // The host's own LocalForward and RemoteForward entries apply here too, and an open terminal
+  // session usually holds them, so ssh must not exit over them; forwardBindFailure covers ours.
   const directArgs = [
     ...baseSshArgs(input.resolvedTarget, {
       batchMode: input.authOptions.batchMode ?? "no",
     }),
     "-o",
-    "ExitOnForwardFailure=yes",
+    "ExitOnForwardFailure=no",
+    "-o",
+    "ClearAllForwardings=no",
     "-o",
     "ControlMaster=no",
     "-o",
@@ -2049,55 +2385,29 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-    "-n",
-    "-N",
-    "-L",
-    `${input.localPort}:${remoteForwardTarget}`,
-    "--",
-    hostSpec,
   ];
   const { controlPath, scope } = input;
-  // The master's own GatewayPorts would otherwise decide the bind address.
-  const controlMasterForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
-  const { args, stdin } =
-    controlPath === null
-      ? { args: directArgs, stdin: { stream: Stream.empty, endOnDone: true } }
-      : {
-          // A mux client with -N exits once the master takes the forward, so hold a session
-          // open on stdin to keep a process whose exit means the tunnel is gone.
-          args: [
-            ...baseSshArgs(input.resolvedTarget, { batchMode: "yes" }),
-            ...controlMasterArgs(controlPath),
-            "-o",
-            "ExitOnForwardFailure=yes",
-            "-o",
-            "ControlMaster=no",
-            "-T",
-            "-L",
-            controlMasterForward,
-            "--",
-            hostSpec,
-            "sh -c 'exec cat >/dev/null'",
-          ],
-          stdin: "pipe" as const,
-        };
-  const sshCommand = yield* resolveSshCommand;
-  const tunnelCommand = [sshCommand, ...args];
+  const muxArgs = (path: string) => [
+    ...baseSshArgs(input.resolvedTarget, { batchMode: "yes" }),
+    ...controlMasterArgs(path),
+    "-o",
+    "ExitOnForwardFailure=yes",
+    "-o",
+    "ControlMaster=no",
+  ];
+  // With -N, ssh would outlive an app that crashed and keep the port open, and a mux client would
+  // exit once the master takes the forward. A session held open on stdin ends with this process,
+  // and its echo tells a dead connection from a slow server.
+  const args = [...(controlPath === null ? directArgs : muxArgs(controlPath)), "-L", localForward];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  if (controlPath !== null) {
+  if (controlPath !== null && input.connection === null) {
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     // The master keeps a forward after the mux client that asked for it exits.
     yield* Scope.addFinalizer(
       scope,
       runSshCommand(input.resolvedTarget, {
-        preHostArgs: [
-          ...controlMasterArgs(controlPath),
-          "-O",
-          "cancel",
-          "-L",
-          controlMasterForward,
-        ],
+        preHostArgs: [...controlMasterArgs(controlPath), "-O", "cancel", "-L", localForward],
       }).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystemService),
@@ -2106,39 +2416,31 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       ),
     );
   }
-  yield* Effect.logDebug("ssh.tunnel.spawn.start", {
-    ...sshTargetLogFields(input.resolvedTarget),
+  const forwardRefused = input.connection?.forwardRefused ?? (yield* Deferred.make<void>());
+  const forwardUnbound = yield* Deferred.make<void>();
+  const unboundPattern = new RegExp(`cannot listen to port: ${input.localPort}\\b`, "u");
+  const { connection } = input;
+  const {
+    child,
     command: tunnelCommand,
-    localPort: input.localPort,
-    remotePort: input.remotePort,
-    remoteServerKind: input.remoteServerKind,
-    updateWaiting: input.updateWaiting,
-    httpBaseUrl: input.httpBaseUrl,
-  });
-  const child = yield* spawner
-    .spawn(
-      ChildProcess.make(sshCommand, args, {
-        env: childEnvironment,
-        extendEnv: true,
-        stdin,
-      }),
-    )
-    .pipe(
-      Effect.provideService(Scope.Scope, scope),
-      Effect.mapError(
-        (cause) =>
-          new SshCommandError({
-            command: tunnelCommand,
-            exitCode: null,
-            stderr: "",
-            message:
-              cause instanceof Error
-                ? cause.message
-                : `Failed to spawn SSH tunnel for ${input.resolvedTarget.alias}.`,
-            cause,
-          }),
-      ),
-    );
+    ping,
+    watch,
+    answers,
+    exitFailure,
+    stderrTail,
+  } = connection?.ssh ??
+  (yield* spawnEchoingSsh({
+    target: input.resolvedTarget,
+    scope,
+    authOptions: input.authOptions,
+    args,
+    onStderr: (tail) => {
+      if (unboundPattern.test(tail)) return Deferred.succeed(forwardUnbound, undefined);
+      return classifyTunnelStderr(tail) === "forwardingRefused"
+        ? Deferred.succeed(forwardRefused, undefined)
+        : Effect.void;
+    },
+  }));
   yield* Effect.logDebug("ssh.tunnel.spawn.succeeded", {
     ...sshTargetLogFields(input.resolvedTarget),
     command: tunnelCommand,
@@ -2157,65 +2459,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     httpBaseUrl: input.httpBaseUrl,
     wsBaseUrl: input.wsBaseUrl,
     process: child,
+    connection: input.connection,
+    sshConfig: input.sshConfig,
+    connectionAnswers: answers,
     scope,
   };
-  // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
-  let stderrTail = "";
-  const forwardRefused = yield* Deferred.make<void>();
-  const stderrDrain = yield* child.stderr.pipe(
-    Stream.decodeText(),
-    Stream.runForEach((chunk) =>
-      Effect.suspend(() => {
-        stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
-        return classifyTunnelStderr(stderrTail) === "forwardingRefused"
-          ? Deferred.succeed(forwardRefused, undefined)
-          : Effect.void;
-      }),
-    ),
-    // Diagnostics are best-effort: a failed read must not hide the real exit.
-    Effect.ignore,
-    Effect.forkIn(scope),
-  );
-  const exitFailure = Effect.all(
-    [Fiber.join(stderrDrain), child.exitCode.pipe(Effect.map(Number))],
-    { concurrency: "unbounded" },
-  ).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SshCommandError({
-          command: tunnelCommand,
-          exitCode: null,
-          stderr: "",
-          message:
-            cause instanceof Error
-              ? cause.message
-              : `Failed to monitor SSH tunnel for ${input.resolvedTarget.alias}.`,
-          cause,
-        }),
-    ),
-    Effect.flatMap(([, exitCode]) => {
-      const stderr = stderrTail;
-      const error = new SshCommandError({
-        command: tunnelCommand,
-        exitCode,
-        stderr,
-        message: normalizeSshErrorMessage(
-          stderr,
-          `SSH tunnel exited unexpectedly for ${input.resolvedTarget.alias} (exit ${exitCode}).`,
-        ),
-      });
-      return Effect.logWarning("ssh.tunnel.process.exited", {
-        ...sshTargetLogFields(input.resolvedTarget),
-        command: tunnelCommand,
-        pid: child.pid,
-        localPort: input.localPort,
-        remotePort: input.remotePort,
-        httpBaseUrl: input.httpBaseUrl,
-        exitCode,
-        stderr,
-      }).pipe(Effect.andThen(Effect.fail(error)));
-    }),
-  );
   // Each forwarded connection is refused while ssh keeps running, so fail now, not at the readiness timeout.
   const forwardRefusedFailure = Deferred.await(forwardRefused).pipe(
     Effect.andThen(() =>
@@ -2223,14 +2471,58 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         new SshCommandError({
           command: tunnelCommand,
           exitCode: null,
-          stderr: stderrTail,
+          stderr: stderrTail(),
           message: `${input.resolvedTarget.alias} refuses SSH port forwarding (sshd AllowTcpForwarding). N9 reaches its remote server through a local forward: set \`AllowTcpForwarding local\` in sshd_config and reload sshd.`,
         }),
       ),
     ),
   );
+  // Another OS account can listen on this port, so an answer there proves nothing, and the pairing
+  // token goes to it next. ssh binds its forwards, and reports a port it could not bind, before
+  // it opens the session. stderr is a separate pipe, so only a second round trip is sure to come
+  // after that report was read.
+  const forwardHeld = Effect.gen(function* () {
+    if (connection !== null) {
+      // This answers only once the connection holds the port, or could not get it.
+      yield* runSshCommand(input.resolvedTarget, {
+        preHostArgs: [
+          ...controlMasterArgs(connection.controlPath),
+          "-O",
+          "forward",
+          "-L",
+          localForward,
+        ],
+      }).pipe(
+        Effect.catchIf(
+          (error) => error._tag === "SshCommandError" && !isSharedConnectionUnusable(error),
+          () => Deferred.succeed(forwardUnbound, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+      );
+      return;
+    }
+    const connected =
+      (yield* ping(SSH_TUNNEL_CONNECT_TIMEOUT_MS)) && (yield* ping(SSH_TUNNEL_CONNECT_TIMEOUT_MS));
+    if (!connected) {
+      return yield* new SshReadinessError({
+        message: `SSH connection to ${input.resolvedTarget.alias} did not come up within ${SSH_TUNNEL_CONNECT_TIMEOUT_MS}ms.`,
+      });
+    }
+    if (yield* Deferred.isDone(forwardUnbound)) return yield* Effect.never;
+  });
+  const forwardBindFailure = Deferred.await(forwardUnbound).pipe(
+    Effect.andThen(() =>
+      Effect.fail(
+        new SshCommandError({
+          command: tunnelCommand,
+          exitCode: null,
+          stderr: stderrTail(),
+          message: `Another program took port ${input.localPort} on this computer while N9 was connecting to ${input.resolvedTarget.alias}. Try again.`,
+        }),
+      ),
+    ),
+  );
   yield* Effect.raceAllFirst([
-    waitForTunnelForward({ target: input.resolvedTarget, localPort: input.localPort }).pipe(
+    forwardHeld.pipe(
       Effect.andThen(
         waitForHttpReady({
           baseUrl: input.httpBaseUrl,
@@ -2240,6 +2532,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ),
     exitFailure,
     forwardRefusedFailure,
+    forwardBindFailure,
   ]).pipe(
     Effect.tap(() =>
       Effect.logInfo("ssh.tunnel.ready", {
@@ -2300,6 +2593,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
         .pipe(Effect.ignore),
     ),
   );
+  yield* watch;
   return tunnelEntry;
 });
 
@@ -2382,11 +2676,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   yield* Scope.addFinalizer(managerScope, closeAllTunnels);
 
-  const unverifiedTunnels = new WeakSet<SshTunnelEntry>();
-  const markTunnelsUnverified = Effect.sync(() => {
-    for (const entry of tunnels.values()) unverifiedTunnels.add(entry);
-  });
-
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,
     attempt: number,
@@ -2415,7 +2704,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       attempt,
       destination: target.alias.trim() || target.hostname.trim(),
       username: target.username,
-      prompt: `Enter the SSH password or verification code for ${hostSpec}.`,
+      prompt: `Enter the SSH password, key passphrase or verification code for ${hostSpec}.`,
     });
     if (password === null) {
       yield* Effect.logWarning("ssh.auth.passwordPrompt.cancelled", {
@@ -2502,21 +2791,34 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     });
   });
 
+  /** Runs over the shared connection when there is one that works, and signs in otherwise. */
+  const runOnHost = Effect.fn("ssh/tunnel.runOnHost")(function* <T>(
+    input: SshAuthOperationInput<T> & { readonly connection: SharedConnection | null },
+  ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
+    const { connection } = input;
+    if (connection === null) return yield* runWithSshAuth(input);
+    return yield* input
+      .operation({ batchMode: "yes", controlPath: connection.controlPath })
+      .pipe(Effect.catchIf(isSharedConnectionUnusable, () => runWithSshAuth(input)));
+  });
+
   // A remote that cannot download the release gets it from this machine, once per operation. The
   // upload and the second attempt reuse the sign-in the first attempt ended with.
   const runInstallingRunner = Effect.fn("ssh/tunnel.runInstallingRunner")(function* <T>(input: {
     readonly key: string;
     readonly target: DesktopSshEnvironmentTarget;
     readonly runner: RemoteN9RunnerOptions | undefined;
+    readonly connection: SharedConnection | null;
     readonly operation: (
       authOptions: SshAuth.SshAuthOptions,
       upload?: UploadedArchive,
     ) => Effect.Effect<T, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
   }): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
-    const { key, target, runner } = input;
-    return yield* runWithSshAuth({
+    const { key, target, runner, connection } = input;
+    return yield* runOnHost({
       key,
       target,
+      connection,
       operation: (authOptions) => input.operation(authOptions),
     }).pipe(
       Effect.catch(
@@ -2572,9 +2874,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
               ),
             );
           const uploadId = yield* (yield* SecureRandom.SecureRandom).uuidV4();
-          yield* runWithSshAuth({
+          yield* runOnHost({
             key,
             target,
+            connection,
             operation: (authOptions) =>
               uploadReleaseArchive(target, authOptions, archive, uploadId),
           }).pipe(
@@ -2593,9 +2896,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             platformKey: failure.platformKey,
             size: archive.size,
           });
-          return yield* runWithSshAuth({
+          return yield* runOnHost({
             key,
             target,
+            connection,
             operation: (authOptions) =>
               input.operation(authOptions, { uploadId, sha256: archive.sha256 }),
           });
@@ -2607,6 +2911,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const createTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry.create")(function* (input: {
     readonly key: string;
     readonly resolvedTarget: DesktopSshEnvironmentTarget;
+    readonly sshConfig: string;
     readonly runner?: RemoteN9RunnerOptions;
   }): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logDebug("ssh.environment.tunnel.create.start", {
@@ -2615,8 +2920,27 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       key: input.key,
     });
     const launcherId = yield* resolveLauncherId;
+    const entryScope = yield* Scope.make("sequential");
+    const closeOnFailure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
+    // A master the user signed in, such as for Duo, already spares them every prompt.
+    const connection =
+      (yield* HostProcess.Platform) === "win32" ||
+      (yield* findLiveControlPath(input.resolvedTarget)) !== null
+        ? null
+        : yield* runWithSshAuth({
+            key: input.key,
+            target: input.resolvedTarget,
+            operation: (authOptions) =>
+              openSharedConnection({
+                target: input.resolvedTarget,
+                authOptions,
+                scope: entryScope,
+              }),
+          }).pipe(closeOnFailure);
     const remoteLaunch = yield* runInstallingRunner({
       key: input.key,
+      connection,
       target: input.resolvedTarget,
       runner: input.runner,
       operation: (authOptions, upload) =>
@@ -2627,7 +2951,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           launcherId,
           upload,
         ),
-    });
+    }).pipe(closeOnFailure);
     const remotePort = remoteLaunch.remotePort;
     yield* Effect.logDebug("ssh.environment.remotePort.ready", {
       ...sshTargetLogFields(input.resolvedTarget),
@@ -2636,7 +2960,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       remoteServerKind: remoteLaunch.remoteServerKind,
       updateWaiting: remoteLaunch.updateWaiting,
     });
-    const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key));
+    const localPort = yield* reserveLocalTunnelPort(preferredPorts.get(input.key)).pipe(
+      closeOnFailure,
+    );
     const httpBaseUrl = `http://127.0.0.1:${localPort}/`;
     const wsBaseUrl = `ws://127.0.0.1:${localPort}/`;
     yield* Effect.logDebug("ssh.environment.localPort.reserved", {
@@ -2645,9 +2971,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort,
       remotePort,
     });
-    const entryScope = yield* Scope.make("sequential");
-    const tunnelEntry = yield* runWithSshAuth({
+    const tunnelEntry = yield* runOnHost({
       key: input.key,
+      connection,
       target: input.resolvedTarget,
       operation: (authOptions) => {
         const start = (controlPath: string | null) =>
@@ -2661,12 +2987,15 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             wsBaseUrl,
             authOptions,
             controlPath,
+            connection,
+            sshConfig: input.sshConfig,
             remoteServerKind: remoteLaunch.remoteServerKind,
             updateWaiting: remoteLaunch.updateWaiting,
             scope: entryScope,
           });
         // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
         // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
+        if (authOptions.controlPath !== undefined) return start(authOptions.controlPath);
         return start(null).pipe(
           Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
             findLiveControlPath(input.resolvedTarget).pipe(
@@ -2677,7 +3006,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ),
         );
       },
-    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
+    }).pipe(closeOnFailure);
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2696,12 +3025,15 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         if (stopRemote) {
           tunnels.delete(tunnelEntry.key);
         }
-        yield* tunnelEntry.process
+        const closeConnection = tunnelEntry.process
           .kill({
             killSignal: "SIGTERM",
             forceKillAfter: TUNNEL_SHUTDOWN_TIMEOUT_MS,
           })
           .pipe(Effect.ignore);
+        // Over a shared connection the stop needs it, so it closes last.
+        const shared = stopRemote && tunnelEntry.connection !== null;
+        if (!shared) yield* closeConnection;
         if (!stopRemote) {
           return;
         }
@@ -2715,16 +3047,18 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         const launcherId = yield* resolveLauncherId;
         yield* stopRemoteServer(
           tunnelEntry.target,
-          authSecret === null
-            ? {
-                batchMode: "yes",
-                interactiveAuth: false,
-              }
-            : {
-                authSecret,
-                batchMode: "no",
-                interactiveAuth: true,
-              },
+          tunnelEntry.connection !== null
+            ? { batchMode: "yes", controlPath: tunnelEntry.connection.controlPath }
+            : authSecret === null
+              ? {
+                  batchMode: "yes",
+                  interactiveAuth: false,
+                }
+              : {
+                  authSecret,
+                  batchMode: "no",
+                  interactiveAuth: true,
+                },
           launcherId,
           // Only a quit gets here; a disconnect stops the server itself.
           { onlyIfIdle: true },
@@ -2734,6 +3068,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           Effect.provideService(FileSystem.FileSystem, fileSystemService),
           Effect.provideService(Path.Path, pathService),
         );
+        if (shared) yield* closeConnection;
         yield* Effect.logDebug("ssh.environment.tunnel.finalizer.succeeded", {
           ...sshTargetLogFields(tunnelEntry.target),
           key: tunnelEntry.key,
@@ -2754,9 +3089,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
+    sshConfig: string,
     runner?: RemoteN9RunnerOptions,
   ): Effect.fn.Return<SshTunnelEntry, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
-    const entry = tunnels.get(key) ?? null;
+    let entry = tunnels.get(key) ?? null;
+
+    // Another route, jump host or known_hosts file may mean another machine, so sign in afresh.
+    if (entry !== null && entry.connection !== null && entry.sshConfig !== sshConfig) {
+      yield* Effect.logInfo("ssh.environment.tunnel.configChanged", {
+        ...sshTargetLogFields(resolvedTarget),
+        key,
+      });
+      tunnels.delete(key);
+      yield* closeTunnelEntry(entry);
+      entry = null;
+    }
 
     if (entry !== null) {
       yield* Effect.logDebug("ssh.environment.tunnel.existing.check", {
@@ -2773,6 +3120,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       // Once ssh exits, its local port is free and another OS account may listen there, so
       // whatever answers on a forward whose ssh is gone is never probed or reused.
       const sshRunning = yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false));
+      // After a sleep or a network change, ssh can hold a dead connection for most of a minute.
+      const connectionAnswers = yield* Effect.forkChild(
+        sshRunning ? entry.connectionAnswers : Effect.succeed(false),
+        { startImmediately: true },
+      );
       const readinessExit = sshRunning
         ? yield* Effect.exit(
             waitForHttpReady({
@@ -2790,17 +3142,26 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
                   ),
                 ),
               ),
+              Effect.raceFirst(
+                Fiber.join(connectionAnswers).pipe(
+                  Effect.flatMap((answers) =>
+                    answers
+                      ? Effect.never
+                      : new SshReadinessError({ message: "The SSH connection stopped answering." }),
+                  ),
+                ),
+              ),
             ),
           )
         : Exit.fail(new SshReadinessError({ message: "The SSH tunnel process exited." }));
       // ssh closes the channel when nothing listens remotely, so a forward that
-      // is up but got no answer leads to a live server that is only slow.
+      // is up on a live connection but got no answer leads to a server that is only slow.
       const keepSlowForward =
         Exit.isFailure(readinessExit) &&
         !answered &&
         sshRunning &&
-        !unverifiedTunnels.has(entry) &&
-        (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1"));
+        (yield* (yield* NetService.NetService).hasListenerOnHost(entry.localPort, "127.0.0.1")) &&
+        (yield* Fiber.join(connectionAnswers));
       if (keepSlowForward) {
         yield* Effect.logWarning("ssh.environment.tunnel.existing.slow", {
           ...sshTargetLogFields(resolvedTarget),
@@ -2811,7 +3172,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         return entry;
       }
       if (Exit.isSuccess(readinessExit)) {
-        unverifiedTunnels.delete(entry);
         yield* Effect.logDebug("ssh.environment.tunnel.reused", {
           ...sshTargetLogFields(resolvedTarget),
           key,
@@ -2835,6 +3195,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return yield* createTunnelEntry({
       key,
       resolvedTarget,
+      sshConfig,
       ...(runner === undefined ? {} : { runner }),
     }).pipe(
       Effect.tapError((cause) =>
@@ -2859,7 +3220,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
-    const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
+    const { target: baseResolved, config: sshConfig } = yield* resolveSshConfig(
+      target.alias || target.hostname,
+    );
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,
       ...(target.username !== null ? { username: target.username } : {}),
@@ -2885,7 +3248,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             ? yield* (yield* SecureRandom.SecureRandom).uuidV4()
             : undefined;
         const previous = tunnels.get(key);
-        const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        const entry = yield* ensureTunnelEntry(key, resolvedTarget, sshConfig, runner);
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2902,6 +3265,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           ? yield* runInstallingRunner({
               key,
               target: entry.target,
+              connection: entry.connection,
               runner,
               operation: (authOptions, upload) =>
                 issueRemotePairingToken(entry.target, authOptions, runner, upload),
@@ -2940,6 +3304,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   const disconnectEnvironment = Effect.fn("ssh/tunnel.disconnectEnvironment")(function* (
     target: DesktopSshEnvironmentTarget,
+    disconnectOptions: { readonly revokeSessionId?: string } = {},
   ): Effect.fn.Return<void, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     yield* Effect.logInfo("ssh.environment.disconnect.start", sshTargetLogFields(target));
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
@@ -2958,20 +3323,25 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           key,
           hasTunnel: entry !== null,
         });
-        if (entry !== null) {
-          // Explicit disconnect owns the remote stop so its failure reaches the caller.
-          yield* Effect.gen(function* () {
-            tunnels.delete(key);
-            yield* closeTunnelEntry(entry);
-          }).pipe(Effect.uninterruptible);
-        }
+        // Explicit disconnect owns the remote stop so its failure reaches the caller.
+        const close =
+          entry === null
+            ? Effect.void
+            : Effect.suspend(() => {
+                tunnels.delete(key);
+                return closeTunnelEntry(entry);
+              }).pipe(Effect.uninterruptible);
+        const connection = entry?.connection ?? null;
+        if (connection === null) yield* close;
         preferredPorts.delete(key);
         const launcherId = yield* resolveLauncherId;
-        yield* runWithSshAuth({
+        yield* runOnHost({
           key,
           target: resolvedTarget,
-          operation: (authOptions) => stopRemoteServer(resolvedTarget, authOptions, launcherId),
-        });
+          connection,
+          operation: (authOptions) =>
+            stopRemoteServer(resolvedTarget, authOptions, launcherId, disconnectOptions),
+        }).pipe(connection === null ? (effect) => effect : Effect.ensuring(close));
         yield* Effect.logInfo("ssh.environment.disconnect.succeeded", {
           ...sshTargetLogFields(resolvedTarget),
           key,
@@ -2985,7 +3355,6 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     finishTunnelClaim,
     disconnectEnvironment,
     closeAllTunnels,
-    markTunnelsUnverified,
   });
 });
 

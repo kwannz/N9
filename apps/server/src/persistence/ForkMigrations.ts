@@ -40,6 +40,14 @@ export const forkMigrations: ReadonlyArray<ForkMigration> = [
   ],
   ["F014_RoomMemberHeartbeat", () => import("./ForkMigrations/F014_RoomMemberHeartbeat.ts")],
   ["F015_RoomPosts", () => import("./ForkMigrations/F015_RoomPosts.ts")],
+  [
+    "F016_ScheduledTaskLinkOrigin",
+    () => import("./ForkMigrations/F016_ScheduledTaskLinkOrigin.ts"),
+  ],
+  ["F017_WorkflowRunLinkOrigin", () => import("./ForkMigrations/F017_WorkflowRunLinkOrigin.ts")],
+  ["F018_ScheduledTaskAutoPause", () => import("./ForkMigrations/F018_ScheduledTaskAutoPause.ts")],
+  ["F019_TriggerAddressChanges", () => import("./ForkMigrations/F019_TriggerAddressChanges.ts")],
+  ["F020_FolderTrust", () => import("./ForkMigrations/F020_FolderTrust.ts")],
 ];
 
 const forkMigrationId = (name: string): number => {

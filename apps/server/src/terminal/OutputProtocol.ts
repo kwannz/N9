@@ -1,4 +1,5 @@
 import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   ORCHESTRATION_V2_WS_METHODS,
   type TerminalAttachStreamEvent,
   type TerminalEvent,
@@ -167,6 +168,9 @@ export function withOutputWindow(
 }
 
 const MAX_QUEUED_OUTPUT = 8 * 1024 * 1024;
+// A link this far behind would show Ctrl-C only after the whole backlog. Once that holds more
+// output than a client keeps, fresh history replaces it.
+const MAX_OUTPUT_LAG_NANOS = 500_000_000n;
 // Output arriving within this window after an emission coalesces into one event, keeping
 // idle keystroke echo immediate while cutting per-chunk JSON framing during bursts.
 const OUTPUT_WINDOW_NANOS = 10_000_000n;
@@ -239,8 +243,10 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
       const ready = yield* Latch.make();
       let pending: Array<A | undefined> = [];
       let sizes: number[] = [];
+      let queuedAt: bigint[] = [];
       let head = 0;
       let queued = 0;
+      let queuedOutput = 0;
       // Pending events other than output; any of them flushes the window early.
       let lifecycle = 0;
       let deadline = 0n;
@@ -253,8 +259,10 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         unsubscribe = null;
         pending = [];
         sizes = [];
+        queuedAt = [];
         head = 0;
         queued = 0;
+        queuedOutput = 0;
         lifecycle = 0;
       };
       const urgent = () => lifecycle > 0 || queued >= MAX_PENDING_BYTES;
@@ -271,8 +279,10 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
                 const size = queuedSize(event);
                 pending.push(event);
                 sizes.push(size);
+                queuedAt.push(clock.monotonicTimeNanosUnsafe());
                 queued += size;
-                if (event.type !== "output") lifecycle += 1;
+                if (event.type === "output") queuedOutput += event.data.length;
+                else lifecycle += 1;
                 // A single snapshot must fit even when history fills the budget.
                 if (queued - sizes[head]! > maxQueued) {
                   release();
@@ -296,7 +306,8 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         const event = pending[head]!;
         pending[head] = undefined;
         head += 1;
-        if (event.type !== "output") lifecycle -= 1;
+        if (event.type === "output") queuedOutput -= event.data.length;
+        else lifecycle -= 1;
         return event;
       };
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
@@ -310,6 +321,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         if (head * 2 >= pending.length) {
           pending = pending.slice(head);
           sizes = sizes.slice(head);
+          queuedAt = queuedAt.slice(head);
           head = 0;
         }
         return coalesceBatch(batch);
@@ -324,6 +336,14 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
           ready.closeUnsafe();
           if (head === pending.length) return ready.await.pipe(Effect.andThen(pull));
           const now = clock.monotonicTimeNanosUnsafe();
+          if (
+            resync &&
+            queuedOutput > DEFAULT_MAX_TERMINAL_BUFFER_BYTES &&
+            now - queuedAt[head]! > MAX_OUTPUT_LAG_NANOS
+          ) {
+            release();
+            return listen(resync).pipe(Effect.andThen(pull));
+          }
           if (now >= deadline || urgent()) {
             deadline = now + OUTPUT_WINDOW_NANOS;
             return Effect.succeed(takeBatch());

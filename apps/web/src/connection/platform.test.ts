@@ -125,6 +125,21 @@ function makeBridge(
 }
 
 describe("desktop SSH pairing", () => {
+  it.effect("keeps retrying a failed host whose name contains the word cancel", () =>
+    Effect.gen(function* () {
+      const stderr = "ssh: connect to host cancel-box port 22: Connection refused";
+      const bridge = {
+        ensureSshEnvironment: async () => {
+          throw new Error(`Error invoking remote method 'x': SshCommandError: ${stderr}`);
+        },
+      } as unknown as DesktopBridge;
+      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+      expect(error._tag).toBe("ConnectionTransientError");
+      expect(error.message).toContain("Check the address and port");
+      expect(error.message).toContain(stderr);
+    }),
+  );
+
   it.effect(
     "releases the tunnel without consuming the credential when adding a route to a different machine",
     () =>

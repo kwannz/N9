@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { it as effectIt } from "@effect/vitest";
+import * as fc from "fast-check";
 import { expect, it, vi } from "vite-plus/test";
 
 const { device, registry, phaseAtom, configAtom, runAttachmentUploadCycle } = vi.hoisted(() => ({
@@ -225,3 +226,73 @@ effectIt.effect("keeps an unsent chat and its files when the system clears cache
     expect(device.data.has(pastePath("old"))).toBe(false);
   }),
 );
+
+it("∀ picks, removals and sends: an app killed at any point reopens with what no server confirmed", async () => {
+  const environmentId = EnvironmentId.make("env");
+  const steps = fc.array(fc.constantFrom("pick", "remove", "send", "confirm", "refuse"), {
+    minLength: 1,
+    maxLength: 10,
+  });
+  await fc.assert(
+    fc.asyncProperty(steps, async (events) => {
+      device.cache.clear();
+      device.data.clear();
+      registry.current = AtomRegistry.make();
+      vi.resetModules();
+      let app = await import("./composerAttachments.ts");
+      const inFlight: Array<{ ids: ReadonlyArray<string>; settle: (ok: boolean) => void }> = [];
+      const expected = new Set<string>();
+      for (const [index, event] of events.entries()) {
+        const drafted = app.readDraftAttachments("key");
+        if (event === "pick") {
+          const id = `photo-${index}`;
+          device.cache.set(`${id}.jpg`, id);
+          app.restoreDraftAttachments("key", environmentId, [
+            ...drafted,
+            {
+              id,
+              kind: "image",
+              path: `${id}.jpg`,
+              name: id,
+              mimeType: "image/jpeg",
+              sizeBytes: 1,
+              width: 1,
+              height: 1,
+              thumbnailPath: "",
+            },
+          ]);
+          expected.add(id);
+        } else if (event === "remove" && drafted[0]) {
+          app.removeDraftAttachment("key", environmentId, drafted[0].id);
+          expected.delete(drafted[0].id);
+        } else if (event === "send" && drafted.length > 0) {
+          const release = app.takeDraftAttachments("key", environmentId, drafted);
+          inFlight.push({
+            ids: drafted.map((attachment) => attachment.id),
+            settle: (ok) => {
+              release();
+              if (ok) app.discardAttachmentFiles(drafted);
+              else app.restoreDraftAttachments("key", environmentId, drafted);
+            },
+          });
+        } else if (event === "confirm" || event === "refuse") {
+          const sent = inFlight.shift();
+          sent?.settle(event === "confirm");
+          if (event === "confirm") for (const id of sent?.ids ?? []) expected.delete(id);
+        }
+      }
+      // The mocked files answer in microtasks, so this lets every queued save finish.
+      for (let turn = 0; turn < 200; turn++) await Promise.resolve();
+      // The system may clear the cache before the app opens again.
+      device.cache.clear();
+      registry.current = AtomRegistry.make();
+      vi.resetModules();
+      app = await import("./composerAttachments.ts");
+      await app.loadDraftAttachments();
+      const reopened = app.readDraftAttachments("key").map((attachment) => attachment.id);
+      expect(new Set(reopened)).toEqual(expected);
+      for (const id of expected) expect(device.data.get(`${id}.jpg`)).toBe(id);
+    }),
+    { numRuns: 25 },
+  );
+});

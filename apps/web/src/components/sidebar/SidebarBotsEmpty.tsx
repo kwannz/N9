@@ -77,6 +77,10 @@ export function SidebarBotsEmpty(props: {
           });
           return;
         }
+        // The user dismissed the pre-send preview; do nothing.
+        if (result.reason === "cancelled") {
+          return;
+        }
         openUrl(result.fallbackUrl);
         toastManager.add({
           type: "warning",

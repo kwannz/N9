@@ -1,3 +1,7 @@
+import {
+  autoPauseText,
+  runErrorBesidePause,
+} from "@n9tools/client-runtime/scheduled-task-auto-pause";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@n9tools/client-runtime/contract-labels";
 import {
@@ -232,13 +236,18 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
                 {task.blockedByPolicy}
               </Text>
             ) : null}
-            {!task.lastRunError ? null : task.lastRunStatus === "skipped" ? (
+            {task.autoPause ? (
+              <Text fontSize={14} color={theme.danger} numberOfLines={4}>
+                {autoPauseText(task.autoPause, m)}
+              </Text>
+            ) : null}
+            {!runErrorBesidePause(task) ? null : task.lastRunStatus === "skipped" ? (
               <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                {m(msg`Last run skipped: ${{ error: task.lastRunError }}`)}
+                {m(msg`Last run skipped: ${{ error: task.lastRunError ?? "" }}`)}
               </Text>
             ) : (
               <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
+                {m(msg`Last run failed: ${{ error: task.lastRunError ?? "" }}`)}
               </Text>
             )}
           </Pressable>
@@ -1254,6 +1263,7 @@ function ScheduledTaskEditor(props: {
             {m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
           </Text>
           <Switch
+            label={m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
             value={draft.enabled}
             disabled={disabled}
             onChange={(enabled) => updateDraft((current) => ({ ...current, enabled }))}
@@ -1403,6 +1413,8 @@ function WebhookFilterRows(props: {
               {m(msg`Filter ${{ number: index + 1 }}`)}
             </Text>
             <Pressable
+              accessibilityLabel={m(msg`Remove filter ${{ number: index + 1 }}`)}
+              disabled={props.disabled === true}
               onPress={() => {
                 if (!props.disabled)
                   props.onChange((filters) => removeWebhookFilterDraft(filters, filter.id));

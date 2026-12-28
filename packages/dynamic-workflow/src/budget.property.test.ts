@@ -197,6 +197,8 @@ it("lets cached concurrent calls hit the log after a replayed sibling spends the
   const first = await runWorkflow({
     script: source,
     budgetTotal: 10,
+    // Both start before either spends; the default follows the machine's cores.
+    maxConcurrency: 2,
     agentPort: {
       async agent(request) {
         return { status: "ok", value: `echo:${request.prompt}`, usage: { totalTokens: 10 } };

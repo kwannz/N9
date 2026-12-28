@@ -67,6 +67,11 @@ export interface McpProviderSessionConfig {
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
   /** True while a delegated task this thread started will wake it with its result. */
   readonly hasPendingWake?: Effect.Effect<boolean>;
+  /**
+   * True while the user has this thread's canvas open, which adds tools to N9's MCP server. An
+   * adapter whose agent reads its tools once compares it before a turn and reconnects.
+   */
+  readonly canvasOpen?: Effect.Effect<boolean>;
   /** The user's servers and skill switches; absent means none. */
   readonly tools?: McpProviderSessionTools;
   /**

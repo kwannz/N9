@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- in-memory PassThrough streams stand in for the bridge's stdio
 import * as NodeStream from "node:stream";
+import { withN9EnvAliases } from "@n9tools/shared/n9Env";
 
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -40,11 +41,11 @@ describe("AcpMcpStdioBridge", () => {
         process.env = originalEnvironment;
       },
     };
-    process.env = {
+    process.env = withN9EnvAliases({
       ...originalEnvironment,
       N9_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
       N9_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
-    };
+    });
     const structuredContent = { taskId: "task-1", status: "failed" };
     const explanation = { type: "text", text: "The command failed." };
     const image = { type: "image", data: "image-data", mimeType: "image/png" };
@@ -88,11 +89,11 @@ describe("AcpMcpStdioBridge", () => {
         process.env = originalEnvironment;
       },
     };
-    process.env = {
+    process.env = withN9EnvAliases({
       ...originalEnvironment,
       N9_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
       N9_ACP_MCP_AUTHORIZATION: "Bearer bridge-test",
-    };
+    });
     const calls: Array<unknown> = [];
     using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "DELETE") return new Response(null, { status: 204 });

@@ -42,7 +42,8 @@ export type ConnectionRecoveryAction =
   | "restart_device_app"
   | "pair_again"
   | "sign_out_and_in"
-  | "check_permissions";
+  | "check_permissions"
+  | "check_ssh";
 
 export interface ConnectionDiagnosisHop {
   readonly hop: ConnectionHop;
@@ -146,6 +147,8 @@ function headline(
       return resolve(msg`${{ host }} is waiting for someone to approve this device`);
     case "outdated":
       return resolve(msg`${{ host }} runs an older N9`);
+    case "other_environment":
+      return resolve(msg`Another N9 install answers at ${{ host }}'s address`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "session_expired":
@@ -181,6 +184,8 @@ function headline(
       return resolve(msg`${{ host }}'s tunnel refused the connection`);
     case "timeout":
       return resolve(msg`${{ host }} did not answer in time`);
+    case "ssh":
+      return resolve(msg`N9 could not set up ${{ host }} over SSH`);
     case "unknown":
     case null:
       break;
@@ -245,6 +250,15 @@ function steps(
     }
     case "outdated":
       return [resolve(msg`Update N9 on ${{ host }}.`)];
+    case "other_environment":
+      return [
+        resolve(
+          msg`Check that this address still belongs to ${{ host }}. It can change hands, for example on another network.`,
+        ),
+        resolve(
+          msg`If N9 was reinstalled on ${{ host }}, remove it from this device and add it again.`,
+        ),
+      ];
     case "clock_skew":
       return [
         resolve(
@@ -324,6 +338,8 @@ function steps(
     case "timeout":
     case "unknown":
       return [resolve(msg`Make sure ${{ host }} is awake and online.`), checkHost];
+    case "ssh":
+      return failure === null ? [] : [failure.detail.split("\n\n", 1)[0]!];
     case null:
       break;
   }
@@ -397,6 +413,7 @@ function helpSection(
     case "dpop_proof_rejected":
     case "not_linked":
     case "tunnel_not_enabled":
+    case "other_environment":
       return "sign-in-account-or-link-problems";
     case "relay_error":
       return "n9-connect-returned-an-error";
@@ -412,6 +429,7 @@ function helpSection(
     case "refused":
     case "timeout":
     case "unknown":
+    case "ssh":
       return "the-n9-connect-address-does-not-resolve-or-answer";
     case null:
       break;
@@ -456,6 +474,7 @@ function degradedLevel(
     case "dpop_proof_rejected":
     case "not_linked":
     case "tunnel_not_enabled":
+    case "other_environment":
       return "blocked";
     case "released":
     case "tunnel_down":
@@ -466,6 +485,7 @@ function degradedLevel(
     case "refused":
     case "timeout":
     case "unknown":
+    case "ssh":
       return "unreachable";
     case null:
       break;
@@ -505,6 +525,8 @@ function recoveryActions(
       return ["approve_device", "retry"];
     case "outdated":
       return ["update_host"];
+    case "other_environment":
+      return ["pair_again"];
     case "clock_skew":
       return ["fix_clock"];
     case "session_expired":
@@ -535,6 +557,8 @@ function recoveryActions(
     case "timeout":
     case "unknown":
       return ["wake_host", "check_host_connect"];
+    case "ssh":
+      return ["check_ssh", "retry"];
     case null:
       break;
   }

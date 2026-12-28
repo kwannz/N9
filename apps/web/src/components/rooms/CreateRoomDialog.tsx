@@ -26,6 +26,7 @@ import {
 import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { NoAgentNotice, useRoomLacksAgent } from "./NoAgentNotice";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 
@@ -100,9 +101,15 @@ export function CreateRoomDialog(props: {
     null;
   const otherProjects = projects.filter((project) => project.id !== home?.id);
   const folders = moreFolders.filter((folder) => folder !== home?.id);
+  const lacksAgent = useRoomLacksAgent(props.environmentId, home?.id ?? null);
   const limit = Number.parseInt(handoffLimit, 10);
   const valid =
-    name.trim().length > 0 && home !== null && Number.isFinite(limit) && limit >= 0 && !submitting;
+    !lacksAgent &&
+    name.trim().length > 0 &&
+    home !== null &&
+    Number.isFinite(limit) &&
+    limit >= 0 &&
+    !submitting;
 
   const resetAndClose = () => {
     if (submitting) return;
@@ -281,6 +288,9 @@ export function CreateRoomDialog(props: {
                 <T>Bot-to-bot handoffs pause the room at this count.</T>
               </span>
             </label>
+            {lacksAgent ? (
+              <NoAgentNotice environmentId={props.environmentId} onLeave={resetAndClose} />
+            ) : null}
             {error !== null ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}

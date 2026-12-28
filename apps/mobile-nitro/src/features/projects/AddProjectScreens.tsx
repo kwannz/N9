@@ -1047,7 +1047,15 @@ export function AddProjectNewScreen() {
                     ? getNewProjectRepository(publishTarget, pathPreview)
                     : (publishTarget.owner ?? publishTarget.definition.label)
                 }
-                accessory={<Switch value={publishes} onChange={setPublishes} />}
+                accessory={
+                  <Switch
+                    label={m(
+                      msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
+                    )}
+                    value={publishes}
+                    onChange={setPublishes}
+                  />
+                }
                 onPress={() => setPublishes((current) => !current)}
               />
               {publishes && publishTargets.length > 1

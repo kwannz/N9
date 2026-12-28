@@ -1,11 +1,13 @@
 // 职责：优先从受信 R2 镜像、回退 GitHub Releases 下载、校验并原子安装锁定版本的 n9 运行时。
 // 边界：只依赖共享 cliRelease 解析出的受信 Feed、SHA256SUMS 与本地文件系统；不重复维护环境变量优先级逻辑。
 // 不变量：显式 Feed 或重定向跨域一律 fail-closed；默认模式允许 404/5xx/超时/校验和不匹配（如认证页）回退并重新校验 HTTPS SHA256SUMS。
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Digest hashes only whole buffers; an archive is hashed as it arrives.
+import * as NodeCrypto from "node:crypto";
+
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -51,7 +53,6 @@ const PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT = Duration.minutes(1);
 const PINNED_RUNTIME_DOWNLOAD_RATE_WINDOW_MILLIS = Duration.toMillis(Duration.seconds(60));
 const PINNED_RUNTIME_DOWNLOAD_MINIMUM_BYTES_PER_WINDOW = 3 * 1024 * 1024;
 const TRICKLE_DESCRIPTION = "download stayed below the minimum throughput";
-const PINNED_RUNTIME_ARCHIVE_FILE = "n9-runtime-archive";
 // Separate layers share one install lock across this process.
 const pinnedRuntimeInstallLock = Semaphore.makeUnsafe(1);
 
@@ -176,18 +177,66 @@ const isTrickle = (
 
 const CONTENT_RANGE = /^bytes (\d+)-\d+\/(\d+|\*)$/;
 
-const concatChunks = (
-  chunks: ReadonlyArray<Uint8Array>,
-  length: number,
-): Uint8Array<ArrayBuffer> => {
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+/** The bytes a download holds between attempts, so a resume asks only for the rest. */
+interface HeldBytes {
+  readonly size: () => number;
+  readonly append: (chunk: Uint8Array) => Effect.Effect<void, PinnedRuntimeInstallError>;
+  readonly clear: Effect.Effect<void, PinnedRuntimeInstallError>;
+}
+
+const heldInMemory = () => {
+  let bytes = Buffer.alloc(0);
+  return {
+    size: () => bytes.byteLength,
+    append: (chunk: Uint8Array) =>
+      Effect.sync(() => {
+        bytes = Buffer.concat([bytes, chunk]);
+      }),
+    clear: Effect.sync(() => {
+      bytes = Buffer.alloc(0);
+    }),
+    text: () => bytes.toString("utf8"),
+  };
 };
+
+/**
+ * An archive is hundreds of megabytes, and a remote update downloads it inside the server, so
+ * holding it in memory got the server killed on a small host. It goes to disk as it arrives.
+ */
+const heldOnDisk = Effect.fnUntraced(function* (fs: FileSystem.FileSystem, filePath: string) {
+  const toError = (cause: unknown) =>
+    new PinnedRuntimeInstallError({
+      step: "writing the N9 release archive",
+      feedFallback: false,
+      cause,
+    });
+  const file = yield* fs.open(filePath, { flag: "w" }).pipe(Effect.mapError(toError));
+  let hash = NodeCrypto.createHash("sha256");
+  let size = 0;
+  return {
+    size: () => size,
+    append: (chunk: Uint8Array) =>
+      file.writeAll(chunk).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            hash.update(chunk);
+            size += chunk.byteLength;
+          }),
+        ),
+        Effect.mapError(toError),
+      ),
+    clear: file.truncate(0).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          hash = NodeCrypto.createHash("sha256");
+          size = 0;
+        }),
+      ),
+      Effect.mapError(toError),
+    ),
+    sha256: () => hash.copy().digest("hex"),
+  };
+});
 
 const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(function* (
   httpClient: HttpClient.HttpClient,
@@ -196,32 +245,28 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
   step: string,
   // Only a digest-checked asset resumes; anything else restarts at byte 0 on each retry.
   resume: boolean,
+  // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
+  held: HeldBytes,
   onProgress?: (progress: PinnedRuntimeProgress) => void,
   headers?: Readonly<Record<string, string>>,
 ) {
-  // Bytes from earlier attempts outlive the retry so a stalled download resumes with Range.
-  let chunks: Array<Uint8Array> = [];
-  let received = 0;
   // Bound stalls and unusable trickles while holding the install lock; a transfer that keeps
   // receiving bytes at a usable rate finishes regardless of its total duration.
-  return yield* Effect.suspend(() => {
-    if (!resume) {
-      chunks = [];
-      received = 0;
-    }
+  yield* Effect.gen(function* () {
+    if (!resume) yield* held.clear;
     let request = HttpClientRequest.get(url);
     if (headers !== undefined) {
       request = HttpClientRequest.setHeaders(request, headers);
     }
-    if (received > 0) {
-      request = HttpClientRequest.setHeader(request, "range", `bytes=${received}-`);
+    if (held.size() > 0) {
+      request = HttpClientRequest.setHeader(request, "range", `bytes=${held.size()}-`);
     }
-    return httpClient.execute(request);
+    return yield* httpClient.execute(request);
   }).pipe(
     // A resume answered 416 has nothing after the held bytes to send; the archive
     // checksum decides whether they are the whole file.
     Effect.filterOrElse(
-      (response) => received > 0 && response.status === 416,
+      (response) => held.size() > 0 && response.status === 416,
       HttpClientResponse.filterStatusOk,
     ),
     Effect.timeout(PINNED_RUNTIME_DOWNLOAD_STALL_TIMEOUT),
@@ -237,14 +282,13 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
             feedFallback: false,
           });
         }
-        if (response.status === 416) return concatChunks(chunks, received);
+        if (response.status === 416) return;
         const contentRange =
           response.status === 206
             ? CONTENT_RANGE.exec(response.headers["content-range"] ?? "")
             : null;
-        if (response.status === 206 && Number(contentRange?.[1]) !== received) {
-          chunks = [];
-          received = 0;
+        if (response.status === 206 && Number(contentRange?.[1]) !== held.size()) {
+          yield* held.clear;
           return yield* new HttpClientError.HttpClientError({
             reason: new HttpClientError.DecodeError({
               request: response.request,
@@ -254,15 +298,13 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
           });
         }
         // Reconnecting a trickle only helps when the held bytes carry over.
-        const checkThroughput = resume && (contentRange !== null || received === 0);
-        if (contentRange === null) {
-          chunks = [];
-          received = 0;
-        }
+        const checkThroughput = resume && (contentRange !== null || held.size() === 0);
+        if (contentRange === null) yield* held.clear;
         const length = Number(
           contentRange === null ? response.headers["content-length"] : contentRange[2],
         );
         const total = Number.isFinite(length) && length > 0 ? length : undefined;
+        let received = held.size();
         onProgress?.({ stage: "download", received, total });
         const attemptStart = received;
         // The window starts at the first byte, so the retry backoff is not charged to the link.
@@ -276,8 +318,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
           }),
           Stream.runForEach((chunk) =>
             Effect.gen(function* () {
-              chunks.push(chunk);
-              received += chunk.byteLength;
+              yield* held.append(chunk);
+              received = held.size();
               onProgress?.({ stage: "download", received, total });
               // Only a lengthless response can end on a chunk that closes a slow window
               // with nothing left to send, so its verdict waits for the next byte.
@@ -328,7 +370,6 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
         if (total === undefined && received > 0) {
           onProgress?.({ stage: "download", received, total: received });
         }
-        return concatChunks(chunks, received);
       }),
     ),
     Effect.retry({ while: isTrickle }),
@@ -360,6 +401,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
     fileName: string,
     step: string,
     resume: boolean,
+    held: HeldBytes,
     onProgress?: (progress: PinnedRuntimeProgress) => void,
   ) {
     return yield* fetchReleaseAsset(
@@ -368,6 +410,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
       feedBaseUrl,
       step,
       resume,
+      held,
       onProgress,
     );
   },
@@ -376,6 +419,7 @@ const fetchNamedReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_named_relea
 const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(function* (
   input: PinnedRuntimeInstallInput,
   feedBaseUrl: string,
+  archivePath: string,
 ) {
   const platformKey = cliArchivePlatformKey(input.platform, input.arch);
   if (platformKey === undefined) {
@@ -386,46 +430,29 @@ const downloadArchive = Effect.fn("cloud.pinned_runtime.download_archive")(funct
   }
   input.onProgress?.({ stage: "download", received: 0, total: undefined });
   const { fileName, expected } = yield* publishedArchive(input, feedBaseUrl, platformKey);
-  const archive = yield* fetchNamedReleaseAsset(
+  const archive = yield* heldOnDisk(input.fs, archivePath);
+  yield* fetchNamedReleaseAsset(
     input,
     feedBaseUrl,
     fileName,
     "downloading the N9 release archive",
     true,
+    archive,
     input.onProgress,
   );
   input.onProgress?.({ stage: "verify" });
-  const digest = yield* Effect.tryPromise({
-    try: () => crypto.subtle.digest("SHA-256", archive),
-    catch: (cause) =>
-      new PinnedRuntimeInstallError({
-        step: "verifying the N9 release archive",
-        feedFallback: false,
-        cause,
-      }),
-  });
-  if (Hex.encode(new Uint8Array(digest)) !== expected) {
+  if (archive.sha256() !== expected) {
     return yield* new PinnedRuntimeInstallError({
       step: "verifying the N9 release archive checksum",
     });
   }
-  return archive;
-});
+}, Effect.scoped);
 
 const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(function* (
   input: PinnedRuntimeInstallInput,
   stagingDir: string,
-  archive: Uint8Array,
+  archivePath: string,
 ) {
-  const { fs, path } = input;
-  const archivePath = path.join(stagingDir, PINNED_RUNTIME_ARCHIVE_FILE);
-  yield* fs
-    .writeFile(archivePath, archive)
-    .pipe(
-      Effect.mapError(
-        (cause) => new PinnedRuntimeInstallError({ step: "writing the N9 release archive", cause }),
-      ),
-    );
   input.onProgress?.({ stage: "extract" });
   const extractStep = "extracting the N9 release archive";
   // Strip the archive's stem directory so the executable lands at <versionDir>/n9.
@@ -448,7 +475,7 @@ const installFromArchive = Effect.fn("cloud.pinned_runtime.install_archive")(fun
           }),
       ),
     );
-  yield* fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
+  yield* input.fs.remove(archivePath, { force: true }).pipe(Effect.ignore);
 });
 
 /** The release's archive for this machine and its checksum; fails when the release lists none. */
@@ -458,14 +485,16 @@ const publishedArchive = Effect.fn("cloud.pinned_runtime.published_archive")(fun
   platformKey: CliArchivePlatformKey,
 ) {
   const fileName = cliArchiveFileName(input.version, platformKey);
-  const checksumsBytes = yield* fetchNamedReleaseAsset(
+  const checksumsFile = heldInMemory();
+  yield* fetchNamedReleaseAsset(
     input,
     feedBaseUrl,
     CLI_RELEASE_CHECKSUMS_FILE,
     "downloading the N9 release checksums",
     false,
+    checksumsFile,
   );
-  const checksums = parseChecksums(new TextDecoder().decode(checksumsBytes));
+  const checksums = parseChecksums(checksumsFile.text());
   const expected = checksums.get(fileName);
   if (expected === undefined) {
     return yield* new PinnedRuntimeInstallError({
@@ -598,11 +627,28 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
         }),
     ),
   );
-  // Downloads are buffered in memory and can take hours; staging only once they finish keeps a
-  // staging directory's age a sign of abandonment for prunes in other processes.
-  const archive = yield* runAcrossFeedCandidates(feedCandidates, (feedBaseUrl) =>
-    downloadArchive(input, feedBaseUrl),
+  // Each write renews the file's age, so prunes in other processes leave a download that takes
+  // hours alone and clear one a crash left behind, as they do staging directories.
+  const archivePath = input.path.join(
+    versionsDir,
+    `${PINNED_RUNTIME_STAGING_PREFIX}archive-${NodeCrypto.randomUUID()}`,
   );
+  return yield* runAcrossFeedCandidates(feedCandidates, (feedBaseUrl) =>
+    downloadArchive(input, feedBaseUrl, archivePath),
+  ).pipe(
+    Effect.andThen(publishFromArchive(input, paths, archivePath)),
+    Effect.ensuring(fs.remove(archivePath, { force: true }).pipe(Effect.ignore)),
+  );
+});
+
+/** Unpacks, validates and publishes a verified archive; nothing is left behind on failure. */
+const publishFromArchive = Effect.fn("cloud.pinned_runtime.publish")(function* (
+  input: PinnedRuntimeInstallInput,
+  paths: PinnedRuntimePaths,
+  archivePath: string,
+) {
+  const { fs } = input;
+  const versionsDir = input.path.dirname(paths.versionDir);
   const stagingDir = yield* fs
     .makeTempDirectory({
       directory: versionsDir,
@@ -624,7 +670,7 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
   };
 
   return yield* Effect.gen(function* () {
-    yield* installFromArchive(input, stagingDir, archive);
+    yield* installFromArchive(input, stagingDir, archivePath);
 
     input.onProgress?.({ stage: "validate" });
     yield* input.validate(stagingPaths);

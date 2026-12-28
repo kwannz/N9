@@ -471,8 +471,13 @@ export class SessionStore extends Context.Service<
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
     ) => Effect.Effect<void, SessionCredentialVerificationError>;
+    /** False once `awaitInvalidation` would complete: a renewed session still counts as active. */
+    readonly isActive: (
+      sessionId: AuthSessionId,
+    ) => Effect.Effect<boolean, SessionCredentialVerificationError>;
     readonly revoke: (
       sessionId: AuthSessionId,
+      options?: Pick<AuthSessions.RevokeAuthSessionInput, "endedBy">,
     ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
@@ -1220,12 +1225,13 @@ const make = Effect.gen(function* () {
   );
 
   const revoke: SessionStore["Service"]["revoke"] = Effect.fn("SessionStore.revoke")(
-    function* (sessionId) {
+    function* (sessionId, options) {
       const revokedAt = yield* DateTime.now;
       const revoked = yield* authSessions
         .revoke({
           sessionId,
           revokedAt,
+          ...options,
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
@@ -1295,11 +1301,12 @@ const make = Effect.gen(function* () {
     return revokedSessionIds.length;
   });
 
-  const awaitInvalidation = Effect.fn(function* (
+  /** Whether the session admits its holder now, or with `until: "ended"`, waits until it does not. */
+  const followSession = Effect.fnUntraced(function* (
     sessionId: AuthSessionId,
+    until: "checked" | "ended",
     proofKeyThumbprint?: string,
   ) {
-    if (sessionId === OPEN_ACCESS_SESSION_ID) return yield* Effect.never;
     return yield* Effect.scoped(
       Effect.gen(function* () {
         // Subscribe before reading: revocation can race with the WebSocket upgrade.
@@ -1313,7 +1320,7 @@ const make = Effect.gen(function* () {
               ),
             );
         const original = yield* readRow(sessionId);
-        if (Option.isNone(original)) return;
+        if (Option.isNone(original)) return false;
         // Media tickets carry no proof key, so their streams follow the session's own.
         const renewalKey =
           proofKeyThumbprint ??
@@ -1339,13 +1346,16 @@ const make = Effect.gen(function* () {
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
-          if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) {
+            return false;
+          }
           // Renewal moves a session's expiry in place, so the snapshot can be stale.
           const currentRow = rows.at(-1);
           if (currentRow !== undefined && Option.isSome(currentRow)) current = currentRow.value;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
+            if (until === "checked") return true;
             yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
@@ -1360,7 +1370,7 @@ const make = Effect.gen(function* () {
           }
           const successorId =
             renewalKey === undefined ? undefined : latestSessionByProofKey.get(renewalKey);
-          if (successorId === undefined || successorId === current.sessionId) return;
+          if (successorId === undefined || successorId === current.sessionId) return false;
           const successor = yield* readRow(successorId);
           // The socket keeps its original scopes, so the renewal must still grant all of them.
           if (
@@ -1368,7 +1378,7 @@ const make = Effect.gen(function* () {
             successor.value.subject !== original.value.subject ||
             !original.value.scopes.every((scope) => successor.value.scopes.includes(scope))
           ) {
-            return;
+            return false;
           }
           chain.push(successorId);
           current = successor.value;
@@ -1376,6 +1386,18 @@ const make = Effect.gen(function* () {
       }),
     );
   });
+
+  const awaitInvalidation: SessionStore["Service"]["awaitInvalidation"] = Effect.fn(
+    "SessionStore.awaitInvalidation",
+  )(function* (sessionId, proofKeyThumbprint) {
+    if (sessionId === OPEN_ACCESS_SESSION_ID) return yield* Effect.never;
+    yield* followSession(sessionId, "ended", proofKeyThumbprint);
+  });
+
+  const isActive: SessionStore["Service"]["isActive"] = (sessionId) =>
+    sessionId === OPEN_ACCESS_SESSION_ID
+      ? Effect.succeed(true)
+      : followSession(sessionId, "checked").pipe(Effect.withSpan("SessionStore.isActive"));
 
   return SessionStore.of({
     cookieName,
@@ -1388,6 +1410,7 @@ const make = Effect.gen(function* () {
     verifyWebSocketToken,
     listActive,
     awaitInvalidation,
+    isActive,
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },

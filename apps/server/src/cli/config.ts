@@ -439,6 +439,14 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     },
   );
 
+  // Raw traces, metrics and logs carry paths, SQL and host names. They may go to a collector the
+  // user runs, never to Berserk, which gets only the listed fields (telemetry/telemetryFields.ts).
+  const ownCollector = (url: string | undefined) =>
+    // A trailing dot names the same host. What is not a URL cannot be sent to, so it passes as is.
+    url !== undefined && /(?:^|\.)berserkapi\.com\.*$/iu.test(URL.parse(url)?.hostname ?? "")
+      ? undefined
+      : url;
+
   const config: ServerConfig.ServerConfig["Service"] = {
     logLevel,
     traceMinLevel: env.traceMinLevel,
@@ -447,9 +455,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     traceMaxBytes: env.traceMaxBytes,
     traceMaxFiles: env.traceMaxFiles,
     // Respect explicitly configured OTLP endpoints (remains undefined / local-only when unset).
-    otlpTracesUrl: traces?.url,
-    otlpMetricsUrl: metrics?.url,
-    otlpLogsUrl: logs?.url,
+    otlpTracesUrl: ownCollector(traces?.url),
+    otlpMetricsUrl: ownCollector(metrics?.url),
+    otlpLogsUrl: ownCollector(logs?.url),
     otlpTracesExport: traces?.export ?? signalExport,
     otlpMetricsExport: metrics?.export ?? signalExport,
     otlpLogsExport: logs?.export ?? signalExport,

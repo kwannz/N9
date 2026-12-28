@@ -117,6 +117,22 @@ The code runs in one window and the nodes live in another, so:
   webview that moves. `BrowserSurfaceSlot` does not present it in a pop-out; it offers the way
   back instead.
 
+## Workspace modes
+
+A thread shows its conversation, the AgentBot workspace, or the canvas
+([`WorkspaceModeHost.tsx`](../../apps/web/src/components/chat/WorkspaceModeHost.tsx)). Exactly one
+conversation is live at a time, and leaving it must not rebuild it, so the one left behind sits in a
+[`RetainedView`](../../apps/web/src/components/chat/RetainedView.tsx): React `Activity` keeps its DOM
+and state and stops its effects, which ends its subscriptions, listeners and refs.
+
+- AgentBot hides all of `ChatView`. The canvas replaces only the conversation inside it and embeds a
+  chat of the same thread, so the header, terminal and right panel, where diffs open, stay live.
+- Tiptap destroys its editor when effects stop, and the editor it makes on return is empty. Left
+  alone, that saves an empty draft over the real one. Composers are keyed by
+  `ConversationReturnContext`, so they remount from the draft store instead.
+- A view that holds a chat is never rendered under `Suspense`, for the reason given for pop-outs
+  above. The canvas chunk loads first and renders after.
+
 ## React Compiler
 
 The compiler memoizes a component or hook only when it can prove the code follows React's rules.

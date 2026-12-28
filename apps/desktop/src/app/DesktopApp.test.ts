@@ -90,6 +90,7 @@ interface StubbedDesktop {
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
+  readonly closeSshTunnels?: Effect.Effect<void>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
   readonly activationStarted?: Deferred.Deferred<void>;
@@ -98,6 +99,7 @@ interface StubbedDesktop {
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
     const quitting = yield* Ref.make(false);
+    const relaunching = yield* Ref.make(false);
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
@@ -174,6 +176,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
         } as DesktopSnapShot.DesktopSnapShot["Service"]),
         Effect.provideService(DesktopState.DesktopState, {
           quitting,
+          relaunching,
         } as DesktopState.DesktopState["Service"]),
         Effect.provideService(DesktopWindow.DesktopWindow, {
           ensureMain: stub
@@ -235,7 +238,9 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
           Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
-          Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),
+          Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
+            closeAllTunnels: stub.closeSshTunnels ?? Effect.void,
+          }),
           Layer.mock(DesktopSshPasswordPrompts.DesktopSshPasswordPrompts, {}),
           Layer.mock(DesktopTelemetryPublisher.DesktopTelemetryPublisher, {}),
           Layer.mock(DesktopWebLinks.DesktopWebLinks, {}),
@@ -266,7 +271,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
   });
 
 it.effect.each([false])(
-  "stops backends together before flushing history and cancels Linux registration, stop defect=%s",
+  "stops backends and SSH tunnels together before flushing history and cancels Linux registration, stop defect=%s",
   (stopDefect) =>
     Effect.gen(function* () {
       const registrationStarted = yield* Deferred.make<void>();
@@ -276,6 +281,8 @@ it.effect.each([false])(
       const windowStarted = yield* Deferred.make<void>();
       const firstStopStarted = yield* Deferred.make<void>();
       const secondStopStarted = yield* Deferred.make<void>();
+      const sshCloseStarted = yield* Deferred.make<void>();
+      const releaseSshClose = yield* Deferred.make<void>();
       const releaseStops = yield* Deferred.make<void>();
       const historyStarted = yield* Deferred.make<void>();
       const releaseHistory = yield* Deferred.make<void>();
@@ -311,6 +318,9 @@ it.effect.each([false])(
               ),
           },
         ],
+        closeSshTunnels: Deferred.succeed(sshCloseStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseSshClose)),
+        ),
         flushRendererHistory: Deferred.succeed(historyStarted, undefined).pipe(
           Effect.andThen(Deferred.await(releaseHistory)),
           Effect.asVoid,
@@ -332,9 +342,11 @@ it.effect.each([false])(
       yield* shutdown.request;
       yield* Deferred.await(firstStopStarted);
       yield* Deferred.await(secondStopStarted);
+      yield* Deferred.await(sshCloseStarted);
+      yield* Deferred.succeed(releaseStops, undefined);
       assert.isFalse(yield* Deferred.isDone(historyStarted));
       assert.isFalse(yield* shutdown.isComplete);
-      yield* Deferred.succeed(releaseStops, undefined);
+      yield* Deferred.succeed(releaseSshClose, undefined);
       yield* Deferred.await(historyStarted);
       assert.isFalse(yield* shutdown.isComplete);
       yield* Deferred.succeed(releaseHistory, undefined);

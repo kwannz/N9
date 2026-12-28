@@ -41,6 +41,8 @@ export function RoomHeartbeatEditor(props: {
   readonly roomId: RoomId;
   readonly member: RoomMember;
   readonly canEdit: boolean;
+  /** For a caller whose member does not come from the room's own atoms. */
+  readonly onSaved?: () => void;
 }) {
   const m = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -94,6 +96,7 @@ export function RoomHeartbeatEditor(props: {
       return;
     }
     setDraft(null);
+    props.onSaved?.();
   };
 
   const edit = (patch: Partial<RoomMemberHeartbeat>) => {

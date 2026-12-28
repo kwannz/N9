@@ -826,6 +826,50 @@ it.effect("publishes the catalog OpenCode lists after its startup snapshot had s
   }),
 );
 
+it.effect("stops reading a folder's catalog once it may no longer be read", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    let reads = 0;
+    let listed = [model("one")];
+    const read = Effect.sync(() => {
+      reads += 1;
+      return listed;
+    });
+    const events = yield* Queue.unbounded<{ readonly type: string }>();
+    const watch = yield* makeOpenCode2CatalogWatch();
+    const rescans: Array<string> = [];
+    yield* Stream.runForEach(watch.rescans, (cwd) => Effect.sync(() => rescans.push(cwd))).pipe(
+      Effect.forkScoped,
+    );
+    yield* watch.follow("server", Effect.succeed(Stream.fromQueue(events)), read, {
+      cwd: "/repo",
+      mayRead: Effect.sync(() => allowed),
+      settled: listed,
+    });
+    yield* TestClock.adjust("10 seconds");
+    const readsBefore = reads;
+    listed = [model("two")];
+    yield* Queue.offer(events, { type: "model.updated" });
+    yield* TestClock.adjust("10 seconds");
+    NodeAssert.ok(reads > readsBefore);
+    NodeAssert.deepEqual(rescans, ["/repo"]);
+
+    const readsWhileAllowed = reads;
+    allowed = false;
+    yield* Queue.offer(events, { type: "model.updated" });
+    yield* TestClock.adjust("10 seconds");
+    NodeAssert.equal(reads, readsWhileAllowed);
+    NodeAssert.deepEqual(rescans, ["/repo", "/repo"]);
+
+    // Nothing asks about it again until a scan registers it anew.
+    allowed = true;
+    yield* Queue.offer(events, { type: "model.updated" });
+    yield* TestClock.adjust("10 seconds");
+    NodeAssert.equal(reads, readsWhileAllowed);
+    NodeAssert.deepEqual(rescans, ["/repo", "/repo"]);
+  }),
+);
+
 it.effect("keeps the last listed catalog once its server has stopped", () =>
   Effect.gen(function* () {
     const live = [model("live-only")];

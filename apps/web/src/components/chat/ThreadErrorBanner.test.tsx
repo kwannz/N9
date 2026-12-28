@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildGithubErrorIssueUrl,
   dismissThreadErrorBannerForSession,
+  claimPurchasePageForFailure,
   getThreadErrorBannerKey,
   getThreadErrorBannerMessage,
   isThreadErrorBannerDismissedForSession,
@@ -41,6 +42,19 @@ describe("ThreadErrorBanner", () => {
 });
 
 describe("buildGithubErrorIssueUrl", () => {
+  it("opens the purchase page once per failed run", () => {
+    const error = "API Error: 402 insufficient balance";
+    const first = getThreadErrorBannerKey("env:thread", error, "run-1");
+    const second = getThreadErrorBannerKey("env:thread", error, "run-2");
+    expect([first, first, second, second, first].map(claimPurchasePageForFailure)).toEqual([
+      true,
+      false,
+      true,
+      false,
+      false,
+    ]);
+  });
+
   it("redacts secrets and bounds URL length for arbitrary errors", () => {
     const sampleSecret = "sk-test1234567890abcdef";
     const sampleBearer = "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig";

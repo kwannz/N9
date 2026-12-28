@@ -25,6 +25,7 @@ import {
   RoomListResult,
   RoomMemberId,
   RoomPin,
+  RoomOpenDirectChatInput,
   RoomPostMessageInput,
   RoomPostMessageResult,
   RoomRemoveMemberInput,
@@ -44,6 +45,21 @@ import {
   RoomWorkLedger,
 } from "./room.ts";
 import {
+  OpenClawBindMcpChannelInput,
+  OpenClawBot,
+  OpenClawBotInput,
+  OpenClawBotMemory,
+  OpenClawCreateBotInput,
+  OpenClawListBotPluginsInput,
+  OpenClawListBotPluginsResult,
+  OpenClawListBotSchedulesResult,
+  OpenClawListBotsResult,
+  OpenClawSetBotPausedInput,
+  OpenClawUpdateBotIdentityInput,
+  OpenClawUpsertBotScheduleInput,
+  OpenClawWriteBotMemoryInput,
+} from "./openClawBot.ts";
+import {
   AgentMcpServers,
   AgentToolsList,
   AgentToolsListError,
@@ -59,6 +75,11 @@ import {
   McpAppToolInfoInput,
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
+import {
+  CanvasAgentRequest,
+  CanvasReportInput,
+  CanvasSubscribeAgentRequestsInput,
+} from "./mediaCanvas.ts";
 import {
   PeerLink,
   PeerLinkClientPairingInput,
@@ -143,6 +164,11 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
+  AuthChangedTriggerAddressesResult,
+  AuthDismissTriggerAddressInput,
+  AuthTriggerAddressError,
+  AuthTriggerAddressesOnRevokeInput,
+  AuthTriggerAddressesOnRevokeResult,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
@@ -158,7 +184,11 @@ import {
   TaskFolder,
   TaskFolderError,
   WorkspaceAddTaskFolderRepositoryInput,
+  FolderTrust,
+  FolderTrustError,
   WorkspaceApproveLayoutCommandsInput,
+  WorkspaceFolderTrustInput,
+  WorkspaceSetFolderTrustInput,
   WorkspaceLayoutCommandsInput,
   WorkspaceLayoutCommandsResult,
   WorkspaceListFoldersInput,
@@ -631,6 +661,8 @@ export const WS_METHODS = {
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
+  workspaceFolderTrust: "workspace.folderTrust",
+  workspaceSetFolderTrust: "workspace.setFolderTrust",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
@@ -892,6 +924,7 @@ export const WS_METHODS = {
   roomsList: "rooms.list",
   roomsGet: "rooms.get",
   roomsCreate: "rooms.create",
+  roomsOpenDirectChat: "rooms.openDirectChat",
   roomsAddMember: "rooms.addMember",
   roomsRemoveMember: "rooms.removeMember",
   roomsAddFolder: "rooms.addFolder",
@@ -916,6 +949,16 @@ export const WS_METHODS = {
   roomsRemoveBotNote: "rooms.removeBotNote",
   roomsUpdateMemberHeartbeat: "rooms.updateMemberHeartbeat",
   roomsRunHeartbeatNow: "rooms.runHeartbeatNow",
+  openClawListBots: "openClawBots.listBots",
+  openClawCreateBot: "openClawBots.createBot",
+  openClawUpdateBotIdentity: "openClawBots.updateBotIdentity",
+  openClawSetBotPaused: "openClawBots.setBotPaused",
+  openClawReadBotMemory: "openClawBots.readBotMemory",
+  openClawWriteBotMemory: "openClawBots.writeBotMemory",
+  openClawListBotSchedules: "openClawBots.listBotSchedules",
+  openClawUpsertBotSchedule: "openClawBots.upsertBotSchedule",
+  openClawListBotPlugins: "openClawBots.listBotPlugins",
+  openClawBindMcpChannel: "openClawBots.bindMcpChannel",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",
   issueTrackersBindProject: "issueTrackers.bindProject",
@@ -942,11 +985,16 @@ export const WS_METHODS = {
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
+  canvasSubscribeAgentRequests: "canvas.subscribeAgentRequests",
+  canvasReport: "canvas.report",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
+  authTriggerAddressesOnRevoke: "auth.triggerAddressesOnRevoke",
+  authChangedTriggerAddresses: "auth.changedTriggerAddresses",
+  authDismissTriggerAddress: "auth.dismissTriggerAddress",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
 } as const;
 
@@ -1956,6 +2004,12 @@ const WsRoomsCreateRpc = Rpc.make(WS_METHODS.roomsCreate, {
   error: RoomError,
 });
 
+const WsRoomsOpenDirectChatRpc = Rpc.make(WS_METHODS.roomsOpenDirectChat, {
+  payload: RoomOpenDirectChatInput,
+  success: RoomSummary,
+  error: RoomError,
+});
+
 const WsRoomsAddMemberRpc = Rpc.make(WS_METHODS.roomsAddMember, {
   payload: RoomAddMemberInput,
   success: RoomSummary,
@@ -2209,6 +2263,66 @@ const WsRoomsRunHeartbeatNowRpc = Rpc.make(WS_METHODS.roomsRunHeartbeatNow, {
   error: RoomError,
 });
 
+const WsOpenClawListBotsRpc = Rpc.make(WS_METHODS.openClawListBots, {
+  payload: Schema.Struct({}),
+  success: OpenClawListBotsResult,
+  error: RoomError,
+});
+
+const WsOpenClawCreateBotRpc = Rpc.make(WS_METHODS.openClawCreateBot, {
+  payload: OpenClawCreateBotInput,
+  success: OpenClawBot,
+  error: RoomError,
+});
+
+const WsOpenClawUpdateBotIdentityRpc = Rpc.make(WS_METHODS.openClawUpdateBotIdentity, {
+  payload: OpenClawUpdateBotIdentityInput,
+  success: OpenClawBot,
+  error: RoomError,
+});
+
+const WsOpenClawSetBotPausedRpc = Rpc.make(WS_METHODS.openClawSetBotPaused, {
+  payload: OpenClawSetBotPausedInput,
+  success: OpenClawBot,
+  error: RoomError,
+});
+
+const WsOpenClawReadBotMemoryRpc = Rpc.make(WS_METHODS.openClawReadBotMemory, {
+  payload: OpenClawBotInput,
+  success: OpenClawBotMemory,
+  error: RoomError,
+});
+
+const WsOpenClawWriteBotMemoryRpc = Rpc.make(WS_METHODS.openClawWriteBotMemory, {
+  payload: OpenClawWriteBotMemoryInput,
+  success: OpenClawBotMemory,
+  error: RoomError,
+});
+
+const WsOpenClawListBotSchedulesRpc = Rpc.make(WS_METHODS.openClawListBotSchedules, {
+  payload: OpenClawBotInput,
+  success: OpenClawListBotSchedulesResult,
+  error: RoomError,
+});
+
+const WsOpenClawUpsertBotScheduleRpc = Rpc.make(WS_METHODS.openClawUpsertBotSchedule, {
+  payload: OpenClawUpsertBotScheduleInput,
+  success: ScheduledTaskMutationResult,
+  error: RoomError,
+});
+
+const WsOpenClawListBotPluginsRpc = Rpc.make(WS_METHODS.openClawListBotPlugins, {
+  payload: OpenClawListBotPluginsInput,
+  success: OpenClawListBotPluginsResult,
+  error: RoomError,
+});
+
+const WsOpenClawBindMcpChannelRpc = Rpc.make(WS_METHODS.openClawBindMcpChannel, {
+  payload: OpenClawBindMcpChannelInput,
+  success: OpenClawBot,
+  error: RoomError,
+});
+
 /** Every standalone tracker this server ships, each with its connection probed afresh. */
 const WsIssueTrackersListRpc = Rpc.make(WS_METHODS.issueTrackersList, {
   payload: Schema.Struct({}),
@@ -2452,6 +2566,18 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   payload: WorkspaceApproveLayoutCommandsInput,
   success: WorkspaceLayoutCommandsResult,
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
+});
+
+const WsWorkspaceFolderTrustRpc = Rpc.make(WS_METHODS.workspaceFolderTrust, {
+  payload: WorkspaceFolderTrustInput,
+  success: FolderTrust,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsWorkspaceSetFolderTrustRpc = Rpc.make(WS_METHODS.workspaceSetFolderTrust, {
+  payload: WorkspaceSetFolderTrustInput,
+  success: FolderTrust,
+  error: Schema.Union([FolderTrustError, EnvironmentAuthorizationError]),
 });
 
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
@@ -2783,6 +2909,18 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
   success: Schema.Literal(true),
   error: EnvironmentAuthorizationError,
   stream: true,
+});
+
+const WsCanvasSubscribeAgentRequestsRpc = Rpc.make(WS_METHODS.canvasSubscribeAgentRequests, {
+  payload: CanvasSubscribeAgentRequestsInput,
+  success: CanvasAgentRequest,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsCanvasReportRpc = Rpc.make(WS_METHODS.canvasReport, {
+  payload: CanvasReportInput,
+  error: EnvironmentAuthorizationError,
 });
 
 const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
@@ -3364,6 +3502,25 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const triggerAddressError = Schema.Union([AuthTriggerAddressError, EnvironmentAuthorizationError]);
+const WsAuthTriggerAddressesOnRevokeRpc = Rpc.make(WS_METHODS.authTriggerAddressesOnRevoke, {
+  payload: AuthTriggerAddressesOnRevokeInput,
+  success: AuthTriggerAddressesOnRevokeResult,
+  error: triggerAddressError,
+});
+
+const WsAuthChangedTriggerAddressesRpc = Rpc.make(WS_METHODS.authChangedTriggerAddresses, {
+  payload: Schema.Struct({}),
+  success: AuthChangedTriggerAddressesResult,
+  error: triggerAddressError,
+});
+
+const WsAuthDismissTriggerAddressRpc = Rpc.make(WS_METHODS.authDismissTriggerAddress, {
+  payload: AuthDismissTriggerAddressInput,
+  success: AuthChangedTriggerAddressesResult,
+  error: triggerAddressError,
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -3401,6 +3558,7 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsListRpc,
   WsRoomsGetRpc,
   WsRoomsCreateRpc,
+  WsRoomsOpenDirectChatRpc,
   WsRoomsAddMemberRpc,
   WsRoomsRemoveMemberRpc,
   WsRoomsAddFolderRpc,
@@ -3425,6 +3583,16 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsRemoveBotNoteRpc,
   WsRoomsUpdateMemberHeartbeatRpc,
   WsRoomsRunHeartbeatNowRpc,
+  WsOpenClawListBotsRpc,
+  WsOpenClawCreateBotRpc,
+  WsOpenClawUpdateBotIdentityRpc,
+  WsOpenClawSetBotPausedRpc,
+  WsOpenClawReadBotMemoryRpc,
+  WsOpenClawWriteBotMemoryRpc,
+  WsOpenClawListBotSchedulesRpc,
+  WsOpenClawUpsertBotScheduleRpc,
+  WsOpenClawListBotPluginsRpc,
+  WsOpenClawBindMcpChannelRpc,
   WsIssueTrackersListRpc,
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
@@ -3624,6 +3792,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsWorkspaceFolderTrustRpc,
+  WsWorkspaceSetFolderTrustRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
@@ -3680,6 +3850,8 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsPreviewReportStatusRpc,
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
+  WsCanvasSubscribeAgentRequestsRpc,
+  WsCanvasReportRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
@@ -3699,6 +3871,9 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
+  WsAuthTriggerAddressesOnRevokeRpc,
+  WsAuthChangedTriggerAddressesRpc,
+  WsAuthDismissTriggerAddressRpc,
   WsSubscribeResourceTelemetryRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,

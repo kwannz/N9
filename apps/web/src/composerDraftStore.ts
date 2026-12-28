@@ -175,13 +175,17 @@ function mergeDraftRecord<V>(
   local: Readonly<Record<string, V>>,
   baseline: Readonly<Record<string, V>>,
   mergeChanged?: (value: V, previous: V | undefined, stored: V | undefined, key: string) => V,
+  keepsRemoved?: (previous: V, stored: V) => boolean,
 ): Record<string, V> {
   const merged = { ...stored };
   for (const key of new Set([...Object.keys(local), ...Object.keys(baseline)])) {
     if (Equal.equals(local[key], baseline[key])) continue;
     const value = local[key];
-    if (value === undefined) delete merged[key];
-    else merged[key] = mergeChanged?.(value, baseline[key], stored?.[key], key) ?? value;
+    const previous = baseline[key];
+    const saved = stored?.[key];
+    if (value === undefined) {
+      if (!previous || !saved || !keepsRemoved?.(previous, saved)) delete merged[key];
+    } else merged[key] = mergeChanged?.(value, previous, saved, key) ?? value;
   }
   return merged;
 }
@@ -206,6 +210,14 @@ function mergeDraftItems<V extends { readonly id: string }>(
   ];
 }
 
+/** Another tab typed its own message here since this tab's last write. */
+function draftRewrittenByAnotherTab(
+  previous: PersistedComposerThreadDraftState | undefined,
+  saved: PersistedComposerThreadDraftState,
+): boolean {
+  return saved.prompt !== "" && saved.prompt !== (previous?.prompt ?? "");
+}
+
 /** Keeps what another tab saved in this draft wherever this tab did not change it. */
 function mergeComposerDraft(
   draft: PersistedComposerThreadDraftState,
@@ -214,6 +226,12 @@ function mergeComposerDraft(
   cleared: boolean,
 ): PersistedComposerThreadDraftState {
   if (cleared) {
+    if (
+      saved &&
+      !persistedComposerDraftHasUserContent(draft) &&
+      draftRewrittenByAnotherTab(previous, saved)
+    )
+      return saved;
     // A message typed after a send must not gain images another tab saved for the old one.
     return draft.attachments.length > 0 && Equal.equals(draft.attachments, previous?.attachments)
       ? { ...draft, attachments: saved?.attachments ?? [] }
@@ -269,6 +287,7 @@ function mergeComposerDraftStates(
       local.draftsByThreadKey,
       baseline.draftsByThreadKey,
       (draft, previous, saved, key) => mergeComposerDraft(draft, previous, saved, cleared.has(key)),
+      draftRewrittenByAnotherTab,
     ),
     draftThreadsByThreadKey: mergeDraftRecord(
       stored.draftThreadsByThreadKey,
@@ -4974,6 +4993,53 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
 );
 
 composerDraftLoadedState = partializeComposerDraftStoreState(composerDraftStore.getState());
+
+/**
+ * A message sent, or a draft emptied, in another tab leaves the same words in this tab's composer,
+ * where they could be sent twice. Drops such a copy when this tab did not edit it.
+ */
+function dropDraftsEmptiedByAnotherTab(event: StorageEvent): void {
+  if (event.key !== COMPOSER_DRAFT_STORAGE_KEY || !event.oldValue || !event.newValue) return;
+  const baseline = composerDraftLastWrite?.local ?? composerDraftLoadedState;
+  const { draftsByThreadKey } = composerDraftStore.getState();
+  const unedited = Object.entries(draftsByThreadKey).filter(
+    ([key, draft]) =>
+      // A queued message's edit ends on its own when the message is saved.
+      queuedRunEditThreadRef(key) === null &&
+      draft.prompt !== "" &&
+      draft.prompt === baseline?.draftsByThreadKey[key]?.prompt &&
+      !composerDraftHasUserContent({ ...draft, prompt: "" }),
+  );
+  if (baseline === null || unedited.length === 0) return;
+  const promptsIn = (text: string) => {
+    const { state } = JSON.parse(text) as StorageValue<PersistedComposerDraftStoreState>;
+    return (key: string) => state.draftsByThreadKey[key]?.prompt ?? "";
+  };
+  const newPrompt = promptsIn(event.newValue);
+  const emptied = unedited.filter(([key]) => newPrompt(key) === "");
+  if (emptied.length === 0) return;
+  const oldPrompt = promptsIn(event.oldValue);
+  const nextDrafts = { ...draftsByThreadKey };
+  const nextBaseline = { ...baseline.draftsByThreadKey };
+  for (const [key, draft] of emptied) {
+    if (oldPrompt(key) !== draft.prompt) continue;
+    forgetComposerDraftEditorState(key);
+    const nextDraft = { ...draft, prompt: "" };
+    if (shouldRemoveDraft(nextDraft)) delete nextDrafts[key];
+    else nextDrafts[key] = nextDraft;
+    // Not an edit of this tab: its next save must not empty what the other tab types next.
+    if (shouldRemoveDraft(nextDraft)) delete nextBaseline[key];
+    else nextBaseline[key] = { ...nextBaseline[key]!, prompt: "" };
+  }
+  const local = { ...baseline, draftsByThreadKey: nextBaseline };
+  if (composerDraftLastWrite) composerDraftLastWrite = { ...composerDraftLastWrite, local };
+  else composerDraftLoadedState = local;
+  composerDraftStore.setState({ draftsByThreadKey: nextDrafts });
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("storage", dropDraftsEmptiedByAnotherTab);
+}
 
 export const useComposerDraftStore = composerDraftStore;
 

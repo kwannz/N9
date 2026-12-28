@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@n9tools/contracts";
 import { previewPdfAssetUrl } from "@n9tools/shared/preview";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
@@ -12,6 +13,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { PreviewStream } from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
+import { useMessages } from "../../i18n/messages.ts";
 
 const PLAYER_LONG_SIDE = 184;
 
@@ -76,6 +78,7 @@ function FloatingBrowserPlayer(props: {
   readonly onOpen: () => void;
   readonly onClose: () => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const insets = useSafeArea("top", "right");
   const prepared = useAtomValue(
@@ -124,6 +127,7 @@ function FloatingBrowserPlayer(props: {
         </View>
       </Pressable>
       <Pressable
+        accessibilityLabel={m(msg("Close floating preview"))}
         onPress={props.onClose}
         layout={{
           position: "absolute",
