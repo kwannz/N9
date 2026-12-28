@@ -116,6 +116,7 @@ describe("PairingClientsList", () => {
   const renderList = (options: { endpointUrl: string | null; shareOpen: boolean }) =>
     render(
       <PairingClientsList
+        e2eeHostKey={undefined}
         servedByEnvironment={false}
         endpointUrl={options.endpointUrl}
         endpoints={[]}

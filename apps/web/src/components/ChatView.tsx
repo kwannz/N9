@@ -176,7 +176,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext } from "./chat/backgroundThread";
+import {
+  BackgroundThreadContext,
+  ConversationReturnContext,
+  ConversationStageContext,
+} from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -2074,6 +2078,9 @@ export default function ChatView(props: ChatViewProps) {
     filesHead === null ? workspaceMutationId : `${workspaceMutationId ?? ""}:${filesHead}`;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
+  const conversationReturn = use(ConversationReturnContext);
+  const offeredStage = use(ConversationStageContext);
+  const stage = embedded || poppedOut ? null : offeredStage;
   const ownerDocument = view.document;
   const scriptKeybindings =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
@@ -3278,7 +3285,7 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  const threadFindEnabled = stage === null && isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
     if (threadFindEnabled && scopedThreadKey(threadRef) === activeThreadKey) {
@@ -3318,8 +3325,7 @@ export default function ChatView(props: ChatViewProps) {
         if (!event.repeat) copyActiveThreadReference();
       },
       "chat.find": () => {
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
@@ -4017,7 +4023,8 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      // The thread panel is part of the conversation, which a stage replaces.
+      showThreadPanelControl={stage === null && !inlineRightPanelOwnsTitleBar}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -4096,7 +4103,7 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
-            {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
+            {stage === null && inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
@@ -4111,6 +4118,7 @@ export default function ChatView(props: ChatViewProps) {
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
+              workspaceMode={poppedOut ? undefined : stage === null ? "coding" : "canvas"}
               processRun={{
                 environmentId: activeThread.environmentId,
                 threadId: activeThread.id,
@@ -4135,6 +4143,7 @@ export default function ChatView(props: ChatViewProps) {
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
+            stage={stage}
             findOptions={{
               skills: timelineSkills,
               progressive: serverConfig?.threadFindProgressive === true,
@@ -4399,6 +4408,7 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                key={conversationReturn}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}

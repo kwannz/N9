@@ -71,6 +71,7 @@ import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
 import { workflowPermissionReminder } from "../dynamicWorkflows/permissionReminder.ts";
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
+import { CanvasBridge } from "../mcp/CanvasBridge.ts";
 import { renderRoomContextBlock, type RoomContextBlockInput } from "../rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../rooms/roomSummary.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
@@ -279,6 +280,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceFolders)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(RoomService)({}),
+  Layer.mock(CanvasBridge)({ isOpen: () => false, offersTools: () => false }),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
   ThreadViewers.layer,
@@ -368,6 +370,7 @@ type McpServerInstance = Context.Service.Shape<typeof McpServer.McpServer>;
 
 /**
  * The budget's baseline is a thread without Labs or a forge: tools gated on those stay out.
+ * canvas_edit reaches only a thread whose canvas was open, so it stays out too.
  * The dynamic workflow tool is measured separately so its listing cost is explicit (P76-2).
  */
 const mcpToolJsonEntry = ({ tool }: McpServerInstance["tools"][number]) => ({
@@ -420,6 +423,7 @@ const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = fa
         return (
           enabledWhen !== McpInvocationContext.hiddenFromThreads &&
           enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+          enabledWhen !== McpInvocationContext.hiddenUnlessCanvasOffered &&
           (includeDynamicWorkflow || enabledWhen !== dynamicWorkflowToolVisible)
         );
       })

@@ -37,6 +37,7 @@ export function isShellLessPage(pathname: string) {
 }
 
 let mainAppHref: string | null = null;
+let mainAppThreadTarget: ThreadRouteTarget | null = null;
 let appModalReturnHref: string | null = null;
 let appModalReturnHistoryIndex: number | null = null;
 let appModalReturnThreadTarget: ThreadRouteTarget | null = null;
@@ -84,7 +85,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
     appModalReturnThreadTarget = resolveThreadRouteTarget(
       router.state.matches.at(-1)?.params ?? {},
     );
-    if (!isSidebarUtilityPage(pathname)) mainAppHref = href;
+    if (!isSidebarUtilityPage(pathname)) {
+      mainAppHref = href;
+      mainAppThreadTarget = appModalReturnThreadTarget;
+    }
   };
   record();
   // Forward onto a dismissed modal returns to the page it closed to instead of reopening it.
@@ -104,6 +108,11 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
+}
+
+/** The last main-app view, and the thread it showed, for leaving a utility page. */
+export function getMainAppReturn() {
+  return { href: mainAppHref ?? "/", threadTarget: mainAppThreadTarget };
 }
 
 export function useNavigateToMainApp() {

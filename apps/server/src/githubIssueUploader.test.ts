@@ -7,23 +7,31 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildBoundedFallbackIssueUrl,
   composeGithubIssueDocument,
+  createGithubIssuePreviewStore,
   createUploadRateLimitStore,
   extractGithubIssueUrl,
+  parseGithubIssueConfirm,
   parseReportGithubIssueBody,
   redactIssueText,
   resolveIssueRepositoryFromReleasesUrl,
+  storeGithubIssuePreview,
+  takeGithubIssuePreview,
   uploadGithubIssue,
 } from "./githubIssueUploader.ts";
 
 describe("githubIssueUploader", () => {
   it("redacts tokens, GitHub PATs, credentials, and home directories", () => {
     const sample =
-      "Bearer secret.jwt.token sk-1234567890abcdef ghp_1234567890abcdef token=mysecret /Users/alice/proj /home/bob/app C:\\Users\\carol\\repo";
+      'Bearer secret.jwt.token sk-1234567890abcdef ghp_1234567890abcdef token=mysecret {"access_token":"ya29opaquevalue1234567890"} refresh_token: 1zzopaquerefresh client_secret=GOCSPXzzopaque /Users/alice/proj /home/bob/app C:\\Users\\carol\\repo';
     const redacted = redactIssueText(sample);
     expect(redacted).not.toContain("secret.jwt.token");
     expect(redacted).not.toContain("sk-1234567890abcdef");
     expect(redacted).not.toContain("ghp_1234567890abcdef");
     expect(redacted).not.toContain("mysecret");
+    // Compound snake_case credential keys must redact their value, not slip past a `\b` anchor.
+    expect(redacted).not.toContain("ya29opaquevalue1234567890");
+    expect(redacted).not.toContain("1zzopaquerefresh");
+    expect(redacted).not.toContain("GOCSPXzzopaque");
     expect(redacted).not.toContain("alice");
     expect(redacted).not.toContain("bob");
     expect(redacted).not.toContain("carol");
@@ -161,5 +169,62 @@ describe("githubIssueUploader", () => {
       uploaded: true,
       issueUrl: "https://github.com/kwannz/N9/issues/101",
     });
+  });
+
+  it("uploads exactly the previewed body (what you see is what is sent)", async () => {
+    const store = createGithubIssuePreviewStore();
+    const document = composeGithubIssueDocument({
+      client: { source: "sidebar-bot-card", error: "Boom access_token=ya29.secretvalue123456" },
+      serverVersion: "0.3.5",
+      serverPlatform: "darwin/arm64",
+    });
+    // The preview response returns this exact body; the confirm must upload it unchanged.
+    const previewedBody = document.body;
+    expect(previewedBody).not.toContain("ya29.secretvalue123456");
+    const previewId = storeGithubIssuePreview(
+      {
+        title: document.title,
+        body: previewedBody,
+        fingerprint: document.fingerprint,
+        collectedServerFailures: document.collectedServerFailures,
+        fallbackUrl: document.fallbackUrl,
+      },
+      1_000,
+      store,
+    );
+
+    const record = takeGithubIssuePreview(previewId, 2_000, store);
+    expect(record).not.toBeNull();
+    let sentBody: string | undefined;
+    const result = await uploadGithubIssue({
+      ...record!,
+      nowMs: 2_000,
+      runGh: async (input) => {
+        sentBody = input.body;
+        return { error: null, stdout: "https://github.com/kwannz/N9/issues/7\n", stderr: "" };
+      },
+    });
+    expect(result.uploaded).toBe(true);
+    expect(sentBody).toBe(previewedBody);
+
+    // A preview id is single-use and cannot be replayed to send again.
+    expect(takeGithubIssuePreview(previewId, 2_001, store)).toBeNull();
+  });
+
+  it("drops a preview once it expires and parses only a well-formed confirm", () => {
+    const store = createGithubIssuePreviewStore();
+    const id = storeGithubIssuePreview(
+      { title: "t", body: "b", fingerprint: "f", collectedServerFailures: 0, fallbackUrl: "u" },
+      1_000,
+      store,
+    );
+    expect(takeGithubIssuePreview(id, 1_000 + 10 * 60_000 + 1, store)).toBeNull();
+
+    expect(parseGithubIssueConfirm('{"action":"confirm","previewId":"abc"}')).toEqual({
+      previewId: "abc",
+    });
+    expect(parseGithubIssueConfirm('{"action":"preview","title":"x"}')).toBeNull();
+    expect(parseGithubIssueConfirm('{"action":"confirm"}')).toBeNull();
+    expect(parseGithubIssueConfirm("not json")).toBeNull();
   });
 });

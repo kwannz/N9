@@ -750,6 +750,45 @@ describe("composerDraftStore context persistence", () => {
       expect(savedDraft()).toMatchObject({ prompt: "uploader draft", attachments: [image] });
     });
 
+    it("drops a draft the other tab sent, unless this tab typed its own", async () => {
+      const key = scopedThreadKey(threadRef);
+      const otherRef = scopeThreadRef(TEST_ENVIRONMENT_ID, ThreadId.make("other-thread"));
+      const words = fc.string({ minLength: 1, maxLength: 8 }).filter((text) => text.trim() !== "");
+      await fc.assert(
+        fc.asyncProperty(words, fc.option(words), words, async (shared, typedHere, nextThere) => {
+          sharedStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
+          const {
+            uploader: sender,
+            editor,
+            editorStore,
+          } = await openTabs((tab) => tab.setPrompt(threadRef, shared));
+          if (typedHere !== null) editor.setPrompt(threadRef, typedHere);
+          await vi.advanceTimersByTimeAsync(300);
+          const oldValue = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+          sender.clearComposerContent(threadRef);
+          await vi.advanceTimersByTimeAsync(300);
+          const newValue = sharedStorage.getItem(COMPOSER_DRAFT_STORAGE_KEY);
+          window.dispatchEvent(
+            Object.assign(new Event("storage"), {
+              key: COMPOSER_DRAFT_STORAGE_KEY,
+              oldValue,
+              newValue,
+            }),
+          );
+          const shown = editorStore.getState().draftsByThreadKey[key]?.prompt ?? "";
+          expect(shown).toBe(typedHere === null || typedHere === shared ? "" : typedHere);
+
+          sender.setPrompt(threadRef, nextThere);
+          await vi.advanceTimersByTimeAsync(300);
+          // An unrelated save here must not empty what the other tab typed next.
+          editor.setPrompt(otherRef, "elsewhere");
+          window.dispatchEvent(new Event("beforeunload"));
+          expect(savedDraft()?.prompt).toBe(nextThere);
+        }),
+        { numRuns: 15 },
+      );
+    });
+
     // regression: #56406 #56802 #56835 saves from one tab dropped text or images another tab, a
     // reload or an unfinished upload still needed, or brought back a context another tab removed
     it("never drops or revives saved content that only the other tab changed, in any order of edits", async () => {
@@ -790,6 +829,7 @@ describe("composerDraftStore context persistence", () => {
       type Step = typeof action extends fc.Arbitrary<infer A> ? A : never;
       const witnesses = {
         keptOtherTabText: 0,
+        keptOtherTabTextAfterSend: 0,
         keptOtherTabImage: 0,
         keptOtherTabContext: 0,
         keptOtherTabContextRemoval: 0,
@@ -839,6 +879,10 @@ describe("composerDraftStore context persistence", () => {
               const kept = composerDraftHasUserContent(own) ? own : uploading;
               if (edit.typed && kept?.prompt) expect(now?.prompt).toBe(kept.prompt);
               if (kept && kept === uploading && now) witnesses.keptWhileUploading += 1;
+              if (!kept && edit.startedNew && was?.prompt && was.prompt !== edit.savedPrompt) {
+                expect(now?.prompt).toBe(was.prompt);
+                witnesses.keptOtherTabTextAfterSend += 1;
+              }
               if (!edit.startedNew && was) {
                 expect(now).toBeDefined();
                 if (!edit.typed) {

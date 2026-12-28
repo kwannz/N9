@@ -48,10 +48,12 @@ export interface VcsCaptureHeadCheckpointInput {
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
   /**
-   * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
+   * When the folder was seen clean, in epoch milliseconds, if that was earlier than now. Commits made
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
    */
-  readonly seenAt?: number;
+  readonly seenAtMs?: number;
+  /** `readIgnoreRules` as of then; the rules of now when absent. */
+  readonly ignoreRules?: string;
 }
 
 export interface VcsRestoreCheckpointInput {
@@ -104,6 +106,12 @@ export interface VcsCheckpointOps {
    * Null otherwise. One status, where a capture stages the whole worktree.
    */
   readonly resolveCleanHead: (cwd: string) => Effect.Effect<string | null, VcsError>;
+  /**
+   * The ignore rules in effect that no checkpoint's files hold: the repository's `info/exclude`, the
+   * user's global ignore file, and a root `.gitignore` that hides itself. A checkpoint records them,
+   * so a restore can tell files that were ignored then from ones the turn added.
+   */
+  readonly readIgnoreRules: (cwd: string) => Effect.Effect<string, VcsError>;
   /** Snapshots a folder that was clean at `head` from that commit, without reading its files. */
   readonly captureHeadCheckpoint: (
     input: VcsCaptureHeadCheckpointInput,
@@ -112,15 +120,15 @@ export interface VcsCheckpointOps {
     input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
-   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too, keeping an existing one. False, copying
-   * nothing, when the source is absent or the folder holds populated submodules (their own refs).
+   * Saves `fromCheckpointRef`'s snapshot as `toCheckpointRef`, taken now, keeping an existing one.
+   * False, copying nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
     input: Omit<VcsListAuthoredPathsInput, "range">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
-   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
-   * record the files that commit holds, for the price of one status instead of staging them all.
+   * Saves `fromCheckpointRef`'s snapshot as `toCheckpointRef`, taken now, when a capture of the
+   * folder would record the files it holds, for the price of one status instead of staging them all.
    * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
    * without a capture.
    */

@@ -133,6 +133,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     catalog: ClaudeModelCatalog,
     cwd: string,
   ) => Effect.Effect<ClaudeModelCatalog> = Effect.succeed,
+  trustsFolder: (cwd: string) => Effect.Effect<boolean> = () => Effect.succeed(false),
 ) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -230,6 +231,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
             ),
           )
         : cwd;
+    const settingSources = investigate
+      ? ""
+      : workingDirectory === titleDirectory || (yield* trustsFolder(workingDirectory))
+        ? undefined
+        : "user";
     const catalog = yield* routeModelCatalog(yield* scopedModelCatalog, workingDirectory);
     const resolvedModelSelection = {
       ...modelSelection,
@@ -299,16 +305,14 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       "Failed to encode Claude CLI settings.",
     );
     // The user's settings can hold credentials; a file keeps them out of the process list.
-    const settingsArgument = investigate
-      ? yield* fileSystem
-          .makeTempFileScoped({ prefix: "n9code-claude-settings-", suffix: ".json" })
-          .pipe(
-            Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
-            Effect.mapError((cause) =>
-              normalizeCliError("claude", operation, cause, "Failed to write Claude CLI settings"),
-            ),
-          )
-      : settingsJson;
+    const settingsFile = yield* fileSystem
+      .makeTempFileScoped({ prefix: "n9code-claude-settings-", suffix: ".json" })
+      .pipe(
+        Effect.tap((filePath) => fileSystem.writeFileString(filePath, settingsJson)),
+        Effect.mapError((cause) =>
+          normalizeCliError("claude", operation, cause, "Failed to write Claude CLI settings"),
+        ),
+      );
 
     // `claude -p` accepts images only as content blocks of a stream-json user message.
     const apiModelId = resolveClaudeCatalogApiModelId(catalog, resolvedModelSelection);
@@ -345,7 +349,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           apiModelId,
           ...(cliEffort ? ["--effort", cliEffort] : []),
           "--settings",
-          settingsArgument,
+          settingsFile,
           ...(investigate
             ? [
                 "--tools",
@@ -356,7 +360,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
                 CLAUDE_INVESTIGATION_DENIED,
               ]
             : ["--tools", ""]),
-          ...(investigate ? ["--setting-sources", ""] : []),
+          ...(settingSources === undefined ? [] : ["--setting-sources", settingSources]),
           "--disable-slash-commands",
           ...(noSessionPersistence ? [NO_SESSION_PERSISTENCE] : []),
           // managed-mcp.json already isolates servers and makes Claude reject this flag.

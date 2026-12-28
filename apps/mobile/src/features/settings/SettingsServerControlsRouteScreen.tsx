@@ -651,7 +651,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         "productAnalyticsEnabled",
                         projectSelected
                           ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Help improve N9 by sending anonymous usage events: which features and providers you use, app version and OS. Never includes prompts, code, file paths or repository names.`,
+                          : gt`Sends usage data to your Berserk gateway, linked to your account: version, OS, feature names, durations, error kinds and request ids. Never prompts, replies, code, file paths, repository names or commands.`,
                       )
                     }
                     value={

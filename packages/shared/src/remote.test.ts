@@ -72,6 +72,19 @@ describe("remote", () => {
     });
   });
 
+  it.each([
+    ["192.168.1.5:3773", "http://192.168.1.5:3773/"],
+    ["localhost:3773", "http://localhost:3773/"],
+    ["[fd00::5]:3773", "http://[fd00::5]:3773/"],
+    ["studio.local", "http://studio.local/"],
+    ["100.101.102.103:3773", "http://100.101.102.103:3773/"],
+    ["studio.tailnet.ts.net", "https://studio.tailnet.ts.net/"],
+    ["203.0.113.7:3773", "https://203.0.113.7:3773/"],
+    ["https://192.168.1.5:3773", "https://192.168.1.5:3773/"],
+  ])("reaches a host typed as %s at %s", (host, httpBaseUrl) => {
+    expect(resolveRemotePairingTarget({ host, pairingCode: "code" }).httpBaseUrl).toBe(httpBaseUrl);
+  });
+
   it("round-trips pairing urls through app links on every channel scheme", () => {
     const pairingUrl = "https://vps.example.com/pair#token=ABC123";
     const appLink = buildPairingAppLink(pairingUrl);

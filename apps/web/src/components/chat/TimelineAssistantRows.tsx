@@ -9,7 +9,7 @@ import { shouldPreserveAssistantLineBreaks } from "@n9tools/shared/assistantInsi
 import { MessageId, type TurnItemId } from "@n9tools/contracts";
 import { canForkProjectedAssistantItem } from "@n9tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@n9tools/client-runtime/workspace-basename-lookup";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, msg, type Msg } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
@@ -323,10 +323,20 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
   );
 }
 
+const ASSISTANT_STATUS_LABELS: Readonly<Record<string, string | Msg>> = {
+  pending: msg({ context: "subagent status" })`pending`,
+  running: msg({ context: "subagent status" })`running`,
+  waiting: msg({ context: "subagent status" })`waiting`,
+  failed: msg({ context: "subagent status" })`failed`,
+  cancelled: msg({ context: "subagent status" })`cancelled`,
+  interrupted: msg({ context: "subagent status" })`interrupted`,
+};
+
 function AssistantStatusBadge({ status }: { status: string }) {
+  const m = useMessages();
   return (
     <span className="rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
-      {status}
+      {m(ASSISTANT_STATUS_LABELS[status] ?? status)}
     </span>
   );
 }

@@ -35,6 +35,7 @@ import type { serviceCommand } from "./cli/service.ts";
 import type { servicePreflightCommand } from "./cli/servicePreflight.ts";
 import type { speechWorkerCommand } from "./cli/speechWorker.ts";
 import type { sshHelperCommand } from "./cli/sshHelper.ts";
+import type { telemetryCommand } from "./cli/telemetry.ts";
 import type { themeCommand } from "./cli/theme.ts";
 import type { threadCommand } from "./cli/thread.ts";
 import type { traceCommand } from "./cli/trace.ts";
@@ -116,6 +117,7 @@ function makeSubcommandStub(
 
 type LoadedCliSubcommand =
   | typeof helpCommand
+  | typeof telemetryCommand
   | typeof acpMcpBridgeCommand
   | typeof acpMcpCallCommand
   | typeof startCommand
@@ -300,6 +302,11 @@ function makeSubcommandEntries(
       name: "theme",
       description: "Inspect and set environment-wide theme defaults.",
       load: () => import("./cli/theme.ts").then((m) => m.themeCommand),
+    },
+    {
+      name: "telemetry",
+      description: "Show whether N9 sends usage data to Berserk, or turn it on or off.",
+      load: () => import("./cli/telemetry.ts").then((m) => m.telemetryCommand),
     },
     {
       name: "trace",

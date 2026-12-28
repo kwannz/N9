@@ -17,6 +17,7 @@ import {
 import type {
   BackgroundBooleanState,
   EnvironmentId,
+  HostPowerThermalState,
   ResourceAttributionEntry,
   ResourceTelemetryAggregate,
   ResourceTelemetryHistoryBucket,
@@ -36,7 +37,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@n9tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 import {
@@ -149,6 +150,22 @@ function booleanStateLabel(
   return resolve(msg("Unknown"));
 }
 
+const SOURCE_STATUS_LABEL: Record<ResourceTelemetrySourceStatus, string | Msg> = {
+  starting: msg("Starting"),
+  healthy: msg("Healthy"),
+  degraded: msg("Degraded"),
+  unavailable: msg("Unavailable"),
+  stopped: msg("Stopped"),
+};
+
+const THERMAL_STATE_LABEL: Record<HostPowerThermalState, string | Msg> = {
+  unknown: msg({ context: "computer thermal state" })`unknown`,
+  nominal: msg({ context: "computer thermal state" })`nominal`,
+  fair: msg({ context: "computer thermal state" })`fair`,
+  serious: msg({ context: "computer thermal state" })`serious`,
+  critical: msg({ context: "computer thermal state" })`critical`,
+};
+
 function sourceStatusTone(status: ResourceTelemetrySourceStatus): "default" | "warning" | "danger" {
   if (status === "healthy") return "default";
   if (status === "starting" || status === "degraded") return "warning";
@@ -169,6 +186,7 @@ function SourceStatusBadge({
       }
     | undefined;
 }) {
+  const messages = useMessages();
   const tone = presentation?.tone ?? sourceStatusTone(status);
   return (
     <span
@@ -189,7 +207,7 @@ function SourceStatusBadge({
           tone === "danger" && "bg-destructive",
         )}
       />
-      {label} {presentation?.label ?? status}
+      {label} {presentation?.label ?? messages(SOURCE_STATUS_LABEL[status])}
     </span>
   );
 }
@@ -1181,7 +1199,7 @@ function ResourceTelemetryDiagnosticsBody({
               }
               detail={
                 snapshot
-                  ? gt`${{ thermalState: snapshot.power.thermalState }} thermal state`
+                  ? gt`${{ thermalState: messages(THERMAL_STATE_LABEL[snapshot.power.thermalState]) }} thermal state`
                   : undefined
               }
               tone={speedLimit !== null && speedLimit < 80 ? "warning" : "default"}
@@ -1282,7 +1300,7 @@ function ResourceTelemetryDiagnosticsBody({
                 />
                 <DetailRow
                   label={gt`Thermal`}
-                  value={snapshot.power.thermalState}
+                  value={messages(THERMAL_STATE_LABEL[snapshot.power.thermalState])}
                   valueClassName={
                     snapshot.power.thermalState === "serious" ||
                     snapshot.power.thermalState === "critical"

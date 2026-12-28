@@ -17,6 +17,7 @@ import {
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
 } from "@n9tools/contracts";
+import { parseUntrustedFolderNotice } from "@n9tools/shared/untrustedFolder";
 import type { IdleCompactionMode } from "@n9tools/contracts/settings";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -45,6 +46,64 @@ const RUN_STOP_REASON_LABELS: Readonly<Record<string, string>> = {
 export function runStopReasonLabel(reason: string, resolve: M = mFallback): string {
   const label = RUN_STOP_REASON_LABELS[reason];
   return label === undefined ? reason : resolve(label);
+}
+
+// The server writes these into threads and errors in English; old threads keep the same sentences.
+const SERVER_TEXT_LABELS: ReadonlyMap<string, string> = new Map(
+  [
+    msg("Provider error"),
+    msg("Usage limit reached"),
+    msg("none"),
+    msg("Provider turn failed."),
+    msg("Provider turn failed to start"),
+    msg("Cancelled because the server restarted before the provider work completed."),
+    msg("Cancelled because the server shut down before the provider work completed."),
+    msg("Workspace preparation failed"),
+    msg("The server stopped before the worktree was ready. Retry to set it up."),
+    msg("N9 restarted and resumed this turn"),
+    msg("N9 restarted and stopped background work"),
+    msg("The agent runtime exited and stopped background work"),
+    msg("Background activity updated"),
+    msg("Resumed thread"),
+    msg("Stop hook asked Claude to continue"),
+    msg(
+      "Text generation failed in generateBranchName: No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
+    ),
+    msg("git checkout failed"),
+    msg(
+      "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.",
+    ),
+    msg("Git index is locked. Status will resume when the index lock is removed."),
+    msg("Git's index is locked. Wait for other Git operations to finish, then try again."),
+    msg("The remote has commits this branch doesn't have. Pull or rebase, then push again."),
+    msg(
+      "The remote rejected the push. Push this branch from a terminal to see the server's message.",
+    ),
+  ].map((label) => [mFallback(label), label]),
+);
+
+const WORKTREE_BRANCH_KEPT =
+  /^Could not rename the worktree branch, so it stays (?<branch>\S+)\. (?<reason>.+)$/su;
+
+/** A fixed server sentence in the UI language; any other text shows as written. */
+export function serverTextLabel(text: string, resolve: M = mFallback): string {
+  const kept = WORKTREE_BRANCH_KEPT.exec(text)?.groups;
+  if (kept?.branch !== undefined && kept.reason !== undefined) {
+    const { branch, reason } = kept;
+    return `${resolve(msg`Could not rename the worktree branch, so it stays ${{ branch }}.`)} ${serverTextLabel(reason, resolve)}`;
+  }
+  const untrusted = parseUntrustedFolderNotice(text);
+  if (untrusted !== undefined) {
+    const { files, movesHooks } = untrusted;
+    const notice = resolve(
+      msg`This folder is not trusted, so the agent ran without the settings it brings: ${{ files }}. To load them, trust the folder in the project's settings in the web or desktop app.`,
+    );
+    return movesHooks
+      ? `${notice} ${resolve(msg("Until then, your own Claude hooks run in an empty folder, not in the project."))}`
+      : notice;
+  }
+  const label = SERVER_TEXT_LABELS.get(text);
+  return label === undefined ? text : resolve(label);
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {

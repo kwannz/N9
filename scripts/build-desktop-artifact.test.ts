@@ -49,6 +49,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { requireDesktopThirdPartyNotices } from "./lib/third-party-notices.ts";
 import { withoutHelperEntitlements } from "./sign-macos.ts";
 import {
   ReleasePackageManifestError,
@@ -540,6 +541,39 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         resetAdHocDarwinSignature: false,
       });
     }),
+  );
+
+  it.effect("carries the repository's license notices on every platform", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
+      for (const [platform, target, resources] of [
+        ["mac", "dmg", "mac-arm64/N9.app/Contents/Resources"],
+        ["linux", "AppImage", "linux-unpacked/resources"],
+        ["win", "nsis", "win-unpacked/resources"],
+      ] as const) {
+        const config = yield* createBuildConfig(
+          platform,
+          target,
+          "0.0.33",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const notices = (config.extraResources as Array<{ from: string; to: string }>).find(
+          ({ to }) => to === "THIRD_PARTY_NOTICES.md",
+        );
+        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-notices-" });
+        const packaged = path.join(stageDistDir, resources);
+        yield* fs.makeDirectory(packaged, { recursive: true });
+        const check = requireDesktopThirdPartyNotices({ repoRoot, stageDistDir });
+        assert.equal((yield* Effect.flip(check))._tag, "ThirdPartyNoticesMissingError", platform);
+        yield* fs.copyFile(notices!.from, path.join(packaged, notices!.to));
+        yield* check;
+      }
+    }).pipe(Effect.scoped),
   );
 
   it.effect("names updatable AppImages without a version and apart per channel", () =>

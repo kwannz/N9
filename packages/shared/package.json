@@ -125,6 +125,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./secretRedaction": {
+      "types": "./src/secretRedaction.ts",
+      "import": "./src/secretRedaction.ts"
+    },
     "./otelEnvironment": {
       "types": "./src/otelEnvironment.ts",
       "import": "./src/otelEnvironment.ts"
@@ -200,6 +204,10 @@
     "./notebookOutput": {
       "types": "./src/notebookOutput.ts",
       "import": "./src/notebookOutput.ts"
+    },
+    "./untrustedFolder": {
+      "types": "./src/untrustedFolder.ts",
+      "import": "./src/untrustedFolder.ts"
     },
     "./toolOutput": {
       "types": "./src/toolOutput.ts",
@@ -516,6 +524,10 @@
     "./usageFormat": {
       "types": "./src/usageFormat.ts",
       "import": "./src/usageFormat.ts"
+    },
+    "./providerSelection": {
+      "types": "./src/providerSelection.ts",
+      "import": "./src/providerSelection.ts"
     },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",

@@ -16,7 +16,10 @@ import {
   type RoomCreateBotInput,
   type RoomCreateInput,
   type RoomFolderInput,
+  botPausedSkipReason,
   type RoomListBotsResult,
+  type RoomOpenDirectChatInput,
+  directRoomId,
   type RoomMember,
   RoomMessageAuthor,
   type RoomPendingDelivery,
@@ -43,6 +46,8 @@ import {
   roomFolderIds,
 } from "@n9tools/contracts";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
+import { threadToolOverridesEqual } from "@n9tools/shared/agentTools";
+import { resolveProjectDefaultProviderModelSelection } from "@n9tools/shared/providerSelection";
 import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
 import {
   OrchestrationV2ConversationMessage,
@@ -74,7 +79,7 @@ import type * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
-import type { OrchestrationMessageContext } from "@n9tools/contracts";
+import type { OrchestrationMessageContext, ThreadToolOverrides } from "@n9tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -100,6 +105,7 @@ import {
   resolveMemberByName,
   resumeRoom,
   roomDeliveryId,
+  roomDeliveryScope,
   stopRoom,
   type RoomRouteMember,
   type RoomRouteState,
@@ -122,12 +128,34 @@ import {
   nextHeartbeatAt,
   ROOM_ASK_DEFAULT_DEADLINE_MS,
 } from "./roomHeartbeat.ts";
-import { appendBotNote, deleteBotNote, readBotNotes } from "./botNotes.ts";
 import {
+  decodeBotToolOverrides,
+  ensureBotControlTables,
+  mergeBotToolOverrides,
+  readSyncedToolOverrides,
+  saveBotPaused,
+  saveBotToolOverrides,
+  saveSyncedToolOverrides,
+} from "./botControls.ts";
+import { botIdsAboveThread } from "./botRuntimePolicy.ts";
+import { QUEUE_RELEASE_COMMAND, readRestartHeldThreads } from "./restartHeldQueue.ts";
+import {
+  appendBotNote,
+  BOT_NOTE_MAX_CHARS,
+  BOT_NOTES_MAX_TOTAL_BYTES,
+  deleteBotNote,
+  readBotNotes,
+} from "./botNotes.ts";
+import {
+  atomicWriteBotFile,
   botsDirIn,
   createN9BotFilesOnDisk,
   createN9BotFileSyncState,
+  N9_BOT_WORKSPACE_FILE_MAX_BYTES,
+  type N9BotWorkspaceFile,
   normalizeN9BotNoteText,
+  readN9BotWorkspaceFile,
+  reconcileBotMemoryNotes,
   resolveDefaultN9BotsRootDir,
   syncN9BotsFromDisk,
   updateN9BotFilesOnDisk,
@@ -197,6 +225,9 @@ interface BotRow {
   readonly default_model_json: string;
   readonly runtime_mode_limit: string;
   readonly admin: number;
+  /** From bot_controls; null when the bot has no row there. */
+  readonly paused: number | null;
+  readonly tool_overrides_json: string | null;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -486,7 +517,35 @@ export interface RoomServiceShape {
   readonly listBots: () => Effect.Effect<RoomListBotsResult, RoomError>;
   readonly createBot: (input: RoomCreateBotInput) => Effect.Effect<RoomBot, RoomError>;
   readonly updateBot: (input: RoomUpdateBotInput) => Effect.Effect<RoomBot, RoomError>;
+  readonly setBotPaused: (input: {
+    readonly botId: BotId;
+    readonly paused: boolean;
+  }) => Effect.Effect<RoomBot, RoomError>;
+  readonly setBotToolOverrides: (input: {
+    readonly botId: BotId;
+    readonly toolOverrides: ThreadToolOverrides;
+  }) => Effect.Effect<RoomBot, RoomError>;
+  /**
+   * Runs `send`, which starts a run in this thread outside a room. A bot member's thread refuses
+   * with `paused` while the bot is paused and, unless `joinRunning`, with `conflict` while it is
+   * busy: a run queued there would start later without the pause check. Any other thread just sends.
+   */
+  readonly startInMemberThread: <A, E, R>(input: {
+    readonly threadId: ThreadId;
+    /** For a message that may steer the bot's running turn. */
+    readonly joinRunning?: boolean;
+    readonly send: Effect.Effect<A, E, R>;
+  }) => Effect.Effect<A, E | RoomError, R>;
+  /** Why a timed post would only pile up: every bot it would wake is paused. Null when one is not. */
+  readonly pausedRecipientsReason: (input: {
+    readonly roomId: RoomId;
+    readonly text: string;
+  }) => Effect.Effect<string | null, RoomError>;
   readonly createRoom: (input: RoomCreateInput) => Effect.Effect<RoomSummary, RoomError>;
+  /** One room per project and bot, whatever calls at once: made, restored or refilled as needed. */
+  readonly openDirectChat: (
+    input: RoomOpenDirectChatInput,
+  ) => Effect.Effect<RoomSummary, RoomError>;
   readonly listRooms: () => Effect.Effect<ReadonlyArray<RoomSummary>, RoomError>;
   readonly getRoom: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly addMember: (input: RoomAddMemberInput) => Effect.Effect<RoomSummary, RoomError>;
@@ -560,6 +619,25 @@ export interface RoomServiceShape {
     readonly botId: BotId;
     readonly noteId: string;
   }) => Effect.Effect<boolean, RoomError>;
+  readonly replaceBotNotes: (input: {
+    readonly botId: BotId;
+    readonly texts: ReadonlyArray<string>;
+  }) => Effect.Effect<ReadonlyArray<RoomBotNote>, RoomError>;
+  /** A file in the bot's own folder, or null when it is missing or not a plain text file. */
+  readonly readBotFile: (input: {
+    readonly botId: BotId;
+    readonly fileName: N9BotWorkspaceFile;
+  }) => Effect.Effect<string | null, RoomError>;
+  readonly writeBotFile: (input: {
+    readonly botId: BotId;
+    readonly fileName: N9BotWorkspaceFile;
+    readonly content: string;
+  }) => Effect.Effect<void, RoomError>;
+  /** Every bot member of an open room with its live status. */
+  readonly listBotMembers: () => Effect.Effect<
+    ReadonlyArray<{ readonly summary: RoomSummary; readonly member: RoomMember }>,
+    RoomError
+  >;
   readonly observeMemberMessage: (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) => Effect.Effect<void, RoomError>;
@@ -683,10 +761,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return outcome !== "missing";
   });
 
+  yield* ensureBotControlTables.pipe(Effect.mapError(toRoomError("prepare bot controls")));
+
   const archivedFailure = fail("invalid_request", "The room is archived. Restore it first.");
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
     locks.withLock(`room:${roomId}`, effect);
   const lockBots = <A, E, R>(effect: Effect.Effect<A, E, R>) => locks.withLock("bots", effect);
+  /**
+   * Covers a bot's pause, mode limit and switches from the check to the run's start, so a change
+   * that returned is seen by every later start. Taken last, after "bots" or a room, never before.
+   */
+  const lockBotRuns = <A, E, R>(botId: BotId, effect: Effect.Effect<A, E, R>) =>
+    locks.withLock(`bot-runs:${botId}`, effect);
   // Repositories in this folder declare SqlClient so they stay testable; the service supplies it.
   const provideSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     effect.pipe(Effect.provideService(SqlClient.SqlClient, sql));
@@ -714,8 +800,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     });
   });
 
+  const selectBots = sql`
+    SELECT b.*, c.paused, c.tool_overrides_json
+    FROM bots b LEFT JOIN bot_controls c ON c.bot_id = b.bot_id
+  `;
   const readBotRow = (botId: string) =>
-    sql<BotRow>`SELECT * FROM bots WHERE bot_id = ${botId}`.pipe(
+    sql<BotRow>`${selectBots} WHERE b.bot_id = ${botId}`.pipe(
       Effect.mapError(toRoomError("read a bot")),
       Effect.map((rows) => rows[0]),
     );
@@ -729,6 +819,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         defaultModel: decodeModelSelection(row.default_model_json),
         runtimeModeLimit: row.runtime_mode_limit as RuntimeMode,
         admin: row.admin !== 0,
+        paused: (row.paused ?? 0) !== 0,
+        toolOverrides: decodeBotToolOverrides(row.tool_overrides_json),
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       },
@@ -1034,7 +1126,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       routeRow === undefined
         ? emptyRoomRouteState(roomId, room.handoffLimit)
         : routeStateOfRow(routeRow);
-    return { room, members, routeMembers, state } satisfies LoadedRoom;
+    const scoped: RoomRouteState = { ...state, deliveryScope: roomDeliveryScope(room) };
+    return { room, members, routeMembers, state: scoped } satisfies LoadedRoom;
   });
 
   const summaryOf = (loaded: LoadedRoom): RoomSummary => ({
@@ -1057,13 +1150,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   /** A member works serially: any of its folder threads being busy keeps the whole member busy. */
-  const memberReady = Effect.fn("RoomService.memberReady")(function* (member: RoomMember) {
-    for (const threadId of memberThreadIds(member)) {
+  const memberReady = (member: RoomMember) =>
+    threadsReady(memberThreadIds(member), member.threadId);
+
+  const threadsReady = Effect.fn("RoomService.threadsReady")(function* (
+    threadIds: ReadonlyArray<ThreadId>,
+    currentThreadId: ThreadId,
+  ) {
+    for (const threadId of threadIds) {
       const records = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"])
         .pipe(Effect.option);
       if (Option.isNone(records)) {
-        if (threadId === member.threadId) return false;
+        if (threadId === currentThreadId) return false;
         continue;
       }
       if (
@@ -1400,7 +1499,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             ringUtteranceNumbers.has(utteranceNumber) ||
             renderedHumanCopies.has(utteranceNumber) ||
             messageId !==
-              roomDeliveryId(loaded.room.id, `human:${utteranceNumber}`, target.memberId)
+              roomDeliveryId(
+                roomDeliveryScope(loaded.room),
+                `human:${utteranceNumber}`,
+                target.memberId,
+              )
           ) {
             continue;
           }
@@ -2014,12 +2117,65 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies DeliveryPlacement;
   });
 
+  const lowerThreadMode = Effect.fn("RoomService.lowerThreadMode")(function* (
+    threadId: ThreadId,
+    bot: RoomBot,
+  ) {
+    const shell = yield* threadShell(threadId);
+    if (shell !== null && isRuntimeModeAbove(shell.runtimeMode, bot.runtimeModeLimit)) {
+      yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`bot-mode-limit:${yield* random.uuidV4()}`),
+          threadId,
+          runtimeMode: bot.runtimeModeLimit,
+        })
+        .pipe(Effect.mapError(toRoomError("lower a member thread's mode")));
+    }
+    return shell;
+  });
+
+  /**
+   * Brings a member thread down to the bot's mode limit and hands it the switches that changed.
+   * Call it under `lockBotRuns`, right before a run starts there. It never raises a thread's mode.
+   */
+  const alignMemberThread = Effect.fn("RoomService.alignMemberThread")(function* (
+    threadId: ThreadId,
+    bot: RoomBot,
+  ) {
+    const shell = yield* lowerThreadMode(threadId, bot);
+    if (shell === null) return;
+    const synced = yield* provideSql(readSyncedToolOverrides(threadId)).pipe(
+      Effect.mapError(toRoomError("read a member thread's switches")),
+    );
+    if (threadToolOverridesEqual(synced, bot.toolOverrides)) return;
+    const toolOverrides = mergeBotToolOverrides({
+      thread: shell.toolOverrides,
+      synced,
+      bot: bot.toolOverrides,
+    });
+    if (!threadToolOverridesEqual(toolOverrides, shell.toolOverrides)) {
+      yield* threads
+        .dispatch({
+          type: "thread.tool-overrides.set",
+          commandId: CommandId.make(`bot-tools:${yield* random.uuidV4()}`),
+          threadId,
+          toolOverrides,
+        })
+        .pipe(Effect.mapError(toRoomError("update a member thread's switches")));
+    }
+    yield* provideSql(saveSyncedToolOverrides(threadId, bot.toolOverrides)).pipe(
+      Effect.mapError(toRoomError("record a member thread's switches")),
+    );
+  });
+
   /** Delivers one entry into its placed thread; returns the member with that thread as current. */
   const dispatchEntry = Effect.fn("RoomService.dispatchEntry")(function* (
     loaded: LoadedRoom,
     member: RoomMember,
     entry: RoomPendingDelivery,
     placement: Extract<DeliveryPlacement, { readonly kind: "thread" }>,
+    bot: RoomBot | null,
   ) {
     const targetThreadId = placement.threadId;
     if (placement.create !== null) {
@@ -2048,6 +2204,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         VALUES (${loaded.room.id}, ${member.memberId}, ${placement.projectId}, ${targetThreadId}, ${yield* nowIso})
       `.pipe(Effect.mapError(toRoomError("record a member's folder thread")));
     }
+    if (bot !== null) yield* alignMemberThread(targetThreadId, bot);
     const author = entry.author;
     const authorMember =
       author.kind === "bot"
@@ -2179,9 +2336,54 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies RoomMember;
   });
 
+  // Set by the first due work, which waits for restart recovery to be over.
+  let restartSettled = false;
+
+  /**
+   * A restart leaves a message the bot had not begun waiting for a person to send it on. A room has
+   * nobody at that thread: the member would count as busy for good, and all later messages wait.
+   */
+  const releaseRestartHeldQueues = Effect.fn("RoomService.releaseRestartHeldQueues")(function* (
+    loaded: LoadedRoom,
+  ) {
+    if (!restartSettled) return;
+    for (const member of loaded.members) {
+      const botId = member.botId;
+      if (botId === null) continue;
+      yield* lockBotRuns(
+        botId,
+        Effect.gen(function* () {
+          const held = yield* provideSql(readRestartHeldThreads(memberThreadIds(member))).pipe(
+            Effect.mapError(toRoomError("read held queues")),
+          );
+          if (held.length === 0 || (yield* loadBot(botId)).paused) return;
+          for (const threadId of held) {
+            yield* threads
+              .dispatch({
+                type: "queue.resume",
+                commandId: CommandId.make(`${QUEUE_RELEASE_COMMAND}${yield* random.uuidV4()}`),
+                threadId,
+              })
+              .pipe(Effect.mapError(toRoomError("send on a held message")));
+          }
+        }),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("A member's queue stays held after the restart", {
+            roomId: loaded.room.id,
+            memberId: member.memberId,
+            message: error.message,
+          }),
+        ),
+      );
+    }
+  });
+
   /**
    * Drains ready members in sequence order. A failed dispatch leaves its entry pending, so a
-   * restart retries it with the same deterministic message and command ids.
+   * restart retries it with the same deterministic message and command ids. The queue is stored
+   * before anything is sent and a caller that hangs up cannot stop it halfway: a sent entry the
+   * store never heard of would give its id to the next message, which then counts as a repeat.
    */
   const drainRoom = Effect.fn("RoomService.drainRoom")(function* (
     loaded: LoadedRoom,
@@ -2190,6 +2392,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   ) {
     let state = loaded.state;
     if (state.paused) return state;
+    yield* releaseRestartHeldQueues(loaded);
+    if (state.pending.length > 0) yield* saveRouteState(state, updatedAt);
     const publicByMember = new Map(loaded.members.map((member) => [member.memberId, member]));
     let progressed = true;
     const skipped = new Set<string>();
@@ -2204,39 +2408,58 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const publicMember = publicByMember.get(routeMember.memberId);
           if (publicMember === undefined) break;
           const pendingEntry = entry;
-          const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
-          if (placement.kind === "drop") {
-            state = withoutPendingEntry(state, pendingEntry.deliveryId);
+          const attempt = Effect.gen(function* () {
+            const bot =
+              publicMember.botId === null
+                ? null
+                : Option.getOrNull(yield* loadBot(publicMember.botId).pipe(Effect.option));
+            if (bot?.paused === true) return "blocked" as const;
+            const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
+            if (placement.kind === "drop") return "drop" as const;
+            // The thread is lowered to the bot's limit before the run starts.
+            const runtimeMode =
+              bot !== null && isRuntimeModeAbove(placement.runtimeMode, bot.runtimeModeLimit)
+                ? bot.runtimeModeLimit
+                : placement.runtimeMode;
+            // I7 is checked against the modes now, not only at enqueue: a target that moved to a
+            // broader mode while the delivery waited must wait for a human click instead. The mode
+            // is the placed thread's, or the mode a thread about to be created will get.
+            const senderMemberId = pendingEntry.senderMemberId;
+            const sender =
+              senderMemberId === undefined
+                ? undefined
+                : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
+            if (requiresProposal(pendingEntry, runtimeMode, sender?.runtimeMode ?? null)) {
+              return "proposal" as const;
+            }
+            if (!(yield* memberReady(publicMember))) return "blocked" as const;
+            return yield* dispatchEntry(loaded, publicMember, pendingEntry, placement, bot).pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning("Room delivery stays queued", {
+                  roomId: loaded.room.id,
+                  message: error.message,
+                }),
+              ),
+              Effect.orElseSucceed(() => "blocked" as const),
+            );
+          });
+          const outcome = yield* publicMember.botId === null
+            ? attempt
+            : lockBotRuns(publicMember.botId, attempt);
+          if (outcome === "blocked") {
+            skipped.add(routeMember.memberId);
+            break;
+          }
+          if (outcome === "drop" || outcome === "proposal") {
+            state =
+              outcome === "drop"
+                ? withoutPendingEntry(state, pendingEntry.deliveryId)
+                : demoteToProposal(state, pendingEntry.deliveryId);
             progressed = true;
             entry = nextPendingForMember(state, routeMember.memberId);
             continue;
           }
-          // I7 is checked against the modes now, not only at enqueue: a target that moved to a
-          // broader mode while the delivery waited must wait for a human click instead. The mode
-          // is the placed thread's, or the mode a thread about to be created will get.
-          const senderMemberId = pendingEntry.senderMemberId;
-          const sender =
-            senderMemberId === undefined
-              ? undefined
-              : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
-          if (requiresProposal(pendingEntry, placement.runtimeMode, sender?.runtimeMode ?? null)) {
-            state = demoteToProposal(state, pendingEntry.deliveryId);
-            progressed = true;
-            entry = nextPendingForMember(state, routeMember.memberId);
-            continue;
-          }
-          if (!(yield* memberReady(publicMember))) {
-            skipped.add(routeMember.memberId);
-            break;
-          }
-          const delivered = yield* dispatchEntry(loaded, publicMember, entry, placement).pipe(
-            Effect.option,
-          );
-          if (Option.isNone(delivered)) {
-            skipped.add(routeMember.memberId);
-            break;
-          }
-          publicByMember.set(routeMember.memberId, delivered.value);
+          publicByMember.set(routeMember.memberId, outcome);
           state = commitDelivery(state, entry);
           progressed = true;
           if (state.paused) break;
@@ -2258,7 +2481,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }).pipe(Effect.ignore);
     }
     return state;
-  });
+  }, Effect.uninterruptible);
 
   const memberByName = (members: ReadonlyArray<RoomRouteMember>, name: string) =>
     resolveMemberByName(members, name);
@@ -2497,6 +2720,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (routed.refusal === "duplicate") {
           return yield* fail("conflict", "This delivery was already routed.");
         }
+        if (routed.refusal === "busy") {
+          return yield* fail(
+            "limit",
+            `${target.name} has too many messages waiting already. Continue without them, or ask someone else.`,
+          );
+        }
         if (routed.refusal !== null) {
           return yield* fail("invalid_request", "The room could not route this call.");
         }
@@ -2547,7 +2776,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     lockBots(
       Effect.gen(function* () {
         yield* syncBotsFromDisk();
-        const rows = yield* sql<BotRow>`SELECT * FROM bots ORDER BY name_key`.pipe(
+        const rows = yield* sql<BotRow>`${selectBots} ORDER BY b.name_key`.pipe(
           Effect.mapError(toRoomError("list bots")),
         );
         return { bots: rows.map(botOfRow) };
@@ -2606,6 +2835,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             defaultModel: input.defaultModel,
             runtimeModeLimit: input.runtimeModeLimit,
             admin,
+            paused: false,
+            toolOverrides: {},
             createdAt: now,
             updatedAt: now,
           } satisfies RoomBot,
@@ -2646,7 +2877,55 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     },
   );
 
+  /**
+   * Brings member threads down to their bot's limit: all of one bot's, or one thread. The
+   * orchestrator refuses while the change would end a running turn, so this also runs when a turn
+   * starts or ends and when someone raises a thread. Until it lands `layerWithinBotLimit` holds
+   * every new turn to the limit.
+   */
+  const lowerThreadModes = Effect.fn("RoomService.lowerThreadModes")(function* (
+    target: { readonly botId: BotId } | { readonly threadId: ThreadId },
+  ) {
+    // The bot's own threads now; a fork or delegated child once it runs or changes its mode.
+    const rows = yield* (
+      "botId" in target
+        ? sql<{ readonly bot_id: string; readonly thread_id: string }>`
+            SELECT bot_id, thread_id FROM room_members WHERE bot_id = ${target.botId}
+            UNION
+            SELECT m.bot_id, t.thread_id FROM room_member_threads t
+            JOIN room_members m ON m.room_id = t.room_id AND m.member_id = t.member_id
+            WHERE m.bot_id = ${target.botId}
+          `
+        : sql<{ readonly bot_id: string; readonly thread_id: string }>`
+            SELECT bot_id, ${target.threadId} AS thread_id
+            FROM (${botIdsAboveThread(sql, target.threadId)})
+          `
+    ).pipe(Effect.mapError(toRoomError("read bot threads")));
+    for (const row of rows) {
+      const botId = BotId.make(row.bot_id);
+      const threadId = ThreadId.make(row.thread_id);
+      yield* lockBotRuns(
+        botId,
+        Effect.flatMap(loadBot(botId), (bot) => lowerThreadMode(threadId, bot)),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logInfo("A bot's thread keeps its mode for now", {
+            threadId,
+            message: error.message,
+          }),
+        ),
+      );
+    }
+  });
+
   const updateBot = (input: RoomUpdateBotInput) =>
+    saveBot(input).pipe(
+      Effect.tap((bot) =>
+        input.runtimeModeLimit === undefined ? Effect.void : lowerThreadModes({ botId: bot.id }),
+      ),
+    );
+
+  const saveBot = (input: RoomUpdateBotInput) =>
     lockBots(
       Effect.gen(function* () {
         yield* syncBotsFromDisk();
@@ -2678,7 +2957,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
         const admin = input.admin ?? current.admin;
         if (current.admin && !admin) yield* assertNoWorkOutsideRoomFolders(current);
-        yield* sql`
+        yield* lockBotRuns(
+          input.botId,
+          sql`
           UPDATE bots SET
             name = ${name},
             name_key = ${name.toLowerCase()},
@@ -2688,7 +2969,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             admin = ${admin ? 1 : 0},
             updated_at = ${now}
           WHERE bot_id = ${input.botId}
-        `.pipe(Effect.mapError(toRoomError("update a bot")));
+        `,
+        ).pipe(Effect.mapError(toRoomError("update a bot")));
         if (botsRootDir !== null) {
           const metadata = n9Files.metadata.get(input.botId);
           if (metadata !== undefined) {
@@ -2720,6 +3002,113 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         );
       }),
     );
+
+  const roomsOfBot = (botId: BotId) =>
+    sql<{ readonly room_id: string }>`
+      SELECT m.room_id FROM room_members m
+      JOIN rooms r ON r.room_id = m.room_id
+      WHERE m.bot_id = ${botId} AND r.archived_at IS NULL
+      ORDER BY m.room_id
+    `.pipe(Effect.mapError(toRoomError("read a bot's rooms")));
+
+  /** Resuming delivers what waited, in order; a run already going when it pauses finishes. */
+  const setBotPaused = Effect.fn("RoomService.setBotPaused")(function* (input: {
+    readonly botId: BotId;
+    readonly paused: boolean;
+  }) {
+    const bot = yield* lockBotRuns(
+      input.botId,
+      Effect.gen(function* () {
+        yield* loadBot(input.botId);
+        yield* provideSql(saveBotPaused(input.botId, input.paused)).pipe(
+          Effect.mapError(toRoomError("pause or resume a bot")),
+        );
+        return yield* loadBot(input.botId);
+      }),
+    );
+    if (input.paused) return bot;
+    for (const row of yield* roomsOfBot(input.botId)) {
+      const roomId = RoomId.make(row.room_id);
+      yield* lockRoom(
+        roomId,
+        Effect.gen(function* () {
+          yield* drainRoom(yield* loadRoom(roomId), yield* nowIso);
+        }),
+      ).pipe(logUnlessInterrupted("Room could not deliver to a resumed bot", { roomId }));
+    }
+    return bot;
+  });
+
+  /** Member threads take the change over right before their next run. */
+  const setBotToolOverrides = Effect.fn("RoomService.setBotToolOverrides")(function* (input: {
+    readonly botId: BotId;
+    readonly toolOverrides: ThreadToolOverrides;
+  }) {
+    return yield* lockBotRuns(
+      input.botId,
+      Effect.gen(function* () {
+        yield* loadBot(input.botId);
+        yield* provideSql(saveBotToolOverrides(input.botId, input.toolOverrides)).pipe(
+          Effect.mapError(toRoomError("save a bot's switches")),
+        );
+        return yield* loadBot(input.botId);
+      }),
+    );
+  });
+
+  const startInMemberThread = Effect.fn("RoomService.startInMemberThread")(function* <
+    A,
+    E,
+    R,
+  >(input: {
+    readonly threadId: ThreadId;
+    readonly joinRunning?: boolean;
+    readonly send: Effect.Effect<A, E, R>;
+  }): Effect.fn.Return<A, E | RoomError, R> {
+    const owners = yield* sql<{ readonly bot_id: string }>`
+        SELECT DISTINCT m.bot_id FROM room_members m
+        LEFT JOIN room_member_threads t ON t.room_id = m.room_id AND t.member_id = m.member_id
+        WHERE m.bot_id IS NOT NULL AND (m.thread_id = ${input.threadId} OR t.thread_id = ${input.threadId})
+        ORDER BY m.bot_id
+      `.pipe(Effect.mapError(toRoomError("read a thread's bot")));
+    if (owners.length === 0) return yield* input.send;
+    const botIds = owners.map((row) => BotId.make(row.bot_id));
+    const start = Effect.gen(function* () {
+      const bots = yield* Effect.forEach(botIds, loadBot);
+      const paused = bots.find((bot) => bot.paused);
+      if (paused !== undefined) return yield* fail("paused", botPausedSkipReason([paused.name]));
+      if (input.joinRunning === true) return yield* input.send;
+      if (!(yield* threadsReady([input.threadId], input.threadId))) {
+        return yield* fail("conflict", `${bots[0]!.name} is busy. Try again when it is idle.`);
+      }
+      for (const bot of bots) yield* alignMemberThread(input.threadId, bot);
+      return yield* input.send;
+    });
+    // Always in id order, so two starts sharing bots cannot wait on each other.
+    return yield* botIds.reduceRight<Effect.Effect<A, E | RoomError, R>>(
+      (inner, botId) => lockBotRuns(botId, inner),
+      start,
+    );
+  });
+
+  const pausedRecipientsReason = Effect.fn("RoomService.pausedRecipientsReason")(function* (input: {
+    readonly roomId: RoomId;
+    readonly text: string;
+  }) {
+    const { room, routeMembers } = yield* loadRoom(input.roomId);
+    const mentions = parseRoomMentions(
+      input.text,
+      routeMembers.filter((member) => member.kind === "bot"),
+    );
+    const recipients = new Set(humanRecipients(room.replyPolicy, mentions, routeMembers));
+    const names: Array<string> = [];
+    for (const member of routeMembers) {
+      if (member.botId === null || !recipients.has(member.memberId)) continue;
+      if (!(yield* loadBot(member.botId)).paused) return null;
+      names.push(member.name);
+    }
+    return names.length === 0 ? null : botPausedSkipReason(names);
+  });
 
   const insertMemberThread = (row: {
     readonly roomId: string;
@@ -2805,7 +3194,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
-  const readAllBots = sql<BotRow>`SELECT * FROM bots ORDER BY name_key`.pipe(
+  const readAllBots = sql<BotRow>`${selectBots} ORDER BY b.name_key`.pipe(
     Effect.mapError(toRoomError("list bots")),
     Effect.map((rows) => rows.map(botOfRow)),
   );
@@ -2899,10 +3288,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const resolved = resolveProjectSettings(current, projectId, {
       defaultModelSelection: legacyModel,
     }).settings;
+    const providers = yield* providerRegistry.getProviders;
     const modelSelection = resolveNewThreadModelSelection({
-      defaultSelection: resolved.defaultModelSelection,
+      defaultSelection:
+        resolved.defaultModelSelection ??
+        resolveProjectDefaultProviderModelSelection(providers, current, projectId),
       fallbackSelection: resolved.fallbackModelSelection,
-      providers: yield* providerRegistry.getProviders,
+      providers,
       settings: resolved,
       projectId,
       now: DateTime.toEpochMillis(yield* DateTime.now),
@@ -2919,7 +3311,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (defaults.modelSelection === null) {
       return yield* fail(
         "invalid_request",
-        "Choose a default model in Settings before creating a room in this folder.",
+        "No agent on this machine can run yet. Add or sign in to one in Settings > Providers, then try again.",
       );
     }
     const threadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
@@ -2943,7 +3335,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return threadId;
   });
 
-  const createRoom = Effect.fn("RoomService.createRoom")(function* (input: RoomCreateInput) {
+  const createRoom = Effect.fn("RoomService.createRoom")(function* (
+    input: RoomCreateInput,
+    fixedId?: RoomId,
+  ) {
     const name = input.name.trim();
     if (name.length === 0) return yield* fail("invalid_request", "A room needs a name.");
     for (const folder of input.folders ?? []) {
@@ -2970,7 +3365,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       hostTitle = hostShell.title;
     }
     const now = yield* nowIso;
-    const roomId = RoomId.make(`room:${yield* random.uuidV4()}`);
+    const roomId = fixedId ?? RoomId.make(`room:${yield* random.uuidV4()}`);
     const memberId = RoomMemberId.make(`human:${hostThreadId}`);
     const state = emptyRoomRouteState(roomId, input.handoffLimit);
     const folders = [...new Set([input.projectId, ...(input.folders ?? [])])];
@@ -3019,6 +3414,82 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ),
       );
     return yield* getRoom(roomId);
+  });
+
+  /** A direct chat from before they had a fixed id: this bot alone, in this folder alone. */
+  const findEarlierDirectChat = Effect.fn("RoomService.findEarlierDirectChat")(function* (
+    projectId: ProjectId,
+    bot: RoomBot,
+  ) {
+    const rows = yield* sql<RoomRow>`
+      SELECT r.* FROM rooms r
+      WHERE r.project_id = ${projectId} AND r.reply_policy = 'all' AND r.name = ${bot.name}
+        AND 1 = (SELECT COUNT(*) FROM room_members m WHERE m.room_id = r.room_id AND m.kind = 'bot')
+        AND EXISTS (SELECT 1 FROM room_members m WHERE m.room_id = r.room_id AND m.bot_id = ${bot.id})
+      ORDER BY r.archived_at IS NOT NULL, r.created_at, r.room_id
+    `.pipe(Effect.mapError(toRoomError("find a direct chat")));
+    return rows.map(roomOfRow).find((room) => roomFolderIds(room).length === 1)?.id ?? null;
+  });
+
+  const openDirectChat = Effect.fn("RoomService.openDirectChat")(function* (
+    input: RoomOpenDirectChatInput,
+  ) {
+    const fixedId = directRoomId(input.projectId, input.botId);
+    return yield* locks.withLock(
+      `direct:${fixedId}`,
+      Effect.gen(function* () {
+        const bot = yield* loadBot(input.botId);
+        const existingId =
+          (yield* readRoomRow(fixedId)) === undefined
+            ? yield* findEarlierDirectChat(input.projectId, bot)
+            : fixedId;
+        if (existingId === null) {
+          const { room } = yield* createRoom(
+            {
+              name: bot.name,
+              projectId: input.projectId,
+              replyPolicy: "all",
+              handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
+            },
+            fixedId,
+          );
+          return yield* addMember({ roomId: fixedId, botId: bot.id }).pipe(
+            Effect.onError(() =>
+              Effect.gen(function* () {
+                yield* deleteRoom(fixedId);
+                yield* threads.dispatch({
+                  type: "thread.delete",
+                  commandId: CommandId.make(`room-host-cleanup:${yield* random.uuidV4()}`),
+                  threadId: room.hostThreadId,
+                });
+              }).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Could not clean up a direct chat", { roomId: fixedId, cause }),
+                ),
+              ),
+            ),
+          );
+        }
+        // Asking for the chat asks for it back, as summoning a bot from the host thread does.
+        if ((yield* loadRoom(existingId)).room.archivedAt !== null) {
+          yield* unarchive(existingId);
+          yield* resume(existingId);
+        }
+        const hasBot = Effect.map(loadRoom(existingId), ({ members }) =>
+          members.some((member) => member.botId === bot.id),
+        );
+        if (!(yield* hasBot)) {
+          yield* addMember({ roomId: existingId, botId: bot.id }).pipe(
+            // Someone else may have added it back meanwhile.
+            Effect.catchTags({
+              RoomError: (error) =>
+                Effect.flatMap(hasBot, (added) => (added ? Effect.void : Effect.fail(error))),
+            }),
+          );
+        }
+        return yield* getRoom(existingId);
+      }),
+    );
   });
 
   const listRooms = Effect.fn("RoomService.listRooms")(function* () {
@@ -3249,7 +3720,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               tell.senderMemberId !== input.memberId && tell.targetMemberId !== input.memberId,
           ),
         };
-        yield* saveRouteState(nextState, now);
+        // Whoever still waits for this member's answer is told that none will come.
+        let settled = nextState;
+        for (const ask of loaded.state.openAsks) {
+          if (ask.targetMemberId !== input.memberId || ask.askerMemberId === input.memberId) {
+            continue;
+          }
+          settled = applyAskExpiry(
+            { ...settled, openAsks: [...settled.openAsks, ask] },
+            {
+              askId: ask.askId,
+              askerPresent: loaded.routeMembers.some(
+                (candidate) => candidate.memberId === ask.askerMemberId,
+              ),
+              author: { kind: "human", name: member.name },
+              text: `[Room ${loaded.room.name}] ${member.name} left the room before answering your question. Continue without it, or ask someone else.`,
+              createdAt: now,
+            },
+          ).state;
+        }
+        yield* saveRouteState(settled, now);
         // The member's thread left the timeline; rebuild so stored pointers and counts cannot
         // outlive it (I40/I41).
         const after = yield* loadRoom(input.roomId);
@@ -3260,6 +3750,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state), {
           force: true,
         }).pipe(Effect.ignore);
+        yield* drainRoom(after, now);
         return yield* getRoom(input.roomId);
       }),
     );
@@ -3333,7 +3824,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (routed.refusal === "limit") {
           return yield* fail(
             "limit",
-            "Too many deliveries are queued for this room. Wait for the room to catch up, then post again.",
+            "Too many messages are already waiting for every bot this would reach. Wait for them to catch up, then post again.",
           );
         }
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: routed.state });
@@ -3343,7 +3834,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .map((entry) => entry.targetMemberId);
         return {
           utteranceNumber: drained.humanUtteranceCount,
-          recipients: recipientIds,
+          recipients: recipientIds.filter((memberId) =>
+            routed.state.pending.some(
+              (entry) =>
+                entry.targetMemberId === memberId &&
+                entry.sourceKey === `human:${routed.state.humanUtteranceCount}`,
+            ),
+          ),
           queued,
           paused: drained.paused,
         } satisfies RoomPostMessageResult;
@@ -3517,7 +4014,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   /** Health, last activity and next heartbeat, derived per read for the open room only. */
   const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
-    loaded: LoadedRoom,
+    loaded: Pick<LoadedRoom, "members">,
   ) {
     const nowUtc = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(nowUtc);
@@ -3636,6 +4133,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         if (member.kind !== "bot") {
           return yield* fail("invalid_request", "Only a bot member has a heartbeat.");
+        }
+        if (member.botId !== null && (yield* loadBot(member.botId)).paused) {
+          return yield* fail("paused", `${member.name} is paused. Resume it first.`);
         }
         const createdAt = yield* nowIso;
         const routed = applyHeartbeat(loaded.state, {
@@ -3757,6 +4257,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     if (loaded.room.archivedAt !== null || loaded.state.paused) return;
     if (yield* homeDeleted(loaded.room)) return;
     const createdAt = DateTime.formatIso(now);
+    const pausedBots = new Set(
+      (yield* sql<{ readonly bot_id: string }>`
+        SELECT bot_id FROM bot_controls WHERE paused = 1
+      `.pipe(Effect.mapError(toRoomError("read paused bots")))).map((row) => row.bot_id),
+    );
+    // Reminders and heartbeats for a paused bot are skipped, not saved up for its return.
+    const memberAwake = (member: RoomMember) =>
+      member.botId !== null && pausedBots.has(member.botId)
+        ? Effect.succeed(false)
+        : memberReady(member);
     const publicMember = (memberId: RoomMemberId) =>
       loaded.members.find((member) => member.memberId === memberId);
     let state = loaded.state;
@@ -3768,7 +4278,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         asksOpenAtStart.delete(ask.askId);
         continue;
       }
-      if (!(yield* memberReady(target))) continue;
+      if (!(yield* memberAwake(target))) continue;
       const routed = applyAskNudge(state, {
         askId: ask.askId,
         author: botAuthorOf(asker),
@@ -3804,7 +4314,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       });
       if (routed.refusal !== null) continue;
       const target = publicMember(askee.memberId);
-      if (target === undefined || !(yield* memberReady(target))) continue;
+      if (target === undefined || !(yield* memberAwake(target))) continue;
       state = routed.state;
     }
     const local = serverLocal(now);
@@ -3824,7 +4334,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         createdAt,
       });
       if (routed.refusal !== null) continue;
-      if (!(yield* memberReady(member))) continue;
+      if (!(yield* memberAwake(member))) continue;
       state = routed.state;
     }
     if (state === loaded.state) return;
@@ -3837,6 +4347,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const runDueWork = Effect.fn("RoomService.runDueWork")(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
+    restartSettled = true;
     // Slots and deadlines are minute-grained; the scheduler ticks far more often.
     const minute = Math.floor(nowMs / 60_000);
     if (minute === lastDueMinute) return;
@@ -3862,6 +4373,24 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ),
         Effect.ignore,
       );
+    }
+    const held = yield* sql<{ readonly room_id: string }>`
+      SELECT DISTINCT r.room_id FROM rooms r
+      JOIN room_members m ON m.room_id = r.room_id AND m.bot_id IS NOT NULL
+      LEFT JOIN room_member_threads t ON t.room_id = m.room_id AND t.member_id = m.member_id
+      JOIN orchestration_v2_projection_runs run
+        ON run.thread_id IN (m.thread_id, t.thread_id) AND run.status = 'queued'
+        AND json_extract(run.payload_json, '$.queueHeld') IS 1
+      WHERE r.archived_at IS NULL AND r.paused = 0
+    `.pipe(Effect.mapError(toRoomError("list rooms with held queues")));
+    for (const row of held) {
+      const roomId = RoomId.make(row.room_id);
+      yield* lockRoom(
+        roomId,
+        Effect.gen(function* () {
+          yield* drainRoom(yield* loadRoom(roomId), DateTime.formatIso(now));
+        }),
+      ).pipe(logUnlessInterrupted("Room could not send on a held message", { roomId }));
     }
   });
 
@@ -4202,6 +4731,99 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
   });
 
+  /** Makes the notes exactly these, newest first; kept ones keep their id and author. */
+  const replaceBotNotes = Effect.fn("RoomService.replaceBotNotes")(function* (input: {
+    readonly botId: BotId;
+    readonly texts: ReadonlyArray<string>;
+  }) {
+    if (input.texts.some((text) => text.length > BOT_NOTE_MAX_CHARS)) {
+      return yield* fail("limit", `A note is limited to ${BOT_NOTE_MAX_CHARS} characters.`);
+    }
+    const bytes = input.texts.reduce((sum, text) => sum + utf8Bytes(text), 0);
+    if (bytes > BOT_NOTES_MAX_TOTAL_BYTES) {
+      return yield* fail(
+        "limit",
+        `A bot's notes are limited to ${BOT_NOTES_MAX_TOTAL_BYTES} bytes.`,
+      );
+    }
+    return yield* lockBots(
+      Effect.gen(function* () {
+        yield* syncBotsBeforeNoteMutation();
+        yield* loadBot(input.botId);
+        const now = yield* nowIso;
+        yield* provideSql(
+          sql.withTransaction(
+            reconcileBotMemoryNotes({ botId: input.botId, memories: input.texts, now }),
+          ),
+        ).pipe(Effect.mapError(toRoomError("replace a bot's notes")));
+        yield* syncBotNotesToDisk(input.botId);
+        return yield* provideSql(readBotNotes({ botId: input.botId })).pipe(
+          Effect.mapError(toRoomError("read bot notes")),
+        );
+      }),
+    );
+  });
+
+  const botFolder = Effect.fn("RoomService.botFolder")(function* (botId: BotId) {
+    yield* syncBotsFromDisk();
+    yield* loadBot(botId);
+    const sourceDir = n9Files.metadata.get(botId)?.sourceDir;
+    return botsRootDir === null || sourceDir === undefined ? null : { botsRootDir, sourceDir };
+  });
+
+  const readBotFile = (input: { readonly botId: BotId; readonly fileName: N9BotWorkspaceFile }) =>
+    lockBots(
+      Effect.gen(function* () {
+        const folder = yield* botFolder(input.botId);
+        if (folder === null) return null;
+        return yield* readN9BotWorkspaceFile(folder.botsRootDir, folder.sourceDir, input.fileName);
+      }),
+    );
+
+  const writeBotFile = (input: {
+    readonly botId: BotId;
+    readonly fileName: N9BotWorkspaceFile;
+    readonly content: string;
+  }) =>
+    lockBots(
+      Effect.gen(function* () {
+        if (utf8Bytes(input.content) > N9_BOT_WORKSPACE_FILE_MAX_BYTES) {
+          return yield* fail(
+            "limit",
+            `${input.fileName} is limited to ${N9_BOT_WORKSPACE_FILE_MAX_BYTES} bytes.`,
+          );
+        }
+        const folder = yield* botFolder(input.botId);
+        const written =
+          folder !== null &&
+          (yield* atomicWriteBotFile(
+            folder.botsRootDir,
+            n9Files,
+            folder.sourceDir,
+            input.fileName,
+            input.content,
+          ));
+        if (!written) {
+          return yield* fail(
+            "invalid_request",
+            `${input.fileName} could not be saved in this bot's folder.`,
+          );
+        }
+      }),
+    );
+
+  const listBotMembers = Effect.fn("RoomService.listBotMembers")(function* () {
+    const open = (yield* listRooms()).filter((summary) => summary.room.archivedAt === null);
+    const members = yield* membersWithStatus({
+      members: open.flatMap((summary) => summary.members),
+    });
+    const summaries = new Map(open.map((summary) => [summary.room.id, summary]));
+    return members.flatMap((member) => {
+      const summary = summaries.get(member.roomId);
+      return member.kind !== "bot" || summary === undefined ? [] : [{ summary, member }];
+    });
+  });
+
   // One stream serves every room, so a room or event that fails is logged and passed over.
   const logUnlessInterrupted =
     (message: string, annotations: Record<string, unknown>) =>
@@ -4236,19 +4858,54 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
    * that carries a question answers that one only. Other runs may answer any open ask.
    */
   const runMayAnswer = (
-    roomId: RoomId,
+    room: LoadedRoom["room"],
     questions: ReadonlyArray<string>,
     ask: RoomRouteState["openAsks"][number],
   ) =>
     questions.length === 0 ||
     questions.includes(ask.askId) ||
-    questions.includes(roomDeliveryId(roomId, `nudge:${ask.askId}`, ask.targetMemberId));
+    questions.includes(
+      roomDeliveryId(roomDeliveryScope(room), `nudge:${ask.askId}`, ask.targetMemberId),
+    );
 
-  const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
+  const observeMemberMessage: (
+    input: RoomAssistantObservation | RoomRunTerminalObservation,
+  ) => Effect.Effect<void, RoomError> = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
+    if (input.type === "run_terminal") yield* lowerThreadModes({ threadId: input.threadId });
     const membership = yield* membershipsOfThread(input.threadId);
     const runId = input.runId ?? null;
+    // What a bot says on the way ("let me look") is not its answer: only a completed turn's last
+    // words are. A run without a row keeps answering at once.
+    if (runId !== null && membership.length > 0) {
+      const [run] = yield* sql<{ readonly status: string }>`
+        SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
+      `.pipe(Effect.mapError(toRoomError("read a run's status")));
+      if (input.type === "assistant_message") {
+        if (run !== undefined && run.status !== "completed") return;
+      } else if (run?.status === "completed") {
+        const [last] = yield* sql<{ readonly payload_json: string }>`
+          SELECT m.payload_json FROM orchestration_v2_projection_messages m
+          LEFT JOIN room_timeline_messages i
+            ON i.thread_id = m.thread_id AND i.run_id = m.run_id AND i.message_id = m.message_id
+          WHERE m.run_id = ${runId} AND m.thread_id = ${input.threadId}
+            AND m.role = 'assistant' AND m.streaming = 0
+          -- Message ids are random and the clock can step back; the event sequence is the order.
+          ORDER BY i.event_sequence DESC, m.created_at DESC, m.message_id DESC
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("read a run's last words")));
+        const words = last === undefined ? null : decodeProjectionMessage(last.payload_json);
+        if (words !== null) {
+          yield* observeMemberMessage({
+            type: "assistant_message",
+            threadId: input.threadId,
+            runId,
+            text: words.text,
+          });
+        }
+      }
+    }
     // A thread can be a member of several rooms (uniqueness is per room). With a run id, only its
     // registered owner may consume the observation; broadcasting would leak one room's answer.
     const ownedRoomId =
@@ -4301,7 +4958,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               candidate.targetMemberId === memberId &&
               candidate.epoch === loaded.state.epoch &&
               !queued.has(candidate.askId) &&
-              runMayAnswer(roomId, questions, candidate),
+              runMayAnswer(loaded.room, questions, candidate),
           );
           if (ask === undefined) {
             // A reply with no open ask still answers the member's oldest delivered handoff (I38).
@@ -4418,11 +5075,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           ON i.room_id = ${loaded.room.id} AND i.message_id = m.message_id
         LEFT JOIN room_timeline_run_owners owner
           ON owner.thread_id = m.thread_id AND owner.run_id = m.run_id
+        LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = m.run_id
         WHERE m.thread_id IN ${sql.in([...memberThreadIds(target)])}
+          AND (run.run_id IS NULL OR run.status = 'completed')
+          ${askDeliveredSequence === null ? sql`` : sql`AND i.event_sequence > ${askDeliveredSequence}`}
           AND m.role = 'assistant'
           AND m.streaming = 0
           AND (m.run_id IS NULL OR owner.room_id IS NULL OR owner.room_id = ${loaded.room.id})
-        ORDER BY m.created_at DESC, m.message_id DESC
+        ORDER BY i.event_sequence DESC, m.created_at DESC, m.message_id DESC
         LIMIT ${RECOVERY_LOOKBACK_MESSAGES}
       `.pipe(Effect.mapError(toRoomError("read a member's recent answers")));
       for (const row of rows) {
@@ -4441,7 +5101,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const runId = row.run_id ?? message.runId;
         const questions = yield* questionsOfRun(loaded.room.id, message.threadId, runId);
-        if (!runMayAnswer(loaded.room.id, questions, ask)) continue;
+        if (!runMayAnswer(loaded.room, questions, ask)) continue;
         yield* observeMemberMessage({
           type: "assistant_message",
           threadId: message.threadId,
@@ -4455,6 +5115,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   const start = Effect.fn("RoomService.start")(function* () {
     yield* lockBots(syncBotsFromDisk());
+    // A stop can land between saving a lower limit and lowering the threads.
+    for (const bot of yield* readAllBots) yield* lowerThreadModes({ botId: bot.id });
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
@@ -4485,6 +5147,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             text: message.text,
           }).pipe(logUnlessInterrupted("Room event failed", { threadId, type: event.type }));
         }
+        if (
+          event.type === "thread.runtime-mode-updated" ||
+          (event.type === "run.updated" && event.payload.status === "running")
+        ) {
+          return lowerThreadModes({ threadId }).pipe(
+            logUnlessInterrupted("Room event failed", { threadId, type: event.type }),
+          );
+        }
         if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
           return observeMemberMessage({
             type: "run_terminal",
@@ -4505,7 +5175,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     listBots,
     createBot,
     updateBot,
+    setBotPaused,
+    setBotToolOverrides,
+    startInMemberThread,
+    pausedRecipientsReason,
     createRoom,
+    openDirectChat,
     listRooms,
     getRoom,
     addMember,
@@ -4535,6 +5210,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     addBotNote,
     updateBotNote,
     removeBotNote,
+    replaceBotNotes,
+    readBotFile,
+    writeBotFile,
+    listBotMembers,
     observeMemberMessage,
     updateMemberHeartbeat,
     runHeartbeatNow,

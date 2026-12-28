@@ -20,6 +20,7 @@ import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import {
   BearerConnectionCredential,
@@ -176,6 +177,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     readonly configEvents?: Stream.Stream<ServerConfigStreamEvent>;
     readonly beforeProfilePut?: Effect.Effect<void, ConnectionTransientError>;
     readonly beforeSetRoutes?: Effect.Effect<void>;
+    readonly endDirectSession?: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["endDirectSession"];
   },
 ) {
   const storedTargets = yield* Ref.make<ReadonlyArray<ConnectionTarget>>(initialTargets);
@@ -208,6 +210,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
       ],
     ]),
   );
+  const forgottenSshTokens = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
   const disconnectedSshTargets = yield* Ref.make<ReadonlyArray<DesktopSshEnvironmentTarget>>([]);
 
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
@@ -306,6 +309,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         }
         return next;
       }),
+    assertWritable: Effect.void,
     forgetRemoved: Ref.set(storedRemoved, new Set()),
     setPinned: (environmentId, pinned) =>
       Ref.update(storedPinned, (current) => {
@@ -424,7 +428,10 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const sshGateway = ClientCapabilities.SshEnvironmentGateway.of({
     provision: () => Effect.die(new Error("SSH provisioning is not used.")),
     prepare: () => Effect.die(new Error("SSH preparation is not used.")),
-    disconnect: (target) => Ref.update(disconnectedSshTargets, (current) => [...current, target]),
+    disconnect: (target, options) =>
+      Ref.update(disconnectedSshTargets, (current) => [...current, target]).pipe(
+        Effect.andThen(Ref.update(forgottenSshTokens, (current) => [...current, options?.forget])),
+      ),
   });
   const connectedRoutes = yield* Ref.make<ReadonlyArray<string>>([]);
   const checkRoute = (route: ConnectionRoute) =>
@@ -512,6 +519,19 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
         Layer.succeed(ConnectionCredentialStore.ConnectionCredentialStore, credentialStore),
         Layer.succeed(TokenStore.RemoteDpopAccessTokenStore, tokenStore),
         Layer.succeed(ClientCapabilities.SshEnvironmentGateway, sshGateway),
+        Layer.succeed(
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+            authorizeBearer: () => Effect.die("unused"),
+            authorizeDpop: () => Effect.die("unused"),
+            authorizeDpopHttp: () => Effect.die("unused"),
+            authorizeDirectDpop: () => Effect.die("unused"),
+            authorizeDirectDpopHttp: () => Effect.die("unused"),
+            rememberCheckedDescriptor: () => Effect.void,
+            renewDpopBeforeExpiry: () => Effect.die("unused"),
+            endDirectSession: options?.endDirectSession ?? (() => Effect.void),
+          }),
+        ),
         Layer.succeed(Connectivity.Connectivity, connectivity),
         Layer.succeed(
           ConnectionWakeups.ConnectionWakeups,
@@ -539,6 +559,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     storedDisabled,
     storedPinned,
     disconnectedSshTargets,
+    forgottenSshTokens,
     networkStatus,
     connectedRoutes,
   };
@@ -1842,6 +1863,7 @@ describe("EnvironmentRegistry", () => {
         );
         yield* registry.setEnabled(environmentId, false);
         expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([SSH_TARGET]);
+        expect(yield* Ref.get(harness.forgottenSshTokens)).toEqual([undefined]);
         yield* registry.setEnabled(environmentId, true);
         yield* awaitConnectionState(
           registry,
@@ -1854,6 +1876,7 @@ describe("EnvironmentRegistry", () => {
 
   it.effect("removes all owned SSH state only on explicit removal", () =>
     Effect.gen(function* () {
+      const ended: Array<string> = [];
       const harness = yield* makeHarness(
         [SSH_CONNECTION],
         [SSH_PROFILE],
@@ -1863,6 +1886,7 @@ describe("EnvironmentRegistry", () => {
             new BearerConnectionCredential({ token: "temporary-token" }),
           ],
         ],
+        { endDirectSession: ({ httpBaseUrl }) => Effect.sync(() => void ended.push(httpBaseUrl)) },
       );
 
       yield* Effect.gen(function* () {
@@ -1880,6 +1904,46 @@ describe("EnvironmentRegistry", () => {
           false,
         );
         expect(yield* Ref.get(harness.disconnectedSshTargets)).toEqual([SSH_TARGET]);
+        expect(yield* Ref.get(harness.forgottenSshTokens)).toEqual(["temporary-token"]);
+        expect(ended).toEqual([]);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("ends a paired session while its saved address is known, without waiting on it", () =>
+    Effect.gen(function* () {
+      const ended: Array<string> = [];
+      const asked = yield* Deferred.make<void>();
+      const harness = yield* makeHarness(
+        [BEARER_TARGET],
+        [BEARER_PROFILE],
+        [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+        {
+          endDirectSession: ({ httpBaseUrl, credential }) =>
+            Effect.sync(() => {
+              if (credential._tag !== "BearerConnectionCredential") return;
+              ended.push(`${httpBaseUrl} ${credential.token}`);
+            }).pipe(
+              Effect.andThen(Deferred.succeed(asked, undefined)),
+              Effect.andThen(Effect.never),
+            ),
+        },
+      );
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* registry.setEnabled(BEARER_TARGET.environmentId, false);
+        expect(ended).toEqual([]);
+
+        const removal = yield* Effect.forkChild(registry.remove(BEARER_TARGET.environmentId));
+        yield* Deferred.await(asked);
+        // The entry keeps an encrypted address pinned.
+        expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(1);
+        yield* TestClock.adjust("3 seconds");
+        yield* Fiber.join(removal);
+        expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(0);
+        expect(ended).toEqual([`${BEARER_PROFILE.httpBaseUrl} ${BEARER_CREDENTIAL.token}`]);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

@@ -744,6 +744,8 @@ it("keeps a paused finalize resumable while fire-and-forget nested work is pendi
   let innerAgents = 0;
   const run = startWorkflow({
     script: script(`void workflow("inner", {}); await agent("outer"); return "outer"`),
+    // Both agents are at work at once; the default follows the machine's cores.
+    maxConcurrency: 2,
     agentPort: {
       async agent(request) {
         if (request.prompt === "outer") {

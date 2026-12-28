@@ -356,6 +356,8 @@ export default defineConfig({
     ignorePatterns: [
       ".repos/**",
       "infra/task-cache/vendor/**",
+      // Kept as upstream wrote it, so a later sync diffs cleanly.
+      "apps/server/src/openclaw/vendored/**",
       // Macroscope requires one glob per line; Markdown formatting corrupts it.
       ".macroscope/ignore.md",
       ".alchemy",
@@ -560,6 +562,15 @@ export default defineConfig({
         rules: Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
       },
       {
+        // Copied from OpenClaw: type errors count, house style does not.
+        files: ["apps/server/src/openclaw/vendored/**"],
+        rules: {
+          ...Object.fromEntries(Object.keys(EFFECT_RULES).map((rule) => [rule, "off" as const])),
+          "n9code/namespace-node-imports": "off",
+          "n9code/no-global-process-runtime": "off",
+        },
+      },
+      {
         // The clients have no Effect platform layer to supply these.
         files: ["apps/web/**", "apps/mobile/**", "apps/mobile-nitro/**"],
         rules: {
@@ -665,6 +676,7 @@ export default defineConfig({
           "apps/server/src/server.ts",
           "apps/server/src/ws.test.ts",
           "apps/server/src/workspace/TaskFolders.testkit.ts",
+          "apps/server/src/workspace/FolderTrust.test.ts",
         ],
         rules: { "n9code/no-layout-command-approval-writes": "off" },
       },

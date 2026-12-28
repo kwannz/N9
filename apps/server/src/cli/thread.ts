@@ -284,7 +284,9 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         client: { deviceType: "bot" },
       }),
       (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+        environmentAuth
+          .revokeSession(session.sessionId, { endedBy: "process" })
+          .pipe(Effect.ignore({ log: true })),
     );
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,

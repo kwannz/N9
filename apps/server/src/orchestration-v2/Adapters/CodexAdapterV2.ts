@@ -1775,6 +1775,9 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
   };
 }
 
+const isCanvasOpen = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
+  session?.canvasOpen ?? Effect.succeed(false);
+
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -2590,18 +2593,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean }
+          { servers: ReadonlySet<string>; backgroundCompaction: boolean; canvasOpen: boolean }
         >();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
+          // Codex reads an MCP server's tools once per load, so a load knows only this canvas state.
+          canvasOpen: boolean,
         ) => {
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
+            canvasOpen: previous?.canvasOpen ?? canvasOpen,
           });
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -8651,6 +8657,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
         ) {
+          // Read before the load: a canvas opened meanwhile then only costs another load.
+          const appThreadId = appThreadByNativeThread.get(threadId);
+          const canvasOpen =
+            appThreadId !== undefined &&
+            (yield* isCanvasOpen(yield* mcpSessions.read(appThreadId)));
           const resume = requestNativeResume({ threadId, ...params });
           return yield* resume.pipe(
             Effect.catchTags({
@@ -8677,6 +8688,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                   mcpServerNames,
                   params.config["features.async_compaction"] === true,
+                  canvasOpen,
                 ),
               ),
             ),
@@ -8765,14 +8777,27 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
+            // `config/mcpServer/reload` answers but lists no tools again (Codex 0.180); only a load
+            // does. A thread that has not run has nothing saved to resume, and a load ends its
+            // background work, so either waits for a later turn.
+            const canvasOpened =
+              pinned?.canvasOpen === false &&
+              (yield* isCanvasOpen(mcpSession)) &&
+              (turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1) &&
+              !(yield* (
+                runtime.hasPendingBackgroundWorkForThread?.(turnInput.providerThread) ??
+                Effect.succeed(false)
+              ));
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
               pinned !== undefined &&
               mcpServerNames !== undefined &&
-              (pinned.backgroundCompaction !== asyncCompaction ||
+              (canvasOpened ||
+                pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
+              // Only a fresh load drops the removed server's override, changes async compaction or
+              // lists the canvas tools.
               // Like withLoadedThread, resume with the thread's saved model and cwd.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
@@ -9402,31 +9427,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
+                  Effect.flatMap(mcpSessions.read(threadInput.threadId), isCanvasOpen),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                client
-                  .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(response.thread.id, mcpServerNames, backgroundCompaction);
+              Effect.flatMap(
+                ([mcpSession, mcpServerNames, models, backgroundCompaction, canvasOpen]) =>
+                  client
+                    .request("thread/start", {
+                      ...codexThreadRuntimeParams({
+                        backgroundCompaction,
+                        threadId: threadInput.threadId,
+                        mcpSession,
+                        mcpServerNames,
+                        modelSelection: threadInput.modelSelection,
+                        runtimePolicy: threadInput.runtimePolicy,
+                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                       }),
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    })
+                    .pipe(
+                      Effect.tap((response) =>
+                        Effect.sync(() => {
+                          recordLoad(
+                            response.thread.id,
+                            mcpServerNames,
+                            backgroundCompaction,
+                            canvasOpen,
+                          );
+                        }),
+                      ),
                     ),
-                  ),
               ),
               Effect.tap((response) => {
                 appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
@@ -10802,7 +10834,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-              recordLoad(response.thread.id, mcpServerNames, forkBackgroundCompaction);
+              recordLoad(response.thread.id, mcpServerNames, forkBackgroundCompaction, false);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {
                 const { historyMode } = yield* ensureInitialized.pipe(

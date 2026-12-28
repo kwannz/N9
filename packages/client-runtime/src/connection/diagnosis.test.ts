@@ -1,7 +1,11 @@
 // 职责：验证连接诊断的降级分级与恢复动作映射覆盖所有失败原因和路径。
 // 边界：只调用纯诊断函数，不建立真实网络连接或依赖时钟。
 // 不变量：所有原因/跳点组合都产出合法级别与确定性动作 code。
-import { EnvironmentAuthInvalidError, EnvironmentScopeRequiredError } from "@n9tools/contracts";
+import {
+  EnvironmentAuthInvalidError,
+  EnvironmentId,
+  EnvironmentScopeRequiredError,
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import {
   RelayEnvironmentEndpointUnavailableError,
@@ -11,6 +15,7 @@ import { describe, expect, it } from "@effect/vitest";
 
 import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import {
+  environmentMismatchError,
   mapManagedRelayError,
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
@@ -107,6 +112,20 @@ describe("presentConnectionDiagnosis", () => {
       relayStatus: { status: "offline", endpointFailure: "origin_unreachable" },
     });
     expect(origin?.hops.map((hop) => hop.hop)).toEqual(["device", "relay", "tunnel", "server"]);
+  });
+
+  it("names another install at the address instead of a host that does not answer", () => {
+    const mismatch = diagnose(
+      backoff(
+        environmentMismatchError({
+          expected: EnvironmentId.make("saved"),
+          actual: EnvironmentId.make("other"),
+        }),
+      ),
+      "direct",
+    );
+    expect(mismatch?.headline).toBe("Another N9 install answers at Mac mini's address");
+    expect(mismatch?.degradedLevel).toBe("blocked");
   });
 
   it("explains expired, revoked, missing, proof-rejected, and forbidden access instead of generic refusal", () => {
@@ -351,6 +370,7 @@ describe("structured degradation and recovery codes", () => {
       "pair_again",
       "sign_out_and_in",
       "check_permissions",
+      "check_ssh",
     ]);
     const causeArb = fc.option(fc.constantFrom(...ConnectionFailureCause.literals), {
       nil: undefined,

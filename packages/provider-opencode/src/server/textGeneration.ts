@@ -205,6 +205,11 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       fileSystem,
     });
 
+    // The request carries everything it needs, so an untrusted folder's settings stay unread.
+    const directory = (yield* host.trustsFolder(input.cwd, "opencode"))
+      ? input.cwd
+      : host.paths.providerStatusCacheDir;
+
     const runAgainstServer = Effect.fn("runOpenCodeJson.runAgainstServer")(
       function* (
         server: Pick<
@@ -223,7 +228,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         }
         const client = yield* openCodeRuntime.createOpenCodeSdkClient({
           baseUrl: server.url,
-          directory: input.cwd,
+          directory,
           ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
         });
         const session = yield* Effect.tryPromise({
@@ -379,7 +384,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         ? openCodeRuntime
             .connectToOpenCodeServer({
               binaryPath: openCodeSettings.binaryPath,
-              directory: input.cwd,
+              directory,
               serverUrl: openCodeSettings.serverUrl,
               ...(settingsSecretLiteral(openCodeSettings.serverPassword)
                 ? { serverPassword: settingsSecretLiteral(openCodeSettings.serverPassword) }

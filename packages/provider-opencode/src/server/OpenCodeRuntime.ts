@@ -1,3 +1,4 @@
+import { ProviderProcessExitedError } from "@n9tools/provider-core/server/failure";
 import { resolveProviderProbeTimeoutMs } from "@n9tools/provider-core/server/snapshotProbe";
 import * as NodeURL from "node:url";
 
@@ -774,7 +775,7 @@ const makeOpenCodeRuntime = Effect.gen(function* () {
               ]
                 .filter(Boolean)
                 .join("\n\n"),
-              cause: { exitCode, stdout, stderr },
+              cause: new ProviderProcessExitedError({ code: exitCode, stdout, stderr }),
             }),
           ).pipe(Effect.ignore);
         }),

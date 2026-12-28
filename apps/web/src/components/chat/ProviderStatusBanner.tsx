@@ -111,7 +111,7 @@ export function providerRecoveryCode(status: ServerProvider, canManageProviders:
   return status.status === "error" ? "refresh_provider_status" : "check_provider_status";
 }
 
-function ProviderConnectionDegradation({
+export function ProviderConnectionDegradation({
   environment,
 }: {
   readonly environment: EnvironmentPresentation | undefined;
@@ -119,6 +119,7 @@ function ProviderConnectionDegradation({
   if (environment === undefined) {
     return <ConnectionDegradationStatus diagnosis={null} showDraftNotice />;
   }
+  if (environment.connection.phase === "connected") return null;
   return <ProviderConnectionDegradationReady environment={environment} />;
 }
 
@@ -365,7 +366,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
                   </Button>
                 </div>
               </div>
-              <div data-diagnosis-code={recoveryCode}>
+              <div className="empty:hidden" data-diagnosis-code={recoveryCode}>
                 <ProviderConnectionDegradation environment={providerEnvironment} />
               </div>
             </div>
@@ -416,7 +417,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
             >
               {message}
             </SharedTooltipTrigger>
-            <div data-diagnosis-code={recoveryCode}>
+            <div className="empty:hidden" data-diagnosis-code={recoveryCode}>
               <ProviderConnectionDegradation environment={providerEnvironment} />
             </div>
             <div className="flex flex-wrap items-center justify-end gap-3">

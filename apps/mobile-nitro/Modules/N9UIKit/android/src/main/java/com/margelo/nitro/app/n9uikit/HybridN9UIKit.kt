@@ -61,6 +61,7 @@ import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
+import com.margelo.nitro.renderer.HybridViewSpec
 import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.TextInputColors
 import com.margelo.nitro.renderer.TextInputTheme
@@ -1042,6 +1043,9 @@ class HybridN9UIKit : HybridN9UIKitSpec(), ActivityAttachment {
   override fun clearHitches() {
     AndroidHitchMonitor.clear()
   }
+
+  // Not supported yet: TalkBack still reads these buttons as plain text. Android needs its own work.
+  override fun setButtonAccessibility(view: HybridViewSpec, button: ButtonAccessibility) {}
 
   override fun preloadSymbols(symbols: Array<SymbolPreload>) {}
 

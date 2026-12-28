@@ -184,7 +184,7 @@ export const en = {
           },
           {
             q: "Does N9 collect telemetry?",
-            a: "This build sends no product usage events, crash reports, or connection traces.",
+            a: "Yes, for the Berserk gateway you sign in to: version, OS, feature names, durations, error kinds and request ids, linked to your account. Never prompts, replies, code, file paths or repository names. N9 asks first, and you can turn it off in the notice, in Settings, or with `n9 telemetry off`.",
           },
         ],
       },
@@ -226,7 +226,10 @@ export const en = {
         lead: "Your subscription stays yours.",
         rest: "N9 never resells tokens or sits between you and your provider.",
       },
-      { lead: "Your code stays local.", rest: "No telemetry, no hosted relay in this build." },
+      {
+        lead: "Your code stays local.",
+        rest: "Usage data never includes code, and one switch turns it off.",
+      },
       { lead: "Speed is a feature.", rest: "We measure it, and a dropped frame counts as a bug." },
       { lead: "The source is open.", rest: "If you don't like something, change it." },
     ],

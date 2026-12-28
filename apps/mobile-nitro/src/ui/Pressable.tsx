@@ -5,7 +5,10 @@ import {
   TapGestureRecognizer,
   View,
   type ViewProps,
+  type ViewRef,
 } from "nitro-ui-renderer";
+
+import { setButtonAccessibility } from "./uikit.ts";
 
 // Long enough that a scroll moves past `allowableMovement` first, so flicks never count as a press.
 const PRESS_START_SECONDS = 0.05;
@@ -23,19 +26,52 @@ export function Pressable(
     readonly onPressStart?: () => void;
     readonly onPressCancel?: () => void;
     readonly onLongPress?: () => void;
+    /** What VoiceOver calls the button. Needed when it shows only an icon; else its text is read. */
+    readonly accessibilityLabel?: string;
+    /** For a second target of what a neighbour already does, such as a row's chevron. */
+    readonly accessibilityHidden?: boolean;
+    /** Ignores presses, and is read as dimmed. */
+    readonly disabled?: boolean;
+    readonly selected?: boolean;
+    /** Makes it a switch that is on or off. */
+    readonly checked?: boolean;
     readonly children?: ReactNode;
   },
 ) {
-  const { onPress, onPressStart, onPressCancel, onLongPress, ...viewProps } = props;
-  const handlers = useRef({ onPress, onPressStart, onPressCancel, onLongPress });
+  const {
+    onPress,
+    onPressStart,
+    onPressCancel,
+    onLongPress,
+    accessibilityLabel = "",
+    accessibilityHidden = false,
+    disabled = false,
+    selected = false,
+    checked,
+    ...viewProps
+  } = props;
+  const view = useRef<ViewRef | null>(null);
   useLayoutEffect(() => {
-    handlers.current = { onPress, onPressStart, onPressCancel, onLongPress };
+    if (view.current === null) return;
+    setButtonAccessibility(view.current, {
+      label: accessibilityLabel,
+      hidden: accessibilityHidden,
+      disabled,
+      selected,
+      ...(checked === undefined ? {} : { checked }),
+    });
+  }, [accessibilityLabel, accessibilityHidden, disabled, selected, checked]);
+  const handlers = useRef({ onPress, onPressStart, onPressCancel, onLongPress, disabled });
+  useLayoutEffect(() => {
+    handlers.current = { onPress, onPressStart, onPressCancel, onLongPress, disabled };
   });
   const observesStart = onPressStart !== undefined;
   const observesLongPress = onLongPress !== undefined;
   const gestureRecognizers = useMemo(() => {
     const tap = new TapGestureRecognizer();
-    tap.onTap = () => handlers.current.onPress();
+    tap.onTap = () => {
+      if (!handlers.current.disabled) handlers.current.onPress();
+    };
     if (observesLongPress) {
       const longPress = new LongPressGestureRecognizer();
       longPress.minimumPressDuration = LONG_PRESS_SECONDS;
@@ -53,7 +89,7 @@ export function Pressable(
           handlers.current.onPressStart?.();
           break;
         case GestureRecognizerState.Ended:
-          handlers.current.onPress();
+          if (!handlers.current.disabled) handlers.current.onPress();
           break;
         case GestureRecognizerState.Cancelled:
         case GestureRecognizerState.Failed:
@@ -63,5 +99,5 @@ export function Pressable(
     };
     return [tap, hold];
   }, [observesStart, observesLongPress]);
-  return <View {...viewProps} gestureRecognizers={gestureRecognizers} />;
+  return <View ref={view} {...viewProps} gestureRecognizers={gestureRecognizers} />;
 }

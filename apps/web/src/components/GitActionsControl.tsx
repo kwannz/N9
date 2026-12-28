@@ -52,9 +52,11 @@ import { RadioGroup } from "~/components/ui/radio-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
+import { toBranchActionErrorMessage } from "./BranchToolbar.logic";
 import {
   buildMenuItems,
   formatGitActionElapsed,
+  gitActionResultTitle,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
   hasUsableGitMenuContent,
   type GitActionProgressPresentation,
@@ -1065,7 +1067,16 @@ function CheckoutGitActionsControl({
   const refreshVcsStatus = useAtomCommand(vcsEnvironment.refreshStatus, {
     reportFailure: false,
   });
-  const { data: gitStatus, error: gitStatusError } = gitStatusQuery;
+  const { data: gitStatus, error: gitStatusQueryError } = gitStatusQuery;
+  const [menuRefreshError, setMenuRefreshError] = useState<{
+    readonly cwd: string;
+    readonly message: string;
+  } | null>(null);
+  const gitStatusError =
+    gitStatusQueryError ??
+    (menuRefreshError !== null && menuRefreshError.cwd === gitCwd
+      ? menuRefreshError.message
+      : null);
   const sourceControlPresentation = getSourceControlPresentation(gitStatus?.sourceControlProvider);
   const changeRequestTerminology = sourceControlPresentation.terminology;
   const SourceControlIcon = sourceControlPresentation.Icon;
@@ -1351,16 +1362,7 @@ function CheckoutGitActionsControl({
     if (branchUpdate) branchFollower?.follow(branchUpdate.branch);
     const createdPullRequest = actionResult.pr.status === "created";
     setInlineSuccess({
-      title: createdPullRequest
-        ? gt`Created ${select(
-            { term: changeRequestTermKind(changeRequestTerminology) },
-            {
-              mr: "MR",
-              cr: "change request",
-              other: "PR",
-            },
-          )}`
-        : actionResult.toast.title,
+      title: gitActionResultTitle(actionResult, changeRequestTerminology),
       description: createdPullRequest ? null : (actionResult.toast.description ?? null),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
@@ -1525,6 +1527,21 @@ function CheckoutGitActionsControl({
   // A disabled menu cannot refresh on open, and terminal edits or commits publish no status.
   const refreshStatusForEmptyMenu = () =>
     requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+
+  // The last good status stays on screen, so a failed read must say why it may be out of date.
+  const refreshStatusForMenu = async () => {
+    if (activeEnvironmentId === null || gitCwd === null) return;
+    const result = await refreshVcsStatus({
+      environmentId: activeEnvironmentId,
+      input: { cwd: gitCwd, omitResult: true },
+    });
+    if (isAtomCommandInterrupted(result)) return;
+    setMenuRefreshError(
+      result._tag === "Failure"
+        ? { cwd: gitCwd, message: toBranchActionErrorMessage(squashAtomCommandFailure(result)) }
+        : null,
+    );
+  };
 
   const initializeGit = () => {
     void (async () => {
@@ -1737,9 +1754,7 @@ function CheckoutGitActionsControl({
               <span aria-hidden="true" className={THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS} />
               <Menu
                 onOpenChange={(open) => {
-                  if (open) {
-                    requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
-                  }
+                  if (open) void refreshStatusForMenu();
                 }}
               >
                 <SharedTooltipTrigger
@@ -1983,7 +1998,7 @@ function CheckoutGitActionsControl({
                                   disabled={!canOperateThread || workingTreeRoot === null}
                                   aria-label={gt`Open ${{ path: file.path }} in editor`}
                                   aria-description={
-                                    isExcluded
+                                    isExcluded || file.insertions + file.deletions === 0
                                       ? undefined
                                       : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
@@ -1998,7 +2013,8 @@ function CheckoutGitActionsControl({
                                       <span className="text-muted-foreground">
                                         <T>Excluded</T>
                                       </span>
-                                    ) : (
+                                    ) : file.insertions + file.deletions === 0 ? null : (
+                                      // Status does not count a new file's lines, so zero means unknown.
                                       <>
                                         <span className="text-diff-addition">
                                           +{formatDiffCount(file.insertions)}
@@ -2017,22 +2033,24 @@ function CheckoutGitActionsControl({
                         </div>
                       </ScrollArea>
                     </div>
-                    <div
-                      role="group"
-                      aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
-                      className="flex justify-end font-mono"
-                    >
-                      <span aria-hidden="true" className="text-diff-addition">
-                        +{formatDiffCount(selectedInsertions)}
-                      </span>
-                      <span aria-hidden="true" className="text-muted-foreground">
-                        {" "}
-                        /{" "}
-                      </span>
-                      <span aria-hidden="true" className="text-diff-deletion">
-                        -{formatDiffCount(selectedDeletions)}
-                      </span>
-                    </div>
+                    {selectedInsertions + selectedDeletions === 0 ? null : (
+                      <div
+                        role="group"
+                        aria-label={gt`${{ additions: selectedInsertions }} additions, ${{ deletions: selectedDeletions }} deletions`}
+                        className="flex justify-end font-mono"
+                      >
+                        <span aria-hidden="true" className="text-diff-addition">
+                          +{formatDiffCount(selectedInsertions)}
+                        </span>
+                        <span aria-hidden="true" className="text-muted-foreground">
+                          {" "}
+                          /{" "}
+                        </span>
+                        <span aria-hidden="true" className="text-diff-deletion">
+                          -{formatDiffCount(selectedDeletions)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

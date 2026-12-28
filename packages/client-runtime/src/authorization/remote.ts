@@ -191,6 +191,23 @@ export const fetchRemoteSessionState = Effect.fn(
   );
 });
 
+export const REVOKE_CURRENT_SESSION_PATH = "/api/auth/session/revoke";
+
+/** Ends the session these headers sign in with. */
+export const endRemoteSession = Effect.fn("clientRuntime.authorization.endRemoteSession")(
+  function* (
+    httpBaseUrl: string,
+    headers: { readonly authorization: string; readonly dpop?: string },
+  ) {
+    const client = yield* makeEnvironmentHttpApiGroupClient(httpBaseUrl, "auth");
+    yield* executeEnvironmentHttpRequest(
+      environmentEndpointUrl(httpBaseUrl, REVOKE_CURRENT_SESSION_PATH),
+      DEFAULT_REMOTE_REQUEST_TIMEOUT_MS,
+      client.revokeCurrentSession({ headers }),
+    );
+  },
+);
+
 const webSocketTicketPath = (use: AuthWebSocketTicketUse | undefined) =>
   use === undefined ? "/api/auth/websocket-ticket" : `/api/auth/websocket-ticket/${use}`;
 

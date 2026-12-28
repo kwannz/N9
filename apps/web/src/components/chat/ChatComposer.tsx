@@ -335,6 +335,7 @@ import { usePanelAnimationSettings } from "../../panelAnimations";
 import { readHostEnvironmentId } from "../../state/primaryEnvironment";
 import {
   readEnvironmentScope,
+  readEnvironmentScopeDenied,
   readPreparedConnection,
   useEnvironmentScope,
   usePreparedConnection,
@@ -2896,6 +2897,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     ) {
       event?.preventDefault();
+      // The button explains itself in a tooltip; a keypress needs the reason on screen.
+      // Until the host has answered, its grants are unknown rather than missing.
+      const stillLoading =
+        providerCatalogPending ||
+        (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+          !readEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope));
+      const reason = stillLoading
+        ? gt`Still loading. Send again in a moment.`
+        : primaryActionSendDisabledReason;
+      if (submissionBlocked && reason !== null && promptRef.current.trim().length > 0) {
+        toastManager.add({
+          id: "composer-submission-blocked",
+          type: "info",
+          title: gt`Message not sent`,
+          description: reason,
+        });
+      }
       return false;
     }
     if (composerSendHeld) {

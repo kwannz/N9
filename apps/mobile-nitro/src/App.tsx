@@ -48,6 +48,7 @@ import { preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
+import { loadDraftAttachments } from "./state/composerAttachments.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { n9Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
@@ -153,6 +154,8 @@ export function App() {
   useEffect(() => {
     installAppLinks();
     void startThreadOutbox();
+    // The next edit reads the file again if this fails.
+    void loadDraftAttachments().catch(() => undefined);
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);

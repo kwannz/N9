@@ -15,7 +15,7 @@ import {
 import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@n9tools/contracts";
 
 import { isNoReply } from "./roomHeartbeat.ts";
-import { roomDeliveryId, type RoomRouteState } from "./roomRouter.ts";
+import { roomDeliveryId, roomDeliveryScope, type RoomRouteState } from "./roomRouter.ts";
 
 export interface RoomTimelineRow {
   readonly message: OrchestrationV2ConversationMessage;
@@ -141,7 +141,8 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
         target.kind !== "bot" ||
         ringUtterances.has(utteranceNumber) ||
         renderedHumanCopies.has(utteranceNumber) ||
-        message.id !== roomDeliveryId(input.room.id, `human:${utteranceNumber}`, target.memberId)
+        message.id !==
+          roomDeliveryId(roomDeliveryScope(input.room), `human:${utteranceNumber}`, target.memberId)
       ) {
         continue;
       }

@@ -61,6 +61,9 @@ const decodeSkillsConfig = Schema.decodeUnknownOption(
   ),
 );
 // agy reads only the first manifest present, and skips the plugin when that one does not parse.
+/** Every name agy accepts for a project's own folder of skills, hooks, plugins and MCP servers. */
+export const ANTIGRAVITY_PROJECT_DIRECTORIES = [".agents", ".agent", "_agents", "_agent"] as const;
+
 export const ANTIGRAVITY_PLUGIN_MANIFEST_PATHS = [
   [".antigravity-plugin", "plugin.json"],
   [".gemini-plugin", "plugin.json"],
@@ -282,12 +285,19 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
     path,
     path.join(input.userHome, ".gemini"),
   );
-  const roots = [
+  const roots: ReadonlyArray<{
+    readonly directory: string;
+    readonly scope: string;
+    readonly agentRoot?: boolean;
+  }> = [
     { directory: configSkills, scope: "user" },
     { directory: path.resolve(input.cwd, ".gemini", "skills"), scope: "project" },
     { directory: cliSkills, scope: "user" },
-    { directory: path.resolve(input.cwd, ".agents", "skills"), scope: "project", agentRoot: true },
-    { directory: path.resolve(input.cwd, ".agent", "skills"), scope: "project", agentRoot: true },
+    ...ANTIGRAVITY_PROJECT_DIRECTORIES.map((name) => ({
+      directory: path.resolve(input.cwd, name, "skills"),
+      scope: "project",
+      agentRoot: true,
+    })),
   ];
   const budget: ScanBudget = {
     remainingBytes: MAX_SCAN_BYTES,
@@ -432,16 +442,11 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
   }
 
   for (const config of [
-    {
-      configPath: path.resolve(input.cwd, ".agents", "skills.json"),
+    ...ANTIGRAVITY_PROJECT_DIRECTORIES.map((name) => ({
+      configPath: path.resolve(input.cwd, name, "skills.json"),
       baseDir: input.cwd,
       scope: "project",
-    },
-    {
-      configPath: path.resolve(input.cwd, ".agent", "skills.json"),
-      baseDir: input.cwd,
-      scope: "project",
-    },
+    })),
     // agy loads this one (GEMINI_HOME); ~/.gemini's is linked or copied in only at launch.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),

@@ -2,6 +2,14 @@
 
 Rooms are multi-agent group chats: you and several bots share one timeline, and each bot does its work in threads of its own. Enable **Settings → Labs → Rooms** to use them.
 
+## The AgentBot mode
+
+The switch in a thread's header changes what the thread's space shows: **Coding**, **AgentBot (ANC)** or **Canvas**. Each thread remembers its mode on this device. A running answer keeps going while you are in another mode, and a bar tells you when the agent needs your approval or an answer.
+
+In AgentBot mode the sidebar keeps your projects and lists each project's rooms (`#`) and bots (`@`) in place of its threads. Pick a bot and choose **Start private chat** to talk to it alone. Each bot has one private chat per project. A project's **+** menu creates a room or opens **Manage bots**.
+
+The Rooms page is always in AgentBot mode. Choosing **Coding** or **Canvas** there returns to your last thread.
+
 ## Start a room
 
 There are two ways in, and neither needs an existing thread.
@@ -13,7 +21,7 @@ To send a bot away, remove it from the room. **Stop** pauses the whole room unti
 
 ## Archive and delete
 
-**Archive** puts a room away when its work is done. The room stops, moves into the collapsed **Archived** section at the bottom of the room list, and becomes read-only: you can still read its timeline and open its threads, but nobody can post, add members or folders, or accept proposals until you restore it.
+**Archive** puts a room away when its work is done. The room stops, moves into the collapsed **Archived** section at the bottom of the Rooms page, and becomes read-only: you can still read its timeline and open its threads, but nobody can post, add members or folders, or accept proposals until you restore it.
 
 - **Restore** brings an archived room back to the list. It stays stopped until you choose **Resume** or reply.
 - Summoning a bot with `@` from the room's own thread restores and resumes the room automatically.
@@ -34,6 +42,15 @@ A room manages one or more project folders.
 By default a bot may only work in the folders of the room it is in. Turn on **Admin: may work in any folder** for a bot to let it work in every project folder of this environment, whichever room it is in. Admin bots carry an **Admin** badge. Turn the switch off to take the permission back. That is refused while work for the bot is still queued in a folder outside its room's folders: stop the room or wait for the bot to finish first.
 
 Only a person sets admin, from the bot's settings. A bot's files on disk (`bot.json`) cannot make it an admin.
+
+## Manage bots
+
+**Manage bots** shows every bot on this machine in one place: its name, persona, model and mode limit, its notes, the skills and MCP servers it may use, and its heartbeat and scheduled tasks.
+
+- Turn a bot **off** to pause it in every room. Turns already running or lined up still run one after another, and no new one starts after them. Messages sent to it wait and arrive in order when you turn it back on, up to 200 per room; later ones reach only the other bots; heartbeats and timed tasks due meanwhile are skipped. A skipped task says so in its list, with **Run now** next to it. Other agents cannot message a paused bot, but a message you write in one of its threads yourself still gets an answer.
+- A lower mode limit applies from the bot's next turn, whoever starts it, also in threads it already has and in threads forked or delegated from them. Raising the limit does not raise those threads.
+- A skill or MCP server you switch for a bot changes in all its threads from their next turn. Switches you set yourself in a thread for other skills and servers stay as they are.
+- Only a person changes these settings. A bot's files on disk cannot resume it, raise its limit or switch its tools.
 
 ## Status posts
 

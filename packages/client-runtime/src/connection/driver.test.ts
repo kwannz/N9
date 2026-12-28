@@ -8,8 +8,9 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
-import type { ConnectionCatalogEntry } from "./catalog.ts";
+import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
+import { environmentMismatchError } from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -19,6 +20,7 @@ import {
   type PreparedConnection,
 } from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import { connectionRoutes } from "./routes.ts";
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -63,6 +65,33 @@ describe("ConnectionDriver", () => {
       expect(attempted).toHaveLength(2);
       expect(error).toBe(refused);
     }),
+  );
+
+  it.effect.each([
+    { otherRoute: "is silent", check: "silent" as const },
+    { otherRoute: "drops the connection", check: "answered" as const },
+  ])(
+    "keeps retrying when one address answers as another install and the other route $otherRoute",
+    ({ check }) =>
+      Effect.gen(function* () {
+        const [first, second] = connectionRoutes(ENTRY);
+        const unreachable = new ConnectionTransientError({ reason: "network", detail: "down" });
+        const elsewhere = environmentMismatchError({
+          expected: ENTRY.target.environmentId,
+          actual: EnvironmentId.make("environment-other"),
+        });
+        const failWith = (otherAt: ConnectionRoute | undefined) =>
+          ConnectionDriver.connectOverRoutes(
+            ENTRY,
+            (route) =>
+              Effect.succeed<ConnectionDriver.RouteCheck>(
+                route.target === otherAt?.target ? "answered" : check,
+              ),
+            (route) => Effect.fail(route.target === otherAt?.target ? elsewhere : unreachable),
+          ).pipe(Effect.scoped, Effect.flip);
+        expect(yield* failWith(first)).toBe(unreachable);
+        expect(yield* failWith(second)).toBe(unreachable);
+      }),
   );
 
   it.effect("connects over a late-answering route without waiting for still-silent routes", () =>
@@ -338,6 +367,7 @@ describe("ConnectionDriver", () => {
             Layer.succeed(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
               authorizeBearer: () => Effect.die("unused"),
               rememberCheckedDescriptor: () => Effect.void,
+              endDirectSession: () => Effect.die("unused"),
               authorizeDpop: () => Effect.die("unused"),
               authorizeDirectDpop: () => Effect.die("unused"),
               authorizeDirectDpopHttp: () => Effect.die("unused"),

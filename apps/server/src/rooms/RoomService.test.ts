@@ -9,23 +9,31 @@ import {
   RoomMemberId,
   RoomTellInput,
   ThreadId,
+  directRoomId,
   roomContextBlockOf,
   roomEnvelopeText,
   roomMarkerRecord,
   type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type RoomError,
   type RoomOpenTell,
   type RoomPendingDelivery,
   type RoomTimelineItem,
+  type ServerProvider,
   type RuntimeMode,
+  type ThreadToolOverrides,
+  isRuntimeModeAbove,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -37,7 +45,6 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
-import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { roomDeliveryId } from "./roomRouter.ts";
@@ -50,10 +57,14 @@ import {
 } from "./roomTimelineIndex.ts";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { testDatabase } from "./testDatabase.testkit.ts";
 import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemberHeartbeat.ts";
+import { OrchestratorCommandIdConflictError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
+import { layerWithinBotLimit } from "./botRuntimePolicy.ts";
 import * as RoomService from "./RoomService.ts";
 import { appendRoomPin, readRoomPins, ROOM_PIN_MAX_COUNT } from "./roomPins.ts";
 import { buildRoomSummary } from "./roomSummary.ts";
@@ -69,6 +80,9 @@ interface DispatchedMessage {
   readonly text: string;
   readonly freshContext: boolean;
   readonly context?: unknown;
+  /** The thread's mode and tool switches when the run started. */
+  readonly runtimeMode: RuntimeMode;
+  readonly toolOverrides: ThreadToolOverrides;
 }
 
 interface ThreadUsage {
@@ -107,8 +121,11 @@ interface Harness {
   readonly resetSqlCalls: () => void;
   readonly deferCreatedThreadShells: Ref.Ref<boolean>;
   readonly busy: Ref.Ref<ReadonlySet<string>>;
+  /** The threads whose held queue was sent on. */
+  readonly queueReleases: Ref.Ref<ReadonlyArray<string>>;
   readonly waiting: Ref.Ref<ReadonlySet<string>>;
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
+  readonly tools: Ref.Ref<Readonly<Record<string, ThreadToolOverrides>>>;
   readonly usage: Ref.Ref<Readonly<Record<string, ThreadUsage>>>;
   readonly compactions: Ref.Ref<Readonly<Record<string, ReadonlyArray<string>>>>;
   readonly providerThreadFixtures: Ref.Ref<
@@ -157,7 +174,15 @@ const withHarness = <A, E>(
   options: {
     readonly instrumentSql?: boolean;
     readonly emitDispatchEvents?: boolean;
+    /** Runs once a message was accepted, before its sender hears back. */
+    readonly afterMessage?: Effect.Effect<void>;
+    /** Runs before a thread is created; a failure is the thread store refusing it. */
+    readonly beforeThreadCreate?: (
+      command: ThreadCreateCommand,
+    ) => Effect.Effect<void, ThreadManagementService.ThreadManagementProviderInstanceDisabledError>;
     readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
+    /** The agents on a machine where nobody picked a default model. */
+    readonly agentsWithoutDefault?: ReadonlyArray<ServerProvider>;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
@@ -167,10 +192,13 @@ const withHarness = <A, E>(
     const shellReads = yield* Ref.make(0);
     let queryCount = 0;
     const deferCreatedThreadShells = yield* Ref.make(false);
+    const receipts = yield* Ref.make<ReadonlyMap<string, ThreadId>>(new Map());
     const createdThreadShells = yield* Ref.make<Readonly<Record<string, CreatedThreadShell>>>({});
     const busy = yield* Ref.make<ReadonlySet<string>>(new Set());
+    const queueReleases = yield* Ref.make<ReadonlyArray<string>>([]);
     const waiting = yield* Ref.make<ReadonlySet<string>>(new Set());
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
+    const tools = yield* Ref.make<Readonly<Record<string, ThreadToolOverrides>>>({});
     const usage = yield* Ref.make<Readonly<Record<string, ThreadUsage>>>({});
     const compactions = yield* Ref.make<Readonly<Record<string, ReadonlyArray<string>>>>({});
     const providerThreadFixtures = yield* Ref.make<
@@ -181,15 +209,17 @@ const withHarness = <A, E>(
         Effect.gen(function* () {
           yield* Ref.update(shellReads, (count) => count + 1);
           const current = yield* Ref.get(modes);
+          const toolOverrides = (yield* Ref.get(tools))[threadId];
           const existing = shellFor(current, threadId);
-          if (existing !== null) return existing;
+          if (existing !== null) return { ...(existing as object), toolOverrides } as never;
           const created = (yield* Ref.get(createdThreadShells))[threadId];
           if (created === undefined) return null;
           return {
             id: threadId,
             projectId: created.projectId,
             title: created.title,
-            runtimeMode: created.runtimeMode,
+            runtimeMode: current[threadId] ?? created.runtimeMode,
+            toolOverrides,
             archivedAt: null,
             deletedAt: null,
             interactionMode: created.interactionMode,
@@ -246,13 +276,50 @@ const withHarness = <A, E>(
         }),
       dispatch: (command) =>
         Effect.gen(function* () {
+          if (command.type === "thread.runtime-mode.set") {
+            yield* Ref.update(modes, (current) => ({
+              ...current,
+              [command.threadId]: command.runtimeMode,
+            }));
+          }
+          if (command.type === "thread.tool-overrides.set") {
+            yield* Ref.update(tools, (current) => ({
+              ...current,
+              [command.threadId]: command.toolOverrides,
+            }));
+          }
+          if (command.type === "queue.resume") {
+            yield* Ref.update(queueReleases, (all) => [...all, command.threadId]);
+          }
           if (command.type === "message.dispatch") {
+            // Like the orchestrator: a repeated command id replays its receipt and sends nothing,
+            // and one already used in another thread is refused.
+            const receipt = (yield* Ref.get(receipts)).get(command.commandId);
+            if (receipt !== undefined) {
+              if (receipt === command.threadId) return { sequence: 1, storedEvents: [] } as never;
+              return yield* new OrchestratorCommandIdConflictError({
+                commandId: command.commandId,
+                commandType: command.type,
+                receiptThreadId: receipt,
+                commandThreadId: command.threadId,
+              });
+            }
+            yield* Ref.update(receipts, (all) =>
+              new Map(all).set(command.commandId, command.threadId),
+            );
+            const runtimeMode =
+              (yield* Ref.get(modes))[command.threadId] ??
+              (yield* Ref.get(createdThreadShells))[command.threadId]?.runtimeMode ??
+              "full-access";
+            const toolOverrides = (yield* Ref.get(tools))[command.threadId] ?? {};
             yield* Ref.update(dispatched, (current) => [
               ...current,
               {
                 threadId: command.threadId,
                 text: command.text,
                 freshContext: command.freshContext === true,
+                runtimeMode,
+                toolOverrides,
                 ...(command.context === undefined ? {} : { context: command.context }),
               },
             ]);
@@ -261,6 +328,7 @@ const withHarness = <A, E>(
             yield* Ref.update(threadDeletes, (current) => [...current, command]);
           }
           if (command.type === "thread.create") {
+            yield* options.beforeThreadCreate?.(command) ?? Effect.void;
             yield* Ref.update(threadCreates, (current) => [...current, command]);
             const deferred = yield* Ref.get(deferCreatedThreadShells);
             if (!deferred) {
@@ -278,6 +346,7 @@ const withHarness = <A, E>(
               }));
             }
           }
+          if (command.type === "message.dispatch") yield* options.afterMessage ?? Effect.void;
           return {
             sequence: 1,
             storedEvents:
@@ -311,7 +380,7 @@ const withHarness = <A, E>(
             : () => Effect.die(`ThreadManagementService.${String(property)} is not used here.`),
       }),
     );
-    const baseDatabase = NodeSqliteClient.layer({ filename: file });
+    const baseDatabase = testDatabase(file);
     const database =
       options.instrumentSql === true
         ? Layer.effect(
@@ -332,8 +401,20 @@ const withHarness = <A, E>(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
-      Layer.provide(ServerSettings.layerTest({ defaultModelSelection: model })),
-      Layer.provide(ProviderRegistry.layerEmpty),
+      Layer.provide(
+        ServerSettings.layerTest({
+          defaultModelSelection: options.agentsWithoutDefault === undefined ? model : null,
+        }),
+      ),
+      Layer.provide(
+        Layer.effect(
+          ProviderRegistry.ProviderRegistry,
+          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+            ...registry,
+            getProviders: Effect.succeed([...(options.agentsWithoutDefault ?? [])]),
+          })),
+        ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+      ),
     );
     return yield* Effect.gen(function* () {
       yield* runMigrations();
@@ -350,8 +431,10 @@ const withHarness = <A, E>(
         },
         deferCreatedThreadShells,
         busy,
+        queueReleases,
         waiting,
         modes,
+        tools,
         usage,
         compactions,
         providerThreadFixtures,
@@ -376,16 +459,17 @@ const seed = (
   rooms: RoomService.RoomService["Service"],
   handoffLimit: number,
   replyPolicy: "mentions" | "all" = "all",
+  suffix = "",
 ) =>
   Effect.gen(function* () {
     const red = yield* rooms.createBot({
-      name: "red",
+      name: `red${suffix}`,
       persona: "reviewer",
       defaultModel: model,
       runtimeModeLimit: "full-access",
     });
     const blue = yield* rooms.createBot({
-      name: "blue",
+      name: `blue${suffix}`,
       persona: "implementer",
       defaultModel: model,
       runtimeModeLimit: "full-access",
@@ -4364,6 +4448,71 @@ describe("multi-folder rooms and admin bots", () => {
 });
 
 describe("rooms without a host thread first", () => {
+  const agent = (driver: string, status: ServerProvider["status"]): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(driver),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status,
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [{ slug: `${driver}-model`, name: driver, isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  });
+
+  it.effect("runs a first room on an agent that works, and makes nothing when none does", () =>
+    Effect.gen(function* () {
+      const open = (agents: ReadonlyArray<ServerProvider>) => {
+        const db = tempDatabase();
+        return withHarness(
+          db.file,
+          ({ rooms, threadCreates }) =>
+            Effect.gen(function* () {
+              yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
+              const bot = yield* rooms.createBot({
+                name: "solo",
+                persona: "",
+                defaultModel: model,
+                runtimeModeLimit: "full-access",
+              });
+              const group = yield* Effect.exit(
+                rooms.createRoom({ name: "team", projectId, replyPolicy: "all", handoffLimit: 8 }),
+              );
+              const direct = yield* Effect.exit(rooms.openDirectChat({ projectId, botId: bot.id }));
+              return {
+                opened: [Exit.isSuccess(group), Exit.isSuccess(direct)],
+                hostModels: (yield* Ref.get(threadCreates))
+                  .filter((create) => !create.title.startsWith("solo ·"))
+                  .map((create) => create.modelSelection.model),
+                rooms: (yield* rooms.listRooms()).length,
+              };
+            }),
+          { agentsWithoutDefault: agents },
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => NodeFS.rmSync(db.dir, { recursive: true, force: true })),
+          ),
+        );
+      };
+
+      assert.deepStrictEqual(
+        yield* open([agent("claudeAgent", "error"), agent("codex", "ready")]),
+        {
+          opened: [true, true],
+          hostModels: ["codex-model", "codex-model"],
+          rooms: 2,
+        },
+      );
+      assert.deepStrictEqual(yield* open([agent("claudeAgent", "error")]), {
+        opened: [false, false],
+        hostModels: [],
+        rooms: 0,
+      });
+    }),
+  );
+
   it.effect("creates a standalone room's host thread with the project's defaults", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
@@ -4597,6 +4746,769 @@ describe("room heartbeats and ask deadlines", () => {
             [redThread],
           );
           assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("bot pause, mode limit and tool switches", () => {
+  const modeOf = fc.constantFrom<RuntimeMode>(
+    "approval-required",
+    "auto-accept-edits",
+    "full-access",
+  );
+  const step = fc.oneof(
+    fc.constant({ type: "post" } as const),
+    fc.constant({ type: "mention" } as const),
+    fc.constant({ type: "ask" } as const),
+    fc.constant({ type: "heartbeat" } as const),
+    fc.constant({ type: "task" } as const),
+    fc.constant({ type: "agentMessage" } as const),
+    fc.constant({ type: "finish" } as const),
+    fc.constant({ type: "restart" } as const),
+    fc.boolean().map((paused) => ({ type: "pause", paused }) as const),
+    modeOf.map((mode) => ({ type: "limit", mode }) as const),
+    modeOf.map((mode) => ({ type: "threadMode", mode }) as const),
+  );
+
+  /**
+   * ∀ ways to start a run in a bot's thread: none starts while the bot is paused, none starts above
+   * its mode limit, and everything queued arrives once, in order, after it resumes. Work N9 carries
+   * on by itself (a background task ending, a restart) starts at any moment without passing a room,
+   * so the mode a turn would get is checked after every step. An idle thread shows the limit too.
+   */
+  it.effect("property: no dispatch path outruns a pause or a lowered mode limit", () =>
+    Effect.gen(function* () {
+      const witness = { blockedByPause: 0, lowered: 0, delivered: 0, held: 0, clamped: 0 };
+      const plans = fc.sample(fc.array(step, { minLength: 4, maxLength: 24 }), {
+        numRuns: 30,
+        seed: 20261226,
+      });
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(
+            Effect.provide(
+              layerWithinBotLimit.pipe(
+                Layer.provide(
+                  Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+                    resolve: ({ thread }) =>
+                      Effect.succeed({ runtimeMode: thread.runtimeMode } as never),
+                  }),
+                ),
+              ),
+            ),
+          );
+          for (const [index, steps] of plans.entries()) {
+            yield* Ref.set(harness.modes, {});
+            yield* Ref.set(harness.busy, new Set());
+            yield* Ref.set(harness.dispatched, []);
+            const { rooms } = harness;
+            const { blue, roomId } = yield* seed(rooms, 200, "all", `-${index}`);
+            const blueMember = (yield* rooms.getRoom(roomId)).members.find(
+              (member) => member.botId === blue.id,
+            )!;
+            let paused = false;
+            let limit: RuntimeMode = "full-access";
+            let posts = 0;
+            let seen = 0;
+            const check = Effect.gen(function* () {
+              const sent = yield* Ref.get(harness.dispatched);
+              const fresh = sent.slice(seen).filter((run) => run.threadId === blueThread);
+              seen = sent.length;
+              for (const run of fresh) {
+                assert.isFalse(paused, `started while paused: ${run.text}`);
+                assert.isFalse(isRuntimeModeAbove(run.runtimeMode, limit), run.text);
+                witness.delivered += 1;
+              }
+              const threadMode = (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
+              const turn = yield* policy.resolve({
+                thread: { id: blueThread, projectId, runtimeMode: threadMode } as never,
+                modelSelection: model,
+              });
+              assert.isFalse(isRuntimeModeAbove(turn.runtimeMode, limit));
+              if (turn.runtimeMode !== threadMode) witness.clamped += 1;
+              if (fresh.length > 0) {
+                yield* Ref.update(harness.busy, (busy) => new Set([...busy, blueThread]));
+              }
+            });
+            const finish = Effect.gen(function* () {
+              yield* Ref.set(harness.busy, new Set());
+              yield* rooms.observeMemberMessage({
+                type: "run_terminal",
+                threadId: blueThread,
+              });
+            });
+            for (const action of steps) {
+              switch (action.type) {
+                case "post":
+                case "mention":
+                  posts += 1;
+                  yield* rooms.postHumanMessage({
+                    roomId,
+                    text: `${action.type === "mention" ? `@${blue.name} ` : ""}work-${posts}.`,
+                  });
+                  break;
+                case "ask":
+                  yield* rooms
+                    .ask({
+                      room: "daily",
+                      target: blue.name,
+                      question: "status?",
+                      threadId: redThread,
+                    })
+                    .pipe(Effect.ignore);
+                  break;
+                case "heartbeat":
+                  yield* rooms
+                    .runHeartbeatNow({ roomId, memberId: blueMember.memberId })
+                    .pipe(Effect.ignore);
+                  break;
+                case "task":
+                  yield* rooms
+                    .startInMemberThread({
+                      threadId: blueThread,
+                      send: Effect.gen(function* () {
+                        const runtimeMode =
+                          (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
+                        yield* Ref.update(harness.dispatched, (sent) => [
+                          ...sent,
+                          {
+                            threadId: blueThread,
+                            text: "task",
+                            freshContext: false,
+                            runtimeMode,
+                            toolOverrides: {},
+                          },
+                        ]);
+                      }),
+                    })
+                    .pipe(Effect.ignore);
+                  break;
+                case "agentMessage": {
+                  const sent = yield* Effect.exit(
+                    rooms.startInMemberThread({
+                      threadId: blueThread,
+                      joinRunning: true,
+                      send: Effect.void,
+                    }),
+                  );
+                  assert.strictEqual(sent._tag === "Failure", paused);
+                  if (paused) witness.held += 1;
+                  break;
+                }
+                case "finish":
+                  yield* finish;
+                  break;
+                case "restart":
+                  yield* Effect.scoped(rooms.start());
+                  break;
+                case "pause":
+                  paused = action.paused;
+                  yield* rooms.setBotPaused({ botId: blue.id, paused });
+                  break;
+                case "limit":
+                  limit = action.mode;
+                  yield* rooms.updateBot({ botId: blue.id, runtimeModeLimit: limit });
+                  break;
+                case "threadMode": {
+                  if (isRuntimeModeAbove(action.mode, limit)) witness.lowered += 1;
+                  yield* Ref.update(harness.modes, (modes) => ({
+                    ...modes,
+                    [blueThread]: action.mode,
+                  }));
+                  break;
+                }
+              }
+              if (paused) witness.blockedByPause += 1;
+              if (
+                action.type !== "threadMode" &&
+                ["limit", "finish", "restart"].includes(action.type) &&
+                !(yield* Ref.get(harness.busy)).has(blueThread)
+              ) {
+                const shown = (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
+                assert.isFalse(isRuntimeModeAbove(shown, limit), `idle after ${action.type}`);
+              }
+              yield* check;
+            }
+            paused = false;
+            yield* rooms.setBotPaused({ botId: blue.id, paused });
+            yield* check;
+            for (;;) {
+              const before = (yield* Ref.get(harness.dispatched)).length;
+              yield* finish;
+              yield* check;
+              if ((yield* Ref.get(harness.dispatched)).length === before) break;
+            }
+            const received = (yield* Ref.get(harness.dispatched))
+              .filter((run) => run.threadId === blueThread)
+              .flatMap((run) => /work-(\d+)\./.exec(run.text)?.[1] ?? []);
+            assert.deepStrictEqual(
+              received,
+              Array.from({ length: posts }, (_, index) => String(index + 1)),
+            );
+            yield* rooms.deleteRoom(roomId);
+          }
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      assert.isAbove(witness.blockedByPause, 0);
+      assert.isAbove(witness.lowered, 0);
+      assert.isAbove(witness.delivered, 0);
+      assert.isAbove(witness.held, 0);
+      assert.isAbove(witness.clamped, 0);
+    }),
+  );
+
+  it.effect("syncs only the switches that changed and keeps the thread's own", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const { rooms } = harness;
+          const { blue, roomId } = yield* seed(rooms, 50);
+          yield* Ref.set(harness.tools, {
+            [blueThread]: { mcpServers: { own: true }, skills: { review: true } },
+          });
+          const lastTools = Effect.gen(function* () {
+            yield* rooms.postHumanMessage({ roomId, text: "@blue go" });
+            return (yield* Ref.get(harness.dispatched)).findLast(
+              (run) => run.threadId === blueThread,
+            )!.toolOverrides;
+          });
+          yield* rooms.setBotToolOverrides({
+            botId: blue.id,
+            toolOverrides: { mcpServers: { github: false }, skills: { deploy: false } },
+          });
+          assert.deepStrictEqual(yield* lastTools, {
+            mcpServers: { own: true, github: false },
+            skills: { review: true, deploy: false },
+          });
+          // The person turns one back on in the thread; an unrelated change leaves it alone.
+          yield* Ref.set(harness.tools, {
+            [blueThread]: {
+              mcpServers: { own: true, github: true },
+              skills: { review: true, deploy: false },
+            },
+          });
+          yield* rooms.setBotToolOverrides({
+            botId: blue.id,
+            toolOverrides: { mcpServers: { github: false } },
+          });
+          assert.deepStrictEqual(yield* lastTools, {
+            mcpServers: { own: true, github: true },
+            skills: { review: true },
+          });
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("direct chats", () => {
+  const step = fc.record({
+    type: fc.constantFrom("open", "open", "open", "remove", "archive"),
+    delay: fc.integer({ min: 0, max: 3 }),
+    addFails: fc.boolean(),
+  });
+
+  /** ∀ interleavings: one room per project and bot, one id for every caller, nothing left behind. */
+  it.effect("property: concurrent opens share one room", () =>
+    Effect.gen(function* () {
+      const witness = { failed: 0, opened: 0, restored: 0 };
+      const plans = fc.sample(fc.array(step, { minLength: 3, maxLength: 12 }), {
+        numRuns: 80,
+        seed: 20261226,
+      });
+      let addsToFail = 0;
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        ({ rooms, threadCreates, threadDeletes }) =>
+          Effect.gen(function* () {
+            yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
+            for (const [index, plan] of plans.entries()) {
+              const name = `solo-${index}`;
+              addsToFail = plan.filter((entry) => entry.addFails).length;
+              const bot = yield* rooms.createBot({
+                name,
+                persona: "",
+                defaultModel: model,
+                runtimeModeLimit: "full-access",
+              });
+              const roomId = directRoomId(projectId, bot.id);
+              const running = yield* Effect.forkChild(
+                Effect.forEach(
+                  plan,
+                  Effect.fnUntraced(function* (entry) {
+                    yield* Effect.sleep(entry.delay);
+                    if (entry.type === "open") {
+                      return yield* Effect.exit(rooms.openDirectChat({ projectId, botId: bot.id }));
+                    }
+                    const change =
+                      entry.type === "archive"
+                        ? rooms.archive(roomId)
+                        : rooms.removeMember({
+                            roomId,
+                            memberId: RoomMemberId.make(`bot:${bot.id}`),
+                          });
+                    yield* Effect.ignore(change);
+                    return null;
+                  }),
+                  { concurrency: "unbounded" },
+                ),
+              );
+              yield* TestClock.adjust("5 millis");
+              for (const exit of yield* Fiber.join(running)) {
+                if (exit === null) continue;
+                if (exit._tag === "Failure") {
+                  assert.include(String(exit.cause), "create a member thread");
+                  witness.failed += 1;
+                } else {
+                  assert.strictEqual(exit.value.room.id, roomId);
+                  witness.opened += 1;
+                }
+              }
+              const mine = Effect.map(rooms.listRooms(), (all) =>
+                all.filter(({ room }) => room.name === name),
+              );
+              const list = yield* mine;
+              assert.isAtMost(list.length, 1);
+              const deleted = new Set(
+                (yield* Ref.get(threadDeletes)).map((command) => command.threadId),
+              );
+              assert.deepStrictEqual(
+                (yield* Ref.get(threadCreates))
+                  .filter((made) => made.title === name && !deleted.has(made.threadId))
+                  .map((made) => made.threadId),
+                list.map(({ room }) => room.hostThreadId),
+              );
+              if (list[0]?.room.archivedAt != null) witness.restored += 1;
+              addsToFail = 0;
+              const final = yield* rooms.openDirectChat({ projectId, botId: bot.id });
+              assert.isNull(final.room.archivedAt);
+              assert.isTrue(final.members.some((member) => member.botId === bot.id));
+              assert.lengthOf(yield* mine, 1);
+            }
+          }),
+        {
+          beforeThreadCreate: (command) =>
+            Effect.gen(function* () {
+              yield* Effect.yieldNow;
+              if (!command.title.includes(" · ") || addsToFail === 0) return;
+              addsToFail -= 1;
+              return yield* new ThreadManagementService.ThreadManagementProviderInstanceDisabledError(
+                { projectId, instanceId: model.instanceId },
+              );
+            }),
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      assert.isAbove(witness.failed, 0);
+      assert.isAbove(witness.opened, 0);
+      assert.isAbove(witness.restored, 0);
+    }),
+  );
+
+  it.effect("returns the earliest direct chat made before they had a fixed id", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, ({ rooms }) =>
+        Effect.gen(function* () {
+          yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
+          const bot = yield* rooms.createBot({
+            name: "solo",
+            persona: "",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const input = { name: "solo", projectId, replyPolicy: "all", handoffLimit: 8 } as const;
+          const group = yield* rooms.createRoom({ ...input, name: "team" });
+          yield* rooms.addMember({ roomId: group.room.id, botId: bot.id });
+          yield* TestClock.adjust("1 second");
+          const first = yield* rooms.createRoom(input);
+          yield* rooms.addMember({ roomId: first.room.id, botId: bot.id });
+          yield* TestClock.adjust("1 second");
+          const second = yield* rooms.createRoom(input);
+          yield* rooms.addMember({ roomId: second.room.id, botId: bot.id });
+          const opened = yield* rooms.openDirectChat({ projectId, botId: bot.id });
+          assert.strictEqual(opened.room.id, first.room.id);
+          assert.lengthOf(yield* rooms.listRooms(), 3);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("messages that must not get lost", () => {
+  it.effect("a direct chat deleted and opened again delivers from its first message on", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, ({ rooms, dispatched }) =>
+        Effect.gen(function* () {
+          yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
+          const bot = yield* rooms.createBot({
+            name: "solo",
+            persona: "",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          for (const text of ["before", "after"]) {
+            const { room } = yield* rooms.openDirectChat({ projectId, botId: bot.id });
+            yield* rooms.postHumanMessage({ roomId: room.id, text });
+            assert.include((yield* Ref.get(dispatched)).at(-1)?.text, text);
+            assert.lengthOf((yield* rooms.getRoom(room.id)).state.pending, 0);
+            yield* rooms.deleteRoom(room.id);
+          }
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("a client that drops mid-post does not swallow the next message", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const accepted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* withHarness(
+        db.file,
+        ({ rooms, dispatched, busy }) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(rooms, 8);
+            const posting = yield* Effect.forkChild(
+              rooms.postHumanMessage({ roomId, text: "first" }),
+            );
+            yield* Deferred.await(accepted);
+            const dropped = yield* Effect.forkChild(Fiber.interrupt(posting));
+            yield* Effect.yieldNow;
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(dropped);
+            yield* Ref.set(busy, new Set());
+            yield* rooms.postHumanMessage({ roomId, text: "second" });
+            const sent = yield* Ref.get(dispatched);
+            for (const threadId of [redThread, blueThread]) {
+              assert.deepStrictEqual(
+                sent
+                  .filter((message) => message.threadId === threadId)
+                  .map((message) => (message.text.includes("first") ? "first" : "second")),
+                ["first", "second"],
+              );
+            }
+          }),
+        {
+          afterMessage: Deferred.succeed(accepted, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("only a turn's last words answer an ask, not what the bot says on the way", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, ({ rooms, dispatched }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId } = yield* seed(rooms, 8);
+          yield* rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "Is it safe to merge?",
+            threadId: redThread,
+          });
+          const runId = "run:answer";
+          const setRun = (status: string) => sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+            ) VALUES (${runId}, ${blueThread}, 1, 'claudeAgent', ${status}, '2026-12-13T00:00:00.000Z', '{}')
+            ON CONFLICT (run_id) DO UPDATE SET status = excluded.status
+          `;
+          let eventSequence = 1_000;
+          const say = (id: string, text: string, createdAt: string) =>
+            Effect.gen(function* () {
+              yield* insertTimelineRow(sql, {
+                roomId,
+                messageId: id,
+                threadId: blueThread,
+                runId,
+                role: "assistant",
+                eventSequence: (eventSequence += 1),
+                createdAt,
+              });
+              yield* insertAssistantProjection(sql, {
+                id,
+                threadId: blueThread,
+                runId,
+                text,
+                createdAt,
+              });
+              yield* rooms.observeMemberMessage({
+                type: "assistant_message",
+                threadId: blueThread,
+                runId,
+                text,
+              });
+            });
+          yield* setRun("running");
+          yield* insertRunOwner(sql, { threadId: blueThread, runId, roomId });
+          yield* say("message:z", "Let me look at the diff.", "2026-12-13T00:00:01.000Z");
+          yield* say("message:y", "Reading the migration.", "2026-12-13T00:00:09.000Z");
+          // Ids are random and the clock can step back; only the event order says what came last.
+          yield* say("message:a", "No: the migration drops a column.", "2026-12-13T00:00:01.000Z");
+          const answers = Effect.map(Ref.get(dispatched), (sent) =>
+            sent.filter((message) => message.threadId === redThread).map((message) => message.text),
+          );
+          assert.lengthOf(yield* answers, 0);
+          yield* setRun("completed");
+          yield* rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread, runId });
+          const [answer, ...more] = yield* answers;
+          assert.include(answer, "drops a column");
+          assert.lengthOf(more, 0);
+          assert.lengthOf((yield* rooms.getRoom(roomId)).state.openAsks, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("a bot waiting for an answer hears that the one it asked left the room", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, ({ rooms, dispatched }) =>
+        Effect.gen(function* () {
+          const { roomId, blue } = yield* seed(rooms, 8);
+          yield* rooms.ask({
+            room: "daily",
+            target: "blue",
+            question: "Is it safe to merge?",
+            threadId: redThread,
+          });
+          yield* rooms.removeMember({ roomId, memberId: RoomMemberId.make(`bot:${blue.id}`) });
+          const heard = (yield* Ref.get(dispatched)).filter(
+            (message) => message.threadId === redThread,
+          );
+          assert.lengthOf(heard, 1);
+          assert.include(heard[0]?.text, "blue left the room before answering");
+          const { state } = yield* rooms.getRoom(roomId);
+          assert.lengthOf(state.openAsks, 0);
+          assert.lengthOf(state.pending, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("threads that come from a bot's thread", () => {
+  it.effect("property: a turn stays within the bot's limit however far its thread is removed", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
+      const cases = fc.sample(
+        fc.record({
+          depth: fc.integer({ min: 0, max: 6 }),
+          fromBot: fc.boolean(),
+          cyclic: fc.boolean(),
+          limit: fc.constantFrom(...modes),
+          mode: fc.constantFrom(...modes),
+        }),
+        { numRuns: 60, seed: 20261226 },
+      );
+      const witness = { clamped: 0, untouched: 0 };
+      yield* withHarness(db.file, ({ rooms }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { blue } = yield* seed(rooms, 8);
+          const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(
+            Effect.provide(
+              layerWithinBotLimit.pipe(
+                Layer.provide(
+                  Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
+                    resolve: ({ thread }) =>
+                      Effect.succeed({ runtimeMode: thread.runtimeMode } as never),
+                  }),
+                ),
+              ),
+            ),
+          );
+          for (const [index, { depth, fromBot, cyclic, limit, mode }] of cases.entries()) {
+            yield* rooms.updateBot({ botId: blue.id, runtimeModeLimit: limit });
+            const line = Array.from({ length: depth + 1 }, (_, step) =>
+              step === 0 && fromBot ? blueThread : ThreadId.make(`thread:${index}:${step}`),
+            );
+            for (const [step, threadId] of line.entries()) {
+              const parentThreadId = step === 0 ? (cyclic ? line.at(-1)! : null) : line[step - 1]!;
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_threads (
+                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                  created_at, updated_at, payload_json
+                ) VALUES (
+                  ${threadId}, ${projectId}, 'line', 'claudeAgent', ${mode}, 'default',
+                  '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z',
+                  ${JSON.stringify({ lineage: { parentThreadId } })}
+                )
+                ON CONFLICT (thread_id) DO UPDATE SET payload_json = excluded.payload_json
+              `;
+            }
+            const turn = yield* policy.resolve({
+              thread: { id: line.at(-1)!, projectId, runtimeMode: mode } as never,
+              modelSelection: model,
+            });
+            const clamped = fromBot && isRuntimeModeAbove(mode, limit);
+            assert.strictEqual(turn.runtimeMode, clamped ? limit : mode);
+            if (depth > 0) witness[clamped ? "clamped" : "untouched"] += 1;
+          }
+        }),
+      );
+      assert.isAbove(witness.clamped, 0);
+      assert.isAbove(witness.untouched, 0);
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("messages a restart left held in a bot's thread", () => {
+  it.effect("property: the room sends on exactly what a restart, and nobody else, held", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      // Who held or let go of the queued run, in order; a restart repeats a hold it finds.
+      const step = fc.constantFrom("restart", "stop", "provider", "person", "room");
+      const cases = fc.sample(
+        fc.record({
+          runs: fc.array(fc.array(step, { minLength: 1, maxLength: 7 }), {
+            minLength: 1,
+            maxLength: 3,
+          }),
+          latest: fc.constantFrom("none", "completed", "cancelled", "interrupted", "running"),
+          continuing: fc.boolean(),
+          botPaused: fc.boolean(),
+        }),
+        { numRuns: 150, seed: 20261227 },
+      );
+      const witness = { released: 0, kept: 0 };
+      yield* withHarness(db.file, ({ rooms, busy, queueReleases }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId, blue } = yield* seed(rooms, 8);
+          yield* Ref.set(busy, new Set([blueThread]));
+          yield* rooms.runDueWork();
+          let version = 1_000;
+          const at = "2026-12-13T00:00:00.000Z";
+          const setRun = (
+            runId: string,
+            ordinal: number,
+            status: string,
+            queueHeld: boolean,
+          ) => sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+            ) VALUES (
+              ${runId}, ${blueThread}, ${ordinal}, 'claudeAgent', ${status}, ${at},
+              ${JSON.stringify({ id: runId, status, queueHeld })}
+            )
+          `;
+          for (const [index, { runs, latest, continuing, botPaused }] of cases.entries()) {
+            yield* sql`DELETE FROM orchestration_v2_projection_runs`;
+            yield* sql`DELETE FROM orchestration_v2_effect_outbox`;
+            yield* rooms.setBotPaused({ botId: blue.id, paused: botPaused });
+            if (latest !== "none") yield* setRun(`run:${index}:latest`, 1, latest, false);
+            if (continuing) {
+              yield* sql`
+                INSERT INTO orchestration_v2_effect_outbox (
+                  effect_id, command_id, thread_id, effect_type, payload_json, status,
+                  available_at, created_at, updated_at
+                ) VALUES (
+                  ${`effect:${index}`}, 'command:c', ${blueThread}, 'provider-runtime.continue',
+                  '{}', 'pending', ${at}, ${at}, ${at}
+                )
+              `;
+            }
+            const holders: Array<string | null> = [];
+            for (const [ordinal, steps] of runs.entries()) {
+              const runId = `run:${index}:${ordinal}`;
+              let holder: string | null = null;
+              let releases = 0;
+              for (const by of steps) {
+                const held = by === "restart" || by === "stop" || by === "provider";
+                holder = held ? (holder ?? by) : null;
+                if (by === "room") releases += 1;
+                const commandId =
+                  by === "restart"
+                    ? `command:runtime-reconcile:startup:${blueThread}:${at}`
+                    : by === "room"
+                      ? `room-queue-release:${version}`
+                      : by === "provider"
+                        ? null
+                        : `command:${version}`;
+                version += 1;
+                yield* sql`
+                  INSERT INTO orchestration_events (
+                    event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+                    command_id, actor_kind, payload_json, metadata_json, application_event_version
+                  ) VALUES (
+                    ${`event:${version}`}, 'thread', ${blueThread}, ${version}, 'run.updated', ${at},
+                    ${commandId}, 'server',
+                    ${JSON.stringify({ id: runId, status: "queued", queueHeld: held })}, '{}', 2
+                  )
+                `;
+              }
+              yield* setRun(runId, ordinal + 2, "queued", holder !== null);
+              holders.push(holder === "restart" && releases >= 3 ? "gave up" : holder);
+            }
+            yield* Ref.set(queueReleases, []);
+            yield* rooms.resume(roomId);
+            const release =
+              holders.every((holder) => holder === "restart") &&
+              latest !== "running" &&
+              latest !== "interrupted" &&
+              !continuing &&
+              !botPaused;
+            assert.deepStrictEqual(yield* Ref.get(queueReleases), release ? [blueThread] : []);
+            witness[release ? "released" : "kept"] += 1;
+          }
+        }),
+      );
+      assert.isAbove(witness.released, 0);
+      assert.isAbove(witness.kept, 0);
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("waits for recovery to be over, then needs nobody to write in the room", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, ({ rooms, busy, queueReleases }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId } = yield* seed(rooms, 8);
+          yield* Ref.set(busy, new Set([blueThread]));
+          const payload = JSON.stringify({ id: "run:held", status: "queued", queueHeld: true });
+          const at = "2026-12-13T00:00:00.000Z";
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+            ) VALUES ('run:held', ${blueThread}, 1, 'claudeAgent', 'queued', ${at}, ${payload})
+          `;
+          yield* sql`
+            INSERT INTO orchestration_events (
+              event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+              command_id, actor_kind, payload_json, metadata_json, application_event_version
+            ) VALUES (
+              'event:held', 'thread', ${blueThread}, 1000, 'run.updated', ${at},
+              ${`command:runtime-reconcile:shutdown:${blueThread}:${at}`}, 'server', ${payload}, '{}', 2
+            )
+          `;
+          yield* rooms.resume(roomId);
+          assert.lengthOf(yield* Ref.get(queueReleases), 0);
+          yield* rooms.runDueWork();
+          assert.deepStrictEqual(yield* Ref.get(queueReleases), [blueThread]);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });

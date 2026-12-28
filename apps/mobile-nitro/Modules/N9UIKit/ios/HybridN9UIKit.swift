@@ -11,6 +11,11 @@ final class HybridN9UIKit: HybridN9UIKitSpec {
   /// close action and delegate weakly, so a sheet dropped from here stops reporting its dismissal.
   @MainActor private static var sheets: [SheetController] = []
 
+  func setButtonAccessibility(view: any HybridViewSpec, button: ButtonAccessibility) throws {
+    guard let native = (view as? any NitroUIRenderer.View)?.view else { return }
+    MainActor.assumeIsolated { AccessibleButtons.mark(native, as: button) }
+  }
+
   func dismiss() throws {
     DispatchQueue.main.async {
       UIApplication.shared.sendAction(
@@ -1265,6 +1270,8 @@ final class ComposeTab: UIView, UITabBarDelegate {
     let sidebarPlacement = rail ? nil : expandedSidebarPlacement(for: controller, posture: posture)
     let column = sidebarPlacement == nil ? nil : sidebarColumnView(in: controller)
     attach(to: column ?? controller.view)
+    // A link can change tabs while a pushed screen hides the bar, which then misses the change.
+    updateSelection()
     // Inside the sidebar column the bar leaves with the sidebar; only the window-level bar fades.
     let hidden =
       rail || (column == nil && (Self.pushed || isActiveSplitSidebarHidden(in: controller)))

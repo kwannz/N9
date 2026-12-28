@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -24,13 +25,20 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DynamicWorkflowService from "../dynamicWorkflows/DynamicWorkflowService.ts";
+import * as Workflows from "../workflows/Workflows.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -41,6 +49,7 @@ import * as ThreadForkService from "../orchestration-v2/ThreadForkService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
@@ -55,6 +64,8 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import * as RevokedLinkWork from "./RevokedLinkWork.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
@@ -381,6 +392,54 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
+    }),
+  );
+
+  it.effect("commits nothing for a link revoked after its request was let in", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const visitor = clientScope("visitor", true, "full-access");
+      yield* sql`
+        INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+        VALUES ('visitor', 'mcp-client', '[]', 'bearer-access-token', '2026-01-01', '2027-01-01')
+      `;
+      const started = yield* launch(visitor, "Before");
+      const rename = (title: string) =>
+        call(visitor, "n9_thread_update", { threadId: started, action: "rename", title });
+      assert.equal((yield* rename("Still linked")).isError, false);
+      // An agent the link started signs in here with its own thread's credential.
+      yield* (yield* Orchestrator.OrchestratorV2).dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("visitor:work"),
+        threadId: started,
+        messageId: MessageId.make("visitor:work"),
+        createdBy: "agent",
+        creationSource: "mcp",
+        text: "Work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const agent: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:box"),
+        requestNamespace: "session:visitor-agent",
+        thread: { threadId: started, providerSessionId: "session", providerInstanceId: instanceId },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      };
+      yield* launch(agent, "The agent's");
+      const count = yield* projections.countThreads();
+
+      // Each call below carries the caller as its request was authenticated: before this.
+      yield* sql`UPDATE auth_sessions SET revoked_at = '2026-06-01' WHERE session_id = 'visitor'`;
+      for (const caller of [visitor, agent])
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(launch(caller, "After"))));
+      assert.equal((yield* rename("After")).isError, true);
+      assert.equal(yield* projections.countThreads(), count);
+      assert.equal((yield* projections.getThreadShell(started))?.title, "Still linked");
+      // Whoever is still let in goes on.
+      yield* launch(laptop, "Another link's");
     }),
   );
 
@@ -807,3 +866,100 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 });
+
+it.effect("revoking a link stops exactly the work it still has here", () =>
+  Effect.gen(function* () {
+    const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+    const link = AuthSessionId.make("session:link");
+    const expired = AuthSessionId.make("session:expired");
+    const unreadable = AuthSessionId.make("session:unreadable");
+    const offline = AuthSessionId.make("session:offline");
+    const last = AuthSessionId.make("session:last");
+    const revokedAt = new Map([
+      [link, at(100)],
+      [expired, null],
+      [offline, at(50)],
+      [last, at(100)],
+    ]);
+    const shells: Array<ReturnType<typeof liveThreadShell>> = [];
+    const add = (id: string, session: string | null, fields: object = {}, origin: object = {}) =>
+      shells.push({
+        ...liveThreadShell(ThreadId.make(id)),
+        ...(session === null
+          ? {}
+          : { linkOrigin: { sessionId: session, label: "Desk", ...origin } }),
+        ...fields,
+      });
+    const goesOn = ["queued", "preparing", "starting", "running", "waiting", "failed", "cancelled"];
+    for (const status of goesOn) add(`thread:${status}`, link, { status });
+    add("thread:full", link, {}, { access: "full-access" });
+    add("thread:import:fenced", link, {}, { access: "auto" });
+    add("thread:asked-before", link, { latestUserAuthoredMessageAt: at(99) });
+    const stopped = shells.map((shell) => shell.id);
+    for (const status of ["idle", "completed", "interrupted", "rolled_back"])
+      add(`thread:${status}`, link, { status, activeRunId: null });
+    add("thread:import:full", link, {}, { access: "full-access" });
+    add("thread:import:adopted", link, {}, { access: "auto", adopted: true });
+    add("thread:asked-after", link, { latestUserAuthoredMessageAt: at(101) });
+    add("thread:own", null);
+    add("thread:expired-link", expired);
+    // Only the scan at startup finds the links after this one.
+    add("thread:unreadable-link", unreadable);
+    add("thread:offline", offline, { status: "cancelled" });
+    add("thread:last", last);
+
+    const changes = yield* Queue.unbounded<SessionStore.SessionCredentialChange>();
+    const dispatched = yield* Queue.unbounded<ThreadId>();
+    const takeUntil = Effect.fnUntraced(function* (end: string) {
+      const seen: Array<string> = [];
+      while (seen.at(-1) !== end) seen.push(yield* Queue.take(dispatched));
+      return seen.slice(0, -1).toSorted();
+    });
+    // Links end one after another, so the last one shows the others are done.
+    yield* Effect.gen(function* () {
+      for (const sessionId of [expired, link, last])
+        yield* Queue.offer(changes, { type: "clientRemoved", sessionId });
+      const seen = yield* takeUntil("thread:last");
+      // The scan at startup finds the same work again, and what was revoked while offline.
+      assert.deepEqual(
+        [...new Set(seen)].filter((id) => id !== "thread:offline"),
+        stopped.toSorted(),
+      );
+      if (!seen.includes("thread:offline")) yield* takeUntil("thread:offline");
+    }).pipe(
+      Effect.provide(
+        RevokedLinkWork.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(SessionStore.SessionStore)({
+                cookieName: "n9_session",
+                legacyCookieName: undefined,
+                streamChanges: Stream.fromQueue(changes),
+              }),
+              Layer.mock(AuthSessions.AuthSessionRepository)({
+                getById: ({ sessionId }) =>
+                  sessionId === unreadable
+                    ? Effect.die("The session cannot be read.")
+                    : Effect.succeedSome({ revokedAt: revokedAt.get(sessionId) ?? null } as never),
+              }),
+              Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+                pauseForRevokedLinks: () => Effect.void,
+              }),
+              Layer.mock(Workflows.Workflows)({ cancelForRevokedLinks: Effect.void }),
+              Layer.mock(DynamicWorkflowService.DynamicWorkflowService)({
+                stopForRevokedLinks: Effect.void,
+              }),
+              Layer.mock(ThreadManagement.ThreadManagementService)({
+                getShellSnapshot: () => Effect.succeed({ threads: shells } as never),
+                dispatch: (command) =>
+                  command.type === "thread.stop"
+                    ? Queue.offer(dispatched, command.threadId).pipe(Effect.as({} as never))
+                    : Effect.die(command.type),
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
+);

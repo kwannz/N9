@@ -24,6 +24,7 @@ interface NativeProps extends SharedViewProps {
   actions?: NavigationAction[];
   menuItems?: NavigationMenuItem[];
   menuTitle?: string;
+  groupedTitle?: string;
   leadingTitle?: string;
   leadingTitleBrand?: boolean;
   leadingSubtitle?: string;
@@ -55,6 +56,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
   menuTitle: (view, value) => {
     view.menuTitle = value;
+  },
+  groupedTitle: (view, value) => {
+    view.groupedTitle = value;
   },
   leadingTitle: (view, value) => {
     view.leadingTitle = value;
@@ -169,6 +173,8 @@ export function NavigationBar(props: {
   readonly menus?: ReadonlyArray<HeaderMenu>;
   /** Places `menus` left of `actions`, as apps/mobile's bar lays a draft's Git menu out. */
   readonly menusFirst?: boolean;
+  /** iOS: `actions` and `menus` share one menu, so the title keeps its room. */
+  readonly groupsTrailing?: boolean;
   /** Android: each of `menus` gets its own button, as on iOS, instead of joining the overflow. */
   readonly androidMenuButtons?: boolean;
   /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs, or iPad detail bar. */
@@ -276,6 +282,7 @@ export function NavigationBar(props: {
       actions={effectiveActions}
       menuItems={effectiveMenuItems}
       {...(effectiveMenuTitle === undefined ? {} : { menuTitle: effectiveMenuTitle })}
+      {...(props.groupsTrailing === true ? { groupedTitle: m(msg("More actions")) } : {})}
       {...(title === undefined ? {} : { leadingTitle: title.text })}
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}

@@ -903,6 +903,55 @@ it.effect.each([
   ),
 );
 
+const HELPER_CALLS: ReadonlyArray<readonly [string, Record<string, unknown>, listed?: boolean]> = [
+  ...CALLS,
+  ["computer_apps", { app: "7" }],
+  ["computer_state", { app: "7" }],
+  ["computer_act", { action: "click", app: "Notes", x: 10, y: 10 }],
+  ["computer_act", { action: "click", app: "Notes", x: 10, y: 10 }, false],
+  ["computer_act", { action: "click", app: "7", elementIndex: 1 }],
+  ["computer_wait", { app: "Notes", until: "text", text: "Never" }],
+  ["computer_wait", { app: "Notes", until: "window_title", text: "Never" }],
+];
+
+it.effect.each(HELPER_CALLS)(
+  "reaches the helper no more once the setting goes off during any of its calls: %s %o",
+  ([name, args, listed = true]) =>
+    Effect.gen(function* () {
+      /** The helper calls the tool makes; those after `during`, when the setting goes off in it. */
+      const helperCalls = (during?: string) =>
+        withComputer({}, ({ desktop, settings, call }) =>
+          Effect.gen(function* () {
+            yield* call("computer_state", { app: "Notes" });
+            yield* call("computer_state", { app: "7" });
+            desktop.listed = listed;
+            // A diff against a tree the thread never saw makes the tool read the window again.
+            desktop.diffBase = "unseen";
+            desktop.calls.length = 0;
+            let atTurnOff = 0;
+            if (during !== undefined) {
+              desktop.hold = [
+                during,
+                Effect.suspend(() => {
+                  desktop.hold = undefined;
+                  atTurnOff = desktop.calls.length;
+                  return settings.updateSettings({ enableAgentComputerUse: false });
+                }).pipe(Effect.orDie, Effect.asVoid),
+              ];
+            }
+            const running = yield* Effect.forkChild(call(name, args));
+            yield* TestClock.adjust("20 seconds");
+            yield* Fiber.join(running);
+            if (during !== undefined) expect(atTurnOff, during).toBeGreaterThan(0);
+            return desktop.calls.slice(atTurnOff).map(([step]) => step);
+          }),
+        );
+      const steps = new Set(yield* helperCalls());
+      expect(steps.size).toBeGreaterThan(0);
+      for (const step of steps) expect(yield* helperCalls(step), `after ${step}`).toEqual([]);
+    }),
+);
+
 it.effect("stops a wait at its limit with what it last saw, or when its run ends", () =>
   withComputer({}, ({ desktop, shell, call }) =>
     Effect.gen(function* () {

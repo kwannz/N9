@@ -17,7 +17,9 @@ import { assertFullAccess, type Caller } from "./threadAccess.ts";
 
 /** The link a caller acts for: its own session, or the link that started its thread. */
 export const callerLinkOrigin = (
-  caller: Pick<Caller, "scope" | "caller">,
+  caller: Pick<Caller, "scope"> & {
+    readonly caller: Pick<OrchestrationV2ThreadShell, "linkOrigin"> | undefined;
+  },
 ): OrchestrationV2LinkOrigin | undefined =>
   caller.caller?.linkOrigin ??
   (caller.scope.client?.linked === true

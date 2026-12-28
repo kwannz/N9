@@ -75,6 +75,9 @@ private constructor(
     }
 
   override var menuTitle: String? = null
+
+  // iOS only: this bar already moves what does not fit into its overflow menu.
+  override var groupedTitle: String? = null
     set(value) {
       if (field != value) {
         field = value

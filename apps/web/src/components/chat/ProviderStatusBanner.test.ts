@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import type { EnvironmentConnectionPhase } from "@n9tools/client-runtime/connection";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
+import type { EnvironmentPresentation } from "../../state/environments";
 import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
   isProviderStatusBannerDismissedForSession,
+  ProviderConnectionDegradation,
   providerRecoveryCode,
   shouldShowProviderStatusBanner,
   welcomeSetupFor,
@@ -131,5 +134,18 @@ describe("provider recovery codes", () => {
     expect(providerRecoveryCode({ ...healthy, status: "warning" }, true)).toBe(
       "check_provider_status",
     );
+  });
+});
+
+describe("connection notice", () => {
+  it("promises drafts are kept until the connection returns only while it is gone", () => {
+    const notice = (phase: EnvironmentConnectionPhase) =>
+      ProviderConnectionDegradation({
+        environment: { connection: { phase } } as EnvironmentPresentation,
+      });
+    expect(notice("connected")).toBeNull();
+    for (const phase of ["offline", "connecting", "reconnecting", "error"] as const) {
+      expect(notice(phase)).not.toBeNull();
+    }
   });
 });

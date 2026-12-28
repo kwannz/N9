@@ -60,6 +60,7 @@ import {
 } from "./workflow.ts";
 import { issueReference, noteFor, stepReferences, subjectSet } from "./runReferences.ts";
 import { forStep, KeyValues, layerKeyValues, EngineLink, layerEngineLink } from "./stepServices.ts";
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
 import { WorkflowAgents } from "./WorkflowAgents.ts";
 import { answerProblem, settleTurn, TurnEnd, TurnWatch } from "./workflowAgent.ts";
 import {
@@ -171,6 +172,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         Effect.provideService(References.TracerSpanAnnotations, annotations),
         Effect.provideContext(context),
         Effect.provideService(SqlClient.SafeIntegers, true),
+        // A run goes on after the request that started it, so it acts for its link, not its caller.
+        Effect.provideService(DispatchCaller, undefined),
       ),
     );
   const byTag = new Map(registered.map(([, engine]) => [engine._tag, engine] as const));
@@ -411,10 +414,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         idempotencyKey: options.idempotencyKey,
         input: payload.input,
         parent: options.parent,
+        startedBy: options.startedBy,
+        linkOrigin: options.linkOrigin,
+        hook: options.hook,
       });
       // The key is unique, so the row holding it is the run, even one another version started.
       const holder = yield* store.runByKey(name, options.idempotencyKey);
-      if (holder !== undefined && holder.run_id !== runId) return yield* other(holder);
+      if (holder === undefined) {
+        return yield* new WorkflowInputError({
+          problem: `${name} was not started: the access it was asked for with was revoked.`,
+        });
+      }
+      if (holder.run_id !== runId) return yield* other(holder);
       if (earlier === undefined && options.subject !== undefined) {
         yield* subjectSet(store, runId, options.subject);
       }
@@ -475,7 +486,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const due = yield* store.triggerNext(id);
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
-          if (DateTime.isLessThan(now, dueAt)) continue;
+          if (DateTime.isLessThan(now, dueAt)) {
+            // Set while the clock was ahead: it would keep the schedule quiet until then. A time
+            // that already started keeps its key, so bringing it forward starts no second run.
+            const sooner = nextScheduledRunAt(trigger.schedule, now);
+            if (sooner !== null && DateTime.isLessThan(sooner, dueAt))
+              yield* store.triggerSet(id, DateTime.formatIso(DateTime.toUtc(sooner)));
+            continue;
+          }
           const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
           // A missed daily time does not skip a later one the server is back in time for.
           const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
@@ -705,15 +723,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     ),
     Effect.fnUntraced(function* ({ definition, trigger }) {
       const hookId = hookIdOf(definition.name, trigger.name);
-      const token = yield* store.hookToken(hookId, yield* random.uuidV4());
-      return {
-        hookId,
-        token,
-        trigger,
-        workflow: definition.name,
-        name: trigger.name,
-        path: `/api/hooks/${encodeURIComponent(hookId)}/${token}`,
-      };
+      yield* store.hookToken(hookId, yield* random.uuidV4());
+      return { hookId, trigger, workflow: definition.name, name: trigger.name };
     }),
   );
   const hookStarts = new Map<string, ReadonlyArray<number>>();
@@ -721,9 +732,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     function* (delivery) {
       const hook = hooks.find((candidate) => candidate.hookId === delivery.hookId);
       // A wrong token reads the same as an unknown hook, so the URL does not say which exist.
+      const token = (yield* store.hookTokens)?.get(delivery.hookId);
       const known =
         hook !== undefined &&
-        (yield* constantTimeEquals(delivery.token, hook.token).pipe(
+        token !== undefined &&
+        (yield* constantTimeEquals(delivery.token, token).pipe(
           Effect.provideService(Digest.Digest, digest),
           Effect.orElseSucceed(() => false),
         ));
@@ -752,7 +765,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         }
         hookStarts.set(hook.hookId, [...recent, now]);
       }
-      return Option.some(yield* start(hook.workflow, delivery.request, { idempotencyKey }));
+      return yield* start(hook.workflow, delivery.request, {
+        idempotencyKey,
+        hook: { hookId: hook.hookId, token },
+      }).pipe(
+        Effect.asSome,
+        // The token can change after the look above; the run is then not stored.
+        Effect.catchTags({
+          WorkflowInputError: (error) =>
+            Effect.flatMap(store.hookTokens, (tokens) =>
+              tokens?.get(hook.hookId) === token ? Effect.fail(error) : Effect.succeedNone,
+            ),
+        }),
+      );
     },
   );
 
@@ -954,6 +979,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   });
 
   const sweep: Workflows["Service"]["sweep"] = Effect.gen(function* () {
+    // Forked, as cancelling waits for the agents it stops.
+    yield* Effect.forkIn(cancelForRevokedLinks, scope);
     for (const wait of yield* store.waitsPastDeadline) {
       const woke = { expired: true, value: null };
       if (yield* store.waitSignalled(wait.run_id, wait.name, woke)) yield* wake(wait, woke);
@@ -1479,6 +1506,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     },
   );
 
+  const cancelForRevokedLinks = Effect.flatMap(store.runsOfRevokedLinks, (rows) =>
+    Effect.forEach(
+      rows,
+      (row) =>
+        cancelRun(row, "The link that started this run was revoked.", true).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not cancel a revoked link's workflow run", {
+              runId: row.run_id,
+              cause,
+            }),
+          ),
+        ),
+      { concurrency: STOP_CONCURRENCY, discard: true },
+    ),
+  );
+
   const repeatSweep = (work: Effect.Effect<void>, interval: Duration.Duration) =>
     work.pipe(
       Effect.catchCause((cause) => Effect.logWarning("Workflow sweep failed", cause)),
@@ -1538,7 +1581,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     started: Effect.fn("Workflows.started")(function* (workflows, idempotencyKey) {
       return yield* store.runSeenForAny(workflows, idempotencyKey);
     }),
-    hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
+    hooks: Effect.gen(function* () {
+      const tokens = yield* store.hookTokens;
+      if (tokens === undefined) {
+        return yield* new WorkflowInputError({ problem: "This client's access was revoked." });
+      }
+      return hooks.flatMap(({ hookId, workflow, name }) => {
+        const token = tokens.get(hookId);
+        return token === undefined
+          ? []
+          : [{ workflow, name, path: `/api/hooks/${encodeURIComponent(hookId)}/${token}` }];
+      });
+    }),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
       Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES)]),
@@ -1554,6 +1608,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     answer,
     resume,
     cancel,
+    cancelForRevokedLinks,
     withdraw,
     get: Effect.fn("Workflows.get")(function* (runId) {
       const row = yield* requireRun(runId);

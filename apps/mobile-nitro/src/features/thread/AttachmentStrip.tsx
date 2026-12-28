@@ -86,9 +86,11 @@ function localImageLoader(path: string): ImageLoader {
   return loader;
 }
 
-function RemoveButton(props: { readonly onPress: () => void }) {
+function RemoveButton(props: { readonly name: string; readonly onPress: () => void }) {
+  const m = useMessages();
   return (
     <Pressable
+      accessibilityLabel={m(msg`Remove ${{ name: props.name }}`)}
       onPress={props.onPress}
       layout={{
         position: "absolute",
@@ -272,27 +274,39 @@ export function AttachmentStrip(props: {
   readonly onPreview: (id: string) => void;
   readonly onPreviewQueued: (attachment: ChatAttachment) => void;
 }) {
+  const m = useMessages();
   if (props.attachments.length === 0 && props.queued.length === 0) return null;
   return (
     <ScrollView layout={{ flex: undefined, flexDirection: "row", height: TILE }}>
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
         {props.queued.map((attachment) => (
           <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
-            <Pressable onPress={() => props.onPreviewQueued(attachment)}>
+            <Pressable
+              accessibilityLabel={m(msg`Preview ${{ name: attachment.name }}`)}
+              onPress={() => props.onPreviewQueued(attachment)}
+            >
               <QueuedTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
             {props.enabled ? (
-              <RemoveButton onPress={() => props.onRemoveQueued(attachment.id)} />
+              <RemoveButton
+                name={attachment.name}
+                onPress={() => props.onRemoveQueued(attachment.id)}
+              />
             ) : null}
           </View>
         ))}
         {props.attachments.map((attachment) => (
           <View key={attachment.id} layout={{ width: TILE, height: TILE }}>
-            <Pressable onPress={() => props.onPreview(attachment.id)}>
+            <Pressable
+              accessibilityLabel={m(msg`Preview ${{ name: attachment.name }}`)}
+              onPress={() => props.onPreview(attachment.id)}
+            >
               <DraftTile environmentId={props.environmentId} attachment={attachment} />
             </Pressable>
             <UploadBadge environmentId={props.environmentId} attachment={attachment} />
-            {props.enabled ? <RemoveButton onPress={() => props.onRemove(attachment.id)} /> : null}
+            {props.enabled ? (
+              <RemoveButton name={attachment.name} onPress={() => props.onRemove(attachment.id)} />
+            ) : null}
           </View>
         ))}
       </ScrollViewContent>
@@ -307,11 +321,13 @@ function CompactUploadBadge(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: DraftAttachment;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const status = useAttachmentUploadStatus(props.environmentId, props.attachment.id);
   if (status?.status !== "failed") return null;
   return (
     <Pressable
+      accessibilityLabel={m(msg`Retry uploading ${{ name: props.attachment.name }}`)}
       onPress={() => retryAttachmentUpload(props.environmentId, props.attachment.id)}
       layout={{
         position: "absolute",
@@ -341,6 +357,7 @@ export function CompactAttachments(props: {
   readonly limit: number;
   readonly onPreview: (id: string) => void;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const rest = props.attachments.length - props.limit;
   return (
@@ -353,6 +370,7 @@ export function CompactAttachments(props: {
         return (
           <View key={attachment.id} layout={{ width: COMPACT_TILE, height: COMPACT_TILE }}>
             <Pressable
+              accessibilityLabel={m(msg`Preview ${{ name: attachment.name }}`)}
               onPress={() => props.onPreview(attachment.id)}
               layout={{
                 width: COMPACT_TILE,
@@ -376,6 +394,7 @@ export function CompactAttachments(props: {
             <CompactUploadBadge environmentId={props.environmentId} attachment={attachment} />
             {props.onRemove === undefined ? null : (
               <Pressable
+                accessibilityLabel={m(msg`Remove ${{ name: attachment.name }}`)}
                 onPress={() => props.onRemove?.(attachment.id)}
                 layout={{
                   position: "absolute",

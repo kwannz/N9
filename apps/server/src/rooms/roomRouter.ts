@@ -5,6 +5,7 @@ import type {
   BotId,
   RoomDeliveryKind,
   MessageId,
+  Room,
   ProjectId,
   RoomHumanUtterance,
   RoomMemberId,
@@ -32,6 +33,8 @@ export interface RoomRouteMember {
 
 export interface RoomRouteState {
   readonly roomId: string;
+  /** See `roomDeliveryScope`; absent means the room id itself. */
+  readonly deliveryScope?: string;
   readonly epoch: number;
   readonly lastSequence: number;
   readonly humanUtteranceCount: number;
@@ -70,7 +73,8 @@ const ROOM_UTTERANCE_HISTORY = 200;
 const ROOM_DELIVERY_HISTORY = 1_000;
 const ROOM_COMMAND_RECEIPTS = 50;
 /** 待投递条目（含未接受的提案）上限；超过就按移交上限暂停，避免路由状态无界增长。 */
-const ROOM_PENDING_LIMIT = 200;
+/** Per member, so one that is paused or stuck cannot use up the room for everyone else. */
+const ROOM_MEMBER_PENDING_LIMIT = 200;
 
 export const emptyRoomRouteState = (roomId: string, handoffLimit: number): RoomRouteState => ({
   roomId,
@@ -100,12 +104,26 @@ export function fnv1aHex(value: string): string {
   return hash.toString(16).padStart(16, "0");
 }
 
+/**
+ * What a room's delivery ids are derived from. A direct chat gets the same room id again after it is
+ * deleted, and its first utterance would repeat the id of one already sent. The host thread, made
+ * with a random id for each chat, tells the two apart whatever the clock says.
+ */
+export const roomDeliveryScope = (room: Pick<Room, "id" | "hostThreadId">): string =>
+  room.id.startsWith("room:direct:") ? `${room.id}@${room.hostThreadId}` : room.id;
+
+const memberQueueFull = (state: RoomRouteState, memberId: string): boolean => {
+  let waiting = 0;
+  for (const entry of state.pending) if (entry.targetMemberId === memberId) waiting += 1;
+  return waiting >= ROOM_MEMBER_PENDING_LIMIT;
+};
+
 export const roomDeliveryId = (
-  roomId: string,
+  scope: string,
   sourceKey: string,
   targetMemberId: string,
 ): MessageId =>
-  `room:${fnv1aHex(`${roomId}\u0000${sourceKey}\u0000${targetMemberId}`)}` as MessageId;
+  `room:${fnv1aHex(`${scope}\u0000${sourceKey}\u0000${targetMemberId}`)}` as MessageId;
 
 // 邮箱主文里的 @ 不是点名：只有行首、空白、标点或 Unicode 名称字符之后的 @ 才算。
 const MENTION = /(?<![A-Za-z0-9._+-])@([^\s@]+)/gu;
@@ -277,7 +295,11 @@ export function applyBotDelivery(
   }
 
   const sourceKey = `${input.tool}:${input.sourceKey}`;
-  const deliveryId = roomDeliveryId(state.roomId, sourceKey, input.target.memberId);
+  const deliveryId = roomDeliveryId(
+    state.deliveryScope ?? state.roomId,
+    sourceKey,
+    input.target.memberId,
+  );
   if (
     state.delivered.includes(deliveryId) ||
     state.pending.some((entry) => entry.deliveryId === deliveryId)
@@ -285,10 +307,8 @@ export function applyBotDelivery(
     return { state, refusal: "duplicate" };
   }
   const proposal = isRuntimeModeAbove(input.target.runtimeMode, input.authorRuntimeMode);
-  // 提案也是待办事项；无界堆积会把路由状态撑爆，到上限就按移交上限暂停。
-  if (state.pending.length >= ROOM_PENDING_LIMIT) {
-    return { state: pauseAtHandoffLimit(state), refusal: "limit" };
-  }
+  // 提案也是待办事项；无界堆积会把路由状态撑爆。只拒绝这一条，房间里其他成员照常工作。
+  if (memberQueueFull(state, input.target.memberId)) return { state, refusal: "busy" };
   // 未完成集合是活的账本；不能像发言历史那样静默丢弃最老项（I38）。到上限就暂停。
   if (!proposal) {
     const closedTells =
@@ -404,7 +424,11 @@ export function applyAnswer(
   if (state.handoffCount >= state.handoffLimit) {
     return { state: pauseAtHandoffLimit(withoutAsk), refusal: "limit" };
   }
-  const deliveryId = roomDeliveryId(state.roomId, `answer:${ask.askId}`, input.asker.memberId);
+  const deliveryId = roomDeliveryId(
+    state.deliveryScope ?? state.roomId,
+    `answer:${ask.askId}`,
+    input.asker.memberId,
+  );
   if (
     state.delivered.includes(deliveryId) ||
     state.pending.some((entry) => entry.deliveryId === deliveryId)
@@ -412,9 +436,6 @@ export function applyAnswer(
     return { state: withoutAsk, refusal: "duplicate" };
   }
   const proposal = isRuntimeModeAbove(input.asker.runtimeMode, input.authorRuntimeMode);
-  if (state.pending.length >= ROOM_PENDING_LIMIT) {
-    return { state: pauseAtHandoffLimit(withoutAsk), refusal: "limit" };
-  }
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -472,13 +493,17 @@ export function applyHumanUtterance(
   const utteranceNumber = resumed.humanUtteranceCount + 1;
   const sourceKey = `human:${utteranceNumber}`;
   const delivered = new Set(resumed.delivered);
-  // A human utterance is delivered to every recipient, so an @everyone in a large room could grow
-  // the pending queue without bound. Refuse the utterance instead of exceeding the same cap the
-  // bot paths enforce; the message is not recorded, so the human can retry once the room catches up.
+  // A member whose queue is full is passed over; the others still get the utterance. When nobody
+  // could take it, it is refused and not recorded, so the human can retry once the room catches up.
+  let passedOver = false;
   const freshRecipients: Array<RoomRouteMember> = [];
   const planned = new Set<string>();
   for (const recipient of input.recipients) {
-    const deliveryId = roomDeliveryId(resumed.roomId, sourceKey, recipient.memberId);
+    const deliveryId = roomDeliveryId(
+      resumed.deliveryScope ?? resumed.roomId,
+      sourceKey,
+      recipient.memberId,
+    );
     if (
       delivered.has(deliveryId) ||
       planned.has(deliveryId) ||
@@ -486,16 +511,22 @@ export function applyHumanUtterance(
     ) {
       continue;
     }
+    if (memberQueueFull(resumed, recipient.memberId)) {
+      passedOver = true;
+      continue;
+    }
     planned.add(deliveryId);
     freshRecipients.push(recipient);
   }
-  if (resumed.pending.length + freshRecipients.length > ROOM_PENDING_LIMIT) {
-    return { state, refusal: "limit" };
-  }
+  if (passedOver && freshRecipients.length === 0) return { state, refusal: "limit" };
   let sequence = resumed.lastSequence;
   const pending: Array<RoomPendingDelivery> = [...resumed.pending];
   for (const recipient of freshRecipients) {
-    const deliveryId = roomDeliveryId(resumed.roomId, sourceKey, recipient.memberId);
+    const deliveryId = roomDeliveryId(
+      resumed.deliveryScope ?? resumed.roomId,
+      sourceKey,
+      recipient.memberId,
+    );
     sequence += 1;
     pending.push({
       deliveryId,
@@ -746,12 +777,11 @@ export function applyHeartbeat(
 ): RoomRouteResult {
   if (state.paused) return { state, refusal: "paused" };
   const sourceKey = `heartbeat:${input.slotKey}`;
-  const deliveryId = roomDeliveryId(state.roomId, sourceKey, input.memberId);
+  const deliveryId = roomDeliveryId(state.deliveryScope ?? state.roomId, sourceKey, input.memberId);
   if (state.delivered.includes(deliveryId)) return { state, refusal: "duplicate" };
   if (state.pending.some((entry) => entry.targetMemberId === input.memberId)) {
     return { state, refusal: "busy" };
   }
-  if (state.pending.length >= ROOM_PENDING_LIMIT) return { state, refusal: "limit" };
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -789,9 +819,13 @@ export function applyAskNudge(
   if (state.pending.some((entry) => entry.deliveryId === ask.askId)) {
     return { state, refusal: "busy" };
   }
-  if (state.pending.length >= ROOM_PENDING_LIMIT) return { state, refusal: "limit" };
+  if (memberQueueFull(state, ask.targetMemberId)) return { state, refusal: "limit" };
   const sourceKey = `nudge:${ask.askId}`;
-  const deliveryId = roomDeliveryId(state.roomId, sourceKey, ask.targetMemberId);
+  const deliveryId = roomDeliveryId(
+    state.deliveryScope ?? state.roomId,
+    sourceKey,
+    ask.targetMemberId,
+  );
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -848,9 +882,12 @@ export function applyAskExpiry(
   if (ask.epoch !== state.epoch) return { state: closed, refusal: "stale" };
   if (!input.askerPresent) return { state: closed, refusal: "member_missing" };
   const sourceKey = `ask_expired:${ask.askId}`;
-  const deliveryId = roomDeliveryId(state.roomId, sourceKey, ask.askerMemberId);
+  const deliveryId = roomDeliveryId(
+    state.deliveryScope ?? state.roomId,
+    sourceKey,
+    ask.askerMemberId,
+  );
   if (state.delivered.includes(deliveryId)) return { state: closed, refusal: "duplicate" };
-  if (closed.pending.length >= ROOM_PENDING_LIMIT) return { state: closed, refusal: "limit" };
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: closed.lastSequence + 1,

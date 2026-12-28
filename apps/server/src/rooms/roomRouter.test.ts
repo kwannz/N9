@@ -812,6 +812,84 @@ describe("room routing delivery-time fixes", () => {
     }),
   );
 
+  it.effect(
+    "property: a member whose queue is full never keeps the others from being reached",
+    () =>
+      Effect.sync(() => {
+        const [stuck, ...others] = BOTS as [RoomRouteMember, ...Array<RoomRouteMember>];
+        const say = (
+          state: RoomRouteState,
+          id: string,
+          recipients: ReadonlyArray<RoomRouteMember>,
+        ) =>
+          applyHumanUtterance(state, {
+            roomName: "Full",
+            text: id,
+            authorName: "You",
+            messageId: MessageId.make(`message:${id}`),
+            recipients,
+            eventSequence: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          });
+        let full = emptyRoomRouteState("room:full-member", 1_000_000);
+        for (let index = 0; index < 200; index += 1)
+          full = say(full, `fill-${index}`, [stuck]).state;
+        const waiting = (state: RoomRouteState, member: RoomRouteMember) =>
+          state.pending.filter((entry) => entry.targetMemberId === member.memberId).length;
+        fc.assert(
+          fc.property(
+            fc.array(fc.constantFrom("everyone", "others", "ask-full", "ask-other", "heartbeat"), {
+              minLength: 1,
+              maxLength: 30,
+            }),
+            (steps) => {
+              let state = full;
+              for (const [index, step] of steps.entries()) {
+                const before = state;
+                if (step === "everyone" || step === "others") {
+                  const routed = say(state, `${step}-${index}`, step === "others" ? others : BOTS);
+                  assert.isNull(routed.refusal);
+                  state = routed.state;
+                  for (const member of others) {
+                    assert.strictEqual(waiting(state, member), waiting(before, member) + 1);
+                  }
+                } else if (step === "heartbeat") {
+                  state = applyHeartbeat(state, {
+                    memberId: others[0]!.memberId,
+                    slotKey: `slot-${index}`,
+                    text: "look around",
+                    author: { kind: "human", name: "You" },
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                  }).state;
+                } else {
+                  const target = step === "ask-full" ? stuck : others[1]!;
+                  const author = others[0]!;
+                  const routed = applyBotDelivery(state, {
+                    tool: "ask",
+                    sourceKey: `${step}-${index}`,
+                    sourceMessageId: MessageId.make(`message:${step}-${index}`),
+                    target,
+                    author: { kind: "bot", botId: author.botId!, name: author.name },
+                    authorMemberId: author.memberId,
+                    authorRuntimeMode: author.runtimeMode,
+                    text: "question",
+                    envelopeText: "question",
+                    createdAt: "2026-01-01T00:00:00.000Z",
+                    epoch: state.epoch,
+                  });
+                  assert.strictEqual(routed.refusal, step === "ask-full" ? "busy" : null);
+                  state = routed.state;
+                }
+                assert.isFalse(state.paused);
+                assert.strictEqual(waiting(state, stuck), 200);
+              }
+            },
+          ),
+          { numRuns: 60, seed: 20261226 },
+        );
+      }),
+  );
+
   it.effect("the open-work cap pauses instead of silently evicting an unanswered ask (I38)", () =>
     Effect.sync(() => {
       const author = bot("author", "full-access");

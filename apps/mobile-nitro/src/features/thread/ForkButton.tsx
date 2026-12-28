@@ -11,7 +11,7 @@ import { msg } from "gt-i18n";
 import { memo, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
-import { m as mNow } from "../../i18n/messages.ts";
+import { useMessages, m as mNow } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -58,6 +58,7 @@ export const ForkButton = memo(function ForkButton(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { projectedItem, threadRef } = props;
@@ -133,6 +134,8 @@ export const ForkButton = memo(function ForkButton(props: {
 
   return (
     <Pressable
+      accessibilityLabel={m(msg("Fork from this response"))}
+      disabled={busy}
       onPress={() => {
         if (!busy) void fork();
       }}

@@ -74,6 +74,7 @@ import {
 import { useWorkflowStopUndo } from "./useWorkflowStopUndo";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
+import { useApprovalTapGuard } from "./approvalTapGuard";
 
 const RAIL_ICON = {
   working: "circle.inset.filled",
@@ -658,6 +659,7 @@ function WorkflowApprovalCard(props: {
   const [expanded, setExpanded] = useState(false);
   const [busy, setBusy] = useState<"once" | "always" | "deny" | null>(null);
   const deciding = useRef(false);
+  const answer = useApprovalTapGuard();
   const hitstop = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reducedMotion = useReducedMotion();
   const settled = useSharedValue(0);
@@ -810,7 +812,7 @@ function WorkflowApprovalCard(props: {
             label={gt({ context: "workflow approval, allow this run only" })`Once`}
             disabled={!buttons.canOnce || busy !== null}
             loading={busy === "once"}
-            onPress={() => decide("once")}
+            onPress={() => answer(() => decide("once"))}
           />
           {buttons.showAlways ? (
             <Button
@@ -818,7 +820,7 @@ function WorkflowApprovalCard(props: {
               label={gt({ context: "workflow approval, allow every matching run" })`Always`}
               disabled={!buttons.canAlways || busy !== null}
               loading={busy === "always"}
-              onPress={() => decide("always")}
+              onPress={() => answer(() => decide("always"))}
             />
           ) : null}
           <Button
@@ -827,7 +829,7 @@ function WorkflowApprovalCard(props: {
             label={gt({ context: "verb, refuse a workflow run" })`Deny`}
             disabled={!buttons.canDeny || busy !== null}
             loading={busy === "deny"}
-            onPress={() => decide("deny")}
+            onPress={() => answer(() => decide("deny"))}
           />
         </View>
       </View>

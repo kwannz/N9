@@ -51,14 +51,17 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
   reserveCoalescedLog: Effect.Effect<boolean>,
   checkCapacity: Effect.Effect<void, "queue_full" | ScheduledTaskError>,
   replaceDeliveryRequest: (ownerId: string) => Effect.Effect<void, ScheduledTaskError>,
+  /** Persist the request even without a window, for a destination that may have to wait. */
+  durable: boolean,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const dedupe = task.schedule.type === "webhook" ? task.schedule.dedupe : undefined;
-  if (dedupe === undefined) return "run" as const;
-  const replayKey = key(dedupe.replayKey, request);
+  if (dedupe === undefined && !durable) return "run" as const;
+  const replayKey = key(dedupe?.replayKey, request);
   if (yield* hasReplayKey(task.id, replayKey, now)) return "duplicate" as const;
-  const coalesceKey = key(dedupe.coalesceKey, request);
-  if (coalesceKey === "") return "run" as const;
+  const coalesceKey = key(dedupe?.coalesceKey, request);
+  if (coalesceKey === "" && !durable) return "run" as const;
+  const windowMs = coalesceKey === "" ? 0 : (dedupe?.coalesceWindowSeconds ?? 120) * 1000;
   const pending = yield* sql<{
     delivery_id: string;
   }>`SELECT delivery_id FROM scheduled_task_webhook_pending
@@ -87,7 +90,7 @@ export const acceptWebhookDedupe = Effect.fn("ScheduledTaskService.acceptWebhook
   yield* sql`UPDATE scheduled_task_webhook_pending SET state = 'dispatching'
     WHERE task_id = ${task.id} AND coalesce_key = ${coalesceKey} AND state = 'pending' AND due_at <= ${now}`;
   yield* sql`INSERT INTO scheduled_task_webhook_pending (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
-    VALUES (${deliveryId}, ${task.id}, ${coalesceKey}, ${now + (dedupe.coalesceWindowSeconds ?? 120) * 1000}, ${yield* encodePendingTask(task)}, ${requestJson}, json_array(${deliveryId}))`;
+    VALUES (${deliveryId}, ${task.id}, ${coalesceKey}, ${now + windowMs}, ${yield* encodePendingTask(task)}, ${requestJson}, json_array(${deliveryId}))`;
   return "pending" as const;
 });
 

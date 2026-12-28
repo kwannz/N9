@@ -95,6 +95,10 @@ export const ConnectionFailureCause = Schema.Literals([
   "tunnel_pending",
   "tunnel_not_enabled",
   "approval_pending",
+  "other_environment",
+  // Signing in over SSH, or installing, starting or forwarding N9 there. `detail` starts with
+  // what to do.
+  "ssh",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 

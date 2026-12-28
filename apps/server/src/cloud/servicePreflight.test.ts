@@ -114,12 +114,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       const forkFuture = preflight(
         makeForkDatabase("fork-future", [
           [1, "F001_ForkLedgerBaseline"],
-          [16, "F016_FromNightly"],
+          [999, "F999_FromNightly"],
         ]),
       );
       expect(forkFuture.status).toBe("blocked");
       expect(forkFuture.status === "blocked" ? forkFuture.reason : "").toContain(
-        "16_F016_FromNightly",
+        "999_F999_FromNightly",
       );
       const forkHole = preflight(
         makeForkDatabase("fork-hole", [
@@ -140,14 +140,14 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           "fork-max-renamed",
           forkMigrationManifest.map(([id, name]) =>
             id === forkMigrationManifest.at(-1)![0]
-              ? ([id, "F015_OldRenamed"] as const)
+              ? ([id, "F000_OldRenamed"] as const)
               : ([id, name] as const),
           ),
         ),
       );
       expect(forkMaxRenamed.status).toBe("blocked");
       expect(forkMaxRenamed.status === "blocked" ? forkMaxRenamed.reason : "").toContain(
-        "15_F015_RoomPosts",
+        forkMigrationManifest.at(-1)!.join("_"),
       );
       expect(
         preflight(

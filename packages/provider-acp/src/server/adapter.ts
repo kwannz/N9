@@ -762,6 +762,10 @@ export interface AcpAdapterV2Flavor {
       sessionId: string,
     ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   };
+  /** The agent runs in an empty folder under this policy, so it is told where the project is. */
+  readonly startsOutsideProject?: (
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) => boolean;
   readonly runtimeHarness?: string;
   readonly registerExtensions?: (
     context: AcpAdapterV2ExtensionContext,
@@ -11611,6 +11615,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             harness: flavor.runtimeHarness ?? driver,
             model: turnInput.modelSelection.model,
             runtimePolicy: turnInput.runtimePolicy,
+            startedOutsideProject: flavor.startsOutsideProject?.(input.runtimePolicy) === true,
             pullRequestLinking:
               sessionSetup === null ||
               flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,

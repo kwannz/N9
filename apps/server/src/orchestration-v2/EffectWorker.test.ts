@@ -135,6 +135,7 @@ function layerExecutorFor(input: {
         releaseUnlessBusy: () => Effect.succeed(true),
         forgetLoadedProviderThread: () => Effect.void,
         openedRuntimeMode: () => Effect.undefined,
+        openedFolderAccess: () => Effect.undefined,
         holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
       }),

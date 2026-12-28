@@ -9,13 +9,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as TestClock from "effect/testing/TestClock";
 import * as fc from "fast-check";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { testDatabase } from "./testDatabase.testkit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -36,6 +37,7 @@ import {
   stableN9BotId,
   syncN9BotsFromDisk,
   N9_BOT_RENAME_RETRY_DELAYS_MS,
+  N9_BOT_SYNCED_FILE_MAX_BYTES,
 } from "./n9BotFiles.ts";
 
 const model = {
@@ -306,9 +308,7 @@ describe("n9 bot disk to SQLite sync", () => {
         soul: "# Bug 调查\ninitial soul\n",
         memory: `${N9_BOT_MEMORY_HEADER}- first fact\nplain second fact\n`,
       });
-      const database = NodeSqliteClient.layer({
-        filename: NodePath.join(work, "statev2.sqlite"),
-      });
+      const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
       yield* Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
@@ -405,9 +405,7 @@ describe("n9 bot disk to SQLite sync", () => {
         soul: "prefixed soul\n",
         memory: sampleMemory("prefixed fact"),
       });
-      const database = NodeSqliteClient.layer({
-        filename: NodePath.join(work, "statev2.sqlite"),
-      });
+      const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
       yield* Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
@@ -464,9 +462,7 @@ describe("n9 bot disk to SQLite sync", () => {
         soul: "dup b\n",
         memory: sampleMemory("b fact"),
       });
-      const database = NodeSqliteClient.layer({
-        filename: NodePath.join(work, "statev2.sqlite"),
-      });
+      const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
       yield* Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
@@ -534,9 +530,7 @@ describe("n9 bot UI and disk writeback", () => {
           NodePath.join(sample, "memory", "journal", "note.md"),
           "utf8",
         );
-        const database = NodeSqliteClient.layer({
-          filename: NodePath.join(work, "statev2.sqlite"),
-        });
+        const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
         const secureRandom = Layer.succeed(
           SecureRandom.SecureRandom,
           SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
@@ -683,7 +677,7 @@ describe("n9 bot UI and disk writeback", () => {
 
 describe("n9 bot sync security, watermarks, and bidirectional notes", () => {
   const buildRoomLayer = (work: string, botsRoot: string) => {
-    const database = NodeSqliteClient.layer({ filename: NodePath.join(work, "statev2.sqlite") });
+    const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
     const secureRandom = Layer.succeed(
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
@@ -716,9 +710,7 @@ describe("n9 bot sync security, watermarks, and bidirectional notes", () => {
       });
       const secret = NodePath.join(work, "outside-secret.md");
       writeText(secret, "TOP SECRET SOUL\n");
-      const database = NodeSqliteClient.layer({
-        filename: NodePath.join(work, "statev2.sqlite"),
-      });
+      const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
       yield* Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
@@ -759,9 +751,7 @@ describe("n9 bot sync security, watermarks, and bidirectional notes", () => {
         soul: "old soul\n",
         memory: sampleMemory("first fact"),
       });
-      const database = NodeSqliteClient.layer({
-        filename: NodePath.join(work, "statev2.sqlite"),
-      });
+      const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
       yield* Effect.gen(function* () {
         yield* runMigrations();
         const sql = yield* SqlClient.SqlClient;
@@ -926,9 +916,7 @@ describe("n9 bot sync security, watermarks, and bidirectional notes", () => {
           soul: "original soul\n",
           memory: `${N9_BOT_MEMORY_HEADER}- first fact\nplain second fact\n`,
         });
-        const database = NodeSqliteClient.layer({
-          filename: NodePath.join(work, "statev2.sqlite"),
-        });
+        const database = testDatabase(NodePath.join(work, "statev2.sqlite"));
         yield* Effect.gen(function* () {
           yield* runMigrations();
           const sql = yield* SqlClient.SqlClient;
@@ -1128,5 +1116,126 @@ describe("n9 bot sync security, watermarks, and bidirectional notes", () => {
         Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
       );
     }),
+  );
+
+  it.effect("never writes over a file it could not read, nor imports the bot twice", () =>
+    Effect.gen(function* () {
+      const work = tempDir("n9-bot-broken-");
+      const botsRoot = NodePath.join(work, "n9-bots");
+      const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+      const folder = writeSampleBotDir(botsRoot, "broken-bot", {
+        id: "broken-id",
+        name: "Broken",
+        agent: "pi",
+        avatar: "",
+        soul: "soul\n",
+        memory: sampleMemory("kept fact"),
+      });
+      const whole = NodeFS.readFileSync(NodePath.join(folder, "bot.json"), "utf8");
+      const cases = [
+        { fileName: "bot.json", bytes: Buffer.from(whole.slice(0, -4)) },
+        { fileName: "MEMORY.md", bytes: Buffer.from([0x2d, 0x20, 0xc4, 0xe3, 0xba, 0xc3, 0x0a]) },
+        { fileName: "MEMORY.md", bytes: Buffer.alloc(N9_BOT_SYNCED_FILE_MAX_BYTES + 1, "- a\n") },
+        { fileName: "SOUL.md", bytes: Buffer.from([0xff, 0xfe, 0x41, 0x00]) },
+      ];
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const rooms = yield* RoomService.RoomService;
+        const bot = (yield* rooms.listBots()).bots[0]!;
+        for (const [index, { fileName, bytes }] of cases.entries()) {
+          const path = NodePath.join(folder, fileName);
+          const before = NodeFS.readFileSync(path);
+          NodeFS.writeFileSync(path, bytes);
+          setMtime(path, futureIso("2099-01-01T00:00:00.000Z", index * 4_000));
+          yield* syncN9BotsFromDisk({
+            botsRootDir: botsRoot,
+            state: createN9BotFileSyncState(),
+            now: "2099-01-01T00:00:00.000Z",
+          });
+          yield* rooms.updateBot({
+            botId: bot.id,
+            name: `Renamed_${index}`,
+            persona: `persona ${index}`,
+          });
+          yield* rooms.addBotNote({ botId: bot.id, text: `note ${index}`, source: "bot" });
+          assert.isTrue(NodeFS.readFileSync(path).equals(bytes), `${index} ${fileName}`);
+          assert.lengthOf((yield* rooms.listBots()).bots, 1);
+          NodeFS.writeFileSync(path, before);
+        }
+      }).pipe(
+        Effect.provide(Layer.merge(database, roomLayer)),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect("keeps the whole of a line too long for a note when it writes MEMORY.md", () =>
+    Effect.gen(function* () {
+      const work = tempDir("n9-bot-long-");
+      const botsRoot = NodePath.join(work, "n9-bots");
+      const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+      const longLine = "long ".repeat(1_000).trim();
+      const folder = writeSampleBotDir(botsRoot, "long-bot", {
+        id: "long-id",
+        name: "Long",
+        agent: "pi",
+        avatar: "",
+        soul: "soul\n",
+        memory: sampleMemory("kept fact"),
+      });
+      yield* Effect.gen(function* () {
+        yield* runMigrations();
+        const rooms = yield* RoomService.RoomService;
+        const bot = (yield* rooms.listBots()).bots[0]!;
+        const memoryPath = NodePath.join(folder, "MEMORY.md");
+        // Alike for as long as a note reaches, so all three share one note.
+        const alike = [longLine, `${longLine} but not the same`, longLine.slice(0, 1_999)];
+        writeText(
+          memoryPath,
+          `${N9_BOT_MEMORY_HEADER}${alike.map((line) => `- ${line}\n`).join("")}`,
+        );
+        setMtime(memoryPath, "2099-02-01T00:00:00.000Z");
+        yield* rooms.addBotNote({ botId: bot.id, text: "short", source: "bot" });
+        const memory = NodeFS.readFileSync(memoryPath, "utf8");
+        for (const line of alike) assert.lengthOf(memory.split(`- ${line}\n`), 2);
+        assert.include(memory, "- short\n");
+      }).pipe(
+        Effect.provide(Layer.merge(database, roomLayer)),
+        Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+      );
+    }),
+  );
+
+  it.effect(
+    "takes an edit of SOUL.md although the bot was last saved under a clock set ahead",
+    () =>
+      Effect.gen(function* () {
+        const work = tempDir("n9-bot-clock-");
+        const botsRoot = NodePath.join(work, "n9-bots");
+        const { database, roomLayer } = buildRoomLayer(work, botsRoot);
+        const folder = writeSampleBotDir(botsRoot, "clock-bot", {
+          id: "clock-id",
+          name: "Clock",
+          agent: "pi",
+          avatar: "",
+          soul: "soul\n",
+          memory: sampleMemory("kept fact"),
+        });
+        yield* Effect.gen(function* () {
+          yield* runMigrations();
+          yield* TestClock.setTime(Date.parse("2030-01-01T00:00:00.000Z"));
+          const rooms = yield* RoomService.RoomService;
+          const bot = (yield* rooms.listBots()).bots[0]!;
+          yield* rooms.updateBot({ botId: bot.id, persona: "saved in 2030" });
+          setMtime(NodePath.join(folder, "SOUL.md"), "2030-01-01T00:00:00.000Z");
+          yield* TestClock.setTime(Date.parse("2027-01-01T00:00:00.000Z"));
+          writeText(NodePath.join(folder, "SOUL.md"), "edited by hand\n");
+          setMtime(NodePath.join(folder, "SOUL.md"), "2027-01-01T00:00:00.000Z");
+          assert.strictEqual((yield* rooms.listBots()).bots[0]?.persona, "edited by hand\n");
+        }).pipe(
+          Effect.provide(Layer.merge(database, roomLayer)),
+          Effect.ensuring(Effect.sync(() => NodeFS.rmSync(work, { recursive: true, force: true }))),
+        );
+      }),
   );
 });

@@ -27,6 +27,7 @@ import {
   containsSecretFilePath,
   escapeContextText,
   roomDataEnvelope,
+  shortenContextText,
   utf8Bytes,
 } from "./roomContextBlock.ts";
 
@@ -41,6 +42,8 @@ const ROOM_SUMMARY_MAX_WORK_ITEMS = 16;
 const ROOM_SUMMARY_MAX_GOALS = 4;
 const ROOM_SUMMARY_MAX_LISTED_OMISSIONS = 20;
 const ROOM_SUMMARY_EXCERPT_SHARE = 0.5;
+const ROOM_SUMMARY_SHORT_GOAL_BYTES = 800;
+const ROOM_SUMMARY_SHORT_ITEM_BYTES = 300;
 
 /** A room timeline message reduced to what the summary reads; handoff fields never come from prose. */
 export interface RoomSummaryMessage {
@@ -337,6 +340,8 @@ interface SummaryUnit {
   /** Lower wins when the byte budget is tight; the excerpt is the first thing to go. */
   readonly priority: number;
   readonly text: string;
+  /** Used when the whole text does not fit. */
+  readonly short?: string;
   readonly pointer?: string;
   /** Server-generated pointers this unit lists in bulk (omitted excerpt ids). */
   readonly pointers?: ReadonlyArray<string>;
@@ -378,8 +383,14 @@ function fitUnits(
   const selected: Array<SummaryUnit> = [];
   let dropped = 0;
   for (const unit of ordered) {
-    const candidate = renderUnits(watermark, [...selected, unit], dropped);
-    if (utf8Bytes(candidate) <= maxBytes) selected.push(unit);
+    const fitting = [
+      unit,
+      ...(unit.short === undefined ? [] : [{ ...unit, text: unit.short }]),
+    ].find(
+      (candidate) =>
+        utf8Bytes(renderUnits(watermark, [...selected, candidate], dropped)) <= maxBytes,
+    );
+    if (fitting !== undefined) selected.push(fitting);
     else dropped += 1;
   }
   let text = renderUnits(watermark, selected, dropped);
@@ -434,17 +445,20 @@ function buildRoomSummaryFromDigest(
   });
   const latestHuman = digest.latestHuman ?? undefined;
   if (latestHuman !== undefined) {
-    units.push({
-      section: "goal",
-      priority: 0,
-      text: [
+    const render = (text: string) =>
+      [
         `- latest human instruction ${latestHuman.messageId} by ${escapeContextText(latestHuman.author.name)}${threadSuffix(latestHuman.messageId)}:`,
         roomDataEnvelope({
           kind: "goal",
           author: latestHuman.author.name,
-          text: latestHuman.text,
+          text,
         }),
-      ].join("\n"),
+      ].join("\n");
+    units.push({
+      section: "goal",
+      priority: 0,
+      text: render(latestHuman.text),
+      short: render(shortenContextText(latestHuman.text, ROOM_SUMMARY_SHORT_GOAL_BYTES)),
       pointer: latestHuman.messageId,
     });
   }
@@ -470,17 +484,21 @@ function buildRoomSummaryFromDigest(
   // 已定结论：每条送达移交单的 done 与 nextStep 字段，不解析正文。
   const handoffMessages = digest.handoffMessages;
   for (const message of handoffMessages.slice(-ROOM_SUMMARY_MAX_CONCLUSIONS)) {
-    units.push({
-      section: "conclusions",
-      priority: 1,
-      text: [
+    const conclusion = `${message.handoff.done}\nNext step: ${message.handoff.nextStep}`;
+    const render = (text: string) =>
+      [
         `- conclusion ${message.messageId} by ${escapeContextText(message.author.name)}${threadSuffix(message.messageId)}:`,
         roomDataEnvelope({
           kind: "conclusion",
           author: message.author.name,
-          text: `${message.handoff.done}\nNext step: ${message.handoff.nextStep}`,
+          text,
         }),
-      ].join("\n"),
+      ].join("\n");
+    units.push({
+      section: "conclusions",
+      priority: 1,
+      text: render(conclusion),
+      short: render(shortenContextText(conclusion, ROOM_SUMMARY_SHORT_ITEM_BYTES)),
       pointer: message.messageId,
     });
   }
@@ -512,16 +530,19 @@ function buildRoomSummaryFromDigest(
   }
   for (const ask of input.openAsks) {
     const asker = nameOf(ask.askerMemberId);
+    const render = (text: string) =>
+      [
+        `- unanswered question to ${escapeContextText(nameOf(ask.targetMemberId))} by ${escapeContextText(asker)}${threadSuffix(ask.askId)}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
+        roomDataEnvelope({ kind: "question", author: asker, text }),
+      ].join("\n");
     questionSources.push({
       createdAt: ask.createdAt,
       id: ask.askId,
       unit: {
         section: "questions",
         priority: 2,
-        text: [
-          `- unanswered question to ${escapeContextText(nameOf(ask.targetMemberId))} by ${escapeContextText(asker)}${threadSuffix(ask.askId)}${messageIds.has(ask.askId) ? ` at ${ask.askId}` : ""}:`,
-          roomDataEnvelope({ kind: "question", author: asker, text: ask.question }),
-        ].join("\n"),
+        text: render(ask.question),
+        short: render(shortenContextText(ask.question, ROOM_SUMMARY_SHORT_ITEM_BYTES)),
         ...(messageIds.has(ask.askId) ? { pointer: ask.askId } : {}),
       },
     });
@@ -550,18 +571,21 @@ function buildRoomSummaryFromDigest(
         : item.kind === "await_answer"
           ? `waits for ${counterpartName}'s answer`
           : `received a handoff from ${counterpartName}`;
-    units.push({
-      section: "members",
-      priority: 3,
-      text: [
+    const render = (text: string) =>
+      [
         `- ${escapeContextText(owner)} ${label}${threadSuffix(item.workId)}${messageIds.has(item.workId) ? ` at ${item.workId}` : ""}:`,
         roomDataEnvelope({
           kind: "work",
           // The summary text is the counterpart's words except for a question the owner awaits.
           author: item.kind === "await_answer" ? owner : counterpart,
-          text: item.summary,
+          text,
         }),
-      ].join("\n"),
+      ].join("\n");
+    units.push({
+      section: "members",
+      priority: 3,
+      text: render(item.summary),
+      short: render(shortenContextText(item.summary, ROOM_SUMMARY_SHORT_ITEM_BYTES)),
       ...(messageIds.has(item.workId) ? { pointer: item.workId } : {}),
     });
   }

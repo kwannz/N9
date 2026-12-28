@@ -91,4 +91,13 @@ describe("room heartbeat rules", () => {
       );
     }),
   );
+
+  it.effect("an ask made under a clock that was set ahead does not stay open until then", () =>
+    Effect.sync(() => {
+      const ask = { createdAt: "2030-01-01T00:00:00.000Z", deadlineAt: "2030-01-01T00:30:00.000Z" };
+      const later = (iso: string) => askDeadlineAction(ask, Date.parse(iso));
+      assert.strictEqual(later("2027-01-01T00:00:00.000Z"), "expire");
+      assert.isNull(later("2029-12-31T23:55:00.000Z"));
+    }),
+  );
 });

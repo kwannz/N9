@@ -8,11 +8,14 @@ import {
   CHATGPT_WORKSPACE_ADMIN_REQUEST,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@n9tools/shared/usageLimits";
+import { serverTextLabel } from "@n9tools/client-runtime/contract-labels";
 import { claimPurchaseNavigation } from "@n9tools/client-runtime/gateway-purchase";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import * as Schema from "effect/Schema";
 import { memo, useEffect } from "react";
 import { m } from "../../i18n/messages";
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -45,7 +48,7 @@ function threadErrorDiagnosisCode(
   errorClass: OrchestrationV2ProviderFailureClass | null | undefined,
   errorCode: string | null | undefined,
 ): string {
-  return errorCode && errorCode.trim().length > 0 ? errorCode : (errorClass ?? "provider_error");
+  return errorCode && errorCode.trim().length > 0 ? errorCode : (errorClass ?? "app_error");
 }
 
 function threadErrorRecoveryAction(
@@ -117,17 +120,45 @@ export function isThreadErrorBannerDismissedForSession(bannerKey: string | null)
   return bannerKey !== null && sessionDismissedThreadErrorBannerKeys.has(bannerKey);
 }
 
+const PURCHASE_PAGE_OPENED_KEY = "n9code:purchase-page-opened:v1";
+const PURCHASE_PAGE_OPENED_LIMIT = 50;
+const PurchasePageOpened = Schema.Array(Schema.String);
+
+/**
+ * Whether this device has yet to open the purchase page for this failure. Stored, so a reload or a
+ * second window does not open it again for a failure that may have been paid for since.
+ */
+export function claimPurchasePageForFailure(bannerKey: string | null): boolean {
+  if (bannerKey === null) return true;
+  const failure = bannerKey.split("\u0000", 2).join(" ");
+  try {
+    const opened = getLocalStorageItem(PURCHASE_PAGE_OPENED_KEY, PurchasePageOpened) ?? [];
+    if (opened.includes(failure)) return false;
+    setLocalStorageItem(
+      PURCHASE_PAGE_OPENED_KEY,
+      [...opened, failure].slice(-PURCHASE_PAGE_OPENED_LIMIT),
+      PurchasePageOpened,
+    );
+  } catch {
+    // Without storage the in-memory claim still limits this window to one page.
+  }
+  return true;
+}
+
 export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   error,
   onDismiss,
   errorClass,
   errorCode,
+  failureKey = null,
   purchaseUrl = null,
   keysUrl = null,
 }: {
   error: string | null;
   errorClass?: OrchestrationV2ProviderFailureClass | null;
   errorCode?: string | null;
+  /** The banner key of the failure shown, which names the failed run as well as its text. */
+  failureKey?: string | null;
   /** Gateway purchase page for an HTTP 402 from a gateway instance. */
   purchaseUrl?: string | null;
   /** Gateway API key page for an HTTP 402 that only a higher key quota lifts. */
@@ -135,6 +166,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
   onDismiss?: () => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const keyQuotaUrl =
     error !== null && keysUrl !== null && isGatewayKeyQuotaExceeded(error) ? keysUrl : null;
   const paymentUrl =
@@ -144,13 +176,14 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
     isGatewayPaymentRequired(error)
       ? purchaseUrl
       : null;
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the gateway purchase page in the system browser once per HTTP 402 error
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the gateway purchase page in the system browser once per HTTP 402 failure
   useEffect(() => {
     if (!claimPurchaseNavigation(error, purchaseUrl) || purchaseUrl === null) return;
+    if (!claimPurchasePageForFailure(failureKey)) return;
     void readLocalApi()
       ?.shell.openExternal(purchaseUrl)
       .catch(() => undefined);
-  }, [error, purchaseUrl]);
+  }, [error, purchaseUrl, failureKey]);
   if (!error) return null;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
@@ -222,7 +255,10 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
             </div>
           ) : (
             <div className="flex flex-col gap-1">
-              <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+              <ExpandableText
+                text={serverTextLabel(error, messages)}
+                collapsedText={serverTextLabel(getThreadErrorBannerMessage(error), messages)}
+              />
               {recoveryHint ? (
                 <p className="text-xs text-muted-foreground">{recoveryHint}</p>
               ) : null}

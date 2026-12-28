@@ -21,9 +21,9 @@ import {
 import {
   buildGithubDiagnosticsIssueUrl,
   installRecentRuntimeErrorCapture,
-  reportGithubIssueViaServer,
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
+import { reportGithubIssueWithPreview } from "../../githubReportPreview";
 import { CreateBotDialog } from "../rooms/CreateBotDialog";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
@@ -412,7 +412,7 @@ function ConnectedSidebarBotCard({
           })
         }
         onUploadReport={() =>
-          reportGithubIssueViaServer({
+          reportGithubIssueWithPreview({
             source: "sidebar-bot-card",
             error: loadError,
             serverVersion,

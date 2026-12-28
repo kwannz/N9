@@ -21,10 +21,12 @@ export interface CaptureHeadCheckpointInput {
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
   /**
-   * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
+   * When the folder was seen clean, in epoch milliseconds, if that was earlier than now. Commits made
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
    */
-  readonly seenAt?: number;
+  readonly seenAtMs?: number;
+  /** `readIgnoreRules` as of then; the rules of now when absent. */
+  readonly ignoreRules?: string;
 }
 
 export interface RestoreCheckpointInput {
@@ -80,6 +82,9 @@ export class CheckpointStore extends Context.Service<
      * Null otherwise. One status, where a capture stages the whole worktree.
      */
     readonly resolveCleanHead: (cwd: string) => Effect.Effect<string | null, CheckpointStoreError>;
+
+    /** The ignore rules in effect that no checkpoint's files hold, for `captureHeadCheckpoint`. */
+    readonly readIgnoreRules: (cwd: string) => Effect.Effect<string, CheckpointStoreError>;
 
     /** Snapshots a folder that was clean at `head` from that commit, without reading its files. */
     readonly captureHeadCheckpoint: (
@@ -147,6 +152,13 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.resolveCleanHead(cwd);
   });
 
+  const readIgnoreRules: CheckpointStore["Service"]["readIgnoreRules"] = Effect.fn(
+    "CheckpointStore.readIgnoreRules",
+  )(function* (cwd) {
+    const checkpoints = yield* resolveCheckpoints(cwd);
+    return yield* checkpoints.readIgnoreRules(cwd);
+  });
+
   const captureHeadCheckpoint: CheckpointStore["Service"]["captureHeadCheckpoint"] = Effect.fn(
     "CheckpointStore.captureHeadCheckpoint",
   )(function* (input) {
@@ -206,6 +218,7 @@ export const make = Effect.gen(function* () {
     isGitRepository,
     captureCheckpoint,
     resolveCleanHead,
+    readIgnoreRules,
     captureHeadCheckpoint,
     hasCheckpointRef,
     copyCheckpointRef,

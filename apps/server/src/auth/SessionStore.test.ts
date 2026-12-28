@@ -1,10 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { AuthStandardClientScopes, EnvironmentId } from "@n9tools/contracts";
+import {
+  type AuthEnvironmentScope,
+  AuthMcpClientAccess,
+  AuthSessionId,
+  AuthStandardClientScopes,
+  EnvironmentId,
+  mcpClientScopes,
+} from "@n9tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as fc from "fast-check";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import * as FileSystem from "effect/FileSystem";
@@ -223,8 +231,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       });
       yield* TestClock.adjust(Duration.millis(120 * 60_000 - 1));
       expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      expect(yield* sessions.isActive(client.sessionId)).toBe(true);
       yield* TestClock.adjust(Duration.millis(1));
       yield* Fiber.join(watcher);
+      expect(yield* sessions.isActive(client.sessionId)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
@@ -246,8 +256,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       // Past the first renewal's expiry, so the socket now follows the second.
       yield* TestClock.adjust(Duration.minutes(2));
       expect(yield* Deferred.isDone(invalidated)).toBe(false);
+      expect(yield* sessions.isActive(client.sessionId)).toBe(true);
       yield* sessions.revoke(first.sessionId);
       yield* Fiber.join(watcher);
+      expect(yield* sessions.isActive(first.sessionId)).toBe(false);
+      yield* sessions.revokeByProofKey(relaySessionInput.proofKeyThumbprint);
+      expect(yield* sessions.isActive(client.sessionId)).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
@@ -352,6 +366,190 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory, TestClock.layer()),
       ),
     ),
+  );
+
+  it.effect("whatever a client could read of webhook addresses is dead once it is revoked", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const sql = yield* SqlClient.SqlClient;
+      const scenario = fc.record({
+        clients: fc.array(
+          fc.oneof(
+            fc.record({
+              kind: fc.constant("link" as const),
+              access: fc.constantFrom(...AuthMcpClientAccess.literals),
+            }),
+            fc.record({
+              kind: fc.constant("device" as const),
+              scopes: fc.constantFrom<ReadonlyArray<AuthEnvironmentScope>>(
+                AuthStandardClientScopes,
+                ["orchestration:read", "orchestration:operate"],
+                ["orchestration:read", "terminal:operate"],
+                ["orchestration:read"],
+                ["orchestration:read", "filesystem:read", "terminal:read", "access:read"],
+              ),
+            }),
+          ),
+          { minLength: 1, maxLength: 4 },
+        ),
+        hooks: fc.integer({ min: 0, max: 2 }),
+        /** A `maker` that is no link is the user here. */
+        tasks: fc.array(fc.record({ maker: fc.nat(4), adopted: fc.boolean() }), { maxLength: 3 }),
+        ends: fc.array(
+          fc.record({
+            how: fc.constantFrom("revoke", "leave", "narrow", "same", "others", "own command"),
+            client: fc.nat(3),
+          }),
+          { minLength: 1, maxLength: 4 },
+        ),
+      });
+      const seen = { died: 0, kept: 0, tasks: 0, devices: 0, paired: 0 };
+      const check = Effect.fnUntraced(function* (
+        plan: typeof scenario extends fc.Arbitrary<infer S> ? S : never,
+      ) {
+        yield* sql`DELETE FROM workflow_hooks`;
+        yield* sql`DELETE FROM scheduled_tasks`;
+        yield* sql`DELETE FROM trigger_address_changes`;
+        yield* sql`DELETE FROM auth_sessions`;
+        const connect = (
+          client: (typeof plan.clients)[number],
+          label: string,
+          replaceSessionId?: AuthSessionId,
+        ) =>
+          sessions.issue({
+            ...(client.kind === "link"
+              ? {
+                  subject: "mcp-client",
+                  method: "bearer-access-token" as const,
+                  scopes: mcpClientScopes(client.access),
+                }
+              : { method: "browser-session-cookie" as const, scopes: client.scopes }),
+            client: { label, deviceType: "bot" },
+            ...(replaceSessionId === undefined ? {} : { replaceSessionId }),
+          });
+        const owner = yield* sessions.issue({ method: "browser-session-cookie" });
+        const clients = yield* Effect.forEach(plan.clients, (client, index) =>
+          Effect.map(connect(client, `client ${index}`), ({ sessionId }) => ({
+            client,
+            sessionId,
+          })),
+        );
+        for (let hook = 0; hook < plan.hooks; hook++)
+          yield* sql`INSERT INTO workflow_hooks (hook_id, token) VALUES (${`wf-${hook}`}, ${`first ${hook}`})`;
+        for (const [index, { maker, adopted }] of plan.tasks.entries()) {
+          const origin = clients[maker];
+          const originJson =
+            origin?.client.kind !== "link"
+              ? null
+              : JSON.stringify({
+                  sessionId: origin.sessionId,
+                  label: `client ${maker}`,
+                  access: origin.client.access,
+                  ...(adopted ? { adopted: 1 } : {}),
+                });
+          yield* sql`
+            INSERT INTO scheduled_tasks (
+              task_id, title, prompt, enabled, schedule_json, project_id,
+              workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+              created_by, creation_source, created_at, updated_at, last_run_status, run_count,
+              webhook_token, link_origin_json
+            ) VALUES (
+              ${`task-${index}`}, 'Task', 'Go', 1, '{"type":"webhook"}', 'p', '{}', '{}',
+              'auto', 'default', 'agent', 'mcp', '2026', '2026', 'never', 0,
+              ${`task token ${index}`}, ${originJson}
+            )
+          `;
+        }
+        const tokens = Effect.map(
+          sql<{ readonly id: string; readonly token: string }>`
+            SELECT hook_id AS id, token FROM workflow_hooks
+            UNION ALL SELECT task_id AS id, webhook_token AS token FROM scheduled_tasks
+          `,
+          (rows) => new Map(rows.map(({ id, token }) => [id, token])),
+        );
+        const mayRead = (index: number, id: string) => {
+          const { client } = clients[index]!;
+          if (client.kind === "device")
+            return client.scopes.some((scope) =>
+              ["orchestration:operate", "terminal:operate", "access:write"].includes(scope),
+            );
+          return id.startsWith("wf-")
+            ? client.access === "full-access"
+            : plan.tasks[Number(id.slice("task-".length))]!.maker === index;
+        };
+        const live = new Set(clients.keys());
+        const known = clients.map(() => new Set<string>());
+        for (const { how: asked, client: picked } of plan.ends) {
+          const before = yield* tokens;
+          for (const index of live)
+            for (const [id, token] of before) if (mayRead(index, id)) known[index]!.add(token);
+          const index = picked % clients.length;
+          const { client, sessionId } = clients[index]!;
+          // Only a browser pairs again over the session its cookie proves.
+          const how = asked === "same" && client.kind === "link" ? "leave" : asked;
+          const ended = (how === "others" ? [...live] : [index]).filter((at) => live.has(at));
+          if (how === "revoke") yield* sessions.revoke(sessionId);
+          else if (how === "leave") yield* sessions.revoke(sessionId, { endedBy: "client" });
+          else if (how === "others") yield* sessions.revokeAllExcept(owner.sessionId);
+          else if (how === "own command") yield* sessions.revoke(sessionId, { endedBy: "process" });
+          else if (how === "narrow")
+            yield* connect(
+              client.kind === "link"
+                ? { kind: "link", access: "read-only" }
+                : { kind: "device", scopes: ["orchestration:read"] },
+              "narrower",
+              sessionId,
+            );
+          else if (live.has(index)) {
+            const again = yield* connect(client, `client ${index}`, sessionId);
+            clients[index] = { client, sessionId: again.sessionId };
+          }
+          const keeps = how === "own command" || how === "same";
+          const after = yield* tokens;
+          for (const [id, token] of before) {
+            const reader = keeps ? undefined : ended.find((at) => mayRead(at, id));
+            expect(after.get(id) === token).toBe(reader === undefined);
+            seen[reader === undefined ? "kept" : "died"] += 1;
+            if (reader === undefined) continue;
+            if (!id.startsWith("wf-")) seen.tasks += 1;
+            if (clients[reader]!.client.kind === "device") seen.devices += 1;
+            const [change] = yield* sql<{ readonly client_label: string; readonly reason: string }>`
+              SELECT client_label, reason FROM trigger_address_changes WHERE id = ${id}
+            `;
+            expect(change?.reason).toBe(
+              how === "leave" ? "left" : how === "narrow" ? "narrowed" : "revoked",
+            );
+            if (ended.length === 1) expect(change?.client_label).toBe(`client ${reader}`);
+          }
+          if (how === "same") {
+            if (live.has(index)) seen.paired += 1;
+            continue;
+          }
+          if (!keeps)
+            for (const at of ended)
+              for (const token of after.values()) expect(known[at]!.has(token)).toBe(false);
+          for (const at of ended) live.delete(at);
+        }
+      });
+      yield* Effect.forEach(fc.sample(scenario, { seed: 1801, numRuns: 250 }), check, {
+        discard: true,
+      });
+      for (const count of Object.values(seen)) expect(count).toBeGreaterThan(20);
+
+      // Were an address left as it was, the revocation would not stand either.
+      const full = yield* sessions.issue({
+        subject: "mcp-client",
+        method: "bearer-access-token",
+        scopes: mcpClientScopes("full-access"),
+      });
+      yield* sql`INSERT INTO workflow_hooks (hook_id, token) VALUES ('wf-stuck', 'stuck')`;
+      yield* sql`
+        CREATE TRIGGER stuck BEFORE UPDATE ON workflow_hooks WHEN OLD.token = 'stuck'
+        BEGIN SELECT RAISE(ABORT, 'disk trouble'); END
+      `;
+      expect((yield* Effect.result(sessions.revoke(full.sessionId)))._tag).toBe("Failure");
+      expect((yield* sessions.verify(full.token)).sessionId).toBe(full.sessionId);
+    }).pipe(Effect.provide(Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory))),
   );
 
   it.effect("carries a runtime-mode ceiling only on sessions issued with one", () =>

@@ -1,6 +1,6 @@
 // 职责：子线程待审批列表：逐张展示审批卡并把确认动作送入线程命令。
 // 边界：只消费 childThreadApprovalsAtom 与 respondToApproval 命令；不回写父线程状态。
-// 不变量：成功提交后共享冷却拦截紧接的骤塌误点；失败重置本地门控以允许立即重试。
+// 不变量：成功提交后与下一张卡片紧接着出现时，共享冷却拦截误点；失败重置本地门控以允许立即重试。
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
@@ -50,6 +50,8 @@ function ChildApproval({
   const noteRowCollapsed = useEffectEvent(() => {
     if (responding) slotHitstop.noteSlotChange(performance.now());
   });
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that shows up right after an answer must not take the rest of a double click
+  useEffect(() => slotHitstop.noteSlotArrival(performance.now()), [slotHitstop]);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval list and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const { approval } = entry;

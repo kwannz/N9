@@ -68,6 +68,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { callerStanding, isLinkWork } from "../orchestration-v2/DispatchCaller.ts";
 import type * as SqlError from "effect/sql/SqlError";
 
 import * as ServerConfig from "../config.ts";
@@ -621,6 +623,8 @@ export interface DynamicWorkflowServiceShape {
   readonly resume: (
     input: DynamicWorkflowResumeInput,
   ) => Effect.Effect<DynamicWorkflowStartResult, DynamicWorkflowFailure>;
+  /** 停止发起线程所属关联已被撤销的全部未结束运行。 */
+  readonly stopForRevokedLinks: Effect.Effect<void>;
   readonly get: (input: {
     readonly runId: string;
   }) => Effect.Effect<DynamicWorkflowRunDetail, DynamicWorkflowFailure>;
@@ -1505,6 +1509,9 @@ const make = Effect.gen(function* () {
         runName: row.name,
         projectId: shell.projectId,
         parentThreadId: row.parentThreadId,
+        ...(shell.linkOrigin !== undefined && isLinkWork(shell)
+          ? { link: { origin: shell.linkOrigin, caller: { threadId: shell.id } } }
+          : {}),
         runtimeMode: shell.runtimeMode,
         // `isolation: "worktree"` 从发起线程的分支起步；没有分支时端口退回 HEAD。
         branch: shell.branch,
@@ -2250,6 +2257,24 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const stopForRevokedLinks = Effect.gen(function* () {
+    for (const row of yield* db(store.readUnendedRuns)) {
+      // Caught per run, so one that cannot be read or stopped never keeps the others going.
+      yield* callerStanding({ threadId: row.parentThreadId as ThreadId }).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+        Effect.flatMap((standing) =>
+          standing === "revoked" ? Effect.asVoid(stop({ runId: row.runId })) : Effect.void,
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not stop a revoked link's dynamic workflow run", {
+            runId: row.runId,
+            cause,
+          }),
+        ),
+      );
+    }
+  });
+
   /** 原位暂停：保留同一个运行与同一批子线程；终止态按停止的语义直接返回现状。 */
   const pause = Effect.fn("DynamicWorkflowService.pause")(function* (input: {
     readonly runId: string;
@@ -2560,6 +2585,7 @@ const make = Effect.gen(function* () {
     approve,
     deny,
     stop,
+    stopForRevokedLinks,
     pause,
     resumePaused,
     stopAgent,

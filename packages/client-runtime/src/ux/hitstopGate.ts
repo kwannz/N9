@@ -8,6 +8,9 @@ export const HITSTOP_CONFIRM_HOLD_MAX_MS = 180;
 export const HITSTOP_COOLDOWN_DEFAULT_MS = 420;
 export const HITSTOP_CONFIRM_HOLD_DEFAULT_MS = 110;
 
+/** A repeat click can still be under way this long after an answer. */
+const HITSTOP_ARRIVAL_WINDOW_MS = 3_000;
+
 export type HitstopGateDecisionCode = "allow" | "cooldown" | "confirm_hold";
 
 export type HitstopGateDecision =
@@ -23,6 +26,11 @@ export interface HitstopGateOptions {
 export interface HitstopGate {
   readonly options: { readonly cooldownMs: number; readonly confirmHoldMs: number };
   readonly noteSlotChange: (nowMs: number) => void;
+  /**
+   * Something new took the slot. Right after an answer that restarts the cooldown: the next
+   * request arrives a round trip later, when the cooldown from the answer has already run out.
+   */
+  readonly noteSlotArrival: (nowMs: number) => void;
   readonly noteConfirm: (nowMs: number) => void;
   readonly evaluate: (nowMs: number) => HitstopGateDecision;
   readonly reset: () => void;
@@ -52,6 +60,7 @@ export function createHitstopGate(options: HitstopGateOptions = {}): HitstopGate
     HITSTOP_CONFIRM_HOLD_MAX_MS,
   );
   let clockMs: number | null = null;
+  let slotChangedAtMs: number | null = null;
   let cooldownUntilMs: number | null = null;
   let confirmUntilMs: number | null = null;
 
@@ -66,7 +75,13 @@ export function createHitstopGate(options: HitstopGateOptions = {}): HitstopGate
     noteSlotChange: (nowMs) => {
       const at = observe(nowMs);
       if (at === null) return;
+      slotChangedAtMs = at;
       cooldownUntilMs = at + cooldownMs;
+    },
+    noteSlotArrival: (nowMs) => {
+      const at = observe(nowMs);
+      if (at === null || slotChangedAtMs === null) return;
+      if (at - slotChangedAtMs <= HITSTOP_ARRIVAL_WINDOW_MS) cooldownUntilMs = at + cooldownMs;
     },
     noteConfirm: (nowMs) => {
       const at = observe(nowMs);
@@ -90,6 +105,7 @@ export function createHitstopGate(options: HitstopGateOptions = {}): HitstopGate
     },
     reset: () => {
       clockMs = null;
+      slotChangedAtMs = null;
       cooldownUntilMs = null;
       confirmUntilMs = null;
     },

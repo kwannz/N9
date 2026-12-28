@@ -687,6 +687,14 @@ class EnvironmentAuthHttpApi extends HttpApiGroup.make("auth")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    // Ends the session that sent the request. It names no other, and needs no scope.
+    HttpApiEndpoint.post("revokeCurrentSession", "/api/auth/session/revoke", {
+      headers: OptionalBearerHeaders,
+      success: AuthClientSessionRevokeResult,
+      error: [EnvironmentInternalError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post("approveConnectDevice", "/api/auth/connect-devices/approve", {
       headers: OptionalBearerHeaders,
       payload: AuthApproveConnectDeviceInput,

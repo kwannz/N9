@@ -58,13 +58,21 @@ import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { COMMIT_INDEX_PREFIX } from "./checkpointCaptureIndex.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  REPOSITORY_LISTING_MAX_BYTES,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+  GIT_INDEX_LOCKED_DETAIL,
 } from "./VcsProcess.ts";
+import {
+  KNOWN_CREDENTIAL_HELPER,
+  makeRepositoryProgramCheck,
+  withoutDiffPrograms,
+} from "./repositoryPrograms.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
@@ -294,6 +302,7 @@ interface ExecuteGitOptions {
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
   pushes?: boolean | undefined;
+  networkPinned?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -697,9 +706,11 @@ const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string
     "Another Git process kept the repository's config locked. Wait for it to finish, then retry.",
 };
 
-function gitFailureDetail(reason: GitCommandFailureReason | null): string {
+function gitFailureDetail(reason: GitCommandFailureReason | null, stderr: string): string {
   return (
     (reason === null ? undefined : GIT_FAILURE_REASON_DETAILS[reason]) ??
+    localFailureDetail(stderr) ??
+    fetchFailureDetail(stderr) ??
     "Git command exited with a non-zero status."
   );
 }
@@ -799,12 +810,40 @@ function isMissingWorktreeStderr(stderr: string): boolean {
 // Checkout stderr lists the blocking file paths, so only this fixed diagnosis
 // may replace the generic failure message.
 const CHECKOUT_LOCAL_CHANGES_PATTERN =
-  /^error: Your local changes to the following files would be overwritten by checkout:/m;
+  /^error: (?:Your local changes to the following files would be overwritten by checkout:|The following untracked working tree files would be overwritten by checkout:|Updating the following directories would lose untracked files in them:)/m;
 
 function checkoutFailureDetail(stderr: string): string {
   return CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)
     ? "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
-    : "git checkout failed";
+    : (localFailureDetail(stderr) ?? "git checkout failed");
+}
+
+// Fixed sentences like the ones above: Git's own text names files, and filters print their own.
+const LOCAL_FAILURE_DETAILS: ReadonlyArray<readonly [RegExp, string]> = [
+  [
+    /^fatal: Unable to create ['"].*[/\\]index\.lock['"]: File exists/im,
+    `${GIT_INDEX_LOCKED_DETAIL} If none is running, one was cut off: delete the repository's index.lock file.`,
+  ],
+  [
+    /^error: (?:Your local changes to the following files|The following untracked working tree files) would be overwritten by merge:/m,
+    "Your local changes would be overwritten by the pull. Commit, stash, or discard them, then pull again.",
+  ],
+  [
+    /^(?:fatal|error): Not possible to fast-forward/im,
+    "This branch and its upstream each have commits the other lacks. Merge or rebase the upstream branch, then pull again.",
+  ],
+  [
+    /^fatal: .+: (?:clean|smudge) filter '.*' failed/m,
+    "A Git filter could not process a file. If the repository uses Git LFS, install it on the server, then retry.",
+  ],
+  [
+    /^error: '.+' does not have a commit checked out/m,
+    "A folder in this repository is a Git repository with no commits. Commit in it, add it to .gitignore, or delete its .git folder, then retry.",
+  ],
+];
+
+function localFailureDetail(stderr: string): string | undefined {
+  return LOCAL_FAILURE_DETAILS.find(([pattern]) => pattern.test(stderr))?.[1];
 }
 
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
@@ -821,7 +860,7 @@ function fetchFailureDetail(stderr: string): string | undefined {
   }
   if (
     lines.some((line) =>
-      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect)\b|ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
+      /^(?:(?:fatal: |ssh: )?Could not resolve host(?:name)?\b|fatal: unable to access .+: (?:Could not resolve host|Failed to connect|Connection timed out|Operation timed out|Recv failure|.*SSL_ERROR_SYSCALL)\b|fatal: unable to connect to |ssh: connect to host \S+ port \d+: (?:Connection timed out|Connection refused|Network is unreachable)\b)/i.test(
         line,
       ),
     )
@@ -1292,6 +1331,7 @@ const windowsLongPathConfigEnv = (
 export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const checkRepositoryPrograms = yield* makeRepositoryProgramCheck;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { stateDir, worktreesDir, worktreeCheckoutCacheDir } = yield* ServerConfig.ServerConfig;
   const isServerInternalPath = yield* makeIsServerInternalPath;
@@ -1594,6 +1634,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const executeRaw: GitVcsDriver.GitVcsDriver["Service"]["execute"] = Effect.fnUntraced(
     function* (input) {
+      const refusal = yield* checkRepositoryPrograms(
+        {
+          cwd: input.cwd,
+          args: input.args,
+          env: input.env ?? {},
+          networkPinned: input.networkPinned,
+        },
+        ({ cwd, args, nested }) =>
+          executeRaw({
+            operation: "GitVcsDriver.repositoryPrograms",
+            cwd,
+            args,
+            env: {
+              ...input.env,
+              ...(nested ? unsetInheritedRepositoryEnv(input.env ?? {}, hostPlatform) : {}),
+              GIT_CONFIG: undefined,
+            },
+            allowNonZeroExit: true,
+            maxOutputBytes: REPOSITORY_LISTING_MAX_BYTES,
+          }).pipe(
+            Effect.map(({ exitCode, stdout }) =>
+              exitCode === 0 || (exitCode === 1 && stdout === "") ? stdout : null,
+            ),
+            Effect.orElseSucceed(() => null),
+          ),
+      );
+      if (refusal !== null) {
+        return yield* new GitCommandError({ ...gitCommandContext(input), detail: refusal });
+      }
       const commandInput = {
         ...input,
         args: [...input.args],
@@ -1624,7 +1693,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...input.env,
           ...trace2Monitor.env,
         };
-        const serverEnv = { ...baseEnv, ...serverGitConfigEnv(baseEnv, hostPlatform) };
+        const serverEnv = {
+          ...baseEnv,
+          ...serverGitConfigEnv(baseEnv, hostPlatform, commandInput.args),
+        };
         const limits = yield* hookLimits(input);
         // Git reads these from the environment since 2.31, well before it had configured hooks.
         const env = { ...serverEnv };
@@ -1632,10 +1704,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           Object.assign(env, gitConfigEnv(env, `hook.${name}.enabled`, "false", hostPlatform));
         }
         // On the command line, which every Git reads and which wins over all other configuration.
+        const gitArgs = withoutDiffPrograms(commandInput.args);
         const spawnArgs =
-          limits === undefined
-            ? commandInput.args
-            : ["-c", `core.hooksPath=${limits.hooksPath}`, ...commandInput.args];
+          limits === undefined ? gitArgs : ["-c", `core.hooksPath=${limits.hooksPath}`, ...gitArgs];
         const spawnEnv = { ...env, ...windowsLongPathConfigEnv(hostPlatform, env) };
         const resolved = yield* resolveSpawnCommand("git", [], { env: spawnEnv });
         const spawnError = (cause: unknown) =>
@@ -1752,7 +1823,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return yield* new GitCommandError({
             ...gitCommandContext(commandInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: gitFailureDetail(reason, stderr.text),
             exitCode,
             stdoutLength: stdout.text.length,
             stderrLength: stderr.text.length,
@@ -1875,6 +1946,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.progress ? { progress: options.progress } : {}),
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
+      ...(options.networkPinned ? { networkPinned: true } : {}),
     }).pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
@@ -1885,7 +1957,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           new GitCommandError({
             ...gitCommandContext({ operation, cwd, args }),
             ...(reason === null ? {} : { reason }),
-            detail: options.fallbackErrorDetail ?? gitFailureDetail(reason),
+            detail:
+              localFailureDetail(result.stderr) ??
+              options.fallbackErrorDetail ??
+              gitFailureDetail(reason, result.stderr),
             ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
             stdoutLength: result.stdout.length,
             stderrLength: result.stderr.length,
@@ -2202,9 +2277,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
+  const statusFetchNetwork = Effect.fn("GitVcsDriver.statusFetchNetwork")(function* (
     cwd: string,
     gitCommonDir: string,
+    remoteName: string,
   ) {
     const hostEnv = yield* HostProcess.Environment;
     const envKeys = (name: string) =>
@@ -2217,7 +2293,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const override = (name: string, value: string | undefined) =>
       Object.fromEntries([...envKeys(name), name].map((key) => [key, value]));
 
-    const operation = "GitVcsDriver.statusFetchSshEnv";
+    const operation = "GitVcsDriver.statusFetchNetwork";
     const args = [
       "--git-dir",
       gitCommonDir,
@@ -2226,7 +2302,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--null",
       "--show-scope",
       "--get-regexp",
-      "^(core\\.sshcommand|ssh\\.variant)$",
+      "^(core\\.(sshcommand|gitproxy|alternaterefscommand)|ssh\\.variant|credential\\.(.*\\.)?helper|protocol\\.(.*\\.)?allow|remote\\..*\\.uploadpack)$",
     ];
     const listed = yield* executeGit(operation, cwd, args, {
       allowNonZeroExit: true,
@@ -2235,11 +2311,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     });
     const unreadable = new GitCommandError({
       ...gitCommandContext({ operation, cwd, args }),
-      detail: "Could not read SSH settings for background Git fetch.",
+      detail: "Could not read the network settings for background Git fetch.",
       exitCode: listed.exitCode,
     });
     const settings = new Map<string, string | null>();
-    // Git exits 1 when neither key matches, even if tracing wrote to stderr.
+    const repositoryKeys = new Set<string>();
+    const helpers: Array<readonly [string, string]> = [];
+    // Git exits 1 when no key matches, even if tracing wrote to stderr.
     if (listed.exitCode !== 1 || listed.stdout !== "") {
       if (listed.exitCode !== 0 || listed.stdoutTruncated || !listed.stdout.endsWith("\0")) {
         return yield* unreadable;
@@ -2248,15 +2326,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (records.length % 2 !== 0) return yield* unreadable;
       for (let index = 0; index < records.length; index += 2) {
         const scope = records[index];
-        if (scope !== "system" && scope !== "global" && scope !== "command") continue;
         const record = records[index + 1]!;
         const separator = record.indexOf("\n");
-        if (separator < 0) {
-          settings.set(record, null);
-        } else {
-          settings.set(record.slice(0, separator), record.slice(separator + 1));
-        }
+        const key = separator < 0 ? record : record.slice(0, separator);
+        const value = separator < 0 ? null : record.slice(separator + 1);
+        const trusted = scope === "system" || scope === "global" || scope === "command";
+        const isHelper = /^credential\..*helper$/.test(key);
+        if (isHelper && (trusted || KNOWN_CREDENTIAL_HELPER.test(value ?? ""))) {
+          helpers.push([key, value ?? ""]);
+        } else if (trusted) settings.set(key, value);
+        else repositoryKeys.add(isHelper ? "credential.helper" : key);
       }
+    }
+
+    // Git runs these on this machine, whatever the remote is. A clone never brings its own, but a
+    // copied `.git` does, and this fetch starts without anyone asking.
+    const pinned: Array<readonly [string, string]> = [];
+    for (const key of repositoryKeys) {
+      if (key === "credential.helper") pinned.push([key, ""], ...helpers);
+      else if (key === "core.alternaterefscommand") pinned.push([key, settings.get(key) ?? ":"]);
+    }
+    if ([...repositoryKeys].some((key) => key.startsWith("protocol."))) {
+      const allowed = settings.get("protocol.ext.allow") ?? settings.get("protocol.allow");
+      pinned.push(["protocol.ext.allow", allowed ?? "never"]);
+    }
+    const configEnv: NodeJS.ProcessEnv = {};
+    for (const [key, value] of pinned) {
+      Object.assign(
+        configEnv,
+        gitConfigEnv({ ...hostEnv, ...configEnv }, key, value, hostPlatform),
+      );
     }
 
     // Pin both values in the environment so later config reads cannot pick up repository settings.
@@ -2269,9 +2368,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const fallback = /^[\w./:+-]+$/.test(executable)
       ? executable
       : `'${executable.replaceAll("'", "'\\''")}'`;
+    // Git keeps the first `uploadpack` it reads, so only its command line can replace this one.
+    const uploadPack = `remote.${remoteName}.uploadpack`;
     return {
-      ...override("GIT_SSH_COMMAND", command ?? fallback),
-      ...override("GIT_SSH_VARIANT", variant ?? "auto"),
+      uploadPackArgs:
+        repositoryKeys.has(uploadPack) && !settings.has(uploadPack)
+          ? ["--upload-pack=git-upload-pack"]
+          : [],
+      env: {
+        ...configEnv,
+        ...(repositoryKeys.has("core.gitproxy")
+          ? override("GIT_PROXY_COMMAND", inherited("GIT_PROXY_COMMAND") ?? "")
+          : {}),
+        ...override("GIT_SSH_COMMAND", command ?? fallback),
+        ...override("GIT_SSH_VARIANT", variant ?? "auto"),
+      },
     };
   });
 
@@ -2279,12 +2390,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // remote that changed its default branch kept the old one here. Only the background poll is
   // throttled; an explicit fetch always asks.
   const refreshRemoteHead = Effect.fn("GitVcsDriver.refreshRemoteHead")(
-    function* (gitCommonDir: string, remoteName: string, backgroundSshEnv?: NodeJS.ProcessEnv) {
+    function* (
+      gitCommonDir: string,
+      remoteName: string,
+      background?: Effect.Success<ReturnType<typeof statusFetchNetwork>>,
+    ) {
       const key = `${gitCommonDir}\0${remoteName}`;
       const now = yield* Clock.currentTimeMillis;
       const last = remoteHeadRefreshedAt.get(key);
       if (
-        backgroundSshEnv !== undefined &&
+        background !== undefined &&
         last !== undefined &&
         now - last < Duration.toMillis(REMOTE_HEAD_REFRESH_INTERVAL)
       ) {
@@ -2305,10 +2420,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const remoteHead = yield* executeGit(
         "GitVcsDriver.refreshRemoteHead",
         fetchCwd,
-        [...gitDirArgs, "ls-remote", "--symref", "--", remoteName, "HEAD"],
+        [
+          ...gitDirArgs,
+          "ls-remote",
+          "--symref",
+          ...(background?.uploadPackArgs ?? []),
+          "--",
+          remoteName,
+          "HEAD",
+        ],
         {
           allowNonZeroExit: true,
-          env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...backgroundSshEnv },
+          env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...background?.env },
+          networkPinned: background !== undefined,
           timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
         },
       );
@@ -2328,6 +2452,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // while the current default still points where the remote's HEAD does.
         const remoteHeadId = /^([0-9a-f]+)\tHEAD$/m.exec(remoteHead.stdout)?.[1];
         if (remoteHeadId === undefined) return;
+        // `set-head` cannot be told to leave the repository's `uploadpack` alone.
+        if (background !== undefined && background.uploadPackArgs.length > 0) return;
         if (before !== null) {
           const local = yield* executeGit(
             "GitVcsDriver.refreshRemoteHead",
@@ -2343,7 +2469,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           [...gitDirArgs, "remote", "set-head", "--auto", "--", remoteName],
           {
             allowNonZeroExit: true,
-            env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...backgroundSshEnv },
+            env: { ...STATUS_UPSTREAM_REFRESH_ENV, ...background?.env },
+            networkPinned: background !== undefined,
             timeoutMs: Duration.toMillis(STATUS_UPSTREAM_REFRESH_TIMEOUT),
           },
         );
@@ -2361,12 +2488,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ) {
     const fetchCwd =
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
-    const fetchArgs = (mode: "--dry-run" | "--quiet") => [
+    const fetchArgs = (mode: "--dry-run" | "--quiet", options: ReadonlyArray<string>) => [
       "--git-dir",
       gitCommonDir,
       "fetch",
       mode,
       "--no-tags",
+      // A submodule's own config names programs too.
+      "--no-recurse-submodules",
+      ...options,
       // FETCH_HEAD is written without a lock; overlapping a user's `git pull` makes that pull fail.
       "--no-write-fetch-head",
       "--",
@@ -2384,7 +2514,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const isolatedFetch = Effect.acquireUseRelease(
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-n9code-" }),
       Effect.fnUntraced(function* (privateObjects) {
-        const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
+        const network = yield* statusFetchNetwork(fetchCwd, gitCommonDir, remoteName);
         const objectDirectories = yield* runGitStdout(
           "GitVcsDriver.fetchRemoteForStatus.alternates",
           fetchCwd,
@@ -2392,21 +2522,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         const options = (writableObjects: string) => ({
           ...fetchOptions,
+          networkPinned: true,
           env: {
             ...STATUS_UPSTREAM_REFRESH_ENV,
-            ...sshEnv,
+            ...network.env,
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
           },
         });
         const { stderr } = yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
-          fetchArgs("--dry-run"),
+          fetchArgs("--dry-run", network.uploadPackArgs),
           options(privateObjects),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
         // A dry run names each ref it would move on stderr and is silent when none would.
-        if (stderr.trim() === "") return sshEnv;
+        if (stderr.trim() === "") return network;
         // This fetch may only move refs to objects the repository now holds. If the remote moved
         // on since the dry run it would download, so it gets an object directory where `pack` is
         // a file and every transfer is a pack: it then fails, moves nothing, and the next poll
@@ -2417,7 +2548,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* executeGit(
           "GitVcsDriver.fetchRemoteForStatus",
           fetchCwd,
-          ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
+          ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet", network.uploadPackArgs)],
           options(sealedObjects),
         ).pipe(
           // A fetch may have moved some refs before returning an error. A repository nobody has
@@ -2430,7 +2561,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ),
           ),
         );
-        return sshEnv;
+        return network;
       }),
       (privateObjects) =>
         fileSystem
@@ -2477,7 +2608,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               statusRemoteRefreshFailures.delete(key);
             }),
           ),
-          Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
+          Effect.tap((network) => refreshRemoteHead(gitCommonDir, remoteName, network)),
           Effect.asVoid,
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
@@ -4998,7 +5129,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         : path.join(yield* fileSystem.realPath(path.dirname(indexLink)), path.basename(indexLink));
       const directory = yield* fileSystem.makeTempDirectoryScoped({
         directory: path.dirname(indexPath),
-        prefix: "n9code-commit-index-",
+        prefix: COMMIT_INDEX_PREFIX,
       });
       const backup = path.join(directory, "index");
       if (hasIndex) {
@@ -5106,7 +5237,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const lockPath = `${indexPath}.lock`;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           directory: path.dirname(indexPath),
-          prefix: "n9code-commit-index-",
+          prefix: COMMIT_INDEX_PREFIX,
         });
         const copy = path.join(directory, "index");
         // Git owns writes to the scratch index. Hold the real lock across the snapshot and install.
@@ -5891,7 +6022,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* new GitCommandError({
         ...gitCommandContext({ operation: "GitVcsDriver.pullCurrentBranch.pull", cwd, args }),
         ...(reason === null ? {} : { reason }),
-        detail: fetchFailureDetail(result.stderr) ?? "git pull failed",
+        detail:
+          localFailureDetail(result.stderr) ??
+          fetchFailureDetail(result.stderr) ??
+          "git pull failed",
         exitCode: result.exitCode,
         stdoutLength: result.stdout.length,
         stderrLength: result.stderr.length,
@@ -8893,7 +9027,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return yield* new GitCommandError({
             ...gitCommandContext(listInput),
             ...(reason === null ? {} : { reason }),
-            detail: gitFailureDetail(reason),
+            detail: gitFailureDetail(reason, listed.stderr),
             exitCode: listed.exitCode,
             stdoutLength: listed.stdout.length,
             stderrLength: listed.stderr.length,
@@ -9779,7 +9913,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           args,
         }),
         ...(reason === null ? {} : { reason }),
-        detail: fetchFailureDetail(result.stderr) ?? gitFailureDetail(reason),
+        detail: gitFailureDetail(reason, result.stderr),
         ...(result.exitCode === null ? {} : { exitCode: result.exitCode }),
         stdoutLength: result.stdout.length,
         stderrLength: result.stderr.length,

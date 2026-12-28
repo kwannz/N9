@@ -211,7 +211,7 @@ const environmentLinkCommand = Command.make("link", {
   ...authLocationFlags,
   url: Argument.String("url").pipe(
     Argument.withDescription(
-      "Where the other environment answers: its N9 Connect, Tailscale, LAN or loopback address.",
+      "Where the other environment answers: its https address or Tailscale name (.ts.net), or a loopback address. Plain http on a LAN is refused.",
     ),
     Argument.optional,
   ),

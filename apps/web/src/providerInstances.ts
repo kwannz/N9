@@ -1,6 +1,5 @@
 import { pipe } from "effect/Function";
 import {
-  DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
@@ -17,8 +16,16 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@n9tools/client-runtime/state/provider-instance-display";
+import {
+  defaultProviderInstanceModel,
+  isProviderInstanceHealthy,
+  resolveProjectDefaultProviderModelSelection,
+  resolveSelectableProviderInstanceEntry,
+  sortProviderInstanceEntries,
+} from "@n9tools/shared/providerSelection";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
+export { resolveProjectDefaultProviderModelSelection, resolveSelectableProviderInstanceEntry };
 
 /** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
@@ -46,24 +53,6 @@ export interface ProviderInstanceEntry {
 /** Status dots share one corner per user, so a badge on one row can't move only that row's dot. */
 export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>): boolean {
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
-}
-
-/**
- * Disabled instances may retain ready status until reconciliation. A warning still offers
- * the models of sub-providers that report no problem of their own.
- */
-function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
-  if (!entry.enabled || !entry.isAvailable) return false;
-  if (entry.status === "ready") return true;
-  if (entry.status !== "warning") return false;
-  const usable = new Set(
-    entry.snapshot.subProviders?.flatMap((subProvider) =>
-      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
-    ),
-  );
-  return entry.models.some(
-    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
-  );
 }
 
 /** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
@@ -199,27 +188,6 @@ export function providerInstanceEntriesFor(
   );
 }
 
-function sortProviderInstanceEntries(
-  entries: ReadonlyArray<ProviderInstanceEntry>,
-): ReadonlyArray<ProviderInstanceEntry> {
-  const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
-  for (const entry of entries) {
-    const bucket = byKind.get(entry.driverKind);
-    if (bucket) {
-      bucket.push(entry);
-    } else {
-      byKind.set(entry.driverKind, [entry]);
-    }
-  }
-  const sorted: ProviderInstanceEntry[] = [];
-  for (const bucket of byKind.values()) {
-    const defaults = bucket.filter((entry) => entry.isDefault);
-    const customs = bucket.filter((entry) => !entry.isDefault);
-    sorted.push(...defaults, ...customs);
-  }
-  return sorted;
-}
-
 function getProviderInstanceEntry(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
@@ -232,32 +200,7 @@ export function getDefaultProviderInstanceModel(
   instanceId: ProviderInstanceId,
 ): string | undefined {
   const entry = getProviderInstanceEntry(providers, instanceId);
-  if (!entry) return undefined;
-  return (
-    entry.models.find((model) => model.isDefault && !model.isCustom)?.slug ??
-    entry.models.find((model) => !model.isCustom)?.slug ??
-    entry.models[0]?.slug ??
-    DEFAULT_MODEL_BY_PROVIDER[entry.driverKind]
-  );
-}
-
-const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
-  entry.enabled && entry.isAvailable;
-
-export function resolveSelectableProviderInstanceEntry(
-  entries: ReadonlyArray<ProviderInstanceEntry>,
-  instanceId: ProviderInstanceId | undefined,
-): ProviderInstanceEntry | undefined {
-  if (instanceId !== undefined) {
-    const requested = entries.find((entry) => entry.instanceId === instanceId);
-    if (requested && isSelectableProviderInstanceEntry(requested)) {
-      return requested;
-    }
-  }
-  return (
-    entries.find(isProviderInstanceHealthy) ??
-    entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
-  );
+  return entry && defaultProviderInstanceModel(entry);
 }
 
 export function resolveSelectableProviderInstance(
@@ -277,20 +220,4 @@ export function resolveDefaultProviderModelSelection(
   if (selection?.instanceId === instanceId) return selection;
   const model = getDefaultProviderInstanceModel(providers, instanceId);
   return model ? { instanceId, model } : null;
-}
-
-export function resolveProjectDefaultProviderModelSelection(
-  providers: ReadonlyArray<ServerProvider>,
-  settings: ServerSettings,
-  projectId: ProjectId | null,
-): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
-  // Matches resolveComposerProviderSelection: the first driver group wins before any other.
-  const entry =
-    resolveSelectableProviderInstanceEntry(
-      entries.filter((candidate) => candidate.driverKind === entries[0]?.driverKind),
-      undefined,
-    ) ?? resolveSelectableProviderInstanceEntry(entries, undefined);
-  const model = entry ? getDefaultProviderInstanceModel(providers, entry.instanceId) : undefined;
-  return entry && model ? { instanceId: entry.instanceId, model } : null;
 }

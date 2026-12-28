@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@n9tools/client-runtime/errors";
 import {
   codexFeedbackNotice,
   type CodexFeedbackSubmission,
@@ -40,7 +41,7 @@ export function feedbackBannerItem(
               toastManager.add({
                 type: "error",
                 title: m(msg("Could not copy thread ID")),
-                description: error instanceof Error ? error.message : m(msg("An error occurred.")),
+                description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
               });
             });
           }}

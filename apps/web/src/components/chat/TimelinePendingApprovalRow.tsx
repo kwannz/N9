@@ -1,6 +1,6 @@
 // 职责：待审批工具请求卡片：展示请求详情、审批按钮，以及审批确认的命中反馈与防连击门控。
 // 边界：只包装展示层的响应回调；真实审批 RPC 与响应状态由 TimelineRowCtx 上层持有。
-// 不变量：同一次确认只播一次 ImpactFrame；同一决策与卡片槽位切换冷却期内不重复提交。
+// 不变量：同一次确认只播一次 ImpactFrame；同一决策、卡片槽位切换与紧接着出现的下一张卡片在冷却期内不提交。
 import {
   canStopAskingInThread,
   showsFullAccessOverride,
@@ -93,6 +93,8 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
       slotHitstop.noteSlotChange(performance.now());
     }
   });
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that shows up right after an answer must not take the rest of a double click
+  useEffect(() => slotHitstop.noteSlotArrival(performance.now()), [slotHitstop]);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- a row that leaves while responding collapses the approval slot and guards the next row briefly
   useEffect(() => () => noteRowCollapsed(), []);
   const presentation = APPROVAL_PRESENTATION[approval.requestKind];

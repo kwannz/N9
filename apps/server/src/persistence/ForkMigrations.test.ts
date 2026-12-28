@@ -73,6 +73,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
         [101, "F101_CreateFirst"],
         [102, "F102_CreateSecond"],
       ]);
@@ -145,12 +150,12 @@ describe("fork migrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("fails fast when the fork ledger is ahead of the running manifest (F015 vs F010)", () =>
+  it.effect("fails fast when the fork ledger is ahead of the running manifest (F020 vs F010)", () =>
     Effect.gen(function* () {
       yield* runMigrations();
       const before = yield* forkHistory;
-      assert.strictEqual(before.at(-1)?.[0], 15);
-      assert.strictEqual(before.at(-1)?.[1], "F015_RoomPosts");
+      assert.strictEqual(before.at(-1)?.[0], 20);
+      assert.strictEqual(before.at(-1)?.[1], "F020_FolderTrust");
 
       const manifestUpToF010 = forkMigrations.slice(0, 10);
       assert.strictEqual(manifestUpToF010.at(-1)?.[0], "F010_RoomTimelineSourceMessageId");
@@ -167,8 +172,8 @@ describe("fork migrations", () => {
           assert.instanceOf(error, Error);
           if (error instanceof Error) {
             assert.isTrue(error.message.startsWith("分支迁移账本"), error.message);
-            assert.include(error.message, "F015");
-            assert.include(error.message, "F015_RoomPosts");
+            assert.include(error.message, "F020");
+            assert.include(error.message, "F020_FolderTrust");
             assert.include(error.message, "F010");
             assert.include(error.message, "F010_RoomTimelineSourceMessageId");
             assert.include(error.message, "N9CODE_HOME");
@@ -329,6 +334,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -414,6 +424,11 @@ describe("fork migrations", () => {
         [13, "F013_ScheduledTaskRoomTarget"],
         [14, "F014_RoomMemberHeartbeat"],
         [15, "F015_RoomPosts"],
+        [16, "F016_ScheduledTaskLinkOrigin"],
+        [17, "F017_WorkflowRunLinkOrigin"],
+        [18, "F018_ScheduledTaskAutoPause"],
+        [19, "F019_TriggerAddressChanges"],
+        [20, "F020_FolderTrust"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

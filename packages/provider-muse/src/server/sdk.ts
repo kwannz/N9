@@ -56,6 +56,8 @@ export interface MuseSdkHostOptions {
   readonly cwd?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly runtimeMode?: RuntimeMode;
+  /** Nobody trusted the folder, so Muse must not load the servers, hooks and rules it brings. */
+  readonly untrustedFolder?: boolean;
   readonly readOnly?: boolean;
   /** Read-only generation needs session logging for turn/item notifications. */
   readonly sessionLogging?: boolean;
@@ -136,14 +138,17 @@ export function musePermissionProfile(runtimeMode: RuntimeMode) {
 }
 
 export function museServeArgs(
-  options: Pick<MuseSdkHostOptions, "readOnly" | "sessionLogging" | "runtimeMode">,
+  options: Pick<
+    MuseSdkHostOptions,
+    "readOnly" | "sessionLogging" | "runtimeMode" | "untrustedFolder"
+  >,
 ) {
   const args = ["serve"];
   if (options.readOnly) {
     args.push("--disable-shell", "--disable-write");
     if (options.sessionLogging !== true) args.push("--no-session-log");
   } else {
-    args.push("--trust-workspace");
+    if (options.untrustedFolder !== true) args.push("--trust-workspace");
     if (options.runtimeMode === "full-access") args.push("--disable-sandbox");
   }
   return args;

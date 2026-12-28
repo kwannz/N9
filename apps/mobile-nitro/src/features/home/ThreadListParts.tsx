@@ -83,6 +83,7 @@ export function ProjectFolderHeader(props: {
   readonly onNewThread?: (() => void) | undefined;
   readonly sidebarPane?: boolean;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const project = props.scope.representative;
   const sidebarPane = props.sidebarPane === true;
@@ -142,6 +143,7 @@ export function ProjectFolderHeader(props: {
       </Pressable>
       {props.onNewThread === undefined ? null : (
         <Pressable
+          accessibilityLabel={m(msg`New thread in ${{ project: props.scope.title }}`)}
           onPress={props.onNewThread}
           layout={{ width: 32, height: 40, alignItems: "center", justifyContent: "center" }}
         >
@@ -149,6 +151,11 @@ export function ProjectFolderHeader(props: {
         </Pressable>
       )}
       <Pressable
+        accessibilityLabel={
+          props.collapsed
+            ? m(msg`Expand ${{ name: props.scope.title }}`)
+            : m(msg`Collapse ${{ name: props.scope.title }}`)
+        }
         onPress={props.onToggle}
         layout={{ width: 28, height: 40, alignItems: "center", justifyContent: "center" }}
       >

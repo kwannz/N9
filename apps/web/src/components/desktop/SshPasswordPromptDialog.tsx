@@ -173,7 +173,7 @@ function ActiveSshPasswordPrompt({
           </DialogTitle>
           <DialogDescription>
             <T>
-              Enter the password or verification code required by{" "}
+              Enter the password, key passphrase or verification code required by{" "}
               <code>
                 <Var>{target}</Var>
               </code>
@@ -193,7 +193,9 @@ function ActiveSshPasswordPrompt({
           >
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">{request.prompt}</p>
+                <p className="text-sm font-medium text-foreground">
+                  <T>Password, key passphrase or verification code</T>
+                </p>
                 {remainingLabel ? (
                   <span
                     className={

@@ -23,7 +23,7 @@ function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useM
 
 export function BotNotesEditor(props: {
   readonly environmentId: EnvironmentId;
-  readonly bot: RoomMember;
+  readonly bot: Pick<RoomMember, "botId" | "name">;
   readonly canEdit: boolean;
 }) {
   const m = useMessages();

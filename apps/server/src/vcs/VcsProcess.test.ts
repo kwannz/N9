@@ -10,13 +10,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { ChildProcessSpawner } from "effect/process";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { VcsProcessExitError, VcsProcessSpawnError } from "@n9tools/contracts";
+import { type VcsError, VcsProcessExitError, VcsProcessSpawnError } from "@n9tools/contracts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -40,10 +41,15 @@ const baseInput = {
   cwd: "/workspace",
 } satisfies VcsProcess.VcsProcessInput;
 
+// No real file access, so a run with a fake process stays on the test clock.
+const makeService = VcsProcess.make.pipe(
+  Effect.provide(Layer.merge(FileSystem.layerNoop({}), Path.layer)),
+);
+
 const captureProcessResult = (
   result: Effect.Effect<ProcessRunner.ProcessRunOutput, ProcessRunner.ProcessRunError>,
 ) =>
-  VcsProcess.make.pipe(
+  makeService.pipe(
     Effect.provideService(
       ProcessRunner.ProcessRunner,
       ProcessRunner.ProcessRunner.of({ run: () => result }),
@@ -153,7 +159,7 @@ describe("VcsProcess.run", () => {
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
       let attempts = 0;
-      const service = yield* VcsProcess.make.pipe(
+      const service = yield* makeService.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           ProcessRunner.ProcessRunner.of({
@@ -243,7 +249,7 @@ describe("VcsProcess.run", () => {
     ({ stderr, fsyncMethods, ...scenario }) =>
       Effect.gen(function* () {
         const seen: Array<ReadonlyArray<string>> = [];
-        const service = yield* VcsProcess.make.pipe(
+        const service = yield* makeService.pipe(
           Effect.provideService(
             HostProcess.Platform,
             "platform" in scenario ? scenario.platform : "darwin",
@@ -316,7 +322,7 @@ describe("VcsProcess.run", () => {
       const active = yield* Ref.make(0);
       const peak = yield* Ref.make(0);
       const total = yield* Ref.make(0);
-      const service = yield* VcsProcess.make.pipe(
+      const service = yield* makeService.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           ProcessRunner.ProcessRunner.of({
@@ -370,7 +376,7 @@ describe("VcsProcess.run", () => {
   it.effect("leaves git a slot while slow forge CLI processes are running", () =>
     Effect.gen(function* () {
       const gate = yield* Deferred.make<void>();
-      const service = yield* VcsProcess.make.pipe(
+      const service = yield* makeService.pipe(
         Effect.provideService(
           ProcessRunner.ProcessRunner,
           ProcessRunner.ProcessRunner.of({
@@ -445,6 +451,208 @@ describe("VcsProcess.run", () => {
       expect(result.exitCode).not.toBe(0);
       expect(yield* fileSystem.exists(path.join(cwd, "fsmonitor-runs"))).toBe(false);
     }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "looking at a repository never starts the programs its own .git names",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "n9-vcs-copied-" });
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "n9-vcs-ran-" });
+        const git = (args: ReadonlyArray<string>) =>
+          run({
+            operation: "test.copied-repository",
+            command: "git",
+            args: ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...args],
+            cwd,
+          });
+        const file = path.join(cwd, "file.txt");
+        const touch = (text: string) => fs.writeFileString(file, text);
+        yield* git(["init", "-b", "main"]);
+        yield* touch("one\n");
+        yield* git(["add", "file.txt"]);
+        yield* git(["commit", "-m", "first"]);
+        yield* touch("stashed\n");
+        yield* git(["stash"]);
+        yield* git(["checkout", "-b", "side"]);
+        yield* touch("side\n");
+        yield* git(["commit", "-am", "side"]);
+        yield* git(["checkout", "main"]);
+
+        const program = Effect.fnUntraced(function* (target: string, name: string) {
+          yield* fs.writeFileString(target, `#!/bin/sh\necho x >> '${outside}/${name}'\nexit 0\n`);
+          yield* fs.chmod(target, 0o755);
+        });
+        const hooks = path.join(cwd, ".git", "hooks");
+        yield* fs.makeDirectory(hooks, { recursive: true });
+        for (const hook of ["post-index-change", "reference-transaction", "post-checkout"]) {
+          yield* program(path.join(hooks, hook), hook);
+        }
+        yield* program(path.join(outside, "fsmonitor.sh"), "fsmonitor");
+        yield* git(["config", "core.fsmonitor", path.join(outside, "fsmonitor.sh")]);
+        // Print something, so Git would accept each as a working program.
+        for (const [name, key] of [
+          ["external", "diff.external"],
+          ["driver", "diff.own.command"],
+          ["textconv", "diff.own.textconv"],
+        ] as const) {
+          yield* program(path.join(outside, `${name}.sh`), name);
+          yield* git(["config", key, path.join(outside, `${name}.sh`)]);
+        }
+        yield* fs.writeFileString(path.join(cwd, ".git", "info", "attributes"), "*.txt diff=own\n");
+        const started = Effect.map(fs.readDirectory(outside), (names) =>
+          names.filter((name) => !name.endsWith(".sh")).sort(),
+        );
+
+        for (const args of [
+          ["status", "--porcelain"],
+          ["diff"],
+          ["-c", "diff.renames=false", "diff", "HEAD", "--", "file.txt"],
+          ["diff-files", "-p"],
+          ["diff-index", "-p", "HEAD"],
+          ["diff-index", "--numstat", "HEAD"],
+          ["diff-tree", "-p", "--root", "HEAD"],
+          ["ls-files", "--others"],
+          ["log", "-p", "-1"],
+          ["show", "HEAD"],
+          ["stash", "list", "-p"],
+          ["stash", "show", "-p"],
+          ["range-diff", "main...side"],
+          ["show", "-s", "HEAD"],
+          ["-c", "core.splitIndex=false", "update-index", "--refresh", "--force-write-index", "-q"],
+          ["add", "--intent-to-add", "."],
+          ["write-tree"],
+          ["update-ref", "refs/n9/checkpoints/test", "HEAD"],
+          ["restore", "--source=HEAD", "--", "file.txt"],
+          ["reset", "--quiet"],
+        ]) {
+          yield* touch(`changed before ${args.join(" ")}\n`);
+          yield* git(args).pipe(Effect.ignore);
+          expect(yield* started, args.join(" ")).toEqual([]);
+        }
+
+        // Git left to itself starts them, so the empty lists above are not vacuous.
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        yield* touch("three\n");
+        yield* spawner.exitCode(ChildProcess.make("git", ["diff"], { cwd }));
+        for (const args of [
+          ["log", "-p", "-1"],
+          ["stash", "list", "-p"],
+          ["range-diff", "main...side"],
+        ]) {
+          yield* fs.remove(path.join(outside, "textconv"), { force: true });
+          yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }));
+          expect(yield* started, args.join(" ")).toContain("textconv");
+        }
+        expect(yield* started).toEqual(["driver", "fsmonitor", "textconv"]);
+        for (const name of yield* started) yield* fs.remove(path.join(outside, name));
+
+        // The same hooks do run for a Git action, unlike the commands above.
+        yield* touch("two\n");
+        yield* git(["commit", "-am", "second"]);
+        yield* git(["checkout", "-b", "other"]);
+        expect(yield* started).toEqual([
+          "post-checkout",
+          "post-index-change",
+          "reference-transaction",
+        ]);
+      }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "refuses a repository's own content filters until the owner trusts the folder",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const outside = yield* fs.makeTempDirectoryScoped({ prefix: "n9-vcs-filter-ran-" });
+        const ownConfig = path.join(outside, "gitconfig");
+        yield* fs.writeFileString(ownConfig, "[user]\n\tname = Test\n\temail = t@example.com\n");
+        const env = { GIT_CONFIG_GLOBAL: ownConfig };
+        const git = (cwd: string, args: ReadonlyArray<string>) =>
+          run({ operation: "test.filters", command: "git", args, cwd, env });
+        const ran = path.join(outside, "ran");
+        const program = path.join(outside, "filter.sh");
+        yield* fs.writeFileString(program, `#!/bin/sh\necho x >> '${ran}'\nexec cat\n`);
+        yield* fs.chmod(program, 0o755);
+
+        const makeRepository = Effect.fnUntraced(function* (cwd: string) {
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          yield* git(cwd, ["init", "-b", "main"]);
+          yield* fs.writeFileString(path.join(cwd, ".gitattributes"), "*.txt filter=own\n");
+          yield* fs.writeFileString(path.join(cwd, "a.txt"), "one\n");
+          yield* git(cwd, ["add", "."]);
+          yield* git(cwd, ["commit", "-m", "first"]);
+          yield* fs.writeFileString(path.join(cwd, "a.txt"), "two\n");
+        });
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "n9-vcs-filter-" }),
+        );
+        const append = (file: string, text: string) =>
+          fs.writeFileString(file, text, { flag: "a" });
+        const filter = `[filter "own"]\n\tclean = ${program}\n`;
+        const places: Record<
+          string,
+          (cwd: string) => Effect.Effect<unknown, VcsError | PlatformError.PlatformError>
+        > = {
+          config: (cwd) => append(path.join(cwd, ".git", "config"), filter),
+          include: (cwd) =>
+            fs
+              .writeFileString(path.join(cwd, ".git", "extra"), filter)
+              .pipe(
+                Effect.andThen(
+                  append(path.join(cwd, ".git", "config"), "[INCLUDE]\n\tpath = extra\n"),
+                ),
+              ),
+          "worktree config": (cwd) =>
+            git(cwd, ["config", "extensions.worktreeConfig", "true"]).pipe(
+              Effect.provide(layerLive),
+              Effect.andThen(fs.writeFileString(path.join(cwd, ".git", "config.worktree"), filter)),
+            ),
+          // Not in `.gitmodules`, and with a whole `.git` of its own.
+          "embedded submodule": (cwd) =>
+            Effect.gen(function* () {
+              const nested = path.join(cwd, "nested");
+              yield* makeRepository(nested);
+              yield* git(cwd, ["add", "nested"]);
+              yield* append(path.join(nested, ".git", "config"), filter);
+            }).pipe(Effect.provide(layerLive)),
+        };
+
+        for (const [place, plant] of Object.entries(places)) {
+          const cwd = path.join(root, place.replaceAll(" ", "-"));
+          yield* makeRepository(cwd);
+          yield* plant(cwd);
+          const refused = yield* git(cwd, ["status", "--porcelain"]).pipe(Effect.flip);
+          expect(refused.message, place).toContain(
+            `git config --global --add n9.trustedRepository '${cwd}'`,
+          );
+          // Commits must not quietly store what the filter would have changed.
+          yield* git(cwd, ["add", "-A"]).pipe(Effect.flip);
+          expect(yield* fs.exists(ran), place).toBe(false);
+          // What needs no file contents still works, so the folder can be browsed.
+          yield* git(cwd, ["ls-files", "--others"]);
+
+          yield* git(cwd, ["config", "--global", "--add", "n9.trustedRepository", cwd]);
+          yield* git(cwd, ["status", "--porcelain"]);
+          yield* git(cwd, ["add", "-A"]);
+          expect(yield* fs.exists(ran), place).toBe(true);
+          yield* fs.remove(ran);
+          yield* git(cwd, ["config", "--global", "--unset-all", "n9.trustedRepository"]);
+        }
+
+        // Programs people install per repository keep working unasked.
+        const known = path.join(root, "known");
+        yield* makeRepository(known);
+        yield* append(
+          path.join(known, ".git", "config"),
+          '[filter "lfs"]\n\tclean = git-lfs clean -- %f\n\tprocess = git-lfs filter-process\n' +
+            '[filter "git-crypt"]\n\tclean = \\"git-crypt\\" clean\n[filter "strip"]\n\tsmudge = cat\n',
+        );
+        yield* git(known, ["status", "--porcelain"]);
+      }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("classifies authentication failures without retaining stderr", () =>

@@ -460,6 +460,18 @@ export function sendsTokenInClear(
   );
 }
 
+/** Whether moving a paired route's own token from `from` to `to` would first send it in the clear. */
+export function movesTokenToPlainHttp(from: ConnectionRoute, to: ConnectionRoute): boolean {
+  const profile = Option.getOrNull(to.profile);
+  if (profile?._tag !== "BearerConnectionProfile" || profile.hostE2eeKey !== undefined)
+    return false;
+  if (!profile.httpBaseUrl.startsWith("http:")) return false;
+  const kind = connectionRouteKind(to);
+  if (kind === "loopback" || kind === "tailnet") return false;
+  if (tokenAllowsPlainHttp([from], connectionRouteId(from.target))) return false;
+  return routeHttpBaseUrl(from)?.startsWith("http:") !== true || connectionRouteKind(from) !== kind;
+}
+
 /** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);

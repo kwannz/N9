@@ -18,6 +18,7 @@ Install N9 on another computer from the [N9 page](https://platform.berserkapi.co
 - **CLI or headless host**: Run `n9 up --lan` (background service) or `n9 serve --lan` (foreground), then run `n9 pair` to generate a QR code / pairing URL (`n9code://pair` opens directly in the desktop app).
 - **Browser**: Open the pairing URL on the other device. On Android with a custom CA, install the CA certificate in Android security settings.
 - **Session lifetime**: Paired devices stay signed in while active; sessions unused for 30 days must re-pair.
+- **Linux desktop**: Saving an environment needs an unlocked system keyring, such as GNOME Keyring or KWallet. While it is locked or missing, saved environments stay on disk but do not show.
 
 ### Name your environments
 
@@ -44,13 +45,14 @@ N9 learns which machines stay online. A machine that is online less than 22 hour
 
 ## Desktop-managed SSH
 
-In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). N9 downloads its runtime to `~/.n9/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
+In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). N9 downloads its runtime to `~/.n9/runtime` on the host, starts or reuses a server, and manages port forwarding automatically. The host needs Linux on x86_64 with glibc 2.28 or newer (not Alpine), or macOS on Apple Silicon, with about 1.5 GB of free disk space and 500 MB of free memory. The first connection takes a minute or two.
 
 - Provider CLIs must be on a non-interactive login shell's `PATH` (check with `ssh user@example.com 'sh -lc "command -v claude codex"'`).
-- For 2FA/Duo hosts on macOS/Linux, enable SSH `ControlMaster` in `~/.ssh/config` and open a terminal SSH session first.
+- On hosts that ask for a one-time code (2FA/Duo), N9 on macOS and Linux asks once and keeps that connection while the app is open. It asks again after the connection is lost, for example after sleep or a network change. To use a session you already signed in to, enable SSH `ControlMaster` in `~/.ssh/config`. You need this when one sign-in asks for two different answers, such as a password and a code, or a code for a jump host and another for the host behind it: N9 gives the same answer to each prompt, so sign in to the host, or to the jump host, in a terminal first. On Windows, N9 signs in several times per connection and asks for a new code each time.
+- While that connection is open, other programs running under your account on this computer can use it to reach the host without a code. It closes when you quit N9.
 - After you update the desktop app, it also updates the N9 server on each SSH host the next time it connects. If threads, background tasks or terminal commands are still running there, or N9 cannot check, the older server keeps running and N9 tells you the update is waiting. Once that work finishes, it updates the next time the app opens its SSH connection, for example after you restart the app. To update sooner, choose **Update now** in the notice or in **Settings → Environments**; this interrupts the work on that host.
 - Quitting the desktop app stops the servers it started over SSH unless work is still running there. Switching an environment off or removing it always stops its server.
-- Revoke unused SSH sessions in **Settings → Sharing & access** or `n9 auth session revoke <id>`.
+- Removing an SSH environment also ends this app's session on the host. If the host cannot be reached then, revoke the session there in **Settings → Sharing & access** or with `n9 auth session revoke <id>`.
 - If you open the N9 app on the host itself while a server started over SSH uses the host's default N9 home, the app stops that server and uses the home, and the SSH environment reconnects to the app's server. This interrupts work running on that server. A server from a newer N9 version is left running, and the app explains how to stop it.
 
 ## Browser on a remote environment
@@ -78,12 +80,12 @@ This installs an AppArmor profile for Chrome's sandbox plus missing libraries an
 
 Link two N9 machines so agents on one can launch, message, delegate to, and manage threads on the other.
 
-1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `n9 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
-2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
+1. On the source machine, open **Settings → Environments → Linked environments → Link** (or drag from one machine's `+` to another on the Environments map, or run `n9 environment link <address> --pairing-code <code> --access <mode>`). Use **Link several…** or `--from <file>` for batch linking. The other machine needs an `https://` address or a Tailscale name (`….ts.net`), for example from `n9 pair --tailscale` there: N9 refuses to link over plain `http://` on a LAN, which would send the link's credentials unencrypted. Update both machines first: older versions refuse links unless **Settings → Labs → Linked environments** is on (or `"linkedEnvironmentsEnabled": true` in `userdata/settings.json`).
+2. Links are one-way (tick **Also link … back** for two-way) and, below **Full access**, do not chain. A Full access link lets agents act as you on that machine, its own links included. Linking again replaces the link's access. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**. Revoking, forgetting or linking again stops what the link was still running on the other machine, cancels the workflow runs it started there, and pauses the scheduled tasks it made there; threads moved there keep going if the link had Full access or someone there took them over.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
-- **Commands**: An agent can run a single command on a linked machine and read its output. This needs **Full access** in the thread and on the link, and both machines on a version that supports it. A command has at most 45 seconds, takes no input, and everything it started ends with it.
+- **Commands**: An agent can run a single command on a linked machine and read its output. This needs **Full access** in the thread and on the link, and both machines on a version that supports it. A command has at most 45 seconds, takes no input, and everything it started ends with it, unless it detached itself as a daemon does (`setsid`).
 - **Where a conversation runs**: Linking a machine does not move the conversation. The thread and its files stay where they were until you [move the thread](#continue-a-thread-on-another-machine). Tell the agent you want to work on the other machine and it offers the move in a card. While you have more than one machine, the thread's header names the one it runs on.
 
 ### Read a linked machine's threads
@@ -100,7 +102,9 @@ If you choose a machine this app is connected to and it still needs a link, you 
 
 The thread continues there in a new worktree of the project with the same repository, and the copy here becomes read-only with a way to open it there. If the thread's branch is already checked out on the other machine, that checkout is left alone and the new worktree starts without a branch, on the thread's commit. Scheduled tasks that send to the thread stay on this machine and turn off the next time they run, so create them again on the other machine. Ignored files such as `.env` stay behind, and a move larger than 50 MB asks you to push the branch first. A long conversation arrives with its most recent messages. Submodules are checked out on the other machine from their remotes according to its worktree submodule setting (a move with uncommitted submodule or parent gitlink changes is refused if that setting is **Skip**—commit the parent gitlink change or choose another submodule setting on the other machine), so commit and push any changes inside a submodule first; run `git submodule init -- <path>` there if you later run Git submodule commands in the moved worktree.
 
-If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move.
+If the connection drops during a move, N9 keeps asking the other machine whether the thread arrived, and the copy here stays read-only until it answers, so the two never diverge. If that machine is gone for good, fork the thread to go on here in the same folder. If the link ended meanwhile, link the machine again to finish the move.
+
+If the other machine's branch is not checked out there and has commits this one lacks, the move is refused and nothing changes on either side. A thread whose folder is not a Git repository with at least one commit cannot move, nor can one with a merge, rebase, cherry-pick or revert in progress: finish or abort it first.
 
 Update N9 on both machines before moving a thread with Git LFS files or subagent branches. Stage any renames, copies or deletions of LFS files before moving. Commit and push new or changed LFS content first. LFS files inside a submodule cannot move.
 
@@ -119,6 +123,8 @@ Over a link with less than full access, the thread arrives limited the way that 
 Manage pairing links and active client sessions in **Settings → Sharing & access** or via `n9 auth --help`.
 
 - **Scoped tokens**: Pass `--scope <scope>` (repeatable) to `n9 pair`, `n9 auth pairing create`, or `n9 auth session issue` to restrict permissions (e.g. `orchestration:read`, `source-control:write`, `filesystem:read`, `filesystem:write`, `terminal:operate`, `relay:configure`). Re-pair with a fresh link to change an existing client's scopes.
+- **Removing an environment** also signs this device out of that machine. If the machine is unreachable at that moment or runs an older N9, revoke the session there.
+- **Webhook addresses**: When a device, linked environment or app loses access, the webhook addresses it could read change and the old ones stop working. That is all of them for a device that can send to agents, use terminals or manage access; your workflow webhooks for a link or app with **Full access**; and always the webhooks of scheduled tasks a link made. N9 names them before you revoke, and lists the new addresses, with who caused the change, in **Settings → Sharing & access** until you mark each one **Done**. A device that removes this environment itself, or a link that is made again, changes them too, without asking first. A session that only runs out changes nothing: its addresses keep working.
 - Treat pairing URLs and codes as passwords—never paste them into logs or screenshots.
 
 ## Desktop app as a remote only

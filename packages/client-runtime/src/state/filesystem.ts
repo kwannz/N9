@@ -314,5 +314,20 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:workspace:approve-layout-commands",
       tag: WS_METHODS.workspaceApproveLayoutCommands,
     }),
+    /** Whether agents may load the settings a folder brings, and which those are. */
+    folderTrust: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:workspace:folder-trust",
+      tag: WS_METHODS.workspaceFolderTrust,
+      staleTimeMs: 0,
+    }),
+    /** The same read as a one-off, for a check made as a message is about to be sent. */
+    readFolderTrust: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workspace:read-folder-trust",
+      tag: WS_METHODS.workspaceFolderTrust,
+    }),
+    setFolderTrust: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:workspace:set-folder-trust",
+      tag: WS_METHODS.workspaceSetFolderTrust,
+    }),
   };
 }

@@ -249,6 +249,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   shellThreadFamilies: Schema.optionalKey(Schema.Boolean),
   shellOlderSettled: Schema.optionalKey(Schema.Boolean),
   htmlPreviewTheme: Schema.optionalKey(Schema.Boolean),
+  /** Passes an agent's reads and edits of a canvas on to the page that shows it. */
+  canvasAgentTools: Schema.optionalKey(Schema.Boolean),
   /** Publishes a pull request refresh when linked-thread answers change; older servers need polling. */
   linkedThreadRefreshes: Schema.optionalKey(Schema.Boolean),
   /** Honors the `agentFeedback` setting; older servers drop it, so hide its switch where absent. */
@@ -280,6 +282,11 @@ export const ExecutionEnvironmentDescriptor = Schema.Struct({
    * for it or report it as failing. Absent on older servers and until two days are measured.
    */
   alwaysOn: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The host's public E2EE key, for pairing links a client builds: a phone that scans one then
+   * encrypts everything it sends, its pairing code included. Absent on older servers.
+   */
+  e2eeHostKey: Schema.optionalKey(TrimmedNonEmptyString),
   capabilities: ExecutionEnvironmentCapabilities,
 });
 export type ExecutionEnvironmentDescriptor = typeof ExecutionEnvironmentDescriptor.Type;

@@ -17,6 +17,9 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import { trustTestRepositories } from "../../vcs/testing/trustRepositories.ts";
+
+trustTestRepositories();
 
 // A thread's git work moves from the laptop's checkout to the box's clone of
 // the same repository: the commits the remote lacks, the edits, the deletes
@@ -224,29 +227,74 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
-  it.effect("refuses to move a thread mid-merge and keeps the conflict", () =>
+  it.effect(
+    "refuses to move a thread mid-merge, mid-pick or mid-rebase and keeps the conflict",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const handoff = yield* HandoffGit.HandoffGit;
+          const { laptop, outDir } = yield* repos;
+          const app = path.join(laptop, "app.ts");
+          yield* sh(laptop, ["checkout", "-qb", "incoming"]);
+          yield* fileSystem.writeFileString(app, "export const version = 2;\n");
+          yield* sh(laptop, ["commit", "-qam", "incoming change"]);
+          yield* sh(laptop, ["checkout", "-qb", "fix/login", "main"]);
+          yield* fileSystem.writeFileString(app, "export const version = 3;\n");
+          yield* sh(laptop, ["commit", "-qam", "local change"]);
+          yield* Effect.exit(sh(laptop, ["merge", "-q", "incoming"]));
+          const unmerged = yield* sh(laptop, ["ls-files", "--unmerged"]);
+          assert.include(unmerged, "app.ts");
+
+          const refused = yield* Effect.flip(
+            handoff.pack({ cwd: laptop, handoffId: "unresolved-merge", outDir }),
+          );
+          assert.match(
+            refused.message,
+            /Resolve the merge conflicts in app\.ts, then move again\./,
+          );
+          assert.equal(yield* sh(laptop, ["ls-files", "--unmerged"]), unmerged);
+
+          // Git holds the rest of each of these outside the commits and the index.
+          const refusal = handoff.pack({ cwd: laptop, handoffId: "unfinished", outDir }).pipe(
+            Effect.flip,
+            Effect.map((error) => error.message),
+          );
+          yield* sh(laptop, ["add", "app.ts"]);
+          assert.match(yield* refusal, /^A merge is in progress/);
+          yield* sh(laptop, ["merge", "--abort"]);
+          yield* Effect.exit(sh(laptop, ["cherry-pick", "incoming"]));
+          yield* sh(laptop, ["add", "app.ts"]);
+          assert.match(yield* refusal, /^A cherry-pick is in progress/);
+          yield* sh(laptop, ["cherry-pick", "--abort"]);
+          yield* Effect.exit(sh(laptop, ["rebase", "--exec", "false", "HEAD~1"]));
+          assert.match(yield* refusal, /^A rebase is in progress/);
+          yield* sh(laptop, ["rebase", "--abort"]);
+          yield* handoff.pack({ cwd: laptop, handoffId: "finished", outDir });
+        }),
+      ),
+  );
+
+  it.effect("names a nested repository without commits that stops the move", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const handoff = yield* HandoffGit.HandoffGit;
         const { laptop, outDir } = yield* repos;
-        const app = path.join(laptop, "app.ts");
-        yield* sh(laptop, ["checkout", "-qb", "incoming"]);
-        yield* fileSystem.writeFileString(app, "export const version = 2;\n");
-        yield* sh(laptop, ["commit", "-qam", "incoming change"]);
-        yield* sh(laptop, ["checkout", "-qb", "fix/login", "main"]);
-        yield* fileSystem.writeFileString(app, "export const version = 3;\n");
-        yield* sh(laptop, ["commit", "-qam", "local change"]);
-        yield* Effect.exit(sh(laptop, ["merge", "-q", "incoming"]));
-        const unmerged = yield* sh(laptop, ["ls-files", "--unmerged"]);
-        assert.include(unmerged, "app.ts");
+        const nested = path.join(laptop, "tools/it's new");
+        yield* fileSystem.makeDirectory(nested, { recursive: true });
+        yield* sh(nested, ["init", "--quiet"]);
+        yield* fileSystem.writeFileString(path.join(nested, "draft.ts"), "export {};\n");
 
         const refused = yield* Effect.flip(
-          handoff.pack({ cwd: laptop, handoffId: "unresolved-merge", outDir }),
+          handoff.pack({ cwd: laptop, handoffId: "unborn-nested", outDir }),
         );
-        assert.match(refused.message, /Resolve the merge conflicts in app\.ts, then move again\./);
-        assert.equal(yield* sh(laptop, ["ls-files", "--unmerged"]), unmerged);
+        assert.equal(
+          refused.message,
+          "tools/it's new is a Git repository with no commits, so it cannot be moved. Commit in it, add it to .gitignore, or delete its .git folder, then move again.",
+        );
       }),
     ),
   );

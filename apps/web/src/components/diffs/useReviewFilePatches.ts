@@ -114,33 +114,27 @@ export function useReviewFilePatches({
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
     if (query) registry.refresh(query);
   });
-  const pendingIndex = files.findIndex((_, index) => {
+  const pendingPaths = files.flatMap((file, index) => {
     const patch = patches.get(index);
-    return !patch || patch._tag === "Initial";
+    return !patch || patch._tag === "Initial" ? [file.path] : [];
   });
-  const settledFileCount = source
-    ? pendingIndex < 0
-      ? files.length
-      : pendingIndex
-    : preview?.kind === "files"
-      ? preview.files.length
-      : 0;
   const requestFiles = (added: string[]) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
       const next = new Set([...previous, ...added]);
       return next.size === previous.length ? current : { scope, paths: [...next] };
     });
-  // The first unsettled file already requested means a batch is in flight; wait for it.
-  const loadNextFiles = useStableCallback((mode?: "restore") => {
-    if (queries.some(({ index }) => index === settledFileCount)) return;
-    let end = settledFileCount + FILE_BATCH_SIZE;
+  // The first wanted file already requested means a batch is in flight; wait for it.
+  const loadNextFiles = useStableCallback((wanted: ReadonlyArray<string>, mode?: "restore") => {
+    const indexOf = (path: string) => files.findIndex((file) => file.path === path);
+    if (wanted.length === 0 || paths.has(wanted[0]!)) return;
+    let end = FILE_BATCH_SIZE;
     if (mode === "restore") {
-      // Post-render restore requests are synchronous. Double the loaded prefix while patches
+      // Post-render restore requests are synchronous. Double the loaded files while patches
       // are cached, or a deep scroll can exhaust React's update depth four files at a time.
-      end = settledFileCount;
-      while (end < settledFileCount * 2) {
-        const next = queryAt(end);
+      end = 0;
+      while (end < Math.min(queries.length, wanted.length)) {
+        const next = queryAt(indexOf(wanted[end]!));
         if (!next) break;
         if (registry.get(next.query)._tag === "Initial") {
           end += FILE_BATCH_SIZE;
@@ -149,8 +143,7 @@ export function useReviewFilePatches({
         end++;
       }
     }
-    if (end > settledFileCount)
-      requestFiles(files.slice(settledFileCount, end).map((file) => file.path));
+    if (end > 0) requestFiles(wanted.slice(0, end));
   });
   const requestFile = useStableCallback((path: string) => {
     if (files.some((file) => file.path === path)) requestFiles([path]);
@@ -211,7 +204,8 @@ export function useReviewFilePatches({
     retry,
     requestFile,
     renderableFiles,
-    remainingFileCount: source ? files.length - settledFileCount : 0,
+    /** Files whose patch has not arrived, in list order. */
+    pendingPaths,
     loadNextFiles,
   };
 }

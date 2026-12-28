@@ -35,6 +35,7 @@ import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useAtomCommand } from "../state/use-atom-command";
+import { setThreadWorkspaceMode } from "./chat/workspaceModeStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
@@ -226,9 +227,12 @@ export function useCommandPaletteThreadItems(input: {
         },
       });
     }
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    // A pick asks for the conversation, whatever mode the thread was left in.
+    setThreadWorkspaceMode(threadRef, "coding");
     await navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+      params: buildThreadRouteParams(threadRef),
     });
   });
   const threadItems = useThreadActionItems({ activeThread, runThread });

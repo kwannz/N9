@@ -161,6 +161,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
+import * as CanvasBridge from "./mcp/CanvasBridge.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
@@ -205,6 +206,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
+import * as OpenClawBotService from "./openclaw/OpenClawBotService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
@@ -227,6 +229,7 @@ import WorkflowRunSubjectMigration from "./persistence/Migrations/119_WorkflowRu
 import WorkflowOpenedRunReceiptsMigration from "./persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "./persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "./persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WorkflowRunLinkOriginMigration from "./persistence/ForkMigrations/F017_WorkflowRunLinkOrigin.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowEngine from "./workflows/WorkflowEngine.ts";
 import { WorkflowAgents } from "./workflows/WorkflowAgents.ts";
@@ -257,6 +260,8 @@ import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as FolderTrust from "./workspace/FolderTrust.ts";
+import * as FolderTrustWrites from "./workspace/FolderTrustWrites.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
@@ -1692,6 +1697,7 @@ const layerUnusedConfigRpcServicesWithoutRooms = Layer.mergeAll(
   Layer.mock(NativeChildWorkQuery.NativeChildWorkQuery)({}),
   Layer.mock(CommandOutputHub.CommandOutputHub)({}),
   ThreadViewers.layer,
+  CanvasBridge.layer.pipe(Layer.provide(NodeCrypto.layer)),
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(ComputerUseService.ComputerUseService)({}),
   Layer.mock(DeviceService.DeviceService)({}),
@@ -1772,14 +1778,17 @@ const layerUnusedConfigRpcServicesWithoutRooms = Layer.mergeAll(
   Layer.mock(TaskFolders.TaskFolders)({}),
   Layer.mock(ThreadWorktreeRestore)({}),
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
+  Layer.mock(FolderTrust.FolderTrust)({}),
+  Layer.mock(FolderTrustWrites.FolderTrustWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
   FeatureFlags.layerTest(),
 );
 
-const layerUnusedConfigRpcServices = Layer.merge(
+const layerUnusedConfigRpcServices = Layer.mergeAll(
   layerUnusedConfigRpcServicesWithoutRooms,
   Layer.mock(RoomService.RoomService)({}),
+  Layer.mock(OpenClawBotService.OpenClawBotService)({}),
 );
 
 const layerConfigSources = Layer.mergeAll(
@@ -1827,7 +1836,7 @@ it.live.each([
           markDisconnected: () => Effect.void,
           awaitInvalidation: () => Effect.never,
         }),
-        Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+        Layer.mock(AnalyticsService.AnalyticsService)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: process.cwd(),
         }),
@@ -1905,7 +1914,7 @@ const layerRealAuthWsServices = (prefix: string) => {
       profileReporter: Effect.succeed(() => Effect.void),
     }),
     realAuth,
-    Layer.mock(AnalyticsService.AnalyticsService)({ recordOwners: () => Effect.void }),
+    Layer.mock(AnalyticsService.AnalyticsService)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: process.cwd() }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
@@ -1974,6 +1983,104 @@ const layerE2eeUrlEchoRoute = HttpRouter.add(
   Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
     HttpServerResponse.text(Option.getOrThrow(tunneledRequestUrl(request)).href),
   ),
+);
+
+// Reports the authenticated subject the router resolved, or "unauthenticated" when no session.
+const layerE2eeWhoamiRoute = HttpRouter.add(
+  "GET",
+  "/e2ee-test/whoami",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* auth.authenticateHttpRequest(request).pipe(Effect.option);
+    return HttpServerResponse.text(
+      Option.isSome(session) ? session.value.subject : "unauthenticated",
+    );
+  }),
+);
+
+const serveE2eeWhoami = Effect.fn("test.serveE2eeWhoami")(function* () {
+  const context = yield* Layer.build(
+    HttpRouter.serve(Layer.mergeAll(E2eeTunnel.layer, layerE2eeWhoamiRoute), {
+      disableListenLog: true,
+    }).pipe(
+      Layer.provideMerge(
+        NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
+      ),
+      Layer.provide(E2eeIdentity.layerTest(e2eeHostSecretKey)),
+      Layer.provide(layerRealAuthWsServices("n9-e2ee-origin-test-")),
+      Layer.provide(layerConfigSources),
+    ),
+  );
+  const address = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+  return { address, origin: address.replace(/^http/, "ws"), host: new URL(address).host };
+});
+
+/** Whether a raw /ws/e2ee upgrade with these headers reaches 101, as a browser WebSocket would. */
+const e2eeUpgradeOpens = Effect.fn("test.e2eeUpgradeOpens")(function* (
+  origin: string,
+  headers: Record<string, string>,
+) {
+  const socket = yield* Effect.acquireRelease(
+    Effect.sync(() => new WebSocket(`${origin}${E2EE_SOCKET_PATH}`, { headers })),
+    (socket) => Effect.sync(() => socket.terminate()),
+  );
+  return yield* Effect.callback<boolean>((resume) => {
+    socket.once("open", () => resume(Effect.succeed(true)));
+    socket.once("unexpected-response", () => resume(Effect.succeed(false)));
+    socket.once("error", () => resume(Effect.succeed(false)));
+  });
+});
+
+const tunnelWhoami = Effect.fn("test.tunnelWhoami")(function* (
+  tunnel: {
+    readonly send: (channel: number, message: TunnelMessage) => Effect.Effect<void>;
+    readonly receive: (channel: number) => Effect.Effect<TunnelMessage | "closed">;
+  },
+  host: string,
+  innerHeaders: ReadonlyArray<readonly [string, string]> = [],
+) {
+  yield* tunnel.send(1, {
+    kind: "open",
+    open: {
+      t: "http",
+      method: "GET",
+      path: "/e2ee-test/whoami",
+      headers: [["host", host], ...innerHeaders],
+    },
+  });
+  const head = yield* tunnel.receive(1);
+  assert(head !== "closed" && head.kind === "response-head");
+  const body = yield* tunnel.receive(1);
+  assert(body !== "closed" && body.kind === "body");
+  return new TextDecoder().decode(body.chunk);
+});
+
+it.live(
+  "the E2EE tunnel judges a request by the outer connection's origin, not the tunnel client",
+  () =>
+    Effect.gen(function* () {
+      const { origin, host } = yield* serveE2eeWhoami();
+
+      // A foreign browser origin cannot open the tunnel at all (mirrors the plaintext origin check).
+      assert.isFalse(yield* e2eeUpgradeOpens(origin, { origin: "https://evil.example" }));
+      // A native client (no Origin) and the app's own origin may.
+      assert.isTrue(yield* e2eeUpgradeOpens(origin, {}));
+
+      // A native client's credential-free request is judged local, as the plaintext loopback path is.
+      const phone = yield* connectE2eeTunnel(origin);
+      assert.equal(yield* tunnelWhoami(phone, host), "open-access");
+
+      // The tunnel client cannot forge Origin/Sec-Fetch inside the channel to change that judgement.
+      const forged = yield* connectE2eeTunnel(origin);
+      assert.equal(
+        yield* tunnelWhoami(forged, host, [
+          ["origin", "https://evil.example"],
+          ["sec-fetch-site", "same-origin"],
+        ]),
+        "open-access",
+      );
+    }).pipe(Effect.scoped),
 );
 
 /** A client end of /ws/e2ee built only from the shared wire code, as a phone would. */
@@ -4045,6 +4152,12 @@ it.effect(
             layoutCommands: () => Effect.succeed({ commands: [{ ...approval, approved: true }] }),
           }),
           Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({
+            set: (input) => Effect.sync(() => void recorded.push(input)),
+          }),
+          Layer.mock(FolderTrust.FolderTrust)({
+            read: (cwd) => Effect.succeed({ folder: cwd, state: "trusted", files: [] }),
+          }),
+          Layer.mock(FolderTrustWrites.FolderTrustWrites)({
             set: (input) => Effect.sync(() => void recorded.push(input)),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
@@ -7248,6 +7361,7 @@ it.effect("workflows.start runs the shipped process-bug-fix playbook for its thr
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
+        Effect.andThen(WorkflowRunLinkOriginMigration),
       ),
       database,
     );
@@ -7329,6 +7443,7 @@ const layerRoomRpcTest = Layer.mergeAll(
 );
 const roomRpcServices = (calls: Array<unknown>) =>
   Layer.mergeAll(
+    Layer.mock(OpenClawBotService.OpenClawBotService)({}),
     layerUnusedConfigRpcServicesWithoutRooms,
     Layer.mock(RoomService.RoomService)({
       rebuildSummary: (roomId) =>

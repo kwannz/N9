@@ -1931,6 +1931,8 @@ export const OrchestrationV2ProviderFailure = Schema.Struct({
   retryable: Schema.NullOr(Schema.Boolean),
   resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   verificationUrl: Schema.optionalKey(GoogleAccountVerificationUrl),
+  /** The gateway's id for the failed request, which finds its own log line. */
+  requestId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^req_[0-9a-f]{32}$/u))),
 });
 export type OrchestrationV2ProviderFailure = typeof OrchestrationV2ProviderFailure.Type;
 

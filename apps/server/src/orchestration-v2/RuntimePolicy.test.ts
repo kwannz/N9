@@ -6,14 +6,19 @@ import {
   type OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
-  type RuntimeMode,
+  RuntimeMode,
   type ServerProvider,
   ThreadId,
+  type FolderTrust as FolderTrustView,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
+  ProviderDriverKind,
 } from "@n9tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as fc from "fast-check";
 
 import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as ServerSettings from "../serverSettings.ts";
@@ -21,6 +26,8 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
+import { FOLDER_TRUST_DRIVERS } from "../workspace/projectAgentFiles.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -75,6 +82,7 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
 ]);
 const providerInstanceFor = (instanceId: ProviderInstanceId) =>
   ({
+    driverKind: ProviderDriverKind.make(String(instanceId)),
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
@@ -96,11 +104,22 @@ const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)(
     Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
 });
 
+/** What a test says about a folder; every other one is trusted. */
+const folderTrustByPath = new Map<string, FolderTrustView>();
+
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(
+      Layer.mock(FolderTrust.FolderTrust)({
+        read: (cwd) =>
+          Effect.sync(
+            () => folderTrustByPath.get(cwd) ?? { folder: cwd, state: "trusted", files: [] },
+          ),
+      }),
+    ),
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
     Layer.provide(
@@ -248,6 +267,104 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+    }),
+  );
+});
+
+const folderState = fc.record({
+  state: fc.constantFrom(
+    "trusted" as const,
+    "in-use" as const,
+    "undecided" as const,
+    "declined" as const,
+  ),
+  hasFiles: fc.boolean(),
+});
+
+it.layer(layerTest)("RuntimePolicyV2 in folders nobody trusted", (it) => {
+  it.effect("withholds an untrusted folder's settings however the thread was started", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const reached = new Set<string>();
+      const check = Effect.fnUntraced(function* ([entry, driver, own, extra]: readonly [
+        {
+          readonly createdBy: OrchestrationV2AppThread["createdBy"];
+          readonly creationSource: OrchestrationV2AppThread["creationSource"];
+          readonly relationshipToParent: OrchestrationV2AppThread["lineage"]["relationshipToParent"];
+          readonly runtimeMode: RuntimeMode;
+          readonly linked: boolean;
+          readonly worktreePath: string | null;
+        },
+        string,
+        { readonly state: FolderTrustView["state"]; readonly hasFiles: boolean },
+        { readonly state: FolderTrustView["state"]; readonly hasFiles: boolean },
+      ]) {
+        const { linked, relationshipToParent, ...fields } = entry;
+        const base = makeThread({ now, ...entry });
+        const cwd = entry.worktreePath ?? "/project-root";
+        folderTrustByPath.clear();
+        for (const [path, { state, hasFiles }] of [
+          [cwd, own],
+          ["/elsewhere/docs", extra],
+        ] as const)
+          folderTrustByPath.set(path, {
+            folder: path,
+            state,
+            files: hasFiles ? [{ path: ".settings", drivers: [...FOLDER_TRUST_DRIVERS] }] : [],
+          });
+        const resolved = yield* policy.resolve({
+          thread: {
+            ...base,
+            ...fields,
+            lineage: { ...base.lineage, relationshipToParent },
+            ...(linked
+              ? { linkOrigin: { sessionId: "peer", label: "Peer", access: "full-access" as const } }
+              : {}),
+          } as OrchestrationV2AppThread,
+          modelSelection: { instanceId: ProviderInstanceId.make(driver), model: "test-model" },
+        });
+        const isTrusted = ({ state }: { readonly state: FolderTrustView["state"] }) =>
+          state === "trusted" || state === "in-use";
+        // A worktree thread is not given the tracked folder the project root one is.
+        const reachesExtra = entry.worktreePath === null;
+        const present = [
+          ...(own.hasFiles ? [{ path: ".settings", trusted: isTrusted(own) }] : []),
+          ...(reachesExtra && extra.hasFiles
+            ? [{ path: "/elsewhere/docs/.settings", trusted: isTrusted(extra) }]
+            : []),
+        ];
+        const mustWithhold =
+          FOLDER_TRUST_DRIVERS.has(driver) && present.some(({ trusted }) => !trusted);
+        // Isolation covers every folder, so what a trusted one loses is named too.
+        const withheld = present.map(({ path }) => path);
+        reached.add(`${String(mustWithhold)}:${withheld.length}`);
+        if (!own.hasFiles && !extra.hasFiles) reached.add(`plain:${String(mustWithhold)}`);
+        assert.deepStrictEqual(
+          resolved.untrustedFolder,
+          mustWithhold ? { files: withheld } : undefined,
+        );
+      });
+      const samples = fc.sample(
+        fc.tuple(
+          fc.record({
+            createdBy: fc.constantFrom(...OrchestrationV2Actor.literals),
+            creationSource: fc.constantFrom(...OrchestrationV2CreationSource.literals),
+            relationshipToParent: fc.constantFrom(null, "fork" as const, "subagent" as const),
+            runtimeMode: fc.constantFrom(...RuntimeMode.literals),
+            linked: fc.boolean(),
+            worktreePath: fc.constantFrom(null, "/worktrees/one"),
+          }),
+          fc.constantFrom(...FOLDER_TRUST_DRIVERS, "codex"),
+          folderState,
+          folderState,
+        ),
+        { numRuns: 400, seed: 20261227 },
+      );
+      yield* Effect.forEach(samples, check, { discard: true });
+      folderTrustByPath.clear();
+      for (const outcome of ["false:1", "true:1", "true:2", "plain:false"])
+        assert.isTrue(reached.has(outcome), `never reached ${outcome}`);
     }),
   );
 });

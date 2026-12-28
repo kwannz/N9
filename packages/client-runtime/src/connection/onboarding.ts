@@ -27,6 +27,7 @@ import {
   normalizeHttpBaseUrl,
 } from "../environment/endpoint.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
@@ -62,6 +63,7 @@ import {
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
+  movesTokenToPlainHttp,
   routeEntry,
   signsInThroughConnect,
   sshTargetKey,
@@ -226,8 +228,8 @@ const redeemPairing = Effect.fnUntraced(function* (
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   if (input.expectedEnvironmentId === undefined) {
-    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     yield* registry.assertKnownAddress({ ...route, profile: Option.some(route.profile) });
   }
   const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
@@ -235,6 +237,8 @@ const redeemPairing = Effect.fnUntraced(function* (
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
+  // Redeeming signs this device in there, so a connection it cannot save would leave that behind.
+  yield* registry.assertCanSave;
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
@@ -506,7 +510,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       }),
   });
   const connectionId = entry.target.connectionId;
-  return new BearerConnectionRegistration({
+  const registration = new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
       environmentId: options.input.environmentId,
       label,
@@ -528,6 +532,22 @@ export const prepareBearerConnectionUpdate = Effect.fn(
     }),
     credential: credential.value,
   });
+  if (
+    movesTokenToPlainHttp(entry, {
+      target: registration.target,
+      profile: Option.some(registration.profile),
+    })
+  ) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg(
+          "This environment was paired over an encrypted address, and plain http would send its sign-in unencrypted. Use an https address, or pair again at the new one.",
+        ),
+      ),
+    });
+  }
+  return registration;
 });
 
 const provisionSshRegistration = Effect.fn(
@@ -554,6 +574,7 @@ const provisionSshRegistration = Effect.fn(
   });
   return {
     registration,
+    httpBaseUrl: provisioned.bootstrap.httpBaseUrl,
     finishTunnelClaim: provisioned.finishTunnelClaim,
     sshTunnelClaim: provisioned.bootstrap.tunnelClaim,
   };
@@ -563,9 +584,12 @@ const registerSshConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerSshConnection",
 )(function* (input: SshConnectionInput) {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  // Provisioning installs a server on the host and signs in there, so find this out first.
+  yield* registry.assertCanSave;
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const { registration, finishTunnelClaim, sshTunnelClaim } = yield* restore(
+      const { registration, httpBaseUrl, finishTunnelClaim, sshTunnelClaim } = yield* restore(
         provisionSshRegistration(input),
       );
       const { environmentId, label } = registration.target;
@@ -582,9 +606,23 @@ const registerSshConnection = Effect.fn(
           ...(sshTunnelClaim === undefined ? {} : { sshTunnelClaim }),
         });
       }).pipe(
-        Effect.onExit(
-          (exit) => finishTunnelClaim?.(Exit.isSuccess(exit) && exit.value) ?? Effect.void,
-        ),
+        Effect.onExit((exit) => {
+          const saved = Exit.isSuccess(exit) && exit.value;
+          const finish = finishTunnelClaim?.(saved) ?? Effect.void;
+          if (saved) return finish;
+          // Nobody will use this session. The server may serve others, so it keeps running.
+          return authorization
+            .endDirectSession({
+              expectedEnvironmentId: environmentId,
+              httpBaseUrl,
+              credential: registration.credential,
+            })
+            .pipe(
+              Effect.timeoutOption(EnvironmentRegistry.END_SESSIONS_TIMEOUT),
+              Effect.ignore({ log: true }),
+              Effect.andThen(finish),
+            );
+        }),
       );
       if (registered) {
         yield* registry.setCompatibility(environmentId, null);
@@ -603,6 +641,7 @@ export const make = Effect.gen(function* () {
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
 
   // Provisioning retains the delegated onboarding operation spans.
@@ -629,6 +668,10 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Effect.provideService(
+        RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+        authorization,
+      ),
     ),
     updateBearer: Effect.fnUntraced(
       function* (input) {

@@ -191,6 +191,10 @@ function focusPreviewPage(runtimeTabId: string) {
   focusPreviewWebview(runtimeTabId);
 }
 
+/** The desktop rejects a navigation whose page failed to load; the tab already shows why. */
+const isDesktopPageLoadFailure = (error: unknown) =>
+  error instanceof Error && error.message.includes("navigate.loadURL");
+
 export function PreviewView({
   threadRef,
   tabId: requestedTabId,
@@ -334,6 +338,7 @@ export function PreviewView({
         recordVisitForThread(threadRef, resolved);
       }
     } catch (error) {
+      if (isDesktopPageLoadFailure(error)) return;
       toastManager.add({
         type: "error",
         title: gt`Could not open this address`,
@@ -354,6 +359,7 @@ export function PreviewView({
         recordVisitForThread(threadRef, next);
       }
     } catch (error) {
+      if (isDesktopPageLoadFailure(error)) return;
       toastManager.add({
         type: "error",
         title: gt`Could not open this address`,

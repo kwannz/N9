@@ -1,3 +1,4 @@
+import { isLocalLoopbackHost } from "@n9tools/shared/hostClassification";
 import { WS_METHODS } from "@n9tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
@@ -53,6 +54,8 @@ import {
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
+// Asking this machine costs nothing, and its server is back seconds after a crash or an update.
+const LOCAL_RETRY_MAX_DELAY_MS = 4_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -230,8 +233,15 @@ export interface EnvironmentSupervisorOptions {
   ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function maxRetryDelayMs(target: ConnectionTarget): number {
+  return target._tag === "PrimaryConnectionTarget" &&
+    isLocalLoopbackHost(new URL(target.httpBaseUrl).hostname)
+    ? LOCAL_RETRY_MAX_DELAY_MS
+    : RETRY_MAX_DELAY_MS;
+}
+
+function retryDelayMs(target: ConnectionTarget, failureCount: number, random: number): number {
+  const ceiling = Math.min(maxRetryDelayMs(target), RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -1816,9 +1826,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : error.reason === "approval-pending"
             ? Math.max(
                 APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
+                retryDelayMs(target, backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(target, retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

@@ -10,6 +10,7 @@ import type * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import WorkflowsMigration from "../persistence/Migrations/110_Workflows.ts";
 import WorkflowSkippedRunsMigration from "../persistence/Migrations/113_WorkflowSkippedRuns.ts";
@@ -21,9 +22,12 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import AuthSessionsMigration from "../persistence/Migrations/031_AuthAuthorizationScopes.ts";
+import WorkflowRunLinkOriginMigration from "../persistence/ForkMigrations/F017_WorkflowRunLinkOrigin.ts";
 import WorkflowRunsByWorkflowIndexMigration from "../persistence/Migrations/154_WorkflowRunsByWorkflowIndex.ts";
 import WorkflowExpiryIndexesMigration from "../persistence/Migrations/155_WorkflowExpiryIndexes.ts";
 import WorkflowRunsParentWaitIndexMigration from "../persistence/Migrations/158_WorkflowRunsParentWaitIndex.ts";
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 
@@ -51,6 +55,8 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
         Effect.andThen(WorkflowRunTagIndexMigration),
         Effect.andThen(WorkflowRunResultPreviewsMigration),
+        Effect.andThen(AuthSessionsMigration),
+        Effect.andThen(WorkflowRunLinkOriginMigration),
         Effect.andThen(WorkflowRunsByWorkflowIndexMigration),
         Effect.andThen(WorkflowExpiryIndexesMigration),
         Effect.andThen(WorkflowRunsParentWaitIndexMigration),
@@ -1085,3 +1091,113 @@ it("cuts a long detail between grapheme clusters", () => {
   assert.strictEqual(WorkflowStore.detailCut(`${"a".repeat(1999)}e\u0301`), "a".repeat(1999));
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });
+
+it.effect("a run starts, and is cancelled, with the link its lineage works for", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const sql = yield* SqlClient.SqlClient;
+      const link = fc.constantFrom(0, 1);
+      const op = fc.oneof(
+        // `caller` is the client that asked: a link itself, or this environment.
+        {
+          weight: 2,
+          arbitrary: fc.record({ kind: fc.constant("root" as const), link: fc.option(link) }),
+        },
+        // By an `invoke`, which waits for it, or a step's `start`, which does not.
+        {
+          weight: 4,
+          arbitrary: fc.record({
+            kind: fc.constantFrom("invoke" as const, "start" as const),
+            from: fc.nat(20),
+          }),
+        },
+        { weight: 1, arbitrary: fc.record({ kind: fc.constant("revoke" as const), link }) },
+      );
+      const seen = { inherited: 0, refusedRoot: 0, refusedChild: 0, cancelled: 0 };
+      const check = Effect.fnUntraced(function* (
+        ops: ReadonlyArray<
+          | { readonly kind: "root"; readonly link: number | null }
+          | { readonly kind: "invoke" | "start"; readonly from: number }
+          | { readonly kind: "revoke"; readonly link: number }
+        >,
+        plan: number,
+      ) {
+        const session = (index: number) => `session:${plan}:${index}`;
+        for (const index of [0, 1])
+          yield* sql`
+            INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+            VALUES (${session(index)}, 'mcp-client', '[]', 'bearer-access-token', '2026', '2027')
+          `;
+        const revoked = new Set<number | null>();
+        const runs: Array<{ readonly id: string; readonly link: number | null }> = [];
+        for (const [index, step] of ops.entries()) {
+          if (step.kind === "revoke") {
+            yield* sql`
+              UPDATE auth_sessions SET revoked_at = '2026' WHERE session_id = ${session(step.link)}
+            `;
+            revoked.add(step.link);
+          } else {
+            const from = step.kind === "root" ? undefined : runs[step.from % (runs.length || 1)];
+            if (step.kind !== "root" && from === undefined) continue;
+            const worksFor = step.kind === "root" ? step.link : from!.link;
+            const id = `run:${plan}:${index}`;
+            yield* store
+              .runStarted({
+                runId: id,
+                workflow: "chain",
+                version: 1,
+                engineTag: "chain@1",
+                idempotencyKey: id,
+                input: {},
+                ...(step.kind === "invoke" ? { parent: { runId: from!.id, wait: id } } : {}),
+                ...(step.kind === "start" ? { startedBy: from!.id } : {}),
+                ...(step.kind === "root" && step.link !== null
+                  ? {
+                      linkOrigin: {
+                        sessionId: session(step.link),
+                        label: "Desk",
+                        access: "full-access" as const,
+                      },
+                    }
+                  : {}),
+              })
+              .pipe(
+                Effect.provideService(
+                  DispatchCaller,
+                  step.kind === "root" && step.link !== null
+                    ? { sessionId: session(step.link) }
+                    : undefined,
+                ),
+              );
+            const refused = revoked.has(worksFor);
+            assert.equal((yield* store.run(id)) === undefined, refused);
+            if (refused) seen[step.kind === "root" ? "refusedRoot" : "refusedChild"] += 1;
+            else {
+              runs.push({ id, link: worksFor });
+              assert.equal(
+                (yield* store.runLink(id))?.sessionId,
+                worksFor === null ? undefined : session(worksFor),
+              );
+              if (from !== undefined && worksFor !== null) seen.inherited += 1;
+            }
+          }
+          const toCancel = (yield* store.runsOfRevokedLinks).map((run) => run.run_id);
+          assert.deepEqual(
+            toCancel.toSorted(),
+            runs.flatMap((run) => (revoked.has(run.link) ? [run.id] : [])).toSorted(),
+          );
+          seen.cancelled += toCancel.length;
+        }
+        for (const run of runs) yield* store.runEnded(run.id, "cancelled", null, null);
+        assert.isEmpty(yield* store.runsOfRevokedLinks);
+      });
+      const plans = fc.sample(fc.array(op, { minLength: 2, maxLength: 14 }), {
+        seed: 7119,
+        numRuns: 80,
+      });
+      yield* Effect.forEach(plans, check, { discard: true });
+      for (const count of Object.values(seen)) assert.isAbove(count, 10);
+    }),
+  ),
+);

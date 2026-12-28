@@ -296,6 +296,12 @@ export function AddEnvironmentDialog({
     setIsAddingSavedBackend(false);
   };
 
+  const handleRemoteFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== "Enter") return;
+    event.preventDefault();
+    void handleAddSavedBackend();
+  };
+
   const handleSavedBackendSshFieldKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && savedBackendSshHost.trim().length > 0) {
@@ -434,6 +440,7 @@ export function AddEnvironmentDialog({
           <Input
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
+            onKeyDown={handleRemoteFieldKeyDown}
             placeholder="backend.example.com"
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -446,6 +453,7 @@ export function AddEnvironmentDialog({
           <Input
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+            onKeyDown={handleRemoteFieldKeyDown}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -642,7 +650,9 @@ export function AddEnvironmentDialog({
         </div>
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
-            <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
+            <AlertDescription className="max-h-60 overflow-y-auto whitespace-pre-line wrap-anywhere">
+              {error ?? discoveredSshHostsError}
+            </AlertDescription>
           </Alert>
         ) : null}
         <Button
@@ -654,6 +664,14 @@ export function AddEnvironmentDialog({
           <PlusIcon className="size-3.5" />
           {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
         </Button>
+        {isAddingSavedBackend ? (
+          <p className="text-xs text-muted-foreground">
+            <T>
+              The first connection downloads N9 to the host and starts it there. That takes a minute
+              or two, and longer on a slow line.
+            </T>
+          </p>
+        ) : null}
       </div>
     </div>
   );

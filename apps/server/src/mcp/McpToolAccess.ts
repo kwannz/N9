@@ -1,4 +1,5 @@
 import {
+  AuthSessionId,
   type EnvironmentId,
   type OrchestrationV2LinkOrigin,
   OrchestratorMcpEnvironmentTarget,
@@ -19,6 +20,8 @@ import type * as Scope from "effect/Scope";
 import { McpSchema } from "effect/ai";
 import type { Tool, Toolkit } from "effect/ai";
 
+import * as SessionStore from "../auth/SessionStore.ts";
+import { DispatchCaller } from "../orchestration-v2/DispatchCaller.ts";
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -421,6 +424,26 @@ const assertMayRunCommands = Effect.fnUntraced(function* ({ limits, scope }: Cal
   }
 });
 
+/** Access is checked as a request arrives, so a command that outlives its link's session ends here. */
+const untilRevoked = Effect.fnUntraced(function* <A, E, R>(
+  run: Effect.Effect<A, E, R>,
+  client: McpInvocationContext.McpClientCaller,
+) {
+  const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  if (Option.isNone(sessions)) return yield* run;
+  const revoked = sessions.value.awaitInvalidation(AuthSessionId.make(client.sessionId)).pipe(
+    Effect.ignore,
+    Effect.andThen(
+      new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message:
+          "That machine revoked this link while the command ran, and stopped it. Check what it did before running it again.",
+      }),
+    ),
+  );
+  return yield* Effect.raceFirst(run, revoked);
+});
+
 /**
  * Runs a command on a linked machine for a thread's agent. The machine that sends the call checks
  * its own thread, and the one that receives it checks the link again, so neither has to trust the
@@ -439,7 +462,7 @@ export const runsLinkedCommand = <P, A, E, R>(handle: (params: P) => Effect.Effe
           });
         }
         yield* assertMayRunCommands(caller);
-        return yield* handle(params);
+        return yield* untilRevoked(handle(params), caller.scope.client);
       }),
     () =>
       Effect.gen(function* () {
@@ -509,6 +532,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
   McpInvocationContext.hiddenUnlessRoomMember,
+  McpInvocationContext.hiddenUnlessCanvasOffered,
   McpInvocationContext.hiddenWithoutComputer,
 ]);
 
@@ -566,8 +590,18 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
   // The MCP result of a declared failure is its message, so its code is noted here for analytics.
   for (const [name, handle] of Object.entries(handlers)) {
     handlers[name] = (params: unknown) =>
-      (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
-        params,
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        Effect.provideService(
+          (handle as (params: unknown) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>)(
+            params,
+          ),
+          DispatchCaller,
+          scope.client !== undefined
+            ? { sessionId: scope.client.sessionId }
+            : scope.thread === undefined
+              ? undefined
+              : { threadId: scope.thread.threadId },
+        ),
       ).pipe(
         Effect.tapError(
           Effect.fnUntraced(function* (error) {

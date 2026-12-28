@@ -118,8 +118,13 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
       routeId: connectionRouteId(route.target),
     });
 
-  const arrow = (name: string, enabled: boolean, onPress: () => void) => (
-    <Pressable onPress={enabled ? onPress : () => undefined} layout={{ padding: 6 }}>
+  const arrow = (name: string, label: string, enabled: boolean, onPress: () => void) => (
+    <Pressable
+      accessibilityLabel={label}
+      disabled={!enabled}
+      onPress={onPress}
+      layout={{ padding: 6 }}
+    >
       <Icon name={name} size={15} color={enabled ? theme.muted : theme.tertiary} />
     </Pressable>
   );
@@ -169,8 +174,10 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
                     </Text>
                   </Pressable>
                 ) : null}
-                {arrow("chevron.up", index > 0, () => move(index, index - 1))}
-                {arrow("chevron.down", index < routes.length - 1, () => move(index, index + 1))}
+                {arrow("chevron.up", m(msg("Move up")), index > 0, () => move(index, index - 1))}
+                {arrow("chevron.down", m(msg("Move down")), index < routes.length - 1, () =>
+                  move(index, index + 1),
+                )}
                 {canRemoveRoute(routes, route) ? (
                   <Pressable
                     onPress={() => {

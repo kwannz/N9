@@ -166,6 +166,7 @@ function IntegrationRow(props: {
       ) : null}
       {props.toggle ? (
         <Switch
+          label={props.label}
           value={props.toggle.value}
           disabled={props.toggle.disabled}
           onChange={props.toggle.onChange}
@@ -173,6 +174,7 @@ function IntegrationRow(props: {
       ) : null}
       {props.onPress && !props.toggle ? (
         <Pressable
+          accessibilityHidden
           onPress={props.onPress}
           layout={{ minWidth: 24, minHeight: 44, alignItems: "center", justifyContent: "center" }}
         >

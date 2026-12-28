@@ -209,6 +209,16 @@ const failRemoteRequest = (
       }),
     );
   }
+  if (HttpClientError.isHttpClientError(cause)) {
+    return Effect.fail(
+      new RemoteEnvironmentAuthFetchError({
+        ...translatableMessage(
+          msg`Could not reach ${{ origin: new URL(requestUrl).origin }}. Check the address, and that N9 is running there.`,
+        ),
+        cause,
+      }),
+    );
+  }
   return Effect.fail(
     new RemoteEnvironmentAuthFetchError({
       ...translatableMessage(

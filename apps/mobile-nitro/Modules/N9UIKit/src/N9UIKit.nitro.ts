@@ -89,11 +89,29 @@ export interface ImageViewerLabels {
   readonly counter: string;
 }
 
+/** How {@linkcode N9UIKit.setButtonAccessibility} reads a button. */
+export interface ButtonAccessibility {
+  readonly label: string;
+  /** Skipped, for a button that repeats its neighbour. */
+  readonly hidden: boolean;
+  readonly disabled: boolean;
+  readonly selected: boolean;
+  /** Set for a switch: whether it is on. */
+  readonly checked?: boolean;
+}
+
 /** UIKit behavior Nitro UI does not expose directly: sheets, keyboard dismissal, scroll edge effects. */
 @iOS({ language: "swift", implementation: { className: "HybridN9UIKit" } })
 @Android({ language: "kotlin", implementation: { className: "HybridN9UIKit" } })
 export declare class N9UIKit extends HybridObject {
   public constructor();
+
+  /**
+   * Reads `view` to VoiceOver as a button, named by its `label` or, when that is empty, by the text
+   * inside it. A view that holds other buttons is read beside them, never in place of them.
+   * Not supported on Android yet: there it does nothing, so TalkBack still reads plain text.
+   */
+  setButtonAccessibility(view: View, button: ButtonAccessibility): void;
 
   /** Ends editing in the key window, which hides the keyboard. */
   dismiss(): void;

@@ -171,11 +171,13 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const detail =
     handoff.state === "pending"
       ? gt`Sending a message keeps it here instead.`
-      : handoff.state === "departed"
-        ? gt`This copy is read-only.`
-        : handoff.state === "failed"
-          ? handoff.lastError
-          : null;
+      : handoff.state === "departing" && handoff.confirmingImport === true
+        ? gt`Waiting for ${{ machine }} to confirm that the thread arrived. If it stays offline, fork the thread to go on here.`
+        : handoff.state === "departed"
+          ? gt`This copy is read-only.`
+          : handoff.state === "failed"
+            ? handoff.lastError
+            : null;
 
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">

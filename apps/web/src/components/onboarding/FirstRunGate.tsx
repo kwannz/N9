@@ -2,13 +2,14 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
 import {
   ensureClientSettingsHydrated,
   useClientSettings,
   useClientSettingsHydrationStatus,
+  resetUnreadableClientSettings,
 } from "../../hooks/useSettings";
 import { completeOnboarding } from "../../onboarding/firstRun";
 import {
@@ -198,25 +199,36 @@ function FirstRunRecovery({
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {settingsReadFailed
-            ? gt`Your saved settings could not be loaded.`
+            ? gt`Your saved settings could not be loaded. If trying again does not help, restore this device's default settings. Projects and threads stay.`
             : gt`N9 could not confirm this workspace.`}
         </p>
-        <Button
-          className="mt-5"
-          size="sm"
-          variant="outline"
-          disabled={retrying}
-          onClick={() => {
-            if (settingsReadFailed) {
-              void ensureClientSettingsHydrated().catch(() => undefined);
-            } else {
-              window.location.reload();
-            }
-          }}
-        >
-          <RefreshIcon refreshing={retrying} />
-          {settingsReadFailed ? gt`Retry` : gt`Reload`}
-        </Button>
+        <div className="mt-5 flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={retrying}
+            onClick={() => {
+              if (settingsReadFailed) {
+                void ensureClientSettingsHydrated().catch(() => undefined);
+              } else {
+                window.location.reload();
+              }
+            }}
+          >
+            <RefreshIcon refreshing={retrying} />
+            {settingsReadFailed ? gt`Retry` : gt`Reload`}
+          </Button>
+          {settingsReadFailed ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={retrying}
+              onClick={() => void resetUnreadableClientSettings().catch(() => undefined)}
+            >
+              <T>Restore default settings</T>
+            </Button>
+          ) : null}
+        </div>
       </div>
     </main>
   );

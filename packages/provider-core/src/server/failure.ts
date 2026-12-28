@@ -40,6 +40,31 @@ export class ContextHandoffBackgroundWorkError extends Schema.TaggedError<Contex
   }
 }
 
+/** A provider CLI that ended on its own, for adapters whose client library does not say so. */
+export class ProviderProcessExitedError extends Schema.TaggedError<ProviderProcessExitedError>()(
+  "ProviderProcessExitedError",
+  {
+    code: Schema.NullOr(Schema.Number),
+    signal: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    stdout: Schema.optionalKey(Schema.String),
+    stderr: Schema.optionalKey(Schema.String),
+    cause: Schema.optionalKey(Schema.Defect()),
+  },
+) {
+  override get message() {
+    return `The provider process exited${processExitStatus(this)}.`;
+  }
+}
+
+const PROVIDER_SIGN_IN_MESSAGE =
+  "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.";
+
+/** The account is signed out or out of credit: nothing changes until its owner acts. */
+export const isAccountFailure = (failure: OrchestrationV2ProviderFailure): boolean =>
+  failure.class === "permission_error" ||
+  failure.message === PROVIDER_SIGN_IN_MESSAGE ||
+  ["api_error_401", "api_error_402", "unauthorized"].includes(failure.code ?? "");
+
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
@@ -80,7 +105,10 @@ const PERMISSION_DENIED_OUTPUT = /\bEPERM\b|Operation not permitted/u;
  * What to do after a provider CLI exits on its own. Only recognises the
  * output; the output itself stays out of the message.
  */
-export function providerProcessExitGuidance(output: unknown): string {
+export function providerProcessExitGuidance(output: unknown, code?: unknown): string {
+  // What `env` and shells exit with when they cannot find the command.
+  if (code === 127)
+    return "Its program, or one that it runs, was not found on the server. Check that it is installed and on the server's PATH, then retry the turn.";
   return typeof output === "string" && PERMISSION_DENIED_OUTPUT.test(output)
     ? "It was denied access to a file or folder (EPERM). On macOS, allow N9 under System Settings > Privacy & Security > Files and Folders, or move the project out of Desktop, Documents, or Downloads, then retry the turn."
     : "Check the server logs for the provider's output, then retry the turn.";
@@ -120,6 +148,19 @@ const TRANSPORT_FAILURE_REASONS: Partial<Record<string, string>> = {
   ProviderModuleLoadError: "N9 could not load its support for this provider",
 };
 
+// The registry's own details can hold installer output and paths.
+const ACP_REGISTRY_FAILURE_REASONS: Partial<Record<string, string>> = {
+  agent_not_configured: "it has no command or agent set",
+  registry_unavailable: "the agent registry could not be reached",
+  runner_unavailable: "its program, or the one that runs it, was not found on the server",
+};
+
+// N9's own words for a CLI that never answered: withStartupTimeout and startOpenCodeServerProcess.
+const isUnansweredRequest = (error: object) =>
+  /^\S+ timed out waiting for RPC response$|^Timed out waiting for OpenCode server start\b/u.test(
+    String((error as Record<string, unknown>).detail),
+  );
+
 /** Names a missing or blocked program or file without its path. */
 function platformFailureReason(error: object): string | undefined {
   const { module, _tag } = ((error as Record<string, unknown>).reason ?? {}) as Record<
@@ -156,8 +197,13 @@ function curatedCauseMessages(cause: unknown): {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
+  let transport: string | undefined;
   const categoryMessage = () => {
-    if (category === undefined) return undefined;
+    if (category === undefined) {
+      return transport === undefined
+        ? undefined
+        : `The turn stopped because ${transport}. Retry the turn; if it keeps failing, check the provider and server logs.`;
+    }
     return reason
       ? `${category.summary}: ${reason}. ${category.guidance}`
       : `${category.summary}. ${category.guidance}`;
@@ -254,6 +300,22 @@ function curatedCauseMessages(cause: unknown): {
         case "PlatformError":
           if (category !== undefined) reason ??= platformFailureReason(cause);
           break;
+        case "OpenCodeRuntimeError":
+          if (category !== undefined && isUnansweredRequest(cause)) {
+            reason ??= PROVIDER_FAILURE_REASONS.startup_unanswered;
+          }
+          break;
+        case "AcpRegistryError": {
+          const typedReason = (cause as Record<string, unknown>).reason;
+          if (
+            category !== undefined &&
+            typeof typedReason === "string" &&
+            Object.hasOwn(ACP_REGISTRY_FAILURE_REASONS, typedReason)
+          ) {
+            reason ??= ACP_REGISTRY_FAILURE_REASONS[typedReason];
+          }
+          break;
+        }
         case "CommandExecutionError": {
           // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
           const rejection = stringField(cause, "message");
@@ -272,10 +334,14 @@ function curatedCauseMessages(cause: unknown): {
           break;
         }
         case "AcpProcessExitedError":
-        case "CodexAppServerProcessExitedError": {
+        case "CodexAppServerProcessExitedError":
+        case "ProviderProcessExitedError": {
           const exit = `provider process exited${processExitStatus(cause)}`;
           const stage = category === undefined ? `The ${exit}` : `${category.summary}: the ${exit}`;
-          const guidance = providerProcessExitGuidance((cause as Record<string, unknown>).stderr);
+          const guidance = providerProcessExitGuidance(
+            (cause as Record<string, unknown>).stderr,
+            (cause as Record<string, unknown>).code,
+          );
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
@@ -285,8 +351,7 @@ function curatedCauseMessages(cause: unknown): {
         case "AcpRequestError":
           if ((cause as Record<string, unknown>).code !== -32000) break;
           return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+            known: PROVIDER_SIGN_IN_MESSAGE,
             category: categoryMessage(),
           };
         case "ContextHandoffDeliveryUncertainError":
@@ -310,12 +375,13 @@ function curatedCauseMessages(cause: unknown): {
       if (typeof tag === "string" && Object.hasOwn(PROVIDER_FAILURE_CATEGORIES, tag)) {
         category = PROVIDER_FAILURE_CATEGORIES[tag];
         reason = undefined;
-      } else if (
-        category !== undefined &&
-        typeof tag === "string" &&
-        Object.hasOwn(TRANSPORT_FAILURE_REASONS, tag)
-      ) {
-        reason ??= TRANSPORT_FAILURE_REASONS[tag];
+      } else if (typeof tag === "string" && Object.hasOwn(TRANSPORT_FAILURE_REASONS, tag)) {
+        // A connection that breaks mid-turn fails the prompt itself, with no wrapper around it.
+        const known = isUnansweredRequest(cause)
+          ? PROVIDER_FAILURE_REASONS.startup_unanswered
+          : TRANSPORT_FAILURE_REASONS[tag];
+        if (category === undefined) transport ??= known;
+        else reason ??= known;
       }
       cause = (cause as Record<string, unknown>).cause;
     } catch {

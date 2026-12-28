@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
+  ProviderProcessExitedError,
   makeProviderFailureTurnItem,
   MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
   ContextHandoffBudgetError,
@@ -101,6 +102,55 @@ it("does not expose arbitrary cause messages and preserves explicit messages", (
     assert.equal(
       makeProviderFailure({ cause: value, message: "Provider connection closed." }).message,
       "Provider connection closed.",
+    );
+  }
+});
+
+it("says why a registry agent could not be opened, without the installer's output", () => {
+  const { message } = makeProviderFailure({
+    cause: {
+      _tag: "ProviderAdapterOpenSessionError",
+      cause: { _tag: "AcpRegistryError", reason: "runner_unavailable", detail: "secret" },
+    },
+  });
+  assert.include(message, "could not be opened: its program, or the one that runs it, was not");
+  assert.notInclude(message, "secret");
+});
+
+it.each([
+  { _tag: "AcpTransportError", detail: "initialize timed out waiting for RPC response" },
+  {
+    _tag: "OpenCodeRuntimeError",
+    detail: "Timed out waiting for OpenCode server start after 30000ms.",
+  },
+])("says that a provider never answered ($_tag)", (cause) => {
+  assert.include(
+    makeProviderFailure({ cause: { _tag: "ProviderAdapterOpenSessionError", cause } }).message,
+    "could not be opened: the provider started but did not answer N9 in time.",
+  );
+});
+
+it("says that a program is missing when its launcher exits with 127", () => {
+  const message = (code: number) =>
+    makeProviderFailure({ cause: new ProviderProcessExitedError({ code, stderr: "secret" }) })
+      .message;
+  assert.include(message(127), "was not found on the server");
+  assert.equal(
+    message(1),
+    "The provider process exited with code 1. Check the server logs for the provider's output, then retry the turn.",
+  );
+});
+
+it("says why a connection that broke mid-turn ended it, without the provider's text", () => {
+  for (const [_tag, reason] of [
+    ["AcpInputStreamEndedError", "the provider closed its connection to N9"],
+    ["AcpProtocolParseError", "the provider sent a message N9 could not read"],
+    ["CodexAppServerTransportError", "N9 lost its connection to the provider process"],
+  ] as const) {
+    assert.equal(
+      makeProviderFailure({ cause: { _tag, message: "secret", cause: new Error("secret") } })
+        .message,
+      `The turn stopped because ${reason}. Retry the turn; if it keeps failing, check the provider and server logs.`,
     );
   }
 });

@@ -1,6 +1,7 @@
 import {
   type MilestoneEvent,
   MilestoneId,
+  OrchestrationV2LinkOrigin,
   type WorkflowCounts,
   type WorkflowRunProgress,
   WorkflowReferenceKind,
@@ -22,6 +23,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 
+import {
+  callerStanding,
+  DispatchCaller,
+  isSessionRevoked,
+} from "../orchestration-v2/DispatchCaller.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -73,6 +79,8 @@ export interface RunSummaryRow {
 }
 export interface RunRow extends RunSummaryRow {
   readonly input_json: string | null;
+  /** The linked environment this run works for, as an `OrchestrationV2LinkOrigin` in JSON. */
+  readonly link_origin_json: string | null;
 }
 const CANCEL_STOP_PASS = "engine/cancel-stop-pass";
 
@@ -261,10 +269,18 @@ export const prefixUpperBound = (prefix: string): string | null => {
   return null;
 };
 
+const LinkOriginJson = Schema.fromJsonString(OrchestrationV2LinkOrigin);
+const decodeLinkOrigin = Schema.decodeUnknownEffect(LinkOriginJson);
+const encodeLinkOrigin = Schema.encodeSync(LinkOriginJson);
+
 export class WorkflowStore extends Context.Service<
   WorkflowStore,
   {
     readonly changes: PubSub.PubSub<string>;
+    /**
+     * Writes nothing for a revoked caller, or for work of a revoked link. A run started by another
+     * run works for the same link.
+     */
     readonly runStarted: (run: {
       readonly runId: string;
       readonly workflow: string;
@@ -273,7 +289,15 @@ export class WorkflowStore extends Context.Service<
       readonly idempotencyKey: string;
       readonly input: Schema.Json;
       readonly parent?: RunParent | undefined;
+      readonly startedBy?: string | undefined;
+      readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+      /** The hook a request asks through: no run starts once its token has changed. */
+      readonly hook?: { readonly hookId: string; readonly token: string } | undefined;
     }) => Effect.Effect<void>;
+    /** The linked environment a run works for. */
+    readonly runLink: (runId: string) => Effect.Effect<OrchestrationV2LinkOrigin | undefined>;
+    /** Unended runs that work for a link that was revoked. */
+    readonly runsOfRevokedLinks: Effect.Effect<ReadonlyArray<RunRow>>;
     readonly runStatus: (
       runId: string,
       status: "running" | "waiting",
@@ -534,6 +558,8 @@ export class WorkflowStore extends Context.Service<
     readonly triggersKeep: (triggerIds: ReadonlyArray<string>) => Effect.Effect<void>;
     /** The hook's token: the one kept for it, or `fresh` from now on. */
     readonly hookToken: (hookId: string, fresh: string) => Effect.Effect<string>;
+    /** Every hook's token as it is now, or nothing to a caller whose access was revoked. */
+    readonly hookTokens: Effect.Effect<ReadonlyMap<string, string> | undefined>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
     /** Whether the run's step of that name waits for a place in a pool. */
     readonly queuesForPlace: (runId: string, name: string) => Effect.Effect<boolean>;
@@ -673,6 +699,14 @@ export const make = Effect.gen(function* () {
 
   const hub = yield* Effect.serviceOption(MilestoneHub.MilestoneHub);
   /** Tells the milestone hub of a transition this store just wrote, under an id stable for it. */
+  const linkOf = Effect.fnUntraced(function* (runId: string) {
+    const [row] = yield* sql<Pick<RunRow, "link_origin_json">>`
+      SELECT link_origin_json FROM workflow_runs WHERE run_id = ${runId}
+    `;
+    return row === undefined || row.link_origin_json === null
+      ? undefined
+      : yield* decodeLinkOrigin(row.link_origin_json);
+  });
   const tell = Effect.fn("WorkflowStore.tell")(function* (
     runId: string,
     key: string,
@@ -910,23 +944,53 @@ export const make = Effect.gen(function* () {
     runStarted: Effect.fn("WorkflowStore.runStarted")(function* (run) {
       const at = yield* now;
       // A start under a key that already has its run changes nothing, and tells nobody.
-      const inserted = yield* sql`
+      const starter = run.parent?.runId ?? run.startedBy;
+      const insert = Effect.gen(function* () {
+        const standing = yield* callerStanding(yield* DispatchCaller).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        );
+        if (standing === "revoked") return [];
+        if (run.hook !== undefined) {
+          const current = yield* sql`
+            SELECT 1 FROM workflow_hooks
+            WHERE hook_id = ${run.hook.hookId} AND token = ${run.hook.token}
+          `;
+          if (current.length === 0) return [];
+        }
+        const link = run.linkOrigin ?? (starter === undefined ? undefined : yield* linkOf(starter));
+        if (
+          link !== undefined &&
+          (yield* isSessionRevoked(link.sessionId).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          ))
+        )
+          return [];
+        return yield* sql`
           INSERT INTO workflow_runs (
             run_id, workflow, version, engine_tag, idempotency_key, title, status, input_json,
-            parent_run_id, parent_wait, started_at, updated_at
+            parent_run_id, parent_wait, link_origin_json, started_at, updated_at
           ) VALUES (
             ${run.runId}, ${run.workflow}, ${run.version}, ${run.engineTag},
             ${run.idempotencyKey}, ${`${run.workflow} ${run.idempotencyKey}`}, 'running',
             ${jsonText(run.input)}, ${run.parent?.runId ?? null}, ${run.parent?.wait ?? null},
-            ${at}, ${at}
+            ${link === undefined ? null : encodeLinkOrigin(link)}, ${at}, ${at}
           )
           ON CONFLICT DO NOTHING
           RETURNING run_id
-        `.pipe(Effect.orDie);
+        `;
+      });
+      const inserted = yield* sql.withTransaction(insert).pipe(Effect.orDie);
       if (inserted.length === 0) return;
       yield* PubSub.publish(changes, run.runId);
       yield* tell(run.runId, run.runId, at, { type: "workflow.run_started" });
     }),
+    runLink: Effect.fn("WorkflowStore.runLink")((runId) => linkOf(runId).pipe(Effect.orDie)),
+    runsOfRevokedLinks: sql<RunRow>`
+      SELECT * FROM workflow_runs
+      WHERE ended_at IS NULL AND json_extract(link_origin_json, '$.sessionId') IN (
+        SELECT session_id FROM auth_sessions WHERE revoked_at IS NOT NULL
+      )
+    `.pipe(Effect.orDie),
     runStatus: Effect.fn("WorkflowStore.runStatus")(function* (runId, status, detail) {
       const at = yield* now;
       yield* write(
@@ -1918,6 +1982,18 @@ export const make = Effect.gen(function* () {
       `;
       return rows[0]?.token ?? fresh;
     }, Effect.orDie),
+    // Read before the check: a revocation changes the tokens, so ones it left unread are not told.
+    hookTokens: Effect.gen(function* () {
+      const rows = yield* sql<{ hook_id: string; token: string }>`
+        SELECT hook_id, token FROM workflow_hooks
+      `;
+      const standing = yield* callerStanding(yield* DispatchCaller).pipe(
+        Effect.provideService(SqlClient.SqlClient, sql),
+      );
+      return standing === "revoked"
+        ? undefined
+        : new Map(rows.map(({ hook_id, token }) => [hook_id, token]));
+    }).pipe(Effect.orDie),
     queuesForPlace: Effect.fn("WorkflowStore.queuesForPlace")(function* (runId, name) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_steps WHERE run_id = ${runId} AND name = ${name} AND kind = 'queue'

@@ -87,6 +87,20 @@ Open **Issues** from the sidebar utility row or **Open issues** in the command p
 - **Link to threads**: Click **Link to this thread** on an issue beside a thread (or let agents call `link_issue`) to track it in **Linked items**.
 - Remote issue writes require the `source-control:write` scope.
 
+## Folders that bring their own Git programs
+
+Git can run programs that a folder's own `.git/config` names, such as content filters or a custom SSH command. Cloning never copies these, but unpacking or copying a project does. N9 does not start them until you trust the folder: status, diffs, commits, pulls and new worktrees show a message with the command to run instead. On the machine N9 runs on:
+
+```sh
+git config --global --add n9.trustedRepository "/path/to/project"
+```
+
+Trust covers everything inside that path, including worktrees N9 makes from it. Use `'*'` to trust every folder. Remove a folder with `git config --global --unset n9.trustedRepository "/path/to/project"`.
+
+A folder's Git hooks are separate from this and need no trust. They stay off while N9 only looks at a project or saves checkpoints. They run when you commit, push, pull, switch branches or create a branch, and also when you start a thread in a new worktree, because that is the same as running `git worktree add` yourself. For a project you did not clone, check its `.git/hooks` folder before you do any of these.
+
+Git LFS, git-crypt, `ssh -i <key>` and the usual credential helpers work without this step. Tools that install a filter per repository, such as `nbstripout --install`, need it once.
+
 ## Troubleshooting
 
 - **Not authenticated**: Run the host's CLI login on the server and click **Rescan** (for Bitbucket/tokens, verify Settings or server env vars).

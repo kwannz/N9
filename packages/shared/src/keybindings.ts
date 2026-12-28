@@ -66,6 +66,10 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   // Some browsers keep plain F6 for their own toolbars; mod+F6 reaches the page in all of them.
   { key: "mod+f6", command: "workspace.focusNext" },
   { key: "mod+shift+f6", command: "workspace.focusPrevious" },
+  // Ctrl on every platform: Cmd+Shift+3 is the macOS screenshot, and Ctrl+Alt+digit is AltGr text.
+  { key: "ctrl+shift+1", command: "workspaceMode.coding" },
+  { key: "ctrl+shift+2", command: "workspaceMode.agentBot" },
+  { key: "ctrl+shift+3", command: "workspaceMode.canvas" },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.toggle" },

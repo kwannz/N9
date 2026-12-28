@@ -74,7 +74,7 @@ const toNote = (row: BotNoteRow): RoomBotNote => ({
 export function normalizeBotNoteText(text: string): string | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
-  return trimmed.slice(0, BOT_NOTE_MAX_CHARS);
+  return trimmed.slice(0, BOT_NOTE_MAX_CHARS).trimEnd();
 }
 
 export const readBotNotes = Effect.fn("botNotes.read")(function* (input: {

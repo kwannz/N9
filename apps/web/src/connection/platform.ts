@@ -39,9 +39,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
@@ -58,6 +61,7 @@ import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { desktopIpcErrorText } from "../lib/desktopIpcError";
 import { randomUUID } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { explainSshFailure } from "./sshFailure";
 import { forgetSshServerUpdate, recordSshServerUpdate } from "../state/sshServerUpdates";
 import { acknowledgeRpcRequest, trackRpcRequestSent } from "../rpc/requestLatencyState";
 import {
@@ -207,15 +211,20 @@ export function currentClientMetadata() {
 
 function sshPreparationError(cause: unknown) {
   const message = desktopIpcErrorText(cause instanceof Error ? cause.message : String(cause));
-  if (message.toLowerCase().includes("cancel")) {
+  // Only N9's own prompt text counts: a host or its output can contain the word too.
+  if (/^SSH authentication (?:was )?cancelled/u.test(message)) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,
     });
   }
+  const explained = explainSshFailure(message);
   return new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: m(msg`Could not prepare the SSH environment: ${{ message }}`),
+    detail: explained ?? m(msg`Could not prepare the SSH environment: ${{ message }}`),
+    ...(explained === null
+      ? {}
+      : { hop: "server" as const, via: "direct" as const, failureCause: "ssh" as const }),
   });
 }
 
@@ -231,6 +240,19 @@ const releaseSshTunnelClaim = (bridge: DesktopBridge, claim: string) =>
     try: () => bridge.releaseSshTunnelClaim(claim),
     catch: sshPreparationError,
   }).pipe(Effect.ignore({ log: "Warn" }));
+
+const decodeSessionClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sid: Schema.String })),
+);
+
+/** The session an N9 token belongs to, from its signed but readable first part. */
+const sessionIdOfToken = (token: string): string | undefined =>
+  Base64Url.decodeString(token.split(".")[0] ?? "").pipe(
+    Result.getSuccess,
+    Option.flatMap(decodeSessionClaims),
+    Option.map(({ sid }) => sid),
+    Option.getOrUndefined,
+  );
 
 const sshSetupKey = (target: DesktopSshEnvironmentTarget, claimTunnel: boolean) =>
   `${claimTunnel}:${sshTargetKey(target)}`;
@@ -509,16 +531,22 @@ const layerCapabilities = Layer.effectContext(
         }
         return yield* prepareDesktopSshEnvironment(bridge, input);
       }),
-      disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target) {
+      disconnect: Effect.fn("web.connectionPlatform.ssh.disconnect")(function* (target, options) {
         const bridge = window.desktopBridge;
         if (bridge === undefined) {
           return;
         }
+        const revokeSessionId =
+          options?.forget === undefined ? undefined : sessionIdOfToken(options.forget);
         pendingSshSetups.delete(sshSetupKey(target, false));
         pendingSshSetups.delete(sshSetupKey(target, true));
         yield* Effect.sync(() => forgetSshServerUpdate(target));
         yield* Effect.tryPromise({
-          try: () => bridge.disconnectSshEnvironment(target),
+          try: () =>
+            bridge.disconnectSshEnvironment(
+              target,
+              revokeSessionId === undefined ? undefined : { revokeSessionId },
+            ),
           catch: (cause) =>
             new ConnectionTransientError({
               reason: "remote-unavailable",

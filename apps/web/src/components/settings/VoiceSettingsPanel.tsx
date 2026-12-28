@@ -957,6 +957,22 @@ function SpeechEngineRows({
   );
 }
 
+/** With nothing installed, the model first-use setup would offer: one that hears their language. */
+function offeredSetupModel(
+  { status, models }: Pick<VoiceModels, "status" | "models">,
+  language: string,
+  preferred: readonly string[],
+) {
+  return status?.supported === true && status.state === "missing-model"
+    ? chooseSetupSpeechModel(models, {
+        selectedModelId: status.modelId,
+        intent: language,
+        preferred,
+        benchmarkTier: status.benchmarkTier,
+      })?.model
+    : undefined;
+}
+
 /** One line on the model the destination uses, so the default view never needs the browser. */
 function SpeechModelSummaryRow({
   prepared,
@@ -979,19 +995,9 @@ function SpeechModelSummaryRow({
         description={gt`This environment can’t transcribe audio: ${{ reason: status.reason }}.`}
       />
     );
-  // With nothing installed, offer what first-use setup would: a model that hears their language.
-  const setupChoice =
-    status.state === "missing-model"
-      ? chooseSetupSpeechModel(models, {
-          selectedModelId: status.modelId,
-          intent: language,
-          preferred,
-          benchmarkTier: status.benchmarkTier,
-        })
-      : null;
   const listed =
     models.find((model) => model.active) ??
-    setupChoice?.model ??
+    offeredSetupModel({ status, models }, language, preferred) ??
     models.find((model) => model.id === status.modelId);
   const model = {
     id: listed?.id ?? status.modelId,
@@ -1416,6 +1422,7 @@ export function VoiceSettingsPanel() {
     ? null
     : (destination.prepared ?? localDefaultPrepared);
   const catalog = useVoiceModels(prepared);
+  const [preferredLanguages] = useState(preferredSpeechLanguages);
 
   const microphoneRefreshId = useRef(0);
   const refreshMicrophones = useStableCallback(async () => {
@@ -1490,6 +1497,8 @@ export function VoiceSettingsPanel() {
     (environment) => environment.environmentId === destination.localDefaultEnvironmentId,
   );
   const model = prepared && modelStatus?.supported ? modelStatus : null;
+  const setupModel = offeredSetupModel(catalog, settings.speechLanguage, preferredLanguages);
+  const languageModel = setupModel ? { ...setupModel, model: setupModel.name } : model;
   const advancedTargetIds = [
     "voice-input",
     "voice-microphone",
@@ -1743,10 +1752,10 @@ export function VoiceSettingsPanel() {
                 ? gt`Automatic uses your Mac’s language. The first use of a language downloads it.`
                 : destination.cloudProvider
                   ? gt`The provider detects your language automatically.`
-                  : model?.supportsLanguageDetection
-                    ? gt`${{ model: model.model }} detects the language automatically.`
-                    : model
-                      ? gt`${{ model: model.model }} uses one fixed language.`
+                  : languageModel?.supportsLanguageDetection
+                    ? gt`${{ model: languageModel.model }} detects the language automatically.`
+                    : languageModel
+                      ? gt`${{ model: languageModel.model }} uses one fixed language.`
                       : gt`This model uses one fixed language.`
             }
             control={
@@ -1761,7 +1770,7 @@ export function VoiceSettingsPanel() {
                     ? { languages: appleSpeechLanguages, supportsLanguageDetection: true }
                     : destination.cloudProvider
                       ? cloudSpeechLanguages
-                      : model
+                      : languageModel
                 }
               />
             }

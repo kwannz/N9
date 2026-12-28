@@ -920,6 +920,8 @@ export interface AddProjectEnvironmentOption {
   readonly pinned?: boolean;
   readonly isConnected: boolean;
   readonly status: string;
+  /** How this app reaches the machine, such as "SSH me@devbox". */
+  readonly route: string;
 }
 
 export type AddProjectCloneFlow =

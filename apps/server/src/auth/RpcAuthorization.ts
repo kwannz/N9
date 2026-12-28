@@ -9,6 +9,7 @@ import {
   authScopeRequiredResponse,
   AssetCreateUrlInput,
   AuthAccessReadScope,
+  AuthAccessWriteScope,
   ServerSettingsPatch,
   ProviderInstanceMutation,
   requiredScopesForServerSettingsPatch,
@@ -201,6 +202,7 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.roomsCreateBot]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateBot]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.roomsOpenDirectChat]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAddMember]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRemoveMember]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsAddFolder]: AuthOrchestrationOperateScope,
@@ -210,6 +212,16 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.roomsStop]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUpdateMemberHeartbeat]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsRunHeartbeatNow]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawListBots]: AuthOrchestrationReadScope,
+  [WS_METHODS.openClawCreateBot]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawUpdateBotIdentity]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawSetBotPaused]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawReadBotMemory]: AuthOrchestrationReadScope,
+  [WS_METHODS.openClawWriteBotMemory]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawListBotSchedules]: AuthOrchestrationReadScope,
+  [WS_METHODS.openClawUpsertBotSchedule]: AuthOrchestrationOperateScope,
+  [WS_METHODS.openClawListBotPlugins]: AuthOrchestrationReadScope,
+  [WS_METHODS.openClawBindMcpChannel]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsArchive]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsUnarchive]: AuthOrchestrationOperateScope,
   [WS_METHODS.roomsDelete]: AuthOrchestrationOperateScope,
@@ -256,6 +268,7 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.workspaceListFolders]: AuthFilesystemReadScope,
   // The command text comes out of a file in the project folder.
   [WS_METHODS.workspaceLayoutCommands]: AuthFilesystemReadScope,
+  [WS_METHODS.workspaceFolderTrust]: AuthFilesystemReadScope,
   [WS_METHODS.workspaceScanFolders]: AuthFilesystemReadScope,
   [WS_METHODS.workspaceTaskFolder]: AuthFilesystemReadScope,
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,
@@ -319,6 +332,8 @@ const RPC_REQUIRED_SCOPES_ALL = {
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
+  // The addresses hold the secret that starts work, so seeing who has access is not enough.
+  [WS_METHODS.authChangedTriggerAddresses]: AuthAccessWriteScope,
 } as const satisfies Readonly<Record<string, AuthEnvironmentScope>>;
 
 export const RPC_REQUIRED_SCOPES: Readonly<Record<WsRpcMethod, AuthEnvironmentScope>> =
@@ -482,3 +497,17 @@ export const requiredScopeForDeviceList = (input: DeviceListInput): AuthEnvironm
   input.retryHostId || input.updateTool
     ? AuthOrchestrationOperateScope
     : AuthOrchestrationReadScope;
+
+/**
+ * Probing a URL sends a request from the host, and a page can act on a plain GET. A session that
+ * only reads still sees the servers found by port.
+ */
+export const localUrlsToProbe = (
+  scopes: ReadonlyArray<AuthEnvironmentScope>,
+  configuredUrls: ReadonlyArray<string> = [],
+): ReadonlyArray<string> =>
+  [AuthPreviewOperateScope, AuthOrchestrationOperateScope, AuthTerminalOperateScope].some((scope) =>
+    scopes.includes(scope),
+  )
+    ? configuredUrls
+    : [];

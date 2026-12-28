@@ -6,6 +6,7 @@ import { createAuthEnvironmentAtoms } from "@n9tools/client-runtime/state/auth";
 import { createGitEnvironmentAtoms } from "@n9tools/client-runtime/state/git";
 import { createIssueTrackerEnvironmentAtoms } from "@n9tools/client-runtime/state/issue-trackers";
 import { createMcpAppEnvironmentAtoms } from "@n9tools/client-runtime/state/mcp-apps";
+import { createCanvasEnvironmentAtoms } from "@n9tools/client-runtime/state/canvas";
 import { createPreviewEnvironmentAtoms } from "@n9tools/client-runtime/state/preview";
 import { createReviewEnvironmentAtoms } from "@n9tools/client-runtime/state/review";
 import { createSourceControlEnvironmentAtoms } from "@n9tools/client-runtime/state/source-control";
@@ -18,6 +19,7 @@ export const authEnvironment = createAuthEnvironmentAtoms(connectionAtomRuntime)
 export const gitEnvironment = createGitEnvironmentAtoms(connectionAtomRuntime);
 export const issueTrackerEnvironment = createIssueTrackerEnvironmentAtoms(connectionAtomRuntime);
 export const mcpAppEnvironment = createMcpAppEnvironmentAtoms(connectionAtomRuntime);
+export const canvasEnvironment = createCanvasEnvironmentAtoms(connectionAtomRuntime);
 export const previewEnvironment = createPreviewEnvironmentAtoms(connectionAtomRuntime);
 export const reviewEnvironment = createReviewEnvironmentAtoms(connectionAtomRuntime);
 export const sourceControlEnvironment = createSourceControlEnvironmentAtoms(connectionAtomRuntime);

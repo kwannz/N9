@@ -16,6 +16,7 @@ import {
   allowsPreviewTunnel,
   isManagedSettingPath,
   type AuthClientSession,
+  type AuthTriggerAddressesOnRevokeInput,
   type AuthPairingLink,
   type AuthPairingCredentialResult,
   type AdvertisedEndpoint,
@@ -36,6 +37,7 @@ import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
   applyWslEnableSelection,
+  clientSessionName,
   connectDeviceName,
   isWslSettingsRowVisible,
   missingTailscaleEndpointDescription,
@@ -161,6 +163,7 @@ import {
   type ConnectDeviceRevokeRequest,
   RevokeConnectDeviceDialog,
 } from "./RevokeConnectDeviceDialog";
+import { ChangedTriggerAddresses } from "./ChangedTriggerAddresses";
 
 // Sessions N9 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
@@ -830,17 +833,71 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         { onSaved: () => resolve(true), onFailed: () => resolve(false) },
       ),
     );
-  const requestRevokeClientSession = (sessionId: ServerClientSessionRecord["sessionId"]) => {
-    const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
-    if (session?.subject === CLOUD_CONNECT_SESSION_SUBJECT) {
-      requestConnectRevoke(gt`Revoke ${{ name: connectDeviceName(session, m) }}?`, () =>
-        handleRevokeDesktopClientSession(sessionId),
+  const triggerAddressesOnRevoke = useAtomCommand(authEnvironment.triggerAddressesOnRevoke, {
+    reportFailure: false,
+  });
+  /** Asks first only when webhook addresses would change. */
+  const confirmTriggerAddressChanges = async (
+    title: string,
+    input: AuthTriggerAddressesOnRevokeInput,
+  ) => {
+    if (accessEnvironmentId === null) return false;
+    const result = await triggerAddressesOnRevoke({
+      environmentId: accessEnvironmentId,
+      input,
+    });
+    if (result._tag === "Failure") {
+      if (isAtomCommandInterrupted(result)) return false;
+      const error = squashAtomCommandFailure(result);
+      // An older server cannot say, and changes no address either.
+      if (error instanceof Error && error.message.startsWith("Unknown request tag")) return true;
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not revoke client access`,
+          description:
+            error instanceof Error
+              ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+              : gt`Failed to revoke client access.`,
+        }),
       );
+      return false;
+    }
+    const { triggers } = result.value;
+    if (triggers.length === 0) return true;
+    const names = triggers.map((trigger) => trigger.name).join("\n");
+    const message = `${title}\n${gt`These webhook addresses change, and the old ones stop working right away. The new ones are listed here afterwards, so you can update whatever calls them.`}\n\n${names}`;
+    return (
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message)
+    );
+  };
+  const requestRevokeClientSession = async (sessionId: ServerClientSessionRecord["sessionId"]) => {
+    const session = desktopClientSessions.find((candidate) => candidate.sessionId === sessionId);
+    const isConnectDevice = session?.subject === CLOUD_CONNECT_SESSION_SUBJECT;
+    const name =
+      session === undefined
+        ? sessionId
+        : isConnectDevice
+          ? connectDeviceName(session, m)
+          : clientSessionName(session);
+    const title = gt`Revoke ${{ name }}?`;
+    if (!(await confirmTriggerAddressChanges(title, { sessionId }))) return;
+    if (isConnectDevice) {
+      requestConnectRevoke(title, () => handleRevokeDesktopClientSession(sessionId));
     } else {
       void handleRevokeDesktopClientSession(sessionId);
     }
   };
-  const requestRevokeOtherClients = () => {
+  const requestRevokeConnectDevice = async (
+    title: string,
+    proofKeyThumbprint: string,
+    revoke: () => Promise<void>,
+  ) => {
+    if (await confirmTriggerAddressChanges(title, { proofKeyThumbprint }))
+      requestConnectRevoke(title, revoke);
+  };
+  const requestRevokeOtherClients = async () => {
+    if (!(await confirmTriggerAddressChanges(gt`Revoke all other clients?`, {}))) return;
     const revokesConnectDevices =
       (connectDevices?.length ?? 0) > 0 ||
       desktopClientSessions.some(
@@ -1194,6 +1251,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       isLoading={isLoadingDesktopAccessManagement}
       pairingLinks={pairingLinks}
       createdPairingCredentials={createdPairingCredentials}
+      e2eeHostKey={accessEnvironment?.serverConfig?.environment.e2eeHostKey}
       sharedPairingLinkId={newestPairingLinkId}
       clientSessions={clientSessions}
       revokingPairingLinkId={revokingDesktopPairingLinkId}
@@ -1485,6 +1543,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          {canWriteAccess && accessEnvironmentId !== null ? (
+            <ChangedTriggerAddresses environmentId={accessEnvironmentId} />
+          ) : null}
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"
@@ -1544,7 +1605,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               requests={connectDeviceRequests}
               devices={connectDevices}
               canWrite={canWriteAccess}
-              requestRevoke={requestConnectRevoke}
+              requestRevoke={requestRevokeConnectDevice}
             />
           ) : null}
           <RevokeConnectDeviceDialog

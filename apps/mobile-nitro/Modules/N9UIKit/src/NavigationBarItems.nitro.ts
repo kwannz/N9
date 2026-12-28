@@ -53,6 +53,11 @@ export declare class NavigationBarItems extends View {
   menuItems: NavigationMenuItem[];
   /** The menu's header, e.g. "Pull request actions". */
   menuTitle: string | undefined;
+  /**
+   * Names the one menu that holds every action and menu, so the title keeps its room. An iPhone
+   * Duo's rail always groups them. iOS only; Android's bar has its own overflow menu.
+   */
+  groupedTitle: string | undefined;
   /** A leading-aligned title in place of the centred one, like apps/mobile's tab roots. */
   leadingTitle: string | undefined;
   /** Draws `leadingTitle` as the N9 wordmark: the first word bold, the rest secondary. */

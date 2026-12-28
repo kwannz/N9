@@ -49,8 +49,12 @@ export function ConnectDeviceApprovalSettings({
   readonly requests: ReadonlyArray<ServerPairingLinkRecord>;
   readonly devices: ReadonlyArray<AuthConnectDevice>;
   readonly canWrite: boolean;
-  /** Revokes now, or first asks to turn approval on when it is off. */
-  readonly requestRevoke: (title: string, revoke: () => Promise<void>) => void;
+  /** Revokes, after asking about webhook addresses that change and approval that is off. */
+  readonly requestRevoke: (
+    title: string,
+    proofKeyThumbprint: string,
+    revoke: () => Promise<void>,
+  ) => Promise<void>;
 }) {
   const gt = useGT();
   const resolve = useMessages();
@@ -155,16 +159,19 @@ export function ConnectDeviceApprovalSettings({
                   variant="destructive-outline"
                   disabled={!canWrite || busy}
                   onClick={() =>
-                    requestRevoke(gt`Revoke ${{ name: connectDeviceName(device, resolve) }}?`, () =>
-                      run(device.proofKeyThumbprint, async () =>
-                        reportFailure(
-                          gt`Could not revoke the device`,
-                          await revoke({
-                            environmentId,
-                            input: { proofKeyThumbprint: device.proofKeyThumbprint },
-                          }),
+                    void requestRevoke(
+                      gt`Revoke ${{ name: connectDeviceName(device, resolve) }}?`,
+                      device.proofKeyThumbprint,
+                      () =>
+                        run(device.proofKeyThumbprint, async () =>
+                          reportFailure(
+                            gt`Could not revoke the device`,
+                            await revoke({
+                              environmentId,
+                              input: { proofKeyThumbprint: device.proofKeyThumbprint },
+                            }),
+                          ),
                         ),
-                      ),
                     )
                   }
                 >

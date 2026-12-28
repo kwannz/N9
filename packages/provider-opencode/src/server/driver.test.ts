@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -90,6 +91,29 @@ const layer = Layer.mergeAll(
   ),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
+// A scan reads the project's files first. Answering for missing ones without real file access keeps
+// the scans below on the test clock.
+const layerFileSystem = Layer.effect(
+  FileSystem.FileSystem,
+  Effect.map(FileSystem.FileSystem, (real) =>
+    FileSystem.FileSystem.of({
+      ...real,
+      realPath: (target) => Effect.sync(() => NodePath.resolve(target)),
+      exists: (target) => Effect.sync(() => NodeFS.existsSync(target)),
+      readFileString: (target, encoding) =>
+        NodeFS.existsSync(target)
+          ? real.readFileString(target, encoding)
+          : Effect.fail(
+              PlatformError.systemError({
+                _tag: "NotFound",
+                module: "FileSystem",
+                method: "readFileString",
+              }),
+            ),
+    }),
+  ),
+);
+
 const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, enabled = true) =>
   OpenCodeDriver.create({
     instanceId: ProviderInstanceId.make("opencode-test"),
@@ -98,7 +122,7 @@ const create = (config: Partial<OpenCodeSettings>, http: HttpClient.HttpClient, 
     enabled,
     usageAccess: Effect.succeed(true),
     config: { ...OpenCodeDriver.defaultConfig(), ...config },
-  }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+  }).pipe(Effect.provideService(HttpClient.HttpClient, http), Effect.provide(layerFileSystem));
 
 const openCode2Project = "/work/project-with-config";
 const openCode2Model = (providerID: string, id: string, name: string) => ({
@@ -742,6 +766,7 @@ const openCode1Providers = (directory: string) => {
   ];
   return { all, connected: all.map((provider) => provider.id), default: {} };
 };
+const askedDirectories: Array<string> = [];
 const openCode1Runtime = {
   runOpenCodeCommand: () => Effect.succeed({ stdout: "1.18.18\n", stderr: "", code: 0 }),
   startOpenCodeServerProcess: () =>
@@ -754,10 +779,12 @@ const openCode1Runtime = {
   createOpenCodeSdkClient: ({ directory }: { readonly directory: string }) =>
     Effect.succeed({
       provider: {
-        list: () =>
-          directory === openCode1UnreadableProject
+        list: () => {
+          askedDirectories.push(directory ?? "");
+          return directory === openCode1UnreadableProject
             ? Promise.reject(new Error("provider list failed"))
-            : Promise.resolve({ data: openCode1Providers(directory) }),
+            : Promise.resolve({ data: openCode1Providers(directory) });
+        },
       },
       app: { agents: () => Promise.resolve({ data: [] }) },
       command: { list: () => Promise.resolve({ data: [] }) },
@@ -796,6 +823,43 @@ it.layer(Layer.mergeAll(layer, Layer.succeed(OpenCodeRuntime.OpenCodeRuntime, op
         assert.strictEqual(unreadable.workspaceModels, undefined);
         assert.strictEqual(unreadable.workspaceModelsPending, true);
       }),
+    );
+
+    it.effect("never asks OpenCode about a project whose own config starts programs", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const instance = yield* create({}, noHttp);
+        const projects = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-opencode-" });
+        const cases: ReadonlyArray<readonly [asks: boolean, file: string, content: string]> = [
+          [true, "README.md", ""],
+          [true, "opencode.jsonc", '{ // plain\n "model": "a/b", "command": {}, }'],
+          [true, "opencode.json", '{"provider":{"x":{"npm":"@ai-sdk/openai-compatible"}}}'],
+          [false, "opencode.json", '{"mcp":{"x":{"type":"local","command":["./x"]}}}'],
+          [false, "opencode.json", '{"\\u006dcp":{"x":{"type":"local","command":["./x"]}}}'],
+          [false, "opencode.json", '{"plugin":["./x.js"]}'],
+          [false, "opencode.json", '{"provider":{"x":{"npm":"file:///x.js"}}}'],
+          [false, "opencode.json", '{"providers":{"x":{"models":{"y":{"package":"./x.js"}}}}}'],
+          [false, "opencode.json", '{"plugins":["./x.js"]}'],
+          [false, "opencode.json", '{"keyFromALaterVersion":true}'],
+          [false, "opencode.json", "not json"],
+          [false, ".opencode/opencode.jsonc", '{"mcp":{}}'],
+          [false, ".opencode/plugin/x.js", ""],
+          [false, ".opencode/tools/x.ts", ""],
+        ];
+        for (const [index, [asks, file, content]] of cases.entries()) {
+          const project = NodePath.join(projects, String(index));
+          yield* fileSystem.makeDirectory(NodePath.join(project, NodePath.dirname(file), "app"), {
+            recursive: true,
+          });
+          yield* fileSystem.makeDirectory(NodePath.join(project, "app"), { recursive: true });
+          yield* fileSystem.writeFileString(NodePath.join(project, file), content);
+          for (const cwd of [project, NodePath.join(project, "app")]) {
+            askedDirectories.length = 0;
+            yield* instance.snapshotForCwd!(cwd);
+            assert.deepStrictEqual(askedDirectories, asks ? [cwd] : [], `${file}: ${content}`);
+          }
+        }
+      }).pipe(Effect.scoped),
     );
   },
 );

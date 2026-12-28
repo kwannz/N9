@@ -491,6 +491,57 @@ export const AuthRevokeClientSessionInput = Schema.Struct({
 });
 export type AuthRevokeClientSessionInput = typeof AuthRevokeClientSessionInput.Type;
 
+/** A webhook that starts work here: a workflow's, or a scheduled task's. */
+export const AuthTriggerAddressName = Schema.Struct({
+  kind: Schema.Literals(["workflow", "scheduledTask"]),
+  id: Schema.String,
+  name: Schema.String,
+});
+export type AuthTriggerAddressName = typeof AuthTriggerAddressName.Type;
+
+/** One client by its session, or an N9 Connect device; with neither, every client but the asker. */
+export const AuthTriggerAddressesOnRevokeInput = Schema.Struct({
+  sessionId: Schema.optionalKey(AuthSessionId),
+  proofKeyThumbprint: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type AuthTriggerAddressesOnRevokeInput = typeof AuthTriggerAddressesOnRevokeInput.Type;
+
+export const AuthTriggerAddressesOnRevokeResult = Schema.Struct({
+  triggers: Schema.Array(AuthTriggerAddressName),
+});
+export type AuthTriggerAddressesOnRevokeResult = typeof AuthTriggerAddressesOnRevokeResult.Type;
+
+/** One whose address a revocation replaced, as it is now. `path` and `url` hold its secret. */
+export const AuthChangedTriggerAddress = Schema.Struct({
+  ...AuthTriggerAddressName.fields,
+  path: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  /** The client whose access ended. */
+  clientLabel: Schema.NullOr(Schema.String),
+  /** Revoked here, ended by that client itself, or paired again with less access. */
+  reason: Schema.Literals(["revoked", "left", "narrowed"]),
+  changedAt: Schema.String,
+});
+export type AuthChangedTriggerAddress = typeof AuthChangedTriggerAddress.Type;
+
+export const AuthChangedTriggerAddressesResult = Schema.Struct({
+  changes: Schema.Array(AuthChangedTriggerAddress),
+});
+export type AuthChangedTriggerAddressesResult = typeof AuthChangedTriggerAddressesResult.Type;
+
+/** `changedAt` is the change that was dealt with; a later one stays listed. */
+export const AuthDismissTriggerAddressInput = Schema.Struct({
+  kind: AuthTriggerAddressName.fields.kind,
+  id: Schema.String,
+  changedAt: Schema.String,
+});
+export type AuthDismissTriggerAddressInput = typeof AuthDismissTriggerAddressInput.Type;
+
+export class AuthTriggerAddressError extends Schema.TaggedError<AuthTriggerAddressError>()(
+  "AuthTriggerAddressError",
+  { message: Schema.String },
+) {}
+
 export const AuthApproveConnectDeviceInput = Schema.Struct({
   pairingLinkId: TrimmedNonEmptyString,
 });

@@ -15,6 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   type ConnectionCatalogEntry,
@@ -59,8 +60,12 @@ import {
   routesAfterSignOut,
   routesWithLabel,
   upsertRoute,
+  usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
+
+/** Signing out of a host is worth no longer wait than this. */
+export const END_SESSIONS_TIMEOUT = "3 seconds";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -131,6 +136,8 @@ export class EnvironmentRegistry extends Context.Service<
     readonly assertKnownAddress: (
       route: ConnectionRoute,
     ) => Effect.Effect<void, ConnectionBlockedError>;
+    /** Fails when this device cannot save a connection, for a caller about to spend a one-time code. */
+    readonly assertCanSave: Effect.Effect<void, Persistence.ConnectionPersistenceError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
@@ -251,6 +258,7 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const authorization = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -936,6 +944,36 @@ export const make = Effect.gen(function* () {
     }
   }, reconcileLock.withPermits(1));
 
+  /**
+   * Ends this device's sessions at an environment's saved addresses. An address over N9 Connect
+   * has none of its own, and `disconnectSsh` ends the one of an SSH host.
+   */
+  const directSessionEnds = Effect.fnUntraced(function* (entry: ConnectionCatalogEntry) {
+    const attempts = new Map<string, Array<Effect.Effect<void, ConnectionAttemptError>>>();
+    for (const { target, profile: stored } of usableRoutes(entry)) {
+      const profile = Option.getOrNull(stored);
+      if (target._tag !== "BearerConnectionTarget") continue;
+      if (profile?._tag !== "BearerConnectionProfile" || profile.authorization) continue;
+      const credentialId = credentialConnectionId(target.connectionId);
+      const credential = yield* credentials
+        .get(credentialId)
+        .pipe(Effect.orElseSucceed(() => Option.none<ConnectionCredential>()));
+      if (Option.isNone(credential)) continue;
+      const attempt = authorization.endDirectSession({
+        expectedEnvironmentId: target.environmentId,
+        httpBaseUrl: profile.httpBaseUrl,
+        credential: credential.value,
+      });
+      attempts.set(credentialId, [...(attempts.get(credentialId) ?? []), attempt]);
+    }
+    // Any one address of a session is enough.
+    return Effect.forEach(
+      attempts.values(),
+      (addresses) => Effect.raceAll(addresses).pipe(Effect.ignore({ log: true })),
+      { concurrency: "unbounded", discard: true },
+    ).pipe(Effect.timeoutOption(END_SESSIONS_TIMEOUT), Effect.asVoid);
+  });
+
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
@@ -946,9 +984,27 @@ export const make = Effect.gen(function* () {
       });
     }
     const entry = yield* getEntry(environmentId);
+    // Removing the registration deletes these tokens, which name the sessions to end on the hosts.
+    const endDirectSessions = yield* directSessionEnds(entry);
+    const sshRoutes: Array<{ profile: SshConnectionProfile; token: string | undefined }> = [];
+    for (const { target, profile: stored } of connectionRoutes(entry)) {
+      const profile = Option.getOrNull(stored);
+      if (target._tag !== "SshConnectionTarget" || profile === null) continue;
+      if (!isSshConnectionProfile(profile)) continue;
+      const credential = yield* credentials
+        .get(target.connectionId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      const token =
+        Option.isSome(credential) && credential.value._tag === "BearerConnectionCredential"
+          ? credential.value.token
+          : undefined;
+      sshRoutes.push({ profile, token });
+    }
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
     yield* registrations.remove(environmentId);
+    // Before the entry goes: without it, a pinned address would get the token unencrypted.
+    yield* endDirectSessions;
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -981,11 +1037,8 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded", discard: true },
     );
 
-    for (const route of connectionRoutes(entry)) {
-      const profile = Option.getOrNull(route.profile);
-      if (profile !== null && isSshConnectionProfile(profile)) {
-        yield* disconnectSsh(environmentId, profile);
-      }
+    for (const { profile, token } of sshRoutes) {
+      yield* disconnectSsh(environmentId, profile, { forget: token });
     }
   });
 
@@ -993,8 +1046,12 @@ export const make = Effect.gen(function* () {
     return yield* withLeaseLock(environmentId, removeLocked(environmentId));
   });
 
-  const disconnectSsh = (environmentId: EnvironmentId, profile: SshConnectionProfile) =>
-    ssh.disconnect(profile.target).pipe(
+  const disconnectSsh = (
+    environmentId: EnvironmentId,
+    profile: SshConnectionProfile,
+    options?: { readonly forget: string | undefined },
+  ) =>
+    ssh.disconnect(profile.target, options).pipe(
       Effect.tapError((error) =>
         Effect.logWarning("Could not disconnect the managed SSH environment.", {
           environmentId,
@@ -1369,6 +1426,7 @@ export const make = Effect.gen(function* () {
     register,
     relayGeneration: Ref.get(relayGeneration),
     assertKnownAddress,
+    assertCanSave: registrations.assertWritable,
     reconcilePlatform,
     remove,
     removeRoute,

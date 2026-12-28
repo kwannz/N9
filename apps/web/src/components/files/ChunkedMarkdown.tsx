@@ -9,6 +9,7 @@ import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import { normalizeMarkdownFragmentId } from "~/components/chat/markdownFragments";
 import { Spinner } from "~/components/ui/spinner";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useClientSettings } from "~/hooks/useSettings";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
@@ -363,7 +364,7 @@ export function ChunkedMarkdown(props: {
       return;
     }
     const target = event.target;
-    if (!(target instanceof Element)) return;
+    if (!isElementOfAnyWindow(target)) return;
     const anchor = target.closest<HTMLAnchorElement>('a[href^="#"]');
     if (!anchor) return;
     const href = anchor.getAttribute("href");
@@ -447,11 +448,12 @@ export function ChunkedMarkdown(props: {
       onCopy={(event) => {
         // Select All only reaches rendered pieces; copying all of it copies the whole file.
         const list = event.currentTarget.firstElementChild;
-        const selection = window.getSelection();
+        const { ownerDocument } = event.currentTarget;
+        const selection = ownerDocument.getSelection();
         if (!list || !selection?.rangeCount) return;
         // Chromium's containsNode says false for a list selected through its parent's children.
         const range = selection.getRangeAt(0);
-        const listRange = document.createRange();
+        const listRange = ownerDocument.createRange();
         listRange.selectNode(list);
         if (
           range.compareBoundaryPoints(Range.START_TO_START, listRange) > 0 ||

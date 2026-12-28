@@ -17,6 +17,8 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FolderTrust from "../workspace/FolderTrust.ts";
+import { FOLDER_TRUST_DRIVERS } from "../workspace/projectAgentFiles.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -132,6 +134,7 @@ export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   never,
   | ProjectStore.ProjectStoreV2
+  | FolderTrust.FolderTrust
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
@@ -139,8 +142,34 @@ export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const folderTrust = yield* FolderTrust.FolderTrust;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    /** Agents load the settings of every folder they are given, so one untrusted folder counts for all. */
+    const readUntrustedFolder = Effect.fnUntraced(function* (input: {
+      readonly driver: string | undefined;
+      readonly cwd: string;
+      readonly extraRoots: ReadonlyArray<string>;
+    }) {
+      const { driver, cwd, extraRoots } = input;
+      // An instance nobody can name yet is opened by whatever driver it turns out to have.
+      if (driver !== undefined && !FOLDER_TRUST_DRIVERS.has(driver)) return undefined;
+      const folders = yield* Effect.forEach([cwd, ...extraRoots], (folder) =>
+        folderTrust.read(folder).pipe(
+          Effect.map(({ state, files }) => ({
+            trusted: FolderTrust.isTrustedState(state),
+            files: files
+              .filter(({ drivers }) => driver === undefined || drivers.includes(driver))
+              .map((file) => (folder === cwd ? file.path : `${folder}/${file.path}`)),
+          })),
+        ),
+      );
+      // A folder that brings nothing is worked in as ever: an agent kept from it would lose the
+      // user's own hooks, instructions and servers there for no gain.
+      if (!folders.some(({ trusted, files }) => !trusted && files.length > 0)) return undefined;
+      // The agent then leaves out the settings of every folder, a trusted main one included.
+      return { files: folders.flatMap(({ files }) => files) };
+    });
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
@@ -190,17 +219,32 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const untrustedFolder = yield* readUntrustedFolder({
+          driver: instance?.driverKind,
+          cwd,
+          extraRoots: workspace?.extraRoots ?? [],
+        });
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(untrustedFolder === undefined ? {} : { untrustedFolder }),
         });
       }),
     });
   }),
 );
+
+/**
+ * Whether a session's agent may load what its folder brings. One opened with that access must not
+ * serve a turn without it: agents read these settings when they start, and some while they run.
+ */
+export type FolderAccess = "loads" | "withheld";
+export const folderAccess = (
+  policy: Pick<ProviderAdapter.ProviderAdapterV2RuntimePolicy, "untrustedFolder">,
+): FolderAccess => (policy.untrustedFolder === undefined ? "loads" : "withheld");
 
 export function layerWithOverride(
   override: RuntimePolicyV2Override,

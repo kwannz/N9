@@ -155,16 +155,22 @@ export function SwitchGlyph(props: {
 
 /** A tappable drawn switch, for rows whose body does something else on tap. */
 export function Switch(props: {
+  /** What it turns on, for VoiceOver. */
+  readonly label: string;
   readonly value: boolean;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
   const disabled = props.disabled === true;
-  const glyph = <SwitchGlyph on={props.value} disabled={disabled} />;
-  return disabled ? (
-    glyph
-  ) : (
-    <Pressable onPress={() => props.onChange(!props.value)}>{glyph}</Pressable>
+  return (
+    <Pressable
+      accessibilityLabel={props.label}
+      checked={props.value}
+      disabled={disabled}
+      onPress={() => props.onChange(!props.value)}
+    >
+      <SwitchGlyph on={props.value} disabled={disabled} />
+    </Pressable>
   );
 }
 
@@ -186,7 +192,11 @@ export function ToggleRow(props: {
       trailing={<SwitchGlyph on={on} disabled={disabled} />}
     />
   );
-  return disabled ? body : <Pressable onPress={() => props.onChange(!on)}>{body}</Pressable>;
+  return (
+    <Pressable checked={on} disabled={disabled} onPress={() => props.onChange(!on)}>
+      {body}
+    </Pressable>
+  );
 }
 
 /**

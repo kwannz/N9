@@ -82,6 +82,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { parseUntrustedFolderNotice } from "@n9tools/shared/untrustedFolder";
 
 const now = DateTime.makeUnsafe("2026-09-01T00:00:00.000Z");
 const threadId = ThreadId.make("thread:turn-start");
@@ -311,6 +312,14 @@ interface SteerSpec {
 }
 
 interface StartFixture {
+  /** Files an untrusted folder brings; undefined when it is trusted. */
+  readonly untrustedFiles?: ReadonlyArray<string>;
+  /** What the live session could load when it opened; undefined when none is open. */
+  readonly openedFolderAccess?: RuntimePolicy.FolderAccess;
+  readonly hasBackgroundWork?: boolean;
+  readonly sessionCalls?: Array<
+    readonly ["detach"] | readonly ["open", ProviderAdapter.ProviderAdapterV2RuntimePolicy]
+  >;
   /** The project's folder; without one the thread has no project. */
   readonly projectRoot?: string | undefined;
   readonly worktreePath?: string | undefined;
@@ -716,14 +725,29 @@ const testLayer = (control: HarnessControl) => {
               runtimeMode: "full-access" as const,
               interactionMode: "default" as const,
               cwd: "/tmp/turn-start",
+              ...(control.fixture.untrustedFiles === undefined
+                ? {}
+                : { untrustedFolder: { files: control.fixture.untrustedFiles } }),
             }),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
-          open: () =>
-            Effect.as(control.fixture.onSessionOpen ?? Effect.void, fakeSession(control.fixture)),
-          get: () => Effect.succeedNone,
+          open: ({ runtimePolicy }) =>
+            Effect.sync(() => control.fixture.sessionCalls?.push(["open", runtimePolicy])).pipe(
+              Effect.andThen(control.fixture.onSessionOpen ?? Effect.void),
+              Effect.as(fakeSession(control.fixture)),
+            ),
+          detach: () => Effect.sync(() => void control.fixture.sessionCalls?.push(["detach"])),
+          get: () =>
+            control.fixture.openedFolderAccess === undefined
+              ? Effect.succeedNone
+              : Effect.succeedSome({
+                  ...fakeSession(control.fixture),
+                  hasPendingBackgroundWorkForThread: () =>
+                    Effect.succeed(control.fixture.hasBackgroundWork === true),
+                }),
           isLive: () => Effect.succeed(false),
           openedRuntimeMode: () => Effect.undefined,
+          openedFolderAccess: () => Effect.succeed(control.fixture.openedFolderAccess),
           holdForTurnStart: (_input, effect) => effect,
         }),
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
@@ -816,6 +840,7 @@ const runStart = (
       ReadonlyArray<RunExecutionService.RunExecutionServiceV2StartRootRunInput>
     >;
   }) => Effect.Effect<void, never, never>,
+  capturedEvents?: Ref.Ref<ReadonlyArray<OrchestrationV2DomainEvent>>,
 ) =>
   Effect.gen(function* () {
     const captured = yield* Ref.make<
@@ -826,7 +851,16 @@ const runStart = (
       const service = yield* ProviderTurnStartService.ProviderTurnStartServiceV2;
       yield* service.start({ threadId, runId });
       yield* body({ captured });
-    }).pipe(Effect.provide(testLayer({ fixture, started, captured })));
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          fixture,
+          started,
+          captured,
+          ...(capturedEvents === undefined ? {} : { capturedEvents }),
+        }),
+      ),
+    );
   });
 
 const latestContext = (
@@ -1769,6 +1803,74 @@ describe("ProviderTurnStartService inline context handoff seam", () => {
       expect(sent.message.text).toBe("/compact");
       expect(sent.inlineContextLength).toBeUndefined();
       expect(sent.message.text).not.toContain("handoff body");
+    }),
+  );
+});
+
+describe("provider turn start in a folder", () => {
+  it.effect("never sends a turn to a session that could load more than the folder now may", () =>
+    Effect.gen(function* () {
+      const reached = new Set<string>();
+      for (const opened of [undefined, "loads", "withheld"] as const)
+        for (const untrustedFiles of [undefined, [".mcp.json"]])
+          for (const hasBackgroundWork of [false, true]) {
+            const sessionCalls: NonNullable<StartFixture["sessionCalls"]> = [];
+            yield* runStart(
+              {
+                trigger: { text: "hello" },
+                hasBackgroundWork,
+                sessionCalls,
+                ...(untrustedFiles === undefined ? {} : { untrustedFiles }),
+                ...(opened === undefined ? {} : { openedFolderAccess: opened }),
+              },
+              () => Effect.void,
+            );
+            const access = untrustedFiles === undefined ? "loads" : "withheld";
+            const detached = sessionCalls.some(([call]) => call === "detach");
+            const label = `${String(opened)} -> ${access}, background ${String(hasBackgroundWork)}`;
+            reached.add(`${label}: ${String(detached)}`);
+            assert.strictEqual(
+              detached,
+              opened !== undefined &&
+                opened !== access &&
+                // Loading more protects nobody, so work already running may finish first.
+                !(access === "loads" && hasBackgroundWork),
+              label,
+            );
+          }
+      for (const outcome of [
+        "loads -> withheld, background true: true",
+        "withheld -> loads, background true: false",
+        "withheld -> withheld, background true: false",
+      ])
+        assert.isTrue(reached.has(outcome), outcome);
+    }),
+  );
+
+  it.effect("says what an untrusted folder's agent ran without", () =>
+    Effect.gen(function* () {
+      for (const untrustedFiles of [undefined, [".mcp.json", ".claude/settings.json"]]) {
+        const events = yield* Ref.make<ReadonlyArray<OrchestrationV2DomainEvent>>([]);
+        yield* runStart(
+          {
+            trigger: { text: "hello" },
+            ...(untrustedFiles === undefined ? {} : { untrustedFiles }),
+          },
+          () => Effect.void,
+          events,
+        );
+        const notices = (yield* Ref.get(events)).flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "system_notice"
+            ? [event.payload.message]
+            : [],
+        );
+        assert.deepStrictEqual(
+          notices.map(parseUntrustedFolderNotice),
+          untrustedFiles === undefined
+            ? []
+            : [{ files: untrustedFiles.join(", "), movesHooks: false }],
+        );
+      }
     }),
   );
 });

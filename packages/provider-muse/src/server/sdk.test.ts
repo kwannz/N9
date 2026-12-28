@@ -11,6 +11,7 @@ import {
   createMuseSdkHostEffect,
   makeMuseEnvironment,
   museApprovalMode,
+  museServeArgs,
   museLaunch,
   museWorkspaceRoot,
   type MuseSdkHost,
@@ -102,6 +103,20 @@ describe("Muse SDK host", () => {
       await host.close();
       await host.close();
       expect(fake.close).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("never vouches for a folder nobody trusted, whatever the runtime mode", () => {
+    for (const runtimeMode of [
+      "approval-required",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ] as const) {
+      expect(museServeArgs({ runtimeMode, untrustedFolder: true })).not.toContain(
+        "--trust-workspace",
+      );
+      expect(museServeArgs({ runtimeMode, untrustedFolder: false })).toContain("--trust-workspace");
     }
   });
 

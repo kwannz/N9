@@ -40,7 +40,7 @@ describe("resolveCurrentOriginPairingUrl", () => {
     ["http://127.0.0.1:3774/settings", null],
     ["https://host.example.ts.net/settings", "https://host.example.ts.net/pair#token=abc"],
   ])("from %s", (href, expected) => {
-    expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
+    expect(resolveCurrentOriginPairingUrl("abc", undefined, href)).toBe(expected);
   });
 });
 

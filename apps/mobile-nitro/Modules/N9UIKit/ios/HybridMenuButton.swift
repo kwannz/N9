@@ -51,6 +51,17 @@ final class MenuButtonView: UIButton {
     fatalError("init(coder:) has not been implemented")
   }
 
+  /// A menu given no name reads what it lies over.
+  override var accessibilityLabel: String? {
+    get {
+      guard let name = super.accessibilityLabel, !name.isEmpty else {
+        return superview.map(AccessibleButtons.text(in:))
+      }
+      return name
+    }
+    set { super.accessibilityLabel = newValue }
+  }
+
   private func makeMenuSections() -> [UIMenuElement] {
     var groups: [String] = []
     for item in items where !groups.contains(item.group) { groups.append(item.group) }

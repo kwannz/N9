@@ -34,11 +34,12 @@ import type { SshAuthOptions } from "./auth.ts";
 import { runSshCommand, shellSingleQuote } from "./command.ts";
 
 const DOWNLOAD_STALL_TIMEOUT = Duration.seconds(20);
-const DOWNLOAD_CEILING = Duration.hours(1);
+// Enough for a 400 MB archive at MIN_DOWNLOAD_BYTES_PER_SECOND.
+const DOWNLOAD_CEILING = Duration.minutes(150);
 export const SLOW_DOWNLOAD_WINDOW_MS = 20_000;
 export const MIN_DOWNLOAD_BYTES_PER_SECOND = 50 * 1024;
 // ServerAliveInterval ends a dead upload within a minute; this only bounds a live, very slow one.
-const UPLOAD_CEILING_MS = 60 * 60_000;
+const UPLOAD_CEILING_MS = 150 * 60_000;
 const DOWNLOAD_RETRY = { times: 4, schedule: Schedule.exponential("1 second") } as const;
 const ABANDONED_PART_MS = 24 * 60 * 60_000;
 

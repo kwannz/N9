@@ -5,6 +5,7 @@
 import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@n9tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@n9tools/shared/model";
+import { untrustedFolderNotice } from "@n9tools/shared/untrustedFolder";
 import { projectComposerContextForProvider } from "@n9tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@n9tools/shared/assistantCitations";
 import {
@@ -24,6 +25,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ProviderThreadId,
   isCompactionCommandMessage,
   isRuntimeModeAbove,
   isDeliveredProviderTurn,
@@ -1093,6 +1095,79 @@ export const layer: Layer.Layer<
       );
     });
 
+    /** Tells the user what an untrusted folder's agent ran without, once per thread and list. */
+    const noteUntrustedFolder = Effect.fn("orchestrationV2.providerTurnStart.noteUntrustedFolder")(
+      function* (input: {
+        readonly threadId: ThreadId;
+        readonly run: OrchestrationV2Run;
+        readonly attempt: OrchestrationV2RunAttempt;
+        readonly rootNode: Pick<OrchestrationV2ExecutionNode, "id">;
+        readonly providerThreadId: ProviderThreadId;
+        readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
+        readonly driver: string;
+        readonly files: ReadonlyArray<string>;
+      }) {
+        if (input.files.length === 0) return;
+        const message = untrustedFolderNotice({
+          files: input.files,
+          movesHooks: input.driver === "claudeAgent",
+        });
+        const earlier = yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"], {
+          turnItemTypes: ["system_notice"],
+        });
+        if (
+          earlier.turnItems.some(
+            (item) => item.type === "system_notice" && item.message === message,
+          )
+        )
+          return;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeIfRunCurrent({
+          threadId: input.threadId,
+          runId: input.run.id,
+          activeAttemptId: input.attempt.id,
+          expectedStatus: "starting",
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId: input.threadId }),
+              type: "turn-item.updated" as const,
+              threadId: input.threadId,
+              runId: input.run.id,
+              providerInstanceId: input.run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.runSignalTurnItem({
+                  runId: input.run.id,
+                  signal: "untrusted-folder",
+                }),
+                threadId: input.threadId,
+                runId: input.run.id,
+                nodeId: input.rootNode.id,
+                providerThreadId: input.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal:
+                  Math.max(
+                    0,
+                    ...input.turnItems
+                      .filter((item) => item.runId === input.run.id)
+                      .map((item) => item.ordinal),
+                  ) + 1,
+                status: "completed" as const,
+                title: "Folder not trusted",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "system_notice" as const,
+                message,
+              },
+            },
+          ],
+        });
+      },
+    );
+
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
       input: {
         readonly threadId: ThreadId;
@@ -1608,6 +1683,24 @@ export const layer: Layer.Layer<
                   !live.providerSession.capabilities.sessions.supportsRuntimeModeSwitchInSession,
               ),
             );
+      const access = RuntimePolicy.folderAccess(resolvedPolicy.success);
+      const openedAccess = yield* providerSessions.openedFolderAccess({
+        providerSessionId,
+        threadId: projection.thread.id,
+      });
+      const trustOutdatedSession =
+        openedAccess === undefined || openedAccess === access
+          ? undefined
+          : Option.getOrUndefined(yield* providerSessions.get(providerSessionId));
+      // Like a stricter mode, a session without those settings can finish its background work first.
+      // The turn runs without them until then, which the project's settings say.
+      const keepsUntrusted =
+        trustOutdatedSession !== undefined &&
+        access === "loads" &&
+        (yield* ProviderSessionManager.runtimeHasBackgroundWork(
+          trustOutdatedSession,
+          projection.providerThreads,
+        ));
       // Background work would die with the session. A stricter one can keep it another turn, since
       // the thread's own mode still answers what it asks.
       const keptRuntimeMode =
@@ -1620,10 +1713,11 @@ export const layer: Layer.Layer<
         ))
           ? openedRuntimeMode
           : undefined;
-      const resolvedRuntimePolicy =
-        keptRuntimeMode === undefined
-          ? resolvedPolicy.success
-          : { ...resolvedPolicy.success, runtimeMode: keptRuntimeMode };
+      const resolvedRuntimePolicy = {
+        ...resolvedPolicy.success,
+        ...(keptRuntimeMode === undefined ? {} : { runtimeMode: keptRuntimeMode }),
+        ...(keepsUntrusted ? { untrustedFolder: { files: [] } } : {}),
+      };
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1705,14 +1799,16 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
+      const replacesForMode = outdatedSession !== undefined && keptRuntimeMode === undefined;
+      const replacesForTrust = trustOutdatedSession !== undefined && !keepsUntrusted;
       const replaceOutdatedSession =
-        outdatedSession === undefined || keptRuntimeMode !== undefined
-          ? Effect.void
-          : providerSessions.detach({
+        replacesForMode || replacesForTrust
+          ? providerSessions.detach({
               providerSessionId,
               threadId: projection.thread.id,
-              detail: "Runtime mode changed.",
-            });
+              detail: replacesForTrust ? "Folder trust changed." : "Runtime mode changed.",
+            })
+          : Effect.void;
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
@@ -1763,6 +1859,16 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      yield* noteUntrustedFolder({
+        threadId: projection.thread.id,
+        run,
+        attempt,
+        rootNode,
+        providerThreadId: providerThread.id,
+        turnItems: projection.turnItems,
+        driver: providerThread.driver,
+        files: resolvedRuntimePolicy.untrustedFolder?.files ?? [],
+      });
       // The block was rendered once at dispatch and stored on the delivery message, so both
       // channels hand the model the exact same bytes. Drivers that consume appContext get it as a
       // keyed note; the rest get it as the delivery prefix.

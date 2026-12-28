@@ -1,3 +1,4 @@
+import { isPrivateNetworkHost, isTailnetHost } from "@n9tools/shared/hostClassification";
 import { readHostedPairingRequest } from "@n9tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
@@ -9,10 +10,12 @@ const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
 /** The host's X25519 key (unpadded base64url) in the link fragment; it pins the route to E2EE. */
 const HOST_E2EE_KEY_PARAM = "e2ee";
 
-function isIpLiteral(host: string): boolean {
+/** N9 serves plain HTTP on a local network; a public or MagicDNS name sits behind TLS. */
+function servesPlainHttp(host: string): boolean {
   try {
     const hostname = new URL(`http://${host}`).hostname.replace(/^\[|\]$/g, "");
     if (hostname.includes(":")) return true;
+    if (isPrivateNetworkHost(hostname) && !isTailnetHost(hostname)) return true;
 
     const octets = hostname.split(".");
     return (
@@ -51,13 +54,23 @@ export function buildPairingUrl(host: string, code: string, hostE2eeKey?: string
   ]).toString();
 
   try {
-    const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
+    const url = new URL(h.includes("://") ? h : `${servesPlainHttp(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
     url.hash = fragment;
     return url.toString();
   } catch {
     return `${h}#${fragment}`;
+  }
+}
+
+/** The origin a typed or pasted address pairs with, or "" when it names none. */
+export function pairingOrigin(host: string): string {
+  const url = buildPairingUrl(host, "-");
+  try {
+    return url ? new URL(url).origin : "";
+  } catch {
+    return "";
   }
 }
 

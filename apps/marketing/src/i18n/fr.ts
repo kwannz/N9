@@ -186,7 +186,7 @@ export const fr: Messages = {
           },
           {
             q: "N9 collecte-t-il de la télémétrie ?",
-            a: "Cette version n'envoie aucun événement d'usage, rapport de plantage ni trace de connexion.",
+            a: "Oui, pour la passerelle Berserk à laquelle vous êtes connecté : version, système, noms de fonctionnalités, durées, types d'erreurs et identifiants de requêtes, liés à votre compte. Jamais de prompts, de réponses, de code, de chemins de fichiers ni de noms de dépôts. N9 prévient d'abord, et vous pouvez le désactiver dans l'avis, dans les réglages ou avec `n9 telemetry off`.",
           },
         ],
       },
@@ -230,7 +230,7 @@ export const fr: Messages = {
       },
       {
         lead: "Votre code reste local.",
-        rest: "Ni télémétrie ni relais hébergé dans cette version.",
+        rest: "Les données d'usage ne contiennent jamais de code et se coupent d'un seul réglage.",
       },
       {
         lead: "La vitesse est une fonctionnalité.",

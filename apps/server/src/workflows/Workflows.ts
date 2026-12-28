@@ -1,4 +1,5 @@
 import {
+  type OrchestrationV2LinkOrigin,
   type WorkflowCounts,
   type WorkflowHook,
   WorkflowQuestion,
@@ -90,6 +91,12 @@ export class Workflows extends Context.Service<
         readonly version?: number;
         /** What a new run is about. A start that finds its run already there leaves it be. */
         readonly subject?: WorkflowStore.ReferenceInput;
+        /** The run whose step starts this one. It works for whom that run works. */
+        readonly startedBy?: string;
+        /** The linked environment it works for. Revoking that link cancels it. */
+        readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+        /** The hook a request came in through. The run is refused once its token has changed. */
+        readonly hook?: { readonly hookId: string; readonly token: string };
       },
     ) => Effect.Effect<{ readonly runId: string }, WorkflowError>;
     /**
@@ -131,6 +138,8 @@ export class Workflows extends Context.Service<
     /** Run a paused run's failed step again. */
     readonly resume: (runId: string) => Effect.Effect<void, WorkflowError>;
     readonly cancel: (runId: string, reason?: string) => Effect.Effect<void, WorkflowError>;
+    /** Cancel every run that works for a revoked link. The sweep does it too. */
+    readonly cancelForRevokedLinks: Effect.Effect<void>;
     /**
      * End a run's open question unanswered, as its timeout would: its `ask` returns `None` and the
      * run goes on. `not_open` when the question was answered, timed out or never asked.
@@ -239,6 +248,7 @@ export const disabled = Workflows.of({
   answer: refuse,
   resume: refuse,
   cancel: refuse,
+  cancelForRevokedLinks: Effect.void,
   withdraw: refuse,
   get: Effect.fn("Workflows.get")(function* (runId) {
     return yield* new WorkflowRunNotFoundError({ runId });

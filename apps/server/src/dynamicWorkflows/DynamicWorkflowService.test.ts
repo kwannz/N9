@@ -13,6 +13,7 @@ import {
   ProviderInstanceId,
   RuntimeMode,
   type OrchestrationV2ServerCommand,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   ThreadId,
@@ -125,6 +126,7 @@ const shellOf = (input: {
   readonly workspaceRoot: string;
   readonly worktreePath?: string | null;
   readonly ultracode?: boolean;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
 }): OrchestrationV2ThreadShell =>
   ({
     id: ThreadId.make(input.threadId),
@@ -141,10 +143,13 @@ const shellOf = (input: {
     branch: "main",
     worktreePath: input.worktreePath === undefined ? input.workspaceRoot : input.worktreePath,
     activeProviderThreadId: null,
+    ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
     deletedAt: null,
   }) as never;
 
 interface HarnessOptions {
+  /** 发起线程由这条机器关联启动。 */
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
   readonly runtimeMode?: RuntimeMode;
   readonly enabled?: boolean;
   readonly providerDriver?: string;
@@ -176,6 +181,7 @@ interface HarnessOptions {
 
 interface Harness {
   readonly service: Service;
+  readonly sql: SqlClient.SqlClient;
   readonly state: AgentState;
   readonly enabled: Ref.Ref<boolean>;
   readonly workspaceRoot: string;
@@ -284,6 +290,7 @@ const withHarness = <A, E>(
         ? { worktreePath: NodePath.join(workspaceRoot, "removed-worktree") }
         : {}),
       ...(options.ultracode === undefined ? {} : { ultracode: options.ultracode }),
+      ...(options.linkOrigin === undefined ? {} : { linkOrigin: options.linkOrigin }),
     });
     const agents = WorkflowAgents.of({
       start: (input: AgentStartInput) => {
@@ -487,6 +494,7 @@ const withHarness = <A, E>(
     );
     const harness: Harness = {
       service: undefined as never,
+      sql: undefined as never,
       state,
       enabled,
       workspaceRoot,
@@ -524,6 +532,7 @@ const withHarness = <A, E>(
       const withService: Harness = {
         ...harness,
         service,
+        sql,
         insertRun: (row) => store.insertRun(row).pipe(Effect.orDie),
         childThreadsOf: (runId) =>
           store.readRun(runId).pipe(
@@ -684,6 +693,107 @@ it.live("stops every child thread it started", () =>
       assert.deepStrictEqual(h.state.interrupts.sort(), ["child-1", "child-2"]);
       const detail = yield* h.service.get({ runId: started.runId });
       assert.strictEqual(detail.run.status, "stopped");
+    }),
+  ),
+);
+
+it.live("stops the runs of a thread whose link was revoked, and no others", () => {
+  const linkOrigin = { sessionId: "session:desk", label: "Desk", access: "auto" as const };
+  return withHarness({ linkOrigin }, (h) =>
+    Effect.gen(function* () {
+      const { sql } = h;
+      yield* sql`CREATE TABLE auth_sessions (session_id TEXT, revoked_at TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)`;
+      yield* sql`
+        CREATE TABLE orchestration_v2_projection_messages
+          (thread_id TEXT, role TEXT, updated_at TEXT, payload_json TEXT)
+      `;
+      yield* sql`INSERT INTO auth_sessions VALUES ('session:desk', NULL)`;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads VALUES
+          ('parent-1', ${JSON.stringify({ linkOrigin })}), ('parent-own', '{}')
+      `;
+      h.state.resultMode = "hold";
+      const started = yield* startInline(h.service, script(["one", "two"]));
+      const first = yield* Queue.take(h.state.startQueue);
+      assert.deepStrictEqual(first.link, {
+        origin: linkOrigin,
+        caller: { threadId: ThreadId.make("parent-1") },
+      });
+      for (const [runId, parentThreadId] of [
+        ["run-asking", "parent-1"],
+        ["run-own", "parent-own"],
+      ] as const)
+        yield* h.insertRun(
+          previousProcessRun({ runId, parentThreadId, status: "awaiting_approval" }),
+        );
+      const statuses = Effect.forEach([started.runId, "run-asking", "run-own"], (runId) =>
+        h.service.get({ runId }).pipe(Effect.map(({ run }) => run.status)),
+      );
+
+      yield* h.service.stopForRevokedLinks;
+      assert.deepStrictEqual(yield* statuses, [
+        "running",
+        "awaiting_approval",
+        "awaiting_approval",
+      ]);
+      yield* sql`UPDATE auth_sessions SET revoked_at = '2026-06-01'`;
+      yield* h.service.stopForRevokedLinks;
+      assert.deepStrictEqual(yield* statuses, ["stopped", "stopped", "awaiting_approval"]);
+      assert.deepStrictEqual(h.state.interrupts, ["child-1"]);
+      assert.lengthOf(h.state.starts, 1);
+    }),
+  );
+});
+
+it.live("stops every other run of a revoked link when one run's thread cannot be read", () =>
+  withHarness({}, (h) =>
+    Effect.gen(function* () {
+      const { sql } = h;
+      yield* sql`CREATE TABLE auth_sessions (session_id TEXT, revoked_at TEXT)`;
+      yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)`;
+      yield* sql`
+        CREATE TABLE orchestration_v2_projection_messages
+          (thread_id TEXT, role TEXT, updated_at TEXT, payload_json TEXT)
+      `;
+      yield* sql`INSERT INTO auth_sessions VALUES ('session:desk', '2026-06-01')`;
+      const payload = JSON.stringify({ linkOrigin: { sessionId: "session:desk", label: "Desk" } });
+      const rows = [0, 1, 2, 3];
+      for (const broken of rows) {
+        const name = (index: number) => `${broken}-${index}`;
+        for (const index of rows) {
+          // SQLite refuses to read a value out of the broken one's JSON.
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads
+            VALUES (${`parent-${name(index)}`}, ${index === broken ? "{" : payload})
+          `;
+          yield* h.insertRun(
+            previousProcessRun({
+              runId: `run-${name(index)}`,
+              parentThreadId: `parent-${name(index)}`,
+              status: "awaiting_approval",
+            }),
+          );
+        }
+        const statuses = Effect.forEach(rows, (index) =>
+          h.service.get({ runId: `run-${name(index)}` }).pipe(Effect.map(({ run }) => run.status)),
+        );
+        yield* h.service.stopForRevokedLinks;
+        assert.deepStrictEqual(
+          yield* statuses,
+          rows.map((index) => (index === broken ? "awaiting_approval" : "stopped")),
+        );
+        // Once it can be read again, the next pass stops it too.
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads SET payload_json = ${payload}
+          WHERE thread_id = ${`parent-${name(broken)}`}
+        `;
+        yield* h.service.stopForRevokedLinks;
+        assert.deepStrictEqual(
+          yield* statuses,
+          rows.map(() => "stopped"),
+        );
+      }
     }),
   ),
 );

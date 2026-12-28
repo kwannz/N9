@@ -58,6 +58,7 @@ import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
+import { ProjectFolderTrustSettings } from "./ProjectFolderTrustSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
 import {
   defaultProjectIcon,
@@ -725,12 +726,13 @@ function ProjectDetail({
         <FoldedSettingsSection
           id={`project-advanced-${group.projectKey}`}
           title={gt`Advanced`}
-          summary={gt`Actions, repositories, and worktree layout`}
+          summary={gt`Actions, repositories, worktree layout, and folder trust`}
           headerPlacement="outside"
         >
           <ProjectActionsSettings />
           <ProjectRepositoriesSettings members={group.memberProjects} />
           <ProjectWorktreeLayoutSettings members={group.memberProjects} />
+          <ProjectFolderTrustSettings members={group.memberProjects} />
         </FoldedSettingsSection>
         {checkoutChoices}
         <SettingsSection title={gt`Danger`}>

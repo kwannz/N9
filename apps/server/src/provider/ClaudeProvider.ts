@@ -375,6 +375,24 @@ function spawnClaudeProbeOffThread({ command, args, cwd, env, signal }: ClaudeSp
 
 const CLAUDE_CAPABILITIES_PROBE_SETTINGS = { disableAllHooks: true };
 
+/** Each names a command Claude Code runs to sign in, and a repository can commit all of them. */
+const CLAUDE_SIGN_IN_COMMANDS_OFF = {
+  apiKeyHelper: "",
+  awsAuthRefresh: "",
+  awsCredentialExport: "",
+  customHeadersHelper: "",
+  gcpAuthRefresh: "",
+  otelHeadersHelper: "",
+  proxyAuthHelper: "",
+};
+
+// Opening a composer starts this scan before anybody sends a message, and Claude Code asks for no
+// trust when the SDK starts it. The scan only lists slash commands, which needs no sign-in.
+const CLAUDE_WORKSPACE_PROBE_SETTINGS = {
+  ...CLAUDE_CAPABILITIES_PROBE_SETTINGS,
+  ...CLAUDE_SIGN_IN_COMMANDS_OFF,
+};
+
 export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly executablePath: string;
   readonly abortController: AbortController;
@@ -383,6 +401,9 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
   readonly managedMcpConfig: boolean;
   readonly spawnVia: LaunchedChild.Spawn | "launcher-thread" | undefined;
   readonly settingsFile?: string | undefined;
+  readonly settings?: typeof CLAUDE_CAPABILITIES_PROBE_SETTINGS;
+  /** `cwd` brings settings nobody trusted, so only the user's commands are listed. */
+  readonly untrustedFolder?: boolean;
 }): ClaudeQueryOptions {
   const { spawnVia } = input;
   return {
@@ -394,9 +415,11 @@ export function buildClaudeCapabilitiesProbeQueryOptions(input: {
     persistSession: false,
     pathToClaudeCodeExecutable: input.executablePath,
     abortController: input.abortController,
-    settingSources: [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
+    settingSources: input.untrustedFolder
+      ? ["user"]
+      : [...CLAUDE_CAPABILITIES_PROBE_SETTING_SOURCES],
     // Keep settings for slash-command discovery, but disable hooks so health checks do not run SessionStart repeatedly.
-    settings: input.settingsFile ?? CLAUDE_CAPABILITIES_PROBE_SETTINGS,
+    settings: input.settingsFile ?? input.settings ?? CLAUDE_CAPABILITIES_PROBE_SETTINGS,
     allowedTools: [],
     // Exclude filesystem MCP servers; omit strict mode when managed-mcp.json already excludes them and forbids the flag.
     mcpServers: {},
@@ -651,10 +674,10 @@ const readClaudeLaunchArgAuthEnv = Effect.fn("readClaudeLaunchArgAuthEnv")(funct
 
 const encodeClaudeProbeSettingsFile = Schema.encodeEffect(
   Schema.fromJsonString(
-    Schema.Struct({
-      disableAllHooks: Schema.Boolean,
-      env: Schema.Record(Schema.String, Schema.String),
-    }),
+    Schema.Record(
+      Schema.String,
+      Schema.Union([Schema.Boolean, Schema.String, Schema.Record(Schema.String, Schema.String)]),
+    ),
   ),
 );
 
@@ -664,6 +687,7 @@ const probeClaudeCapabilities = (
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
   includeStatus: boolean | "usageOnly" = true,
+  untrustedFolder = false,
 ) => {
   const includeUsage = includeStatus !== false;
   const includeSettings = includeStatus === true;
@@ -672,6 +696,10 @@ const probeClaudeCapabilities = (
     if (!abort.signal.aborted) abort.abort();
   });
   return Effect.gen(function* () {
+    const probeSettings =
+      includeStatus === false
+        ? CLAUDE_WORKSPACE_PROBE_SETTINGS
+        : CLAUDE_CAPABILITIES_PROBE_SETTINGS;
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
     const launchAuthEnv = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
     const executablePath = yield* resolveClaudeSdkExecutablePath(
@@ -699,7 +727,7 @@ const probeClaudeCapabilities = (
       yield* fileSystem.writeFileString(
         settingsFile,
         yield* encodeClaudeProbeSettingsFile({
-          ...CLAUDE_CAPABILITIES_PROBE_SETTINGS,
+          ...probeSettings,
           env: launchAuthEnv,
         }),
         { mode: 0o600 },
@@ -732,6 +760,8 @@ const probeClaudeCapabilities = (
             managedMcpConfig,
             spawnVia,
             settingsFile,
+            settings: probeSettings,
+            untrustedFolder,
           }),
         });
         const init = await q.initializationResult();
@@ -847,18 +877,26 @@ export const probeClaudeWorkspaceSnapshot = Effect.fn("probeClaudeWorkspaceSnaps
   machineSnapshot: ServerProvider,
   cwd: string,
   environment?: NodeJS.ProcessEnv,
+  trusted = true,
 ): Effect.fn.Return<
   ProviderWorkspaceSnapshot,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   if (!claudeSettings.enabled) return machineSnapshot;
-  const skills = yield* discoverClaudeSkills(claudeSettings, cwd, environment);
+  // The lists match what a session there can use.
+  const skills = yield* discoverClaudeSkills(
+    claudeSettings,
+    trusted ? cwd : undefined,
+    environment,
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   // A deleted worktree can never answer the probe. Pending would make clients rescan it forever.
   const cwdExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true));
   const probeResult = cwdExists
-    ? yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false).pipe(Effect.result)
+    ? yield* probeClaudeCapabilities(claudeSettings, environment, cwd, false, !trusted).pipe(
+        Effect.result,
+      )
     : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;

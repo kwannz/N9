@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { parseScopedThreadKey, scopedThreadKey } from "@n9tools/client-runtime/environment";
+import {
+  parseScopedThreadKey,
+  scopedThreadKey,
+  scopeThreadRef,
+} from "@n9tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@n9tools/client-runtime/state/entities";
 import { threadErrorText, visibilityParentKey } from "@n9tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@n9tools/contracts";
@@ -10,6 +14,7 @@ import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { PoppedOutThreadState } from "./ThreadPopoutHost";
+import { WorkspaceModeHost } from "./chat/WorkspaceModeHost";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -190,6 +195,8 @@ export function ThreadRouteView({
   }, [background, bootstrapComplete, navigate, navigating, renderState, target]);
 
   let view: React.ReactNode = null;
+  // A ChatView and the thread whose workspace mode decides whether it shows.
+  let conversation: { threadRef: ScopedThreadRef; chat: React.ReactElement } | null = null;
   let redirect: React.ReactNode = null;
   if (target.kind === "draft") {
     if (
@@ -201,16 +208,19 @@ export function ThreadRouteView({
       // A draft whose thread is already live and hidden (mid-promotion): never mount it.
       redirect = <Navigate to="/" replace />;
     } else if (draftSession) {
-      view = (
-        <ChatView
-          key={target.draftId}
-          draftId={target.draftId}
-          environmentId={draftSession.environmentId}
-          threadId={draftSession.threadId}
-          routeKind="draft"
-          forceExpandedMobileComposer
-        />
-      );
+      conversation = {
+        threadRef: scopeThreadRef(draftSession.environmentId, draftSession.threadId),
+        chat: (
+          <ChatView
+            key={target.draftId}
+            draftId={target.draftId}
+            environmentId={draftSession.environmentId}
+            threadId={draftSession.threadId}
+            routeKind="draft"
+            forceExpandedMobileComposer
+          />
+        ),
+      };
     } else if (draftRedirect && hiddenKeys.has(threadKey(draftRedirect))) {
       // Back to a promoted draft whose thread is now hidden: never mount it.
       redirect = <Navigate to="/" replace />;
@@ -225,14 +235,17 @@ export function ThreadRouteView({
       );
     } else if (draftRedirect) {
       // Same slot and key as the server route renders, so the swap keeps this instance.
-      view = (
-        <ChatView
-          key={target.draftId}
-          environmentId={draftRedirect.environmentId}
-          threadId={draftRedirect.threadId}
-          routeKind="server"
-        />
-      );
+      conversation = {
+        threadRef: draftRedirect,
+        chat: (
+          <ChatView
+            key={target.draftId}
+            environmentId={draftRedirect.environmentId}
+            threadId={draftRedirect.threadId}
+            routeKind="server"
+          />
+        ),
+      };
       redirect = (
         <Navigate
           to="/$environmentId/$threadId"
@@ -255,13 +268,22 @@ export function ThreadRouteView({
   } else if (poppedOut) {
     view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+    conversation = {
+      threadRef: target.threadRef,
+      chat: (
+        <ChatView
+          key={nextHandoffKey?.key}
+          environmentId={target.threadRef.environmentId}
+          threadId={target.threadRef.threadId}
+          routeKind="server"
+        />
+      ),
+    };
+  }
+
+  if (conversation !== null) {
     view = (
-      <ChatView
-        key={nextHandoffKey?.key}
-        environmentId={target.threadRef.environmentId}
-        threadId={target.threadRef.threadId}
-        routeKind="server"
-      />
+      <WorkspaceModeHost threadRef={conversation.threadRef}>{conversation.chat}</WorkspaceModeHost>
     );
   }
 

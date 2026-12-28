@@ -18,6 +18,7 @@ import {
   TurnItemId,
 } from "@n9tools/contracts";
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -37,6 +38,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { importedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -201,6 +203,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
+  const digest = yield* Digest.Digest;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
   );
@@ -727,12 +730,9 @@ const make = Effect.gen(function* () {
         : extras.some((extra) => extra.commit !== null && extra.lfs)
           ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
           : "";
+      const source = { environmentId: hereId, threadId, handoffId: handoff.handoffId };
       const importArgs = {
-        source: {
-          environmentId: hereId,
-          threadId,
-          handoffId: handoff.handoffId,
-        },
+        source,
         projectId,
         title: thread.title,
         modelSelection: thread.modelSelection,
@@ -773,13 +773,29 @@ const make = Effect.gen(function* () {
       }
       const reply = yield* Effect.result(importThere);
       if (reply._tag === "Success") return reply.success;
-      if (reply.failure.code !== "orchestration_error") {
-        // A retried import returns the thread an earlier one created, so a refusal means none landed.
+      if (handoff.confirmingImport !== true && reply.failure.code !== "orchestration_error") {
+        // Refused the first time it was sent, so nothing landed.
         uncertain = false;
         return yield* fromRemote(reply.failure);
       }
       uncertain = true;
-      return yield* importThere.pipe(Effect.mapError(() => fromRemote(reply.failure)));
+      const retried =
+        reply.failure.code === "orchestration_error" ? yield* Effect.result(importThere) : reply;
+      if (retried._tag === "Success") return retried.success;
+      if (retried.failure.code !== "orchestration_error") {
+        // A later refusal can be about the link, expired or made again since, while an earlier
+        // try landed. Only the other machine's own word on the thread frees this copy.
+        const there = yield* importedThreadId(source).pipe(
+          Effect.provideService(Digest.Digest, digest),
+        );
+        const found = yield* Effect.result(
+          forwarding.readThread(scope, handoff.environmentId, { threadId: there, limit: 1 }),
+        );
+        if (found._tag === "Success") return { threadId: there };
+        if (found.failure.code === "thread_not_found") uncertain = false;
+        return yield* fromRemote(retried.failure);
+      }
+      return yield* fromRemote(reply.failure);
     }).pipe(Effect.scoped, Effect.result);
     if (result._tag === "Failure") {
       if (uncertain) return yield* result.failure;

@@ -15,6 +15,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@n9tools/contracts";
+import { serverTextLabel } from "@n9tools/client-runtime/contract-labels";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
@@ -545,7 +546,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       >
         {!warning ? (
           <p className="ms-7.5 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80">
-            {item.failure.message}
+            {serverTextLabel(item.failure.message, m)}
           </p>
         ) : null}
         {verificationUrl !== undefined ? (

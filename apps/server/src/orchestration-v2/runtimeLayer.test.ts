@@ -4484,6 +4484,68 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
           "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nThis step's reply.",
         branch: "workflow/reply",
       });
+
+      // A turn that died says why, so the step can: "failed" alone hides an empty balance.
+      const failed = RunId.make(`${threadId}:run:3`);
+      const failedNode = NodeId.make(`${failed}:node`);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${failed}:run`),
+            type: "run.updated",
+            threadId,
+            runId: failed,
+            occurredAt: now,
+            payload: {
+              ...run,
+              id: failed,
+              ordinal: 3,
+              userMessageId: MessageId.make(`${failed}:prompt`),
+              rootNodeId: failedNode,
+              activeAttemptId: null,
+              status: "failed",
+            },
+          },
+          {
+            id: EventId.make(`${failed}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: failed,
+            nodeId: failedNode,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${failed}:error`),
+              threadId,
+              runId: failed,
+              nodeId: failedNode,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 300,
+              status: "failed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "provider_error",
+                message: "HTTP 402: insufficient balance",
+                resetAt: null,
+                code: null,
+                retryable: null,
+              },
+            },
+          },
+        ],
+      });
+      const died = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.result({ threadId, turnId: failed });
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+      assert.equal(died.ending, "failed");
+      assert.equal(died.detail, "HTTP 402: insufficient balance");
     }),
   );
 
