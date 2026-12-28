@@ -391,9 +391,9 @@ function ConnectedSidebarBotCard({ environmentId }: { readonly environmentId: En
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
     m,
   );
-  const removeBot = useAtomCommand(botEnvironment.remove, { reportFailure: false });
-  const archiveRoom = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
-  const deleteRoom = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
+  const removeBot = useAtomCommand(botEnvironment.remove);
+  const archiveRoom = useAtomCommand(roomEnvironment.archive);
+  const deleteRoom = useAtomCommand(roomEnvironment.delete);
   const canDeleteBot = useAtomValue(
     botEnvironment.remove?.permissionAtom?.(environmentId) ?? ALWAYS_ALLOWED,
   );

@@ -267,10 +267,28 @@ const makeRoomSummary = (): RoomSummary =>
       handoffCount: 0,
       pending: [
         {
-          deliveryId: MessageId.make("del:1"),
+          deliveryId: MessageId.make("del:proposal-current"),
+          status: "proposal",
+          epoch: 1,
           targetMemberId: RoomMemberId.make("rmi:scout"),
           senderMemberId: RoomMemberId.make("human"),
-          text: "Review PR #42",
+          text: '<room-data-0123456789abcdef author="Scout" room="Alpha Room" kind="tell">\nReview PR #42\n</room-data-0123456789abcdef>',
+        },
+        {
+          deliveryId: MessageId.make("del:queued-pending"),
+          status: "pending",
+          epoch: 1,
+          targetMemberId: RoomMemberId.make("rmi:scout"),
+          senderMemberId: RoomMemberId.make("human"),
+          text: "Queued delivery must not count as approval",
+        },
+        {
+          deliveryId: MessageId.make("del:stale-epoch"),
+          status: "proposal",
+          epoch: 0,
+          targetMemberId: RoomMemberId.make("rmi:scout"),
+          senderMemberId: RoomMemberId.make("human"),
+          text: "Stale epoch proposal must be ignored",
         },
       ],
       openAsks: [],
@@ -333,10 +351,18 @@ describe("BotSettingsView", () => {
       <BotSettingsView environmentId={environmentId} botId={botId} />,
     );
 
-    // Top status bar & aggregated approvals bar
+    // Top status bar & aggregated approvals bar (only current-epoch status=proposal + thread runtime request)
     await expect.element(page.getByText("Update available")).toBeVisible();
     await expect.element(page.getByTestId("bot-pending-approvals")).toBeVisible();
     await expect.element(page.getByText("2 approvals waiting for you")).toBeVisible();
+    await expect.element(page.getByText("Alpha Room: Review PR #42")).toBeVisible();
+    await expect.element(page.getByText(/room-data-/)).not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("Queued delivery must not count as approval"))
+      .not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("Stale epoch proposal must be ignored"))
+      .not.toBeInTheDocument();
 
     // Edit name and save via bots.update
     const nameInput = page.getByLabelText("Name");
@@ -371,6 +397,93 @@ describe("BotSettingsView", () => {
         input: { botId, mode: "soft", removeFromRooms: true },
       },
     });
+  });
+
+  it("ignores non-proposal and stale-epoch pending entries, disables Remove for legacy rooms, and preserves unsaved drafts across updatedAt refreshes", async () => {
+    const legacyRoomId = RoomId.make("room:legacy-unbound");
+    state.bot = makeBot({ templateUpgradeAvailable: false });
+    state.rooms = [
+      {
+        room: {
+          id: legacyRoomId,
+          name: "Legacy Unbound Room",
+          projectId,
+          folders: [],
+          hostThreadId: null,
+          projectBinding: "legacy",
+          replyPolicy: "mentions",
+          handoffLimit: 4,
+          archivedAt: null,
+          paused: false,
+        },
+        members: [
+          {
+            kind: "bot",
+            memberId: RoomMemberId.make("rmi:scout-legacy"),
+            instanceId: RoomMemberInstanceId.make("rmi:scout-legacy"),
+            botId: BotId.make(botId),
+            sourceBotId: BotId.make(botId),
+            name: "Scout",
+            status: "active",
+            threadId: null,
+            threads: [],
+          },
+        ],
+        state: {
+          epoch: 2,
+          paused: false,
+          stopReason: null,
+          handoffCount: 0,
+          pending: [
+            {
+              deliveryId: MessageId.make("del:only-pending"),
+              status: "pending",
+              epoch: 2,
+              targetMemberId: RoomMemberId.make("rmi:scout-legacy"),
+              senderMemberId: RoomMemberId.make("human"),
+              text: "Ordinary queued message",
+            },
+            {
+              deliveryId: MessageId.make("del:old-proposal"),
+              status: "proposal",
+              epoch: 1,
+              targetMemberId: RoomMemberId.make("rmi:scout-legacy"),
+              senderMemberId: RoomMemberId.make("human"),
+              text: "Old epoch proposal",
+            },
+          ],
+          openAsks: [],
+          openTells: [],
+        },
+      } as unknown as RoomSummary,
+    ];
+    state.templates = [];
+    state.snapshot = { projects: [], threads: [], archivedThreads: [] };
+    state.canUpdate = true;
+    state.calls = [];
+
+    await using screen = await render(
+      <BotSettingsView environmentId={environmentId} botId={botId} />,
+    );
+
+    // No valid approvals should be shown when pending only has status=pending or stale epoch proposals.
+    await expect.element(page.getByTestId("bot-pending-approvals")).not.toBeInTheDocument();
+
+    // Edit Name without saving, then simulate a background bot.updatedAt bump (e.g. session rotation).
+    const nameInput = page.getByLabelText("Name");
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Scout Unsaved Draft");
+    state.bot = makeBot({
+      templateUpgradeAvailable: false,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
+    await screen.rerender(<BotSettingsView environmentId={environmentId} botId={botId} />);
+    await expect.element(page.getByLabelText("Name")).toHaveValue("Scout Unsaved Draft");
+
+    // Legacy room cannot remove member in Rooms & Sessions.
+    await userEvent.click(page.getByRole("button", { name: "Rooms & Sessions" }));
+    await expect.element(page.getByText("Legacy Unbound Room")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Remove" })).toBeDisabled();
   });
 
   it("renders read-only state when update permission is missing", async () => {

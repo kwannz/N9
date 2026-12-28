@@ -35,6 +35,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as BotService from "./BotService.ts";
 import * as BotTemplateService from "./BotTemplateService.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
+import { IsolatedTurnSessionPort } from "../rooms/round/IsolatedTurnSessionPort.ts";
 import { CurrentCaller } from "../rooms/access/RoomManagementGuard.ts";
 
 const baseSpec: BotTemplateSpec = {
@@ -271,6 +272,8 @@ const makeHarness = (options?: {
     readonly cleared: Array<string>;
     readonly forgotten: Array<string>;
   };
+  readonly lockTracker?: Array<string>;
+  readonly stoppedIsolatedRooms?: Array<RoomId>;
   readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly providers?: ReadonlyArray<ServerProvider>;
 }) => {
@@ -280,6 +283,31 @@ const makeHarness = (options?: {
     ThreadManagementService.ThreadManagementService,
     fakeThreads.service as unknown as ThreadManagementService.ThreadManagementService["Service"],
   );
+  const writeLockLayer =
+    options?.lockTracker === undefined
+      ? RoomWriteLock.layer
+      : Layer.sync(RoomWriteLock.RoomWriteLock, () => {
+          const base = RoomWriteLock.makeRoomWriteLock();
+          return {
+            withRoomWrite: (lockKey, effect) =>
+              Effect.suspend(() => {
+                options.lockTracker!.push(lockKey);
+                return base.withRoomWrite(lockKey, effect);
+              }),
+          };
+        });
+  const isolatedSessionsLayers =
+    options?.stoppedIsolatedRooms === undefined
+      ? []
+      : [
+          Layer.succeed(IsolatedTurnSessionPort, {
+            stopSessionsForRoom: (roomId: RoomId) =>
+              Effect.sync(() => {
+                options.stoppedIsolatedRooms!.push(roomId);
+                return [];
+              }),
+          } as never),
+        ];
   const mcpLayers =
     options?.mcpTracker === undefined
       ? []
@@ -305,8 +333,9 @@ const makeHarness = (options?: {
         ];
   const shared = Layer.mergeAll(
     sqlite,
-    RoomWriteLock.layer,
+    writeLockLayer,
     threadsLayer,
+    ...isolatedSessionsLayers,
     ...mcpLayers,
     ServerSettings.layerTest(
       options?.settingsOverrides === undefined
@@ -3045,6 +3074,161 @@ describe("BotService", () => {
         expect(preview.autoAppliedFields).toEqual(["allowMcp"]);
         expect(preview.conflicts.map((conflict) => conflict.field)).toEqual(["persona"]);
         expect(preview.willRevokeMcp).toBe(true);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
+
+  it.effect(
+    "soft-delete acquires RoomWriteLock for active membership rooms in lexicographical order",
+    () => {
+      const lockTracker: Array<string> = [];
+      const harness = makeHarness({ lockTracker });
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const sql = yield* SqlClient.SqlClient;
+
+        yield* insertProject(sql);
+        const roomZ = RoomId.make("room:z-last");
+        const roomA = RoomId.make("room:a-first");
+        const roomM = RoomId.make("room:m-middle");
+        yield* insertRoom(sql, roomZ, "full-access", "thread:host-z");
+        yield* insertRoom(sql, roomA, "full-access", "thread:host-a");
+        yield* insertRoom(sql, roomM, "full-access", "thread:host-m");
+
+        const template = yield* templates.create({ name: "LockOrder", spec: baseSpec });
+        const bot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Ordered",
+          copySeedNotes: false,
+        });
+        // Add in unsorted order so lock ordering must sort explicitly.
+        yield* members.addBotMember({ roomId: roomZ, botId: bot.botId as BotId });
+        yield* members.addBotMember({ roomId: roomA, botId: bot.botId as BotId });
+        yield* members.addBotMember({ roomId: roomM, botId: bot.botId as BotId });
+
+        lockTracker.length = 0;
+        yield* bots.remove({ botId: bot.botId, mode: "soft", removeFromRooms: true });
+
+        expect(lockTracker).toEqual([`bot:${bot.botId}`, roomA, roomM, roomZ]);
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(CurrentCaller, makeOwnerCaller()),
+      );
+    },
+  );
+
+  it.effect(
+    "soft-delete commandId replay gates isolated-session stops and protects restored active Bots from MCP revocation",
+    () => {
+      const mcpTracker = {
+        revoked: [] as string[],
+        cleared: [] as string[],
+        forgotten: [] as string[],
+      };
+      const stoppedIsolatedRooms: Array<RoomId> = [];
+      const harness = makeHarness({ mcpTracker, stoppedIsolatedRooms });
+      return Effect.gen(function* () {
+        yield* runMigrations();
+        const templates = yield* BotTemplateService.BotTemplateService;
+        const bots = yield* BotService.BotService;
+        const members = yield* RoomMemberService.RoomMemberService;
+        const sql = yield* SqlClient.SqlClient;
+
+        yield* insertProject(sql);
+        const roomA = RoomId.make("room:replay-gate");
+        yield* insertRoom(sql, roomA, "full-access", "thread:host-replay");
+
+        const template = yield* templates.create({ name: "ReplayGuard", spec: baseSpec });
+        const bot = yield* bots.create({
+          templateId: template.templateId,
+          pinnedVersion: 1,
+          name: "Phoenix",
+          copySeedNotes: false,
+        });
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "standalone init",
+          projectId: ProjectId.make("proj:test"),
+        });
+        const memberA = yield* members.addBotMember({
+          roomId: roomA,
+          botId: bot.botId as BotId,
+        });
+        // Seed an active round where this member is the moderator so soft-delete cancels it.
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+            max_turns, turns_used, status, budget_state, pending_question, summary, stop_reason,
+            route_generation, epoch, lease_owner, lease_expires_at, heartbeat_at,
+            created_at, updated_at, ended_at
+          ) VALUES (
+            'round:old-1', ${roomA}, 1, 'moderated', ${memberA.instanceId},
+            4, 0, 'active', 'active', NULL, NULL, NULL,
+            0, 0, NULL, NULL, NULL,
+            '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+          )
+        `;
+
+        const cmdId = CommandId.make("cmd:bot-remove-replay-1");
+        yield* bots.remove({
+          botId: bot.botId,
+          mode: "soft",
+          removeFromRooms: true,
+          commandId: cmdId,
+        });
+        expect(stoppedIsolatedRooms).toEqual([roomA]);
+        expect(mcpTracker.revoked).toContain(sent.threadId);
+
+        // 1) Replay while still deleted & room still at same route_generation -> idempotent crash recovery still stops.
+        stoppedIsolatedRooms.length = 0;
+        mcpTracker.revoked.length = 0;
+        yield* bots.remove({
+          botId: bot.botId,
+          mode: "soft",
+          removeFromRooms: true,
+          commandId: cmdId,
+        });
+        expect(stoppedIsolatedRooms).toEqual([roomA]);
+        expect(mcpTracker.revoked).toContain(sent.threadId);
+
+        // 2) Room moves on (route_generation bumped + new active round) AND Bot is restored to active.
+        yield* sql`
+          UPDATE rooms SET route_generation = route_generation + 1 WHERE room_id = ${roomA}
+        `;
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+            max_turns, turns_used, status, budget_state, pending_question, summary, stop_reason,
+            route_generation, epoch, lease_owner, lease_expires_at, heartbeat_at,
+            created_at, updated_at, ended_at
+          ) VALUES (
+            'round:new-2', ${roomA}, 2, 'moderated', NULL,
+            4, 0, 'active', 'active', NULL, NULL, NULL,
+            2, 0, NULL, NULL, NULL,
+            '2026-01-01T00:01:00.000Z', '2026-01-01T00:01:00.000Z', NULL
+          )
+        `;
+        const restored = yield* bots.restore({ botId: bot.botId });
+        expect(restored.status).toBe("active");
+
+        stoppedIsolatedRooms.length = 0;
+        mcpTracker.revoked.length = 0;
+        yield* bots.remove({
+          botId: bot.botId,
+          mode: "soft",
+          removeFromRooms: true,
+          commandId: cmdId,
+        });
+        // Replay MUST NOT kill the newer room round or revoke MCP on the restored active Bot's standalone thread.
+        expect(stoppedIsolatedRooms).toEqual([]);
+        expect(mcpTracker.revoked).not.toContain(sent.threadId);
       }).pipe(
         Effect.provide(harness.layer),
         Effect.provideService(CurrentCaller, makeOwnerCaller()),

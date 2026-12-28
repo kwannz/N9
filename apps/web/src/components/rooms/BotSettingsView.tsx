@@ -2,6 +2,8 @@
 // 边界：只读 bots.get / rooms.list / botTemplates.list / scheduledTasksLive，写操作经 bots.update / bots.rotateSession / bots.remove / bots.restore / bots.upgrade / rooms.removeMemberInstance / rooms.acceptPending。
 // 不变量：未保存草稿按 environmentId+botId 隔离；无写权限或已删 Bot 时整页只读；保存身份与模型变更后自动刷新关联房间。
 import {
+  roomEnvelopePayload,
+  roomProjectBinding,
   type Bot,
   type EnvironmentId,
   type ModelSelection,
@@ -300,7 +302,7 @@ export function BotSettingsView(props: {
     includeProjectEnabledInstances: true,
   });
   const savedDraft = identityDraftFromBot(bot, modelChoices);
-  const draftScopeKey = `${props.environmentId}:${bot.botId}:${bot.updatedAt}`;
+  const draftScopeKey = `${props.environmentId}:${bot.botId}`;
   const draft = draftState?.key === draftScopeKey ? draftState.draft : savedDraft;
   const updateDraft = (patch: Partial<BotIdentityDraft>) => {
     setSaveMessage(null);
@@ -370,6 +372,7 @@ export function BotSettingsView(props: {
   }> = [];
   for (const { summary, member } of activeJoinedRooms) {
     for (const pending of summary.state.pending) {
+      if (pending.status !== "proposal" || pending.epoch !== summary.state.epoch) continue;
       if (
         pending.targetMemberId === member.memberId ||
         pending.senderMemberId === member.memberId
@@ -378,7 +381,7 @@ export function BotSettingsView(props: {
           roomId: summary.room.id,
           roomName: summary.room.name,
           deliveryId: pending.deliveryId,
-          summaryText: pending.text,
+          summaryText: roomEnvelopePayload(pending.text),
         });
       }
     }
@@ -1100,6 +1103,7 @@ export function BotSettingsView(props: {
                     const sessionState = roomMemberSessionState(member, snapshot);
                     const overrides = memberOverridesSummary(member, m);
                     const roomArchived = summary.room.archivedAt !== null;
+                    const projectBound = roomProjectBinding(summary.room) === "project";
                     return (
                       <li
                         key={`${summary.room.id}:${member.instanceId}`}
@@ -1142,7 +1146,7 @@ export function BotSettingsView(props: {
                                 type="button"
                                 size="compact"
                                 variant="destructive-outline"
-                                disabled={!canRemoveMember}
+                                disabled={!canRemoveMember || !projectBound}
                                 onClick={() =>
                                   void removeFromRoom(
                                     summary.room.id,
@@ -1361,7 +1365,10 @@ export function BotSettingsView(props: {
           open={upgradeOpen}
           onOpenChange={setUpgradeOpen}
           canUpgrade={canUpgrade && !isDeleted}
-          onUpgraded={() => roomsQuery.refresh()}
+          onUpgraded={() => {
+            setDraftState(null);
+            roomsQuery.refresh();
+          }}
         />
       ) : null}
     </div>

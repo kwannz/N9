@@ -643,12 +643,10 @@ function ConnectedRooms(props: {
   const canRemoveMember = useAtomValue(
     roomEnvironment.removeMemberInstance?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const archiveRoomCommand = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
-  const unarchiveRoomCommand = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
-  const deleteRoomCommand = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
-  const removeMemberCommand = useAtomCommand(roomEnvironment.removeMemberInstance, {
-    reportFailure: false,
-  });
+  const archiveRoomCommand = useAtomCommand(roomEnvironment.archive);
+  const unarchiveRoomCommand = useAtomCommand(roomEnvironment.unarchive);
+  const deleteRoomCommand = useAtomCommand(roomEnvironment.delete);
+  const removeMemberCommand = useAtomCommand(roomEnvironment.removeMemberInstance);
   // A refresh keeps the list it has: replacing the room would drop its open panel and drafts.
   const listLoading = listQuery.isPending && listQuery.data === null;
   const rooms = listQuery.data?.rooms ?? [];
