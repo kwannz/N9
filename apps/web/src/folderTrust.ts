@@ -1,6 +1,7 @@
 // 职责：发消息前问一次“是否信任这个文件夹”，把待回答的问题交给对话框，把回答交给服务端。
 // 边界：只负责问；没问到、读不到或答不信任都照常发送，由服务端决定加载什么。
-// 不变量：只有该 Agent 会加载的配置存在且从未回答过才问；同一文件夹的回答记在服务端，换设备也不再问。
+// 不变量：只有该 Agent 会加载的配置存在且从未回答过才问；同一文件夹的回答记在服务端，换设备也不再问；
+// 读取有时间上限，超时等同没读到，不记成已回答。
 import { runAtomCommand, squashAtomCommandFailure } from "@n9tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
@@ -29,6 +30,9 @@ export interface FolderTrustState {
   readonly request: FolderTrustRequest | null;
   readonly open: boolean;
 }
+
+/** A server that does not reply must not hold a send; it withholds untrusted settings by itself. */
+const READ_LIMIT_MS = 3_000;
 
 let state: FolderTrustState = { request: null, open: false };
 let resolvePending: ((answer: FolderTrustAnswer) => void) | null = null;
@@ -116,6 +120,14 @@ const liveServer = (environmentId: EnvironmentId): FolderTrustServer => ({
   },
 });
 
+function withinReadLimit<T>(read: Promise<T>): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), READ_LIMIT_MS);
+  });
+  return Promise.race([read, limit]).finally(() => clearTimeout(timer));
+}
+
 /** Asks once whether agents may load what `cwds` bring, when `drivers` would load any of it. */
 export async function ensureFolderTrustAnswered(
   input: {
@@ -131,7 +143,7 @@ export async function ensureFolderTrustAnswered(
   const keyOf = (cwd: string) => [environmentId, cwd, ...drivers.toSorted()].join("\n");
   const cwds = [...new Set(input.cwds)].filter((cwd) => !settled.has(keyOf(cwd)));
   const reads = await Promise.all(
-    cwds.map(async (cwd) => ({ cwd, trust: await server.read(cwd) })),
+    cwds.map(async (cwd) => ({ cwd, trust: await withinReadLimit(server.read(cwd)) })),
   );
   const undecided = reads.flatMap(({ cwd, trust }) =>
     trust?.state === "undecided" &&

@@ -2,6 +2,7 @@
 // 边界：服务端以参数传入；真正不加载由服务端用例与断网容器验证。
 // 不变量：任何读不到、没权限、没人看的情况都放行发送，绝不替用户写下回答。
 import { EnvironmentId, type FolderTrust } from "@n9tools/contracts";
+import * as fc from "fast-check";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -14,6 +15,9 @@ import {
 const state = {
   canAnswer: true,
   folders: new Map<string, FolderTrust>(),
+  /** Folders the server never replies about, and ones whose read throws. */
+  silent: new Set<string>(),
+  broken: new Set<string>(),
   reads: 0,
   answers: [] as Array<{ readonly cwd: string; readonly trusted: boolean }>,
   refusal: undefined as string | undefined,
@@ -34,6 +38,8 @@ const ensure = (cwds: ReadonlyArray<string>, driver = "claudeAgent") =>
       canAnswer: state.canAnswer,
       read: async (cwd) => {
         state.reads++;
+        if (state.silent.has(cwd)) return new Promise<never>(() => {});
+        if (state.broken.has(cwd)) throw new Error("The connection broke");
         return state.folders.get(cwd);
       },
       save: async (cwd, trusted) => {
@@ -123,6 +129,53 @@ describe("asking whether to trust a folder", () => {
     await answer("trust");
     expect(await again).toEqual({ status: "proceed" });
     unmount();
+  });
+
+  it("never waits more than three seconds for the server, and asks it again on the next send", async () => {
+    const unmount = subscribeFolderTrustHost(() => {});
+    vi.useFakeTimers();
+    try {
+      const reply = fc.constantFrom("trusted", "unreadable", "silent");
+      await fc.assert(
+        fc.asyncProperty(fc.array(reply, { minLength: 1, maxLength: 4 }), async (replies) => {
+          const cwds = replies.map((kind) =>
+            folderWith(kind === "trusted" ? { state: "trusted", files } : undefined),
+          );
+          const silent = cwds.filter((_, index) => replies[index] === "silent");
+          for (const cwd of silent) state.silent.add(cwd);
+          let outcome: unknown;
+          const sent = ensure(cwds).then((value) => (outcome = value));
+          await vi.advanceTimersByTimeAsync(2_999);
+          expect(outcome).toEqual(silent.length === 0 ? { status: "proceed" } : undefined);
+          await vi.advanceTimersByTimeAsync(1);
+          expect(outcome).toEqual({ status: "proceed" });
+          await sent;
+          expect(vi.getTimerCount()).toBe(0);
+
+          // The server replies now. Only a folder it had answered for is taken as settled.
+          for (const cwd of silent) {
+            state.silent.delete(cwd);
+            state.folders.set(cwd, { folder: cwd, state: "undecided", files });
+          }
+          state.reads = 0;
+          const next = ensure(cwds);
+          if (silent.length > 0) await answer("trust");
+          expect(await next).toEqual({ status: "proceed" });
+          expect(state.reads).toBe(replies.filter((kind) => kind !== "trusted").length);
+          expect(state.answers.splice(0).map(({ cwd }) => cwd)).toEqual(silent);
+          expect(vi.getTimerCount()).toBe(0);
+        }),
+        { numRuns: 60, examples: [[["silent"]], [["trusted", "silent"]], [["trusted"]]] },
+      );
+
+      const broken = folderWith(undefined);
+      state.broken.add(broken);
+      await expect(ensure([broken])).rejects.toThrow("The connection broke");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
   });
 
   it("lets the send go on unasked when there is nothing to ask or nobody who may answer", async () => {
