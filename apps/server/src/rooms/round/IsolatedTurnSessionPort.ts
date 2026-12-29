@@ -1,11 +1,12 @@
 // 职责：为 Wave 1 group-engine 提供启动期强制的只读/无 MCP 隔离会话端口与 fail-closed 准入校验。
 // 边界：位于 ProviderAdapterRegistryV2 之上，在 openSession/spawn/MCP 签发之前拒绝非法策略或未认证驱动；复用 ThreadAccessPolicyPort 路径包含校验。
-// 不变量：仅允许显式认证驱动（当前仅 claudeAgent 且 supportsIsolatedReadOnly === true）启动隔离会话；mcpAllowed 必须为字面量 false；越界/UNC/symlink 路径一律拒绝。
+// 不变量：仅允许显式认证驱动（CERTIFIED_ISOLATED_MODERATOR_DRIVERS 且 supportsIsolatedReadOnly === true）启动隔离会话；mcpAllowed 必须为字面量 false；越界/UNC/symlink 路径一律拒绝。
 // oxlint-disable effecttsgo/node-builtin-import -- Pure absolute path & containment validation before adapter launch.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import {
+  CERTIFIED_ISOLATED_MODERATOR_DRIVERS,
   type IsolatedReadOnlyPolicy,
   MessageId,
   type ModelSelection,
@@ -45,9 +46,14 @@ import {
 
 const ISOLATED_READ_ONLY_ALLOWED_TOOLS = ["Read", "Glob", "Grep"] as const;
 
-const CERTIFIED_ISOLATED_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set([
-  ProviderDriverKind.make("claudeAgent"),
-]);
+const CERTIFIED_ISOLATED_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
+  CERTIFIED_ISOLATED_MODERATOR_DRIVERS.map((driver) => ProviderDriverKind.make(driver)),
+);
+
+const SUPPORTED_ISOLATED_DRIVERS_LABEL = CERTIFIED_ISOLATED_MODERATOR_DRIVERS.join(", ");
+
+const unsupportedDriverDetail = (driver: ProviderDriverKind, instanceId: ProviderInstanceId) =>
+  `Provider driver '${driver}' (instance '${instanceId}') does not support launch-enforced isolated read-only moderator sessions. Supported Lead drivers: ${SUPPORTED_ISOLATED_DRIVERS_LABEL}. Switch the Lead to a supported provider or use free_form / round_robin mode.`;
 
 export type IsolatedSessionPolicyFailureReason =
   | "mcp_allowed_not_false"
@@ -319,7 +325,7 @@ const assertDriverSupportsIsolatedSession = (input: {
         new IsolatedSessionUnsupportedDriverError({
           driver: input.driver,
           instanceId: input.instanceId,
-          detail: `Provider driver '${input.driver}' (instance '${input.instanceId}') is not certified for launch-enforced isolated read-only sessions.`,
+          detail: unsupportedDriverDetail(input.driver, input.instanceId),
         }),
       );
 
@@ -776,7 +782,7 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
         return yield* new IsolatedSessionUnsupportedDriverError({
           driver: metadata.driver,
           instanceId: request.modelSelection.instanceId,
-          detail: `Provider driver '${metadata.driver}' (instance '${request.modelSelection.instanceId}') is not certified for launch-enforced isolated read-only sessions.`,
+          detail: unsupportedDriverDetail(metadata.driver, request.modelSelection.instanceId),
         });
       }
     }

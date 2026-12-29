@@ -2,26 +2,38 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  MessageId,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2ProviderThread,
+  PositiveInt,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  ProviderThreadId,
   ProviderTurnId,
   RoomId,
   RoomMemberInstanceId,
   type RoomOrchestrationPolicy,
   ThreadId,
 } from "@n9tools/contracts";
+import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
+import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { makeRoomWriteLock } from "../RoomWriteLock.ts";
-import type {
-  IsolatedTurnRequest,
-  IsolatedTurnSessionPortShape,
+import {
+  type IsolatedTurnRequest,
+  type IsolatedTurnSessionPortShape,
+  makeIsolatedTurnSessionPort,
 } from "./IsolatedTurnSessionPort.ts";
 import {
   type LoadedRoomRoundContext,
@@ -1883,6 +1895,292 @@ describe("RoomRoundEngine stateful orchestration, r2-w1-01, GE-01, and fencing",
             (entry) => entry.threadId === ThreadId.make(`thread:${alpha.instanceId}`),
           ),
         );
+      }).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "runs moderated rounds with a certified Codex Lead, degrades cleanly on malformed JSON, and reports clear errors for unsupported Lead drivers",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writeLock = makeRoomWriteLock();
+        const codexMod: RoundActiveMember = {
+          ...makeMember("rmi:codex-lead", "CodexLead", "2026-03-01T00:00:00.000Z"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: "gpt-5.4",
+          },
+        };
+        const cursorMod: RoundActiveMember = {
+          ...makeMember("rmi:cursor-lead", "CursorLead", "2026-03-01T00:00:00.000Z"),
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("cursor"),
+            model: "cursor-fast",
+          },
+        };
+        const alpha = makeMember("rmi:alpha", "Alpha", "2026-03-01T00:00:01.000Z");
+
+        const codexRoomId = RoomId.make("room-codex-lead");
+        const cursorRoomId = RoomId.make("room-cursor-lead");
+        const codexOrch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: codexMod.instanceId,
+          maxTurnsPerRound: 2,
+        };
+        const cursorOrch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: cursorMod.instanceId,
+          maxTurnsPerRound: 2,
+        };
+        yield* insertTestRoom(sql, codexRoomId, codexOrch);
+        yield* insertTestRoom(sql, cursorRoomId, cursorOrch);
+
+        const codexReplies: Array<string> = [
+          JSON.stringify({
+            kind: "next_speaker",
+            instanceId: alpha.instanceId,
+            instruction: "Investigate test failure",
+          }),
+          JSON.stringify({
+            kind: "conclude",
+            summary: "Codex Lead concluded after Alpha responded.",
+          }),
+          "This is plain prose with no valid JSON decision.",
+          JSON.stringify({
+            kind: "conclude",
+            summary: "Recovered cleanly after malformed JSON.",
+          }),
+        ];
+        let codexReplyIndex = 0;
+        let cursorOpenCalls = 0;
+
+        const makeModeratorStubAdapter = (input: {
+          readonly driver: string;
+          readonly supportsIsolatedReadOnly?: true;
+          readonly onOpen?: () => void;
+          readonly nextReply: () => string;
+        }): ProviderAdapter.ProviderAdapterV2["Service"] => {
+          const driver = ProviderDriverKind.make(input.driver);
+          const instanceId = ProviderInstanceId.make(input.driver);
+          return ProviderAdapter.ProviderAdapterV2.of({
+            instanceId,
+            driver,
+            ...(input.supportsIsolatedReadOnly === true ? { supportsIsolatedReadOnly: true } : {}),
+            getCapabilities: () => Effect.die("unused"),
+            planSelectionTransition: () => Effect.die("unused"),
+            openSession: (openInput) =>
+              Effect.gen(function* () {
+                input.onOpen?.();
+                const now = yield* DateTime.now;
+                const eventsQueue =
+                  yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+                const providerSession = {
+                  id: openInput.providerSessionId,
+                  providerInstanceId: instanceId,
+                  driver,
+                  status: "ready",
+                  cwd: openInput.runtimePolicy.cwd ?? "/tmp",
+                  model: openInput.modelSelection.model,
+                  createdAt: now,
+                  updatedAt: now,
+                  lastError: null,
+                } as unknown as OrchestrationV2ProviderSession;
+                const providerThread = {
+                  id: ProviderThreadId.make(`pt:${openInput.providerSessionId}`),
+                  threadId: openInput.threadId,
+                  providerSessionId: openInput.providerSessionId,
+                  providerInstanceId: instanceId,
+                  driver,
+                  nativeThreadId: `native:${openInput.providerSessionId}`,
+                  status: "ready",
+                  createdAt: now,
+                  updatedAt: now,
+                } as unknown as OrchestrationV2ProviderThread;
+                return {
+                  instanceId,
+                  driver,
+                  providerSessionId: openInput.providerSessionId,
+                  providerSession,
+                  events: Stream.fromQueue(eventsQueue),
+                  ensureThread: () => Effect.succeed(providerThread),
+                  resumeThread: () => Effect.succeed(providerThread),
+                  startTurn: (turnInput) =>
+                    Effect.gen(function* () {
+                      const ts = yield* DateTime.now;
+                      yield* Queue.offer(eventsQueue, {
+                        type: "message.updated",
+                        driver,
+                        message: {
+                          id: MessageId.make(`reply:${turnInput.runId}`),
+                          threadId: turnInput.threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          role: "assistant",
+                          text: input.nextReply(),
+                          attachments: [],
+                          streaming: false,
+                          createdBy: "agent",
+                          creationSource: "provider",
+                          createdAt: ts,
+                          updatedAt: ts,
+                        },
+                      });
+                      yield* Queue.offer(eventsQueue, {
+                        type: "turn.terminal",
+                        driver,
+                        providerThreadId: providerThread.id,
+                        providerTurnId: ProviderTurnId.make(`turn:${turnInput.runId}`),
+                        runOrdinal: PositiveInt.make(1),
+                        status: "completed",
+                        failure: null,
+                        threadDisposition: "reusable",
+                      });
+                    }),
+                  steerTurn: () => Effect.void,
+                  interruptTurn: () => Effect.void,
+                  respondToRuntimeRequest: () => Effect.void,
+                  readThreadSnapshot: () => Effect.die("unused"),
+                  rollbackThread: () => Effect.die("unused"),
+                  forkThread: () => Effect.die("unused"),
+                } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+              }),
+          });
+        };
+
+        const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
+          Effect.provide(
+            ProviderAdapterRegistry.layerFromAdapters([
+              makeModeratorStubAdapter({
+                driver: "codex",
+                supportsIsolatedReadOnly: true,
+                nextReply: () => codexReplies[codexReplyIndex++] ?? "",
+              }),
+              makeModeratorStubAdapter({
+                driver: "cursor",
+                onOpen: () => {
+                  cursorOpenCalls += 1;
+                },
+                nextReply: () => "",
+              }),
+            ]),
+          ),
+        );
+        const isolatedSessions = yield* makeIsolatedTurnSessionPort(registry);
+        const dispatchedSpeakers: Array<RoundDispatchSpeakerInput> = [];
+        const moderatorOutcomes: Array<{ readonly kind: string; readonly text: string }> = [];
+
+        const engine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions,
+          callbacks: {
+            loadRoomContext: (roomId) =>
+              Effect.succeed(
+                roomId === codexRoomId
+                  ? {
+                      roomName: "Codex Lead Room",
+                      archived: false,
+                      paused: false,
+                      epoch: 0,
+                      routeGeneration: 0,
+                      orchestration: codexOrch,
+                      activeMembers: [codexMod, alpha],
+                      mountedReadRoots: [],
+                    }
+                  : {
+                      roomName: "Cursor Lead Room",
+                      archived: false,
+                      paused: false,
+                      epoch: 0,
+                      routeGeneration: 0,
+                      orchestration: cursorOrch,
+                      activeMembers: [cursorMod, alpha],
+                      mountedReadRoots: [],
+                    },
+              ),
+            readRoundMessages: () => Effect.succeed([]),
+            dispatchSpeakerTurn: (input) =>
+              Effect.sync(() => {
+                dispatchedSpeakers.push(input);
+                return {
+                  threadId: ThreadId.make(`thread:${input.instanceId}`),
+                  runId: `run-codex-mod-${dispatchedSpeakers.length}`,
+                };
+              }),
+            onModeratorOutcome: (outcome) =>
+              Effect.sync(() => {
+                moderatorOutcomes.push({ kind: outcome.kind, text: outcome.text });
+              }),
+          },
+        });
+
+        // 1. Codex Lead schedules Alpha, then concludes after Alpha completes.
+        const round1 = yield* engine.startRound({
+          roomId: codexRoomId,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-codex-1",
+          triggerAuthorName: "Alice",
+          triggerText: "Diagnose the regression",
+        });
+        assert.strictEqual(round1.status, "active");
+        assert.strictEqual(dispatchedSpeakers.length, 1);
+        assert.strictEqual(dispatchedSpeakers[0]?.instanceId, alpha.instanceId);
+
+        const terminal = yield* engine.onRunTerminal({
+          roomId: codexRoomId,
+          threadId: ThreadId.make(`thread:${alpha.instanceId}`),
+          runId: "run-codex-mod-1",
+          status: "completed",
+        });
+        assert.isTrue(terminal.handled);
+        assert.strictEqual(terminal.round?.status, "completed");
+        assert.strictEqual(terminal.round?.stopReason, "moderator_concluded");
+        assert.strictEqual(terminal.round?.summary, "Codex Lead concluded after Alpha responded.");
+        assert.deepStrictEqual(moderatorOutcomes, [
+          { kind: "conclude", text: "Codex Lead concluded after Alpha responded." },
+        ]);
+
+        // 2. Malformed JSON from Codex Lead degrades fail-closed without dispatching speakers or stranding the room.
+        const malformedRound = yield* engine.startRound({
+          roomId: codexRoomId,
+          triggerUtteranceNumber: 2,
+          triggerMessageId: "hu-codex-2",
+          triggerAuthorName: "Alice",
+          triggerText: "Next task",
+        });
+        assert.strictEqual(malformedRound.status, "failed");
+        assert.strictEqual(malformedRound.stopReason, "invalid_moderator_decision");
+        assert.isNull(malformedRound.leaseOwner);
+        assert.strictEqual(dispatchedSpeakers.length, 1);
+        assert.strictEqual(malformedRound.turns[0]?.status, "failed");
+        assert.include(malformedRound.turns[0]?.errorJson ?? "", "invalid_moderator_decision");
+
+        // Next human message starts a fresh round cleanly after malformed JSON degradation.
+        const recoveredRound = yield* engine.startRound({
+          roomId: codexRoomId,
+          triggerUtteranceNumber: 3,
+          triggerMessageId: "hu-codex-3",
+          triggerAuthorName: "Alice",
+          triggerText: "Retry task",
+        });
+        assert.strictEqual(recoveredRound.status, "completed");
+        assert.strictEqual(recoveredRound.summary, "Recovered cleanly after malformed JSON.");
+
+        // 3. Unsupported Lead driver (cursor) fails closed before openSession with a clear diagnostic.
+        const unsupportedRound = yield* engine.startRound({
+          roomId: cursorRoomId,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-cursor-1",
+          triggerAuthorName: "Alice",
+          triggerText: "Try cursor lead",
+        });
+        assert.strictEqual(unsupportedRound.status, "failed");
+        assert.strictEqual(unsupportedRound.stopReason, "unsupported_moderator_driver");
+        assert.strictEqual(cursorOpenCalls, 0);
+        assert.include(unsupportedRound.turns[0]?.errorJson ?? "", "claudeAgent");
+        assert.include(unsupportedRound.turns[0]?.errorJson ?? "", "codex");
       }).pipe(Effect.provide(testLayer)),
   );
 });

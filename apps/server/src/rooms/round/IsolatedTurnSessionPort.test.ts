@@ -320,11 +320,86 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
   );
 
   it.effect(
+    "admits certified codex adapters for both reply_only and read_only_scoped isolated turns",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-iso-codex-"));
+        const mountedDir = NodePath.join(tempDir, "mounted");
+        const subDir = NodePath.join(mountedDir, "sub");
+        NodeFS.mkdirSync(subDir, { recursive: true });
+        try {
+          const seenPolicies: Array<IsolatedReadOnlyPolicy | undefined> = [];
+          const codexAdapter = makeStubAdapter({
+            driver: "codex",
+            supportsIsolatedReadOnly: true,
+            replyText: '{"kind":"next_speaker","instanceId":"rmi:worker"}',
+            onOpenSession: (openInput) => {
+              seenPolicies.push(openInput.isolatedReadOnly);
+            },
+          });
+          const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2.pipe(
+            Effect.provide(ProviderAdapterRegistry.layerFromAdapters([codexAdapter])),
+          );
+          const port = yield* makeIsolatedTurnSessionPort(registry);
+
+          const replyResult = yield* port.runIsolatedTurn(
+            makeRequest({
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5.4",
+              },
+              policy: {
+                mode: "reply_only",
+                mcpAllowed: false,
+                allowedReadRoots: [],
+              },
+              mountedReadRoots: [],
+            }),
+          );
+          assert.strictEqual(replyResult.text, '{"kind":"next_speaker","instanceId":"rmi:worker"}');
+
+          const scopedResult = yield* port.runIsolatedTurn(
+            makeRequest({
+              attemptKey: "rr:round-iso-codex:1:moderator_decision:rmi:mod:1",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-5.4",
+              },
+              policy: {
+                mode: "read_only_scoped",
+                mcpAllowed: false,
+                allowedReadRoots: [subDir],
+              },
+              mountedReadRoots: [mountedDir],
+            }),
+          );
+          assert.strictEqual(
+            scopedResult.text,
+            '{"kind":"next_speaker","instanceId":"rmi:worker"}',
+          );
+          assert.deepStrictEqual(seenPolicies, [
+            {
+              mode: "reply_only",
+              mcpAllowed: false,
+              allowedReadRoots: [],
+            },
+            {
+              mode: "read_only_scoped",
+              mcpAllowed: false,
+              allowedReadRoots: [NodeFS.realpathSync(subDir)],
+            },
+          ]);
+        } finally {
+          NodeFS.rmSync(tempDir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
     "rejects every non-certified built-in and unknown driver with IsolatedSessionUnsupportedDriverError before openSession/spawn",
     () =>
       Effect.gen(function* () {
         const uncertifiedDrivers = [
-          "codex",
           "cursor",
           "grok",
           "opencode",
@@ -345,16 +420,23 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
             makeStubAdapter({
               driver,
               // Even if an uncertified driver falsely sets supportsIsolatedReadOnly, allowlist still blocks it.
-              ...(driver === "codex" ? { supportsIsolatedReadOnly: true as const } : {}),
+              ...(driver === "cursor" ? { supportsIsolatedReadOnly: true as const } : {}),
               onOpenSession: () => {
                 openSessionCalls += 1;
               },
             }),
           ),
-          // A claudeAgent adapter lacking supportsIsolatedReadOnly certification must also fail closed.
+          // Certified drivers lacking supportsIsolatedReadOnly certification must also fail closed.
           makeStubAdapter({
             driver: "claudeAgent",
             instanceId: "claude-uncertified",
+            onOpenSession: () => {
+              openSessionCalls += 1;
+            },
+          }),
+          makeStubAdapter({
+            driver: "codex",
+            instanceId: "codex-uncertified",
             onOpenSession: () => {
               openSessionCalls += 1;
             },
@@ -366,7 +448,7 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
         );
         const port = yield* makeIsolatedTurnSessionPort(registry);
 
-        for (const driver of [...uncertifiedDrivers, "claude-uncertified"]) {
+        for (const driver of [...uncertifiedDrivers, "claude-uncertified", "codex-uncertified"]) {
           const exit = yield* Effect.exit(
             port.runIsolatedTurn(
               makeRequest({
@@ -380,7 +462,12 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
           assert.isTrue(Exit.isFailure(exit), `driver ${driver} must be rejected`);
           if (Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail") {
             const err = exit.cause.reasons[0].error;
-            assert.instanceOf(err, IsolatedSessionUnsupportedDriverError, driver);
+            const isUnsupportedDriver = Schema.is(IsolatedSessionUnsupportedDriverError);
+            assert.isTrue(isUnsupportedDriver(err), driver);
+            if (isUnsupportedDriver(err)) {
+              assert.include(err.detail, "claudeAgent");
+              assert.include(err.detail, "codex");
+            }
           }
         }
 

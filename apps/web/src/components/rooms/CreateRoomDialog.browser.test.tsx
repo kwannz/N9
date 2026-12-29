@@ -47,6 +47,27 @@ const state = vi.hoisted(() => ({
     readonly title: string;
     readonly workspaceRoot?: string;
   }>,
+  bots: [] as ReadonlyArray<{
+    readonly botId: string;
+    readonly name: string;
+    readonly status: "active" | "deleted";
+    readonly baseline: {
+      readonly defaultModel: { readonly instanceId: string; readonly model: string };
+    };
+    readonly overrides: {
+      readonly defaultModel?:
+        | { readonly mode: "inherit" }
+        | {
+            readonly mode: "override";
+            readonly value: { readonly instanceId: string; readonly model: string };
+          };
+    };
+  }>,
+  addBotCalls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
+  updateOrchestrationCalls: [] as Array<{
+    readonly environmentId: string;
+    readonly input: unknown;
+  }>,
   refreshCalls: [] as Array<unknown>,
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   commandMode: "success" as "success" | "failure",
@@ -77,7 +98,7 @@ vi.mock(
   () =>
     ({
       botEnvironment: {
-        list: () => null,
+        list: () => ({ __key: "botsList" }),
       },
       roomEnvironment: {
         create: { __key: "createRoom", permissionAtom: () => Atom.make(true) } as never,
@@ -89,6 +110,20 @@ vi.mock(
       },
     }) as never,
 );
+
+vi.mock(import("../../state/query"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    useEnvironmentQuery: (query: unknown) =>
+      query !== null &&
+      typeof query === "object" &&
+      "__key" in query &&
+      (query as { readonly __key?: string }).__key === "botsList"
+        ? { data: { bots: state.bots } }
+        : null,
+  } as never;
+});
 
 vi.mock(import("../../state/projects"), async (original) => {
   const actual = await original();
@@ -124,6 +159,15 @@ vi.mock(
                 workspaceRoot: state.createdWorkspaceRoot,
               } as never),
             );
+          }
+          if (command.__key === "addBotMember") {
+            state.addBotCalls.push(value);
+            const botId = (value.input as { readonly botId: string }).botId;
+            return Promise.resolve(AsyncResult.success({ instanceId: `rmi:${botId}` } as never));
+          }
+          if (command.__key === "updateOrchestration") {
+            state.updateOrchestrationCalls.push(value);
+            return Promise.resolve(AsyncResult.success(undefined as never));
           }
           state.calls.push(value);
           if (state.commandMode === "failure") {
@@ -189,6 +233,9 @@ function setup() {
     { id: home, title: "Home app" },
     { id: api, title: "API" },
   ];
+  state.bots = [];
+  state.addBotCalls = [];
+  state.updateOrchestrationCalls = [];
   state.calls = [];
   state.commandMode = "success";
   state.failure = null;
@@ -1040,6 +1087,70 @@ describe("CreateRoomDialog folders", () => {
           maxTurnsPerRound: 4,
         },
       },
+    });
+  });
+
+  it("allows selecting a Codex Bot as Team Lead without warning and warns for unsupported Lead providers", async () => {
+    setup();
+    const cursorProvider = provider("cursor", "Cursor", [{ slug: "cursor-fast", name: "Fast" }]);
+    state.providers = [n9Provider, codexProvider, cursorProvider];
+    state.bots = [
+      {
+        botId: "bot:cursor",
+        name: "CursorBot",
+        status: "active",
+        baseline: { defaultModel: { instanceId: "cursor", model: "cursor-fast" } },
+        overrides: {},
+      },
+      {
+        botId: "bot:codex",
+        name: "CodexBot",
+        status: "active",
+        baseline: { defaultModel: { instanceId: "codex", model: "deepseek-chat" } },
+        overrides: {},
+      },
+    ];
+    await using _screen = await render(
+      <CreateRoomDialog
+        environmentId={environmentId}
+        open
+        onOpenChange={() => {}}
+        onCreated={vi.fn()}
+        defaultProjectId={home}
+      />,
+    );
+    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "codex lead room");
+
+    // Selecting only an unsupported Cursor bot shows the isolated moderator guidance.
+    await userEvent.click(page.getByRole("button", { name: "CursorBot" }));
+    await expect
+      .element(page.getByText(/does not support isolated Coordinator-led mode/i))
+      .toBeVisible();
+
+    // Unselecting CursorBot and picking CodexBot clears the warning and creates cleanly with Codex as Lead.
+    await userEvent.click(page.getByRole("button", { name: /CursorBot/ }));
+    await userEvent.click(page.getByRole("button", { name: "CodexBot" }));
+    await expect
+      .element(page.getByText(/does not support isolated Coordinator-led mode/i))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Create room" }));
+    await expect.poll(() => state.calls.length).toBe(1);
+    await expect.poll(() => state.addBotCalls.length).toBe(1);
+    expect(state.calls[0]).toMatchObject({
+      environmentId,
+      input: {
+        name: "codex lead room",
+        orchestration: {
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 4,
+        },
+      },
+    });
+    expect(state.addBotCalls[0]).toMatchObject({
+      environmentId,
+      input: { roomId: "room:new", botId: "bot:codex" },
     });
   });
 });

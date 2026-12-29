@@ -54,6 +54,7 @@ export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
   readonly checksVersionAtHandshake?: boolean;
+  readonly supportsIsolatedReadOnly?: true;
   readonly retired?: Effect.Effect<void>;
   /**
    * Capabilities reported until the adapter loads. Omit to load the adapter on the first call.
@@ -132,6 +133,7 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapterV2.makeLazy")(f
     ...(options.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
+    ...(options.supportsIsolatedReadOnly === true ? { supportsIsolatedReadOnly: true } : {}),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
     // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
     getCapabilities: Effect.fn("ProviderAdapterV2.lazyGetCapabilities")(function* () {
