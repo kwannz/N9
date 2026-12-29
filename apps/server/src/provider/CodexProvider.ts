@@ -630,12 +630,13 @@ const codexProcessEnvironment = Effect.fn("codexProcessEnvironment")(function* (
   readonly homePath?: string | undefined;
   readonly environment?: NodeJS.ProcessEnv | undefined;
 }) {
+  const baseEnvironment = input.environment ?? (yield* HostProcess.Environment);
   // Expand CODEX_HOME explicitly: spawn passes a literal ~ that Codex rejects.
   const resolvedHomePath = input.homePath
     ? expandHomePath(input.homePath, yield* HostProcess.HomeDirectory)
     : undefined;
   return {
-    ...codexAppServerEnvironment(input.environment),
+    ...codexAppServerEnvironment(baseEnvironment),
     ...(resolvedHomePath ? { CODEX_HOME: resolvedHomePath } : {}),
   };
 });
@@ -656,14 +657,14 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
   const spawnCommand = yield* resolveSpawnCommand(
     input.binaryPath,
     yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
+    { env: environment, extendEnv: false },
   );
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv: false,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,
       }),
@@ -848,14 +849,14 @@ export const probeCodexCliVersion = Effect.fn("probeCodexCliVersion")(
     const environment = yield* codexProcessEnvironment(input);
     const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, ["--version"], {
       env: environment,
-      extendEnv: true,
+      extendEnv: false,
     });
     const result = yield* spawnAndCollect(
       input.binaryPath,
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv: false,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,
       }),

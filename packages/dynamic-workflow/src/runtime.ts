@@ -57,8 +57,14 @@ const DEFAULT_IDLE_EXECUTION_LIMIT_MS = 10_000;
  */
 const MAX_SERIALIZED_DEPTH = 1000;
 const CANCELLATION_GRACE_MS = 50;
+// Bound alternate guest-microtask / host-drain finalize loops so self-rearming chains cannot livelock.
+const MAX_FINALIZE_QUIESCE_ROUNDS = 4096;
 // Clamp wall-clock delays to Node's 32-bit signed setTimeout ceiling and re-arm on wake.
 const MAX_TIMEOUT_MS = 2_147_483_647;
+const QUIESCENCE_ERROR: DynamicWorkflowError = {
+  name: "Error",
+  message: "workflow finalize did not quiesce",
+};
 
 /** 中断一旦锁存就不再复位：访客用 .catch 接住中断也无法让运行时重新开始泵微任务。 */
 const INTERRUPTED_ERROR: DynamicWorkflowError = { name: "InternalError", message: "interrupted" };
@@ -98,6 +104,8 @@ export interface DynamicWorkflowRunOptions {
   readonly deadlineMs?: number;
   /** 访客代码在无宿主回调落地时的最长连续执行时间；默认 10 秒，测试可调小。 */
   readonly idleExecutionLimitMs?: number;
+  /** Maximum alternate finalize drain rounds before failing with quiescence error (default 4096). */
+  readonly finalizeQuiesceLimit?: number;
 }
 
 export interface DynamicWorkflowError {
@@ -702,6 +710,8 @@ interface SharedRun {
   /** 墙钟截止时刻（绝对时间）；undefined 表示调用方没给 deadlineMs。模块加载后写入。 */
   deadlineAt: number | undefined;
   deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Explicit finalize failure preserved across subsequent progress.interrupted checks. */
+  finalizeError: DynamicWorkflowError | undefined;
   activeContexts: number;
   readonly contextWaiters: Array<() => void>;
   /** 最近一次宿主回调真正落地（或宿主让出事件循环）的时刻，供失控循环看门狗使用。 */
@@ -768,6 +778,22 @@ function armDeadlineTimer(shared: SharedRun): void {
     if (shared.lifecycle.state === "paused") return;
     interruptRun(shared, "workflow run interrupted: deadline exceeded");
   }, delay);
+}
+
+function resolveFinalizeQuiesceLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? value
+    : MAX_FINALIZE_QUIESCE_ROUNDS;
+}
+
+function interruptedErrorFor(shared: SharedRun): DynamicWorkflowError {
+  return shared.finalizeError ?? INTERRUPTED_ERROR;
+}
+
+function exceedQuiescence(shared: SharedRun): DynamicWorkflowError {
+  shared.finalizeError ??= QUIESCENCE_ERROR;
+  interruptRun(shared, "workflow finalize quiescence limit exceeded");
+  return shared.finalizeError;
 }
 
 async function waitForGuestContexts(shared: SharedRun): Promise<void> {
@@ -1361,7 +1387,15 @@ class GuestSession {
     if (outcome.status === "ok") {
       let value = outcome.value;
       if (job.request.options.schema !== undefined) {
-        const validation = validateJsonSchema(job.request.options.schema, value);
+        let validation: ReturnType<typeof validateJsonSchema>;
+        try {
+          validation = validateJsonSchema(job.request.options.schema, value);
+        } catch (error) {
+          validation = {
+            valid: false,
+            reason: `schema validation threw: ${errorMessage(error)}`,
+          };
+        }
         if (!validation.valid) {
           const message = `agent output failed schema validation: ${validation.reason ?? "unknown reason"}${suffix}`;
           // 失败的调用已经花掉用量：日志和预算都要留住，不能因为报错而归零。
@@ -1373,6 +1407,18 @@ class GuestSession {
           return;
         }
       }
+      let payload: string;
+      try {
+        payload = JSON.stringify({ kind: "value", value });
+      } catch (error) {
+        const message = `agent output is not JSON-serializable: ${errorMessage(error)}${suffix}`;
+        this.shared.journal.fail(job.entry, message, outcome.usage);
+        this.addUsage(outcome.usage);
+        this.emitJournal(job.entry);
+        this.rejectDeferred(job.deferred, message);
+        this.finishAgent(job, outcome);
+        return;
+      }
       this.shared.journal.complete(job.entry, {
         outcome: "ok",
         result: value,
@@ -1380,7 +1426,7 @@ class GuestSession {
       });
       this.addUsage(outcome.usage);
       this.emitJournal(job.entry);
-      this.resolveDeferred(job.deferred, JSON.stringify({ kind: "value", value }));
+      this.resolveDeferred(job.deferred, payload);
       this.finishAgent(job, outcome);
       return;
     }
@@ -2029,6 +2075,7 @@ async function executeGuestScript(
   let session: GuestSession | undefined;
   try {
     session = GuestSession.create(context, runtime, shared, depth, nestedSeq);
+    const quiesceLimit = resolveFinalizeQuiesceLimit(shared.options.finalizeQuiesceLimit);
     let outcome = await session.run(body, args);
     if (shared.progress.interrupted) {
       cancelOutstandingWork(
@@ -2037,22 +2084,40 @@ async function executeGuestScript(
       );
     }
     if (!finalize && nestedSeq !== null) {
-      // 嵌套脚本返回时，它启动的未 await 代理可能仍在飞。等它们结算（暂停时等 Resume，
-      // 停止时由调度器取消），再把 rejection 传播出来——与顶层 finalize 的语义一致。
-      while (!shared.lifecycle.terminal && shared.scheduler.ownedCount(nestedSeq) > 0) {
+      // Alternate guest microtask pumping and owned-agent drains until both sides quiesce,
+      // so agents started inside .then() continuations are waited for too.
+      let rounds = 0;
+      while (!shared.lifecycle.terminal) {
         if (shared.progress.interrupted) {
           if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
-          outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+          outcome = { error: interruptedErrorFor(shared), unhandled: [] };
           break;
         }
+        if (shared.lifecycle.state === "paused" && shared.scheduler.ownedCount(nestedSeq) > 0) {
+          await waitForLifecycleChange(shared.lifecycle);
+          continue;
+        }
+        const drained = await session.drainJobs();
+        if (drained === "interrupted") {
+          if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
+          outcome = { error: interruptedErrorFor(shared), unhandled: [] };
+          break;
+        }
+        if (shared.lifecycle.terminal) break;
+        if (shared.scheduler.ownedCount(nestedSeq) === 0) break;
         if (shared.lifecycle.state === "paused") {
           await waitForLifecycleChange(shared.lifecycle);
           continue;
         }
+        rounds += 1;
+        if (rounds > quiesceLimit) {
+          outcome = { error: exceedQuiescence(shared), unhandled: [] };
+          break;
+        }
         await shared.scheduler.drainOwned(nestedSeq);
       }
-      if ((await session.drainJobs()) === "interrupted" && !isRunStopped(shared)) {
-        outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+      if (shared.progress.interrupted && !isRunStopped(shared)) {
+        outcome = { error: interruptedErrorFor(shared), unhandled: [] };
       }
       const unhandled = session.collectUnhandled();
       if (unhandled.length > 0) {
@@ -2065,24 +2130,46 @@ async function executeGuestScript(
       }
     }
     if (finalize) {
-      // A pause landing here must not strand launched work: wait for a resume or stop instead of
-      // completing with pending host tasks, which would make the run terminal but undrainable.
+      // Alternate guest microtask pumping and host drains until both sides quiesce, so
+      // .then(() => agent("B")) continuations launched during finalize are not stranded.
+      let rounds = 0;
       while (!shared.lifecycle.terminal) {
         if (shared.progress.interrupted) {
           if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
-          outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+          outcome = { error: interruptedErrorFor(shared), unhandled: [] };
           break;
         }
+        // A pause landing here must not strand launched work: wait for a resume or stop instead of
+        // completing with pending host tasks, which would make the run terminal but undrainable.
+        if (
+          shared.lifecycle.state === "paused" &&
+          (shared.hostTasks.size > 0 || shared.scheduler.size > 0)
+        ) {
+          await waitForLifecycleChange(shared.lifecycle);
+          continue;
+        }
+        const drained = await session.drainJobs();
+        if (drained === "interrupted") {
+          if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
+          outcome = { error: interruptedErrorFor(shared), unhandled: [] };
+          break;
+        }
+        if (shared.lifecycle.terminal) break;
         if (shared.hostTasks.size === 0 && shared.scheduler.size === 0) break;
         if (shared.lifecycle.state === "paused") {
           await waitForLifecycleChange(shared.lifecycle);
           continue;
         }
+        rounds += 1;
+        if (rounds > quiesceLimit) {
+          outcome = { error: exceedQuiescence(shared), unhandled: [] };
+          break;
+        }
         await shared.hostTasks.drain();
         await shared.scheduler.drain();
       }
-      if ((await session.drainJobs()) === "interrupted" && !isRunStopped(shared)) {
-        outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+      if (shared.progress.interrupted && !isRunStopped(shared)) {
+        outcome = { error: interruptedErrorFor(shared), unhandled: [] };
       }
       outcome = {
         ...outcome,
@@ -2268,6 +2355,7 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     unhandled: [],
     deadlineAt: undefined,
     deadlineTimer: undefined,
+    finalizeError: undefined,
     activeContexts: 0,
     contextWaiters: [],
     progress: { lastHostSettleAt: monotonicNow(), interrupted: false },
