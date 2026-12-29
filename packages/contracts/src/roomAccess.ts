@@ -68,6 +68,7 @@ export const RoomOrchestrationPolicy = Schema.Union([
     engineMode: RoomGroupEngineMode,
     moderatorInstanceId: Schema.NullOr(RoomMemberInstanceId),
     maxTurnsPerRound: Schema.Int.check(Schema.isGreaterThan(0)),
+    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type RoomOrchestrationPolicy = typeof RoomOrchestrationPolicy.Type;

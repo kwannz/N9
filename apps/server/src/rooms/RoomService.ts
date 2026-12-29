@@ -803,10 +803,10 @@ const isSafeWorkspaceFileEvidencePath = (
 ): boolean => {
   if (rawPath.length === 0 || rawPath.includes("\0")) return false;
   if (SECRETS_FILE_PATH_PATTERN.test(rawPath)) return false;
+  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return false;
   const normalized = rawPath.replaceAll("\\", "/");
   const isAbsolute = normalized.startsWith("/") || /^[a-zA-Z]:\//u.test(normalized);
   if (isAbsolute) {
-    if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return false;
     const rootSegments = normalizeLexicalSegments(workspaceRoot);
     const pathSegments = normalizeLexicalSegments(normalized);
     if (rootSegments === null || pathSegments === null) return false;
@@ -814,10 +814,13 @@ const isSafeWorkspaceFileEvidencePath = (
     for (let i = 0; i < rootSegments.length; i += 1) {
       if (pathSegments[i] !== rootSegments[i]) return false;
     }
-    return true;
+    const rel = pathSegments.slice(rootSegments.length).join("/");
+    return rel.length > 0 && !SECRETS_FILE_PATH_PATTERN.test(rel);
   }
   const relativeSegments = normalizeLexicalSegments(normalized);
-  return relativeSegments !== null && relativeSegments.length > 0;
+  if (relativeSegments === null || relativeSegments.length === 0) return false;
+  const rel = relativeSegments.join("/");
+  return !SECRETS_FILE_PATH_PATTERN.test(rel);
 };
 
 /** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */
@@ -1583,8 +1586,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         handoffLimit: row.handoff_limit,
       }),
     );
-    const allowHandoffWithinCeiling =
-      orchestration.mode === "router" ? (orchestration.allowHandoffWithinCeiling ?? true) : true;
+    const allowHandoffWithinCeiling = orchestration.allowHandoffWithinCeiling ?? true;
     return {
       id: RoomId.make(row.room_id),
       name: row.name,
@@ -3015,6 +3017,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       identity: {
         roomId: loaded.room.id,
         roomName: loaded.room.name,
+        orchestrationMode: loaded.room.orchestration?.mode ?? "router",
         replyPolicy: loaded.room.replyPolicy,
         handoffLimit: loaded.room.handoffLimit,
         epoch: loaded.state.epoch,
@@ -3883,11 +3886,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             senderMemberId === undefined
               ? undefined
               : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
-          const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+          const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+            loaded.room.runtimeModeCeiling,
+            loaded.room.hostThreadRuntimeMode,
+          );
           const allowWithinCeiling = loaded.room.allowHandoffWithinCeiling ?? true;
           const proposalPolicy = {
             allowHandoffWithinCeiling: allowWithinCeiling,
-            roomRuntimeModeCeiling: roomCeiling,
+            roomRuntimeModeCeiling: effectiveRoomCeiling,
           };
           if (
             requiresProposal(
@@ -4172,7 +4178,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         });
         const sourceKey = yield* random.uuidV4();
         const sourceMessageId = MessageId.make(`room:${sourceKey}`);
-        const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+          loaded.room.runtimeModeCeiling,
+          loaded.room.hostThreadRuntimeMode,
+        );
         const allowHandoffWithinCeiling = loaded.room.allowHandoffWithinCeiling ?? true;
         const authorPublic = loaded.members.find(
           (candidate) => candidate.memberId === author.memberId,
@@ -4193,7 +4202,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           projectId,
           allowSelf: self,
           allowHandoffWithinCeiling,
-          roomRuntimeModeCeiling: roomCeiling,
+          roomRuntimeModeCeiling: effectiveRoomCeiling,
           ...(tool === "ask"
             ? {
                 deadlineAt: isoAfter(
@@ -5266,8 +5275,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const allowHandoffWithinCeiling = input.allowHandoffWithinCeiling ?? true;
     const orchestration: RoomOrchestrationPolicy =
       input.orchestration !== undefined
-        ? input.orchestration.mode === "router" &&
-          input.orchestration.allowHandoffWithinCeiling === undefined &&
+        ? input.orchestration.allowHandoffWithinCeiling === undefined &&
           input.allowHandoffWithinCeiling !== undefined
           ? { ...input.orchestration, allowHandoffWithinCeiling }
           : input.orchestration
@@ -6814,12 +6822,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
         `.pipe(Effect.orElseSucceed(() => [{ seq: 0 }]));
         const postMessageId = MessageId.make(`room-round-${kind}:${yield* random.uuidV4()}`);
-        const author = {
-          kind: "bot" as const,
-          instanceId: moderatorInstanceId,
-          templateId: BotTemplateId.make(modMember?.templateId ?? (moderatorInstanceId as string)),
-          name: modMember?.name ?? "Moderator",
-        };
+        const author: RoomMessageAuthor =
+          modMember?.templateId !== undefined
+            ? {
+                kind: "bot",
+                instanceId: moderatorInstanceId,
+                templateId: modMember.templateId,
+                name: modMember.name,
+                ...(modMember.botId === null ? {} : { botId: modMember.botId }),
+              }
+            : {
+                kind: "bot",
+                botId: modMember?.botId ?? BotId.make(moderatorInstanceId),
+                name: modMember?.name ?? "Moderator",
+              };
         yield* sql`
           INSERT INTO room_posts (
             room_id, message_id, member_id, instance_id, author_json, text, event_sequence, created_at
@@ -8574,7 +8590,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             envelopeText: envelope,
             createdAt,
             allowHandoffWithinCeiling: loaded.room.allowHandoffWithinCeiling ?? true,
-            roomRuntimeModeCeiling: loaded.room.runtimeModeCeiling ?? "approval-required",
+            roomRuntimeModeCeiling: memberThreadRuntimeCeiling(
+              loaded.room.runtimeModeCeiling,
+              loaded.room.hostThreadRuntimeMode,
+            ),
           });
           if (routed.refusal === "paused" || routed.refusal === "stale") {
             yield* saveRouteState(routed.state, createdAt);

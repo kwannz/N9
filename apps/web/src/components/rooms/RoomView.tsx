@@ -501,7 +501,7 @@ export function RoomView(props: {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId);
       return;
     }
-    if (compactLayout) setDrawerOpen(false);
+    setDrawerOpen(false);
     setDrawerSession({ memberId, threadId: threadId ?? null });
   };
   const openFileInDrawer = (target: {
@@ -1114,7 +1114,7 @@ export function RoomView(props: {
             onPostSettled={settlePost}
           />
         </div>
-        {drawerOpen ? (
+        {drawerOpen && drawerSession === null ? (
           <RoomRightDrawer
             id={contextPanelId}
             environmentId={props.environmentId}

@@ -1548,7 +1548,7 @@ describe("room heartbeats and ask deadlines", () => {
   );
 
   it.effect(
-    "allowHandoffWithinCeiling lets narrower bots hand off within room ceiling while still proposing above ceiling",
+    "allowHandoffWithinCeiling lets auto bots hand off within room ceiling while preserving I7 for approval-required and above-ceiling targets",
     () =>
       Effect.sync(() => {
         const cautious = bot("red", "approval-required");
@@ -1556,10 +1556,11 @@ describe("room heartbeats and ask deadlines", () => {
         const fullBot = bot("green", "full-access");
         const base = emptyRoomRouteState("room:ceiling", 5);
 
-        const withinCeiling = applyBotDelivery(base, {
+        // I7: approval-required sender can NEVER silently elevate to a broader target even when allowHandoffWithinCeiling=true.
+        const cautiousToAuto = applyBotDelivery(base, {
           tool: "tell",
-          sourceKey: "within",
-          sourceMessageId: MessageId.make("message:within"),
+          sourceKey: "cautious-to-auto",
+          sourceMessageId: MessageId.make("message:cautious-to-auto"),
           target: autoBot,
           author: { kind: "bot", botId: cautious.botId!, name: cautious.name },
           authorMemberId: cautious.memberId,
@@ -1569,30 +1570,73 @@ describe("room heartbeats and ask deadlines", () => {
           createdAt: "2026-12-14T08:16:00.000Z",
           epoch: base.epoch,
           allowHandoffWithinCeiling: true,
-          roomRuntimeModeCeiling: "auto",
+          roomRuntimeModeCeiling: "full-access",
+        });
+        assert.isNull(cautiousToAuto.refusal);
+        assert.strictEqual(cautiousToAuto.state.pending[0]?.status, "proposal");
+        assert.isTrue(
+          requiresProposal(
+            cautiousToAuto.state.pending[0]!,
+            autoBot.runtimeMode,
+            cautious.runtimeMode,
+            {
+              allowHandoffWithinCeiling: true,
+              roomRuntimeModeCeiling: "full-access",
+            },
+          ),
+        );
+
+        // Non-approval-required (auto) sender -> full-access target within full-access ceiling hands off directly.
+        const withinCeiling = applyBotDelivery(base, {
+          tool: "tell",
+          sourceKey: "within",
+          sourceMessageId: MessageId.make("message:within"),
+          target: fullBot,
+          author: { kind: "bot", botId: autoBot.botId!, name: autoBot.name },
+          authorMemberId: autoBot.memberId,
+          authorRuntimeMode: autoBot.runtimeMode,
+          text: "continue implementation",
+          envelopeText: "continue implementation",
+          createdAt: "2026-12-14T08:16:30.000Z",
+          epoch: base.epoch,
+          allowHandoffWithinCeiling: true,
+          roomRuntimeModeCeiling: "full-access",
         });
         assert.isNull(withinCeiling.refusal);
         assert.strictEqual(withinCeiling.state.pending[0]?.status, "pending");
         assert.isFalse(
           requiresProposal(
             withinCeiling.state.pending[0]!,
+            fullBot.runtimeMode,
             autoBot.runtimeMode,
-            cautious.runtimeMode,
             {
               allowHandoffWithinCeiling: true,
-              roomRuntimeModeCeiling: "auto",
+              roomRuntimeModeCeiling: "full-access",
+            },
+          ),
+        );
+        // Live downgrade of author to approval-required still forces proposal at delivery time.
+        assert.isTrue(
+          requiresProposal(
+            withinCeiling.state.pending[0]!,
+            fullBot.runtimeMode,
+            "approval-required",
+            {
+              allowHandoffWithinCeiling: true,
+              roomRuntimeModeCeiling: "full-access",
             },
           ),
         );
 
+        // Above effective room ceiling (e.g. host thread ceiling is auto) still forces proposal.
         const aboveCeiling = applyBotDelivery(base, {
           tool: "tell",
           sourceKey: "above",
           sourceMessageId: MessageId.make("message:above"),
           target: fullBot,
-          author: { kind: "bot", botId: cautious.botId!, name: cautious.name },
-          authorMemberId: cautious.memberId,
-          authorRuntimeMode: cautious.runtimeMode,
+          author: { kind: "bot", botId: autoBot.botId!, name: autoBot.name },
+          authorMemberId: autoBot.memberId,
+          authorRuntimeMode: autoBot.runtimeMode,
           text: "needs full access",
           envelopeText: "needs full access",
           createdAt: "2026-12-14T08:17:00.000Z",

@@ -26,18 +26,44 @@ export function RoomMemberSessionDrawer(props: {
   const drawerRef = useRef<HTMLElement | null>(null);
   const closeDrawer = useStableCallback(props.onClose);
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- closes the member session overlay on Escape and restores focus when dismissed
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- traps Tab/Escape inside the modal member session drawer and restores focus when dismissed
   useEffect(() => {
     const panel = drawerRef.current;
     if (panel === null) return;
     const document = panel.ownerDocument;
     const previousFocus = document.activeElement;
     panel.focus();
+    const focusableElements = () =>
+      [
+        ...panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter(
+        (element) => element.tabIndex >= 0 && element.getAttribute("aria-hidden") !== "true",
+      );
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key === "Escape") {
         event.preventDefault();
         closeDrawer();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panel || !panel.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !panel.contains(active))) {
+        event.preventDefault();
+        first.focus();
       }
     };
     ownerWindow.addEventListener("keydown", onKeyDown);
@@ -62,7 +88,7 @@ export function RoomMemberSessionDrawer(props: {
     <div
       data-room-member-drawer-overlay=""
       role="presentation"
-      className="absolute inset-0 z-30 flex justify-end bg-background/40"
+      className="absolute inset-0 z-40 flex justify-end bg-background/40"
       onClick={props.onClose}
     >
       <aside

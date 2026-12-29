@@ -756,6 +756,22 @@ describe("room projection of server-authored deliveries", () => {
         if (item.type === "message") {
           assert.deepStrictEqual(item.runSummary, summary);
         }
+
+        // P2-3: secret file paths (raw and normalized) must never leak into timeline runSummary.
+        const redactedSummary = summarizeRunWork({ runId: "run:secret-filter" }, [
+          {
+            type: "file_change",
+            changePaths: [
+              "apps/web/src/components/rooms/RoomView.tsx",
+              "secrets/files/0123456789abcdef0123456789abcdef",
+              "secrets/./files/0123456789abcdef0123456789abcdef",
+              "secrets/x/../files/0123456789abcdef0123456789abcdef",
+            ],
+          },
+        ]);
+        assert.deepStrictEqual(redactedSummary?.modifiedFiles, [
+          "apps/web/src/components/rooms/RoomView.tsx",
+        ]);
       }),
   );
 });

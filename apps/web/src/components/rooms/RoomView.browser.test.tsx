@@ -1121,8 +1121,17 @@ describe("RoomView permissions", () => {
     expect(drawer).toHaveAttribute("data-active-tab", "members");
     await expect.element(page.getByTestId("room-drawer-members-tab")).toBeVisible();
 
-    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    // P2-1: opening MemberSessionDrawer mutually closes RoomRightDrawer and renders on z-40.
+    await userEvent.click(
+      page.getByTestId("room-drawer-members-tab").getByRole("button", { name: "Session" }),
+    );
+    const sessionDrawer = page.getByTestId("room-member-session-drawer");
+    await expect.element(sessionDrawer).toBeVisible();
+    expect(sessionDrawer.element().parentElement?.className).toContain("z-40");
     await expect.element(drawer).not.toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(sessionDrawer).not.toBeInTheDocument();
 
     await userEvent.click(page.getByRole("button", { name: "Collaboration mode" }));
     await userEvent.click(page.getByRole("menuitem", { name: "Coordinator-led" }));

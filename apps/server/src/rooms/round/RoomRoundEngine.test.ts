@@ -1700,4 +1700,189 @@ describe("RoomRoundEngine stateful orchestration, r2-w1-01, GE-01, and fencing",
         assert.strictEqual(modDone.round?.turnsUsed, 2);
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it.effect(
+    "P1-3: recovers parallel [A, B] when only B completed before crash without triggering GE-01, and cancels+stops sibling A when B fails",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writeLock = makeRoomWriteLock();
+        const mod = makeMember("rmi:mod", "Lead", "2026-03-01T00:00:00.000Z");
+        const alpha = makeMember("rmi:alpha", "Alpha", "2026-03-01T00:00:01.000Z");
+        const beta = makeMember("rmi:beta", "Beta", "2026-03-01T00:00:02.000Z");
+
+        // Case 1: Crash recovery where parallel [A, B] had turns_used=0 and ONLY B completed before crash.
+        const recoverRoom = RoomId.make("room-par-recover");
+        const recoverOrch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "free_form",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 4,
+        };
+        yield* insertTestRoom(sql, recoverRoom, recoverOrch);
+        const ts = "2026-03-01T00:00:00.000Z";
+        const oldLeaseExp = "2026-03-01T00:01:00.000Z";
+        yield* sql`
+          INSERT INTO room_rounds (
+            round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+            max_turns, turns_used, status, budget_state, route_generation, epoch,
+            lease_owner, lease_expires_at, heartbeat_at, created_at, updated_at
+          ) VALUES (
+            'rnd-par-recover', ${recoverRoom}, 1, 'free_form', NULL,
+            4, 0, 'active', 'active', 2, 0,
+            'dead-server', ${oldLeaseExp}, ${ts}, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO room_round_turns (
+            turn_id, round_id, room_id, ordinal, role, instance_id, attempt, attempt_key,
+            fencing_token, status, thread_id, run_id, created_at, updated_at
+          ) VALUES
+            (
+              'turn-par-a', 'rnd-par-recover', ${recoverRoom}, 0, 'speaker', ${alpha.instanceId}, 1,
+              ${makeRoundAttemptKey({
+                roundId: "rnd-par-recover",
+                ordinal: 0,
+                role: "speaker",
+                instanceId: alpha.instanceId,
+                attempt: 1,
+              })},
+              2, 'running', 'thread:alpha', 'run-alpha-unfinished', ${ts}, ${ts}
+            ),
+            (
+              'turn-par-b', 'rnd-par-recover', ${recoverRoom}, 1, 'speaker', ${beta.instanceId}, 1,
+              ${makeRoundAttemptKey({
+                roundId: "rnd-par-recover",
+                ordinal: 1,
+                role: "speaker",
+                instanceId: beta.instanceId,
+                attempt: 1,
+              })},
+              2, 'running', 'thread:beta', 'run-beta-finished', ${ts}, ${ts}
+            )
+        `;
+
+        const stoppedOrphans: Array<{
+          readonly threadId: ThreadId;
+          readonly runId: string | null;
+        }> = [];
+        const failRoom = RoomId.make("room-par-fail");
+        const dispatchFailRoom = RoomId.make("room-par-dispatch-fail");
+        const orchMap = new Map<RoomId, RoomOrchestrationPolicy>([
+          [recoverRoom, recoverOrch],
+          [failRoom, recoverOrch],
+          [dispatchFailRoom, recoverOrch],
+        ]);
+        yield* insertTestRoom(sql, failRoom, recoverOrch);
+        yield* insertTestRoom(sql, dispatchFailRoom, recoverOrch);
+
+        let shouldFailBetaDispatch = false;
+        let runSeq = 0;
+        const engine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions: {
+            runIsolatedTurn: () => Effect.die("unused"),
+            stopSessionsForRoom: () => Effect.succeed([]),
+          },
+          callbacks: {
+            loadRoomContext: (roomId) =>
+              Effect.succeed({
+                roomName: "Parallel Recovery Room",
+                archived: false,
+                paused: false,
+                epoch: 0,
+                routeGeneration: 0,
+                orchestration: orchMap.get(roomId)!,
+                activeMembers: [mod, alpha, beta],
+                mountedReadRoots: [],
+              }),
+            readRoundMessages: () => Effect.succeed([]),
+            readRunStatus: ({ runId }) =>
+              Effect.succeed(runId === "run-beta-finished" ? "completed" : null),
+            dispatchSpeakerTurn: (input) => {
+              if (shouldFailBetaDispatch && input.instanceId === beta.instanceId) {
+                return Effect.fail(
+                  new RoomRoundError({
+                    code: "internal",
+                    message: "beta dispatch crashed",
+                  }),
+                );
+              }
+              runSeq += 1;
+              return Effect.succeed({
+                threadId: ThreadId.make(`thread:${input.instanceId}`),
+                runId: `run-par-${runSeq}`,
+              });
+            },
+            stopOrphanedSpeakerRun: (input) =>
+              Effect.sync(() => {
+                stoppedOrphans.push({ threadId: input.threadId, runId: input.runId });
+              }),
+          },
+        });
+
+        const summary = yield* engine.recoverPendingRounds();
+        assert.notInclude(summary.cancelledZeroTurnRounds, "rnd-par-recover");
+        const recoveredSnap = yield* readRoomRoundById(sql, "rnd-par-recover");
+        assert.strictEqual(recoveredSnap?.status, "cancelled");
+        assert.strictEqual(recoveredSnap?.stopReason, "recovery_lease_expired");
+        assert.strictEqual(recoveredSnap?.turnsUsed, 1);
+        assert.strictEqual(
+          recoveredSnap?.turns.find((t) => t.turnId === "turn-par-b")?.status,
+          "completed",
+        );
+        assert.strictEqual(
+          recoveredSnap?.turns.find((t) => t.turnId === "turn-par-a")?.status,
+          "cancelled",
+        );
+
+        // Case 2: Parallel [A, B] where B fails via onRunTerminal -> A is cancelled and stopped.
+        yield* engine.startRound({
+          roomId: failRoom,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-par-fail",
+          triggerAuthorName: "Alice",
+          triggerText: "@Alpha @Beta go",
+          mentionedInstanceIds: [alpha.instanceId, beta.instanceId],
+        });
+        const failTerminal = yield* engine.onRunTerminal({
+          roomId: failRoom,
+          threadId: ThreadId.make(`thread:${beta.instanceId}`),
+          runId: "run-par-2",
+          status: "failed",
+        });
+        assert.strictEqual(failTerminal.round?.status, "failed");
+        assert.strictEqual(
+          failTerminal.round?.turns.find((t) => t.instanceId === alpha.instanceId)?.status,
+          "cancelled",
+        );
+        assert.isTrue(
+          stoppedOrphans.some(
+            (entry) =>
+              entry.threadId === ThreadId.make(`thread:${alpha.instanceId}`) &&
+              entry.runId === "run-par-1",
+          ),
+        );
+
+        // Case 3: Parallel [A, B] where B fails during dispatchSpeakerTurn -> A is cancelled and stopped.
+        stoppedOrphans.length = 0;
+        shouldFailBetaDispatch = true;
+        yield* engine.startRound({
+          roomId: dispatchFailRoom,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-par-dispatch-fail",
+          triggerAuthorName: "Alice",
+          triggerText: "@Alpha @Beta dispatch failure",
+          mentionedInstanceIds: [alpha.instanceId, beta.instanceId],
+        });
+        const dispatchFailRound = yield* engine.getActiveRound(dispatchFailRoom);
+        assert.isNull(dispatchFailRound);
+        assert.isTrue(
+          stoppedOrphans.some(
+            (entry) => entry.threadId === ThreadId.make(`thread:${alpha.instanceId}`),
+          ),
+        );
+      }).pipe(Effect.provide(testLayer)),
+  );
 });

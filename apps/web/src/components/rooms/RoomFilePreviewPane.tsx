@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { useAssetUrlState } from "../../assets/assetUrls";
+import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { useOpenInPreferredEditor, usePreferredEditor } from "../../editorPreferences";
 import { openInEditorMenuLabel } from "../../editorLabels";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -135,6 +135,7 @@ export function RoomFilePreviewPane(props: {
         }
       : null;
   const imageAsset = useAssetUrlState(props.environmentId, imageResource);
+  const refreshImageAsset = useAssetUrlRefresh(props.environmentId, imageResource);
 
   if (props.target === null) {
     return (
@@ -341,7 +342,7 @@ export function RoomFilePreviewPane(props: {
           ) : (
             <FileSurfaceFailure
               message={gt`Unable to load image preview.`}
-              onRetry={() => fileQuery.refresh()}
+              onRetry={() => refreshImageAsset()}
             />
           )
         ) : fileQuery.isPending && fileContents === null ? (

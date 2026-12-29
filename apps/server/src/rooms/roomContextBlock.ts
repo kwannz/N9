@@ -28,6 +28,7 @@ export interface RoomContextFolder {
 export interface RoomContextIdentity {
   readonly roomId: string;
   readonly roomName: string;
+  readonly orchestrationMode?: "router" | "group_engine";
   readonly replyPolicy: string;
   readonly handoffLimit: number;
   readonly epoch: number;
@@ -272,12 +273,20 @@ function renderFolders(identity: RoomContextIdentity, shown: number): ReadonlyAr
 
 const ROSTER_PERSONA_SUMMARY_BYTES = 120;
 
-const COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
+const ROUTER_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
   "<room_collaboration_rules>",
   "Use n9_room_post to share brief progress updates in the room.",
   "Use n9_room_ask to request an answer from a teammate by name.",
   "Use n9_room_tell to hand off work (workspace_file evidence or empty evidence is allowed).",
   "Do not rely on plain-text @mentions to wake teammates; use room tools or finish your turn.",
+  "</room_collaboration_rules>",
+];
+
+const GROUP_ENGINE_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
+  "<room_collaboration_rules>",
+  "Use n9_room_post to share brief progress updates in the room and n9_room_members to inspect teammates.",
+  "When your turn is done, write your concise response and finish your turn so the coordinator or round engine schedules the next step.",
+  "Do not rely on plain-text @mentions to wake teammates.",
   "</room_collaboration_rules>",
 ];
 
@@ -332,7 +341,11 @@ function renderFixed(
       ? [`- +${identity.members.length - roster.length} more; n9_room_members lists everyone`]
       : []),
     "</room_roster>",
-    ...(includeCollaborationRules ? COLLABORATION_RULES_LINES : []),
+    ...(includeCollaborationRules
+      ? identity.orchestrationMode === "group_engine"
+        ? GROUP_ENGINE_COLLABORATION_RULES_LINES
+        : ROUTER_COLLABORATION_RULES_LINES
+      : []),
     ...renderFolders(identity, shownFolders),
     "</room_context>",
   ].join("\n");

@@ -92,10 +92,27 @@ export function summarizeRunWork(
   const modifiedFiles: string[] = [];
   const seenFiles = new Set<string>();
 
+  const secretsFilePattern = /(?:^|[\\/])secrets[\\/]files[\\/][0-9a-f]{32}(?:$|[\\/])/iu;
+  const isSecretFilePath = (rawPath: string): boolean => {
+    if (secretsFilePattern.test(rawPath)) return true;
+    const parts = rawPath.replaceAll("\\", "/").split("/");
+    const stack: Array<string> = [];
+    for (const part of parts) {
+      if (part === "" || part === ".") continue;
+      if (part === "..") {
+        if (stack.length > 0) stack.pop();
+        continue;
+      }
+      stack.push(part);
+    }
+    return secretsFilePattern.test(stack.join("/"));
+  };
+
   const recordFile = (raw: string | null | undefined) => {
     if (typeof raw !== "string") return;
     const trimmed = raw.trim();
     if (trimmed.length === 0 || seenFiles.has(trimmed)) return;
+    if (isSecretFilePath(trimmed)) return;
     if (modifiedFiles.length >= MAX_RUN_SUMMARY_MODIFIED_FILES) return;
     seenFiles.add(trimmed);
     modifiedFiles.push(trimmed);

@@ -977,7 +977,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
     const { nowIso } = yield* nowIsoWithExpiry(leaseTtlMs);
     if (dispatched._tag === "Failure") {
       const err = dispatched.failure;
-      const transitionedToTerminal = yield* writeLock.withRoomWrite(
+      const failureOutcome = yield* writeLock.withRoomWrite(
         action.roomId,
         sql
           .withTransaction(
@@ -992,7 +992,13 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                 round.route_generation !== action.fencingToken ||
                 round.lease_owner !== leaseOwner
               ) {
-                return false;
+                return {
+                  transitionedToTerminal: false,
+                  siblingsToStop: [] as ReadonlyArray<{
+                    readonly threadId: ThreadId;
+                    readonly runId: string | null;
+                  }>,
+                };
               }
               const updatedTurns = yield* sql<{ readonly turn_id: string }>`
                 UPDATE room_round_turns
@@ -1007,7 +1013,13 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                 RETURNING turn_id
               `;
               if (updatedTurns.length === 0) {
-                return false;
+                return {
+                  transitionedToTerminal: false,
+                  siblingsToStop: [] as ReadonlyArray<{
+                    readonly threadId: ThreadId;
+                    readonly runId: string | null;
+                  }>,
+                };
               }
               const updatedRounds = yield* sql<{ readonly round_id: string }>`
                 UPDATE room_rounds
@@ -1025,13 +1037,55 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                   AND lease_owner = ${leaseOwner}
                 RETURNING round_id
               `;
-              return updatedRounds.length > 0;
+              if (updatedRounds.length === 0) {
+                return {
+                  transitionedToTerminal: false,
+                  siblingsToStop: [] as ReadonlyArray<{
+                    readonly threadId: ThreadId;
+                    readonly runId: string | null;
+                  }>,
+                };
+              }
+              const cancelledSiblings = yield* sql<{
+                readonly thread_id: string | null;
+                readonly run_id: string | null;
+              }>`
+                UPDATE room_round_turns
+                SET
+                  status = 'cancelled',
+                  completed_at = ${nowIso},
+                  updated_at = ${nowIso}
+                WHERE round_id = ${action.roundId}
+                  AND turn_id <> ${action.turnId}
+                  AND status IN ('planned', 'dispatching', 'running')
+                RETURNING thread_id, run_id
+              `;
+              const siblingsToStop = cancelledSiblings.flatMap((row) =>
+                row.thread_id === null
+                  ? []
+                  : [{ threadId: row.thread_id as ThreadId, runId: row.run_id }],
+              );
+              return { transitionedToTerminal: true, siblingsToStop };
             }),
           )
           .pipe(Effect.mapError(mapSqlError("mark failed speaker dispatch"))),
       );
-      if (transitionedToTerminal) {
+      if (failureOutcome.transitionedToTerminal) {
         clearRoundMemory(action.roundId);
+      }
+      if (
+        failureOutcome.siblingsToStop.length > 0 &&
+        callbacks.stopOrphanedSpeakerRun !== undefined
+      ) {
+        for (const sibling of failureOutcome.siblingsToStop) {
+          yield* callbacks
+            .stopOrphanedSpeakerRun({
+              roomId: action.roomId,
+              threadId: sibling.threadId,
+              runId: sibling.runId,
+            })
+            .pipe(Effect.ignore);
+        }
       }
       return;
     }
@@ -1962,6 +2016,10 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
         let postCommitAction: PostCommitAction = { kind: "none" };
         let matchedRoundId: string | null = null;
         let shouldClearMemory = false;
+        let siblingsToStop: ReadonlyArray<{
+          readonly threadId: ThreadId;
+          readonly runId: string | null;
+        }> = [];
 
         yield* sql
           .withTransaction(
@@ -2082,7 +2140,28 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                     AND route_generation = ${round.route_generation}
                   RETURNING round_id
                 `;
-                shouldClearMemory = updatedRounds.length > 0;
+                if (updatedRounds.length > 0) {
+                  shouldClearMemory = true;
+                  const cancelledSiblings = yield* sql<{
+                    readonly thread_id: string | null;
+                    readonly run_id: string | null;
+                  }>`
+                    UPDATE room_round_turns
+                    SET
+                      status = 'cancelled',
+                      completed_at = ${nowIso},
+                      updated_at = ${nowIso}
+                    WHERE round_id = ${round.round_id}
+                      AND turn_id <> ${turn.turn_id}
+                      AND status IN ('planned', 'dispatching', 'running')
+                    RETURNING thread_id, run_id
+                  `;
+                  siblingsToStop = cancelledSiblings.flatMap((row) =>
+                    row.thread_id === null
+                      ? []
+                      : [{ threadId: row.thread_id as ThreadId, runId: row.run_id }],
+                  );
+                }
                 return;
               }
 
@@ -2116,7 +2195,28 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                     AND route_generation = ${round.route_generation}
                   RETURNING round_id
                 `;
-                shouldClearMemory = updatedRounds.length > 0;
+                if (updatedRounds.length > 0) {
+                  shouldClearMemory = true;
+                  const cancelledSiblings = yield* sql<{
+                    readonly thread_id: string | null;
+                    readonly run_id: string | null;
+                  }>`
+                    UPDATE room_round_turns
+                    SET
+                      status = 'cancelled',
+                      completed_at = ${nowIso},
+                      updated_at = ${nowIso}
+                    WHERE round_id = ${round.round_id}
+                      AND turn_id <> ${turn.turn_id}
+                      AND status IN ('planned', 'dispatching', 'running')
+                    RETURNING thread_id, run_id
+                  `;
+                  siblingsToStop = cancelledSiblings.flatMap((row) =>
+                    row.thread_id === null
+                      ? []
+                      : [{ threadId: row.thread_id as ThreadId, runId: row.run_id }],
+                  );
+                }
                 return;
               }
 
@@ -2453,12 +2553,24 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
         if (shouldClearMemory && matchedRoundId !== null) {
           clearRoundMemory(matchedRoundId);
         }
-        return { matchedRoundId, postCommitAction };
+        return { matchedRoundId, postCommitAction, siblingsToStop };
       }),
     );
 
     if (transition.matchedRoundId === null) {
       return { handled: false, round: null };
+    }
+
+    if (transition.siblingsToStop.length > 0 && callbacks.stopOrphanedSpeakerRun !== undefined) {
+      for (const sibling of transition.siblingsToStop) {
+        yield* callbacks
+          .stopOrphanedSpeakerRun({
+            roomId: input.roomId,
+            threadId: sibling.threadId,
+            runId: sibling.runId,
+          })
+          .pipe(Effect.ignore);
+      }
     }
 
     yield* runPostCommitAction(transition.postCommitAction);
@@ -2571,29 +2683,33 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                 AND status = 'completed'
             `.pipe(Effect.mapError(mapSqlError("count completed speaker turns for recovery")));
 
-            let completedInFlightSpeakerTurnId: string | null = null;
-            const unfinishedSpeaker = unfinishedTurns.find((t) => t.role === "speaker");
-            if (
-              unfinishedSpeaker !== undefined &&
-              unfinishedSpeaker.thread_id !== null &&
-              unfinishedSpeaker.run_id !== null &&
-              callbacks.readRunStatus !== undefined
-            ) {
-              const runStatus = yield* callbacks
-                .readRunStatus({
-                  threadId: unfinishedSpeaker.thread_id as ThreadId,
-                  runId: unfinishedSpeaker.run_id,
-                })
-                .pipe(Effect.orElseSucceed(() => null));
-              if (runStatus === "completed") {
-                completedInFlightSpeakerTurnId = unfinishedSpeaker.turn_id;
+            const completedInFlightSpeakerTurnIds: Array<string> = [];
+            const unsettledSpeakers: Array<RoomRoundTurnRow> = [];
+            const unfinishedSpeakers = unfinishedTurns.filter((t) => t.role === "speaker");
+            for (const speakerTurn of unfinishedSpeakers) {
+              if (
+                speakerTurn.thread_id !== null &&
+                speakerTurn.run_id !== null &&
+                callbacks.readRunStatus !== undefined
+              ) {
+                const runStatus = yield* callbacks
+                  .readRunStatus({
+                    threadId: speakerTurn.thread_id as ThreadId,
+                    runId: speakerTurn.run_id,
+                  })
+                  .pipe(Effect.orElseSucceed(() => null));
+                if (runStatus === "completed") {
+                  completedInFlightSpeakerTurnIds.push(speakerTurn.turn_id);
+                  continue;
+                }
               }
+              unsettledSpeakers.push(speakerTurn);
             }
 
             const preTransactionCompletedTurns = Math.min(
               round.max_turns,
               Math.max(round.turns_used, completedSpeakerCountRows[0]?.cnt ?? 0) +
-                (completedInFlightSpeakerTurnId !== null ? 1 : 0),
+                completedInFlightSpeakerTurnIds.length,
             );
 
             // GE-01: Any active round across all modes with 0 completed speaker turns is cancelled.
@@ -2644,11 +2760,11 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                   const effectiveTurnsUsed = preTransactionCompletedTurns;
                   let effectiveBudgetState = round.budget_state;
 
-                  if (completedInFlightSpeakerTurnId !== null) {
+                  for (const completedTurnId of completedInFlightSpeakerTurnIds) {
                     yield* sql`
                       UPDATE room_round_turns
                       SET status = 'completed', completed_at = ${nowIso}, updated_at = ${nowIso}
-                      WHERE turn_id = ${completedInFlightSpeakerTurnId}
+                      WHERE turn_id = ${completedTurnId}
                     `;
                   }
                   if (round.engine_mode === "moderated" && effectiveTurnsUsed >= round.max_turns) {
@@ -2781,8 +2897,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                   }
 
                   // Non-final active round with turns_used > 0:
-                  const hasUnsettledSpeaker =
-                    unfinishedSpeaker !== undefined && completedInFlightSpeakerTurnId === null;
+                  const hasUnsettledSpeaker = unsettledSpeakers.length > 0;
                   const moderatorId =
                     round.moderator_instance_id === null
                       ? null

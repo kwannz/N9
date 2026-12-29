@@ -337,11 +337,19 @@ export function applyBotDelivery(
   ) {
     return { state, refusal: "duplicate" };
   }
-  const effectiveCeiling =
-    input.allowHandoffWithinCeiling === true && input.roomRuntimeModeCeiling !== undefined
-      ? input.roomRuntimeModeCeiling
-      : input.authorRuntimeMode;
-  const proposal = isRuntimeModeAbove(input.target.runtimeMode, effectiveCeiling);
+  // I7 boundary: an `approval-required` member can never silently elevate to a broader target
+  // without human approval, even when `allowHandoffWithinCeiling` is enabled.
+  const canElevateWithinCeiling =
+    input.allowHandoffWithinCeiling === true &&
+    input.roomRuntimeModeCeiling !== undefined &&
+    input.authorRuntimeMode !== "approval-required";
+  const effectiveCeiling = canElevateWithinCeiling
+    ? input.roomRuntimeModeCeiling
+    : input.authorRuntimeMode;
+  const proposal =
+    isRuntimeModeAbove(input.target.runtimeMode, effectiveCeiling) ||
+    (input.roomRuntimeModeCeiling !== undefined &&
+      isRuntimeModeAbove(input.target.runtimeMode, input.roomRuntimeModeCeiling));
   // 提案也是待办事项；无界堆积会把路由状态撑爆。只拒绝这一条，房间里其他成员照常工作。
   if (memberQueueFull(state, input.target.memberId)) return { state, refusal: "busy" };
   // 未完成集合是活的账本；不能像发言历史那样静默丢弃最老项（I38）。到上限就暂停。
@@ -472,11 +480,17 @@ export function applyAnswer(
   ) {
     return { state: withoutAsk, refusal: "duplicate" };
   }
-  const effectiveCeiling =
-    input.allowHandoffWithinCeiling === true && input.roomRuntimeModeCeiling !== undefined
-      ? input.roomRuntimeModeCeiling
-      : input.authorRuntimeMode;
-  const proposal = isRuntimeModeAbove(input.asker.runtimeMode, effectiveCeiling);
+  const canElevateWithinCeiling =
+    input.allowHandoffWithinCeiling === true &&
+    input.roomRuntimeModeCeiling !== undefined &&
+    input.authorRuntimeMode !== "approval-required";
+  const effectiveCeiling = canElevateWithinCeiling
+    ? input.roomRuntimeModeCeiling
+    : input.authorRuntimeMode;
+  const proposal =
+    isRuntimeModeAbove(input.asker.runtimeMode, effectiveCeiling) ||
+    (input.roomRuntimeModeCeiling !== undefined &&
+      isRuntimeModeAbove(input.asker.runtimeMode, input.roomRuntimeModeCeiling));
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -687,6 +701,15 @@ export function requiresProposal(
   },
 ): boolean {
   if (entry.kind === "human" || entry.runtimeModeCeiling === null) return false;
+  if (
+    options?.roomRuntimeModeCeiling !== undefined &&
+    isRuntimeModeAbove(targetMode, options.roomRuntimeModeCeiling)
+  ) {
+    return true;
+  }
+  if (authorMode === "approval-required" && isRuntimeModeAbove(targetMode, "approval-required")) {
+    return true;
+  }
   if (options?.allowHandoffWithinCeiling === true && options.roomRuntimeModeCeiling !== undefined) {
     const ceiling = isRuntimeModeAbove(entry.runtimeModeCeiling, options.roomRuntimeModeCeiling)
       ? options.roomRuntimeModeCeiling

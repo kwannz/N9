@@ -480,6 +480,22 @@ describe("room context block", () => {
       assert.include(rendered.fixedText, "n9_room_post");
       assert.include(rendered.fixedText, "n9_room_tell");
       assert.isAtMost(rendered.fixedBytes, ROOM_CONTEXT_FIXED_BYTES);
+
+      // P2-2: group_engine rooms must not instruct members to invoke disabled ask/tell tools.
+      const groupRendered = renderRoomContextBlock(
+        input({
+          identity: {
+            ...baseIdentity,
+            orchestrationMode: "group_engine",
+          },
+        }),
+      );
+      assert.include(groupRendered.fixedText, "<room_collaboration_rules>");
+      assert.include(groupRendered.fixedText, "n9_room_post");
+      assert.include(groupRendered.fixedText, "n9_room_members");
+      assert.notInclude(groupRendered.fixedText, "n9_room_ask");
+      assert.notInclude(groupRendered.fixedText, "n9_room_tell");
+      assert.isAtMost(groupRendered.fixedBytes, ROOM_CONTEXT_FIXED_BYTES);
     }),
   );
 });

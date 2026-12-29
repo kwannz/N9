@@ -9921,17 +9921,54 @@ describe("RoomService wakeMember", () => {
   );
 
   it.effect(
-    "Slice 4: allows same-ceiling handoff by default, accepts workspace_file & empty evidence, allows post in group_engine, and auto-assigns first bot as Lead",
+    "Slice 4 + R2: enforces I7 & host ceiling on handoffs, hardens workspace_file evidence, preserves group_engine allowHandoffWithinCeiling, and clears Lead on removal",
     () =>
       Effect.gen(function* () {
         const db = tempDatabase();
         yield* withHarness(db.file, (harness) =>
           Effect.gen(function* () {
-            // 1. Default allowHandoffWithinCeiling=true allows narrower -> broader within ceiling.
+            const sql = yield* SqlClient.SqlClient;
+            const now = "2026-12-13T00:00:00.000Z";
+            // Seed workspace_root for projectId so workspace_file evidence can be validated.
+            yield* sql`
+              INSERT INTO projection_projects (
+                project_id, title, workspace_root, default_model_selection_json, scripts_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                ${projectId}, 'Daily Project', '/tmp/n9-workspace', NULL, '[]',
+                ${now}, ${now}, NULL
+              )
+              ON CONFLICT(project_id) DO UPDATE SET
+                workspace_root = excluded.workspace_root,
+                deleted_at = NULL
+            `;
+
+            // 1. I7 boundary: approval-required -> full-access MUST still yield proposal even with allowHandoffWithinCeiling=true.
             const { roomId } = yield* seed(harness.rooms, 6);
             yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
               ...current,
+              [hostThread]: "full-access",
               [redThread]: "approval-required",
+              [blueThread]: "full-access",
+            }));
+            const cautiousProposal = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              threadId: redThread,
+              handoff: {
+                done: "Cautious bot proposing elevated work",
+                evidence: [{ kind: "workspace_file", path: "src/index.ts", line: 12 }],
+                openQuestions: [],
+                nextStep: "Run tests",
+              },
+            });
+            assert.strictEqual(cautiousProposal.status, "proposal");
+
+            // 2. Non-approval-required (auto) -> full-access within effective ceiling (full-access) delivers directly.
+            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+              ...current,
+              [hostThread]: "full-access",
+              [redThread]: "auto",
               [blueThread]: "full-access",
             }));
             const toldWorkspace = yield* harness.rooms.tell({
@@ -9947,7 +9984,7 @@ describe("RoomService wakeMember", () => {
             });
             assert.strictEqual(toldWorkspace.status, "delivered");
 
-            // 2. Empty evidence array succeeds for planning/research handoffs.
+            // 3. Empty evidence array succeeds for planning/research handoffs.
             const toldEmpty = yield* harness.rooms.tell({
               room: "daily",
               target: "blue",
@@ -9961,27 +9998,97 @@ describe("RoomService wakeMember", () => {
             });
             assert.strictEqual(toldEmpty.status, "delivered");
 
-            // 3. Escaping workspace_file path is rejected.
-            const escaped = yield* harness.rooms
+            // 4. Effective ceiling respects hostThreadRuntimeMode: host=auto downgrades auto -> full-access to proposal.
+            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+              ...current,
+              [hostThread]: "auto",
+              [redThread]: "auto",
+              [blueThread]: "full-access",
+            }));
+            const hostCapped = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              threadId: redThread,
+              handoff: {
+                done: "Should respect host thread auto ceiling",
+                evidence: [],
+                openQuestions: [],
+                nextStep: "Needs approval",
+              },
+            });
+            assert.strictEqual(hostCapped.status, "proposal");
+            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+              ...current,
+              [hostThread]: "full-access",
+            }));
+
+            // 5. Escaping and lexically obfuscated secret workspace_file paths are rejected.
+            for (const badPath of [
+              "../outside.txt",
+              "secrets/./files/0123456789abcdef0123456789abcdef",
+              "secrets/x/../files/0123456789abcdef0123456789abcdef",
+              "/tmp/n9-workspace/secrets/./files/0123456789abcdef0123456789abcdef",
+            ]) {
+              const rejected = yield* harness.rooms
+                .tell({
+                  room: "daily",
+                  target: "blue",
+                  threadId: redThread,
+                  handoff: {
+                    done: "Bad path",
+                    evidence: [{ kind: "workspace_file", path: badPath }],
+                    openQuestions: [],
+                    nextStep: "Should fail",
+                  },
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(rejected), "invalid_request", badPath);
+            }
+
+            // 6. Missing workspace_root rejects even relative workspace_file paths.
+            yield* sql`DELETE FROM projection_projects WHERE project_id = ${projectId}`;
+            const missingRoot = yield* harness.rooms
               .tell({
                 room: "daily",
                 target: "blue",
                 threadId: redThread,
                 handoff: {
-                  done: "Bad path",
-                  evidence: [{ kind: "workspace_file", path: "../outside.txt" }],
+                  done: "No root",
+                  evidence: [{ kind: "workspace_file", path: "src/index.ts" }],
                   openQuestions: [],
                   nextStep: "Should fail",
                 },
               })
               .pipe(Effect.flip);
-            assert.strictEqual(errorCode(escaped), "invalid_request");
+            assert.strictEqual(errorCode(missingRoot), "invalid_request");
+            // Restore projection_projects row for step 7 room creation.
+            yield* sql`
+              INSERT INTO projection_projects (
+                project_id, title, workspace_root, default_model_selection_json, scripts_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                ${projectId}, 'Daily Project', '/tmp/n9-workspace', NULL, '[]',
+                ${now}, ${now}, NULL
+              )
+            `;
 
-            // 4. Moderated room without moderator auto-promotes the first added bot to Lead and allows n9_room_post.
+            // 7. Moderated room preserves explicit allowHandoffWithinCeiling: false, auto-promotes first bot as Lead,
+            //    allows n9_room_post, and clears Lead when removed so a new bot can take over.
             const leadBot = yield* harness.bots.create({
               name: "LeadBot",
               spec: {
                 persona: "Coordinates the team",
+                defaultModel: model,
+                runtimeModeLimit: "full-access",
+                allowMcp: true,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const backupBot = yield* harness.bots.create({
+              name: "BackupLead",
+              spec: {
+                persona: "Takes over if Lead leaves",
                 defaultModel: model,
                 runtimeModeLimit: "full-access",
                 allowMcp: true,
@@ -9995,6 +10102,7 @@ describe("RoomService wakeMember", () => {
               replyPolicy: "mentions",
               handoffLimit: 6,
               runtimeModeCeiling: "full-access",
+              allowHandoffWithinCeiling: false,
               orchestration: {
                 mode: "group_engine",
                 engineMode: "moderated",
@@ -10002,11 +10110,13 @@ describe("RoomService wakeMember", () => {
                 maxTurnsPerRound: 4,
               },
             });
+            assert.strictEqual(secondRoom.room.allowHandoffWithinCeiling, false);
             const added = yield* harness.members.addBotMember({
               roomId: secondRoom.room.id,
               botId: leadBot.botId as BotId,
             });
             const refreshed = yield* harness.rooms.getRoom(secondRoom.room.id);
+            assert.strictEqual(refreshed.room.allowHandoffWithinCeiling, false);
             assert.strictEqual(refreshed.room.orchestration?.mode, "group_engine");
             if (refreshed.room.orchestration?.mode === "group_engine") {
               assert.strictEqual(
@@ -10015,9 +10125,7 @@ describe("RoomService wakeMember", () => {
               );
             }
             // Verify n9_room_post works in group_engine rooms once the member has a bound thread.
-            const sql = yield* SqlClient.SqlClient;
             const groupThreadId = ThreadId.make("thread:group-lead");
-            const now = "2026-12-13T00:00:00.000Z";
             yield* sql`
               INSERT INTO room_instance_threads (
                 room_id, instance_id, project_id, thread_id, binding_kind, binding_status, created_at
@@ -10031,6 +10139,28 @@ describe("RoomService wakeMember", () => {
               text: "Progress update from group_engine member",
             });
             assert.strictEqual(posted.roomId, secondRoom.room.id);
+
+            // P3-1: Removing current Lead clears moderatorInstanceId and lets next added Bot take Lead.
+            yield* harness.members.removeInstance({
+              roomId: secondRoom.room.id,
+              instanceId: added.instanceId,
+            });
+            const afterRemove = yield* harness.rooms.getRoom(secondRoom.room.id);
+            assert.strictEqual(afterRemove.room.orchestration?.mode, "group_engine");
+            if (afterRemove.room.orchestration?.mode === "group_engine") {
+              assert.isNull(afterRemove.room.orchestration.moderatorInstanceId);
+            }
+            const replacement = yield* harness.members.addBotMember({
+              roomId: secondRoom.room.id,
+              botId: backupBot.botId as BotId,
+            });
+            const afterReplace = yield* harness.rooms.getRoom(secondRoom.room.id);
+            if (afterReplace.room.orchestration?.mode === "group_engine") {
+              assert.strictEqual(
+                afterReplace.room.orchestration.moderatorInstanceId,
+                replacement.instanceId,
+              );
+            }
             assert.isTrue(roomId.length > 0);
           }),
         );

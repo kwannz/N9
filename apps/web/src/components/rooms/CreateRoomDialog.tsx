@@ -454,11 +454,18 @@ export function CreateRoomDialog(props: {
     if (result._tag === "Success") {
       const createdRoomId = result.value.room.id as RoomId;
       let chosenLeadInstanceId: RoomMemberInstanceId | null = null;
+      const setupFailures: Array<string> = [];
       for (const botId of selectedBotIds) {
         const added = await addBotMember({
           environmentId: props.environmentId,
           input: { roomId: createdRoomId, botId: BotId.make(botId) },
         });
+        const addFailure = roomCommandFailureInfo(added);
+        if (addFailure !== null) {
+          const botName = activeBots.find((bot) => bot.botId === botId)?.name ?? botId;
+          setupFailures.push(`${botName}: ${addFailure.message}`);
+          continue;
+        }
         if (added._tag === "Success" && botId === effectiveLeadBotId) {
           chosenLeadInstanceId = added.value.instanceId;
         }
@@ -469,7 +476,7 @@ export function CreateRoomDialog(props: {
         chosenLeadInstanceId !== null &&
         effectiveLeadBotId !== selectedBotIds[0]
       ) {
-        await updateOrchestration({
+        const leadResult = await updateOrchestration({
           environmentId: props.environmentId,
           input: {
             roomId: createdRoomId,
@@ -481,10 +488,22 @@ export function CreateRoomDialog(props: {
             },
           },
         });
+        const leadFailure = roomCommandFailureInfo(leadResult);
+        if (leadFailure !== null) {
+          setupFailures.push(leadFailure.message);
+        }
       }
       if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
-      setStoredForm({ scope: submitScope, form: EMPTY_FORM });
       props.onCreated(result.value.room.id);
+      if (setupFailures.length > 0) {
+        updateForm({
+          submitting: false,
+          error: setupFailures.join("; "),
+          errorKind: null,
+        });
+        return;
+      }
+      setStoredForm({ scope: submitScope, form: EMPTY_FORM });
     } else {
       setStoredForm({ scope: submitScope, form: EMPTY_FORM });
     }
