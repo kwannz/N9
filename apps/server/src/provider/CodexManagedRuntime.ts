@@ -125,6 +125,8 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     };
     delete environment.ACCESS_TOKEN;
     delete environment.N9CODE_CODEX_LAUNCH_ARGS;
+    // Legacy spelling of the launch override also cannot reach managed sessions.
+    delete environment.T4CODE_CODEX_LAUNCH_ARGS;
     delete environment.OPENAI_API_KEY;
     delete environment.OPENAI_BASE_URL;
     return {

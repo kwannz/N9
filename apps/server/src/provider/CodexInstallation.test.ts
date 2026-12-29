@@ -31,6 +31,16 @@ const asset = {
   url: "https://github.com/openai/codex/releases/download/test/package.tar.gz",
   archiveBytes: archive.length,
 };
+
+function effectiveChildEnvironment(options: {
+  readonly env?: unknown;
+  readonly extendEnv?: boolean | undefined;
+}): NodeJS.ProcessEnv {
+  const env = options.env as NodeJS.ProcessEnv | undefined;
+  if (env === undefined) return { ...process.env };
+  if (options.extendEnv === true) return { ...process.env, ...env };
+  return env;
+}
 const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   input: {
     options?: Partial<CodexInstallation.CodexInstallationOptions>;
@@ -48,6 +58,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const hostPath = (yield* HostProcess.Environment).PATH ?? "";
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "n9-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
@@ -105,7 +116,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     Effect.provideService(HostProcess.Platform, input.platform ?? "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
     Effect.provideService(HostProcess.Environment, {
-      PATH: input.local ? localDirectory : "",
+      PATH: input.local ? `${localDirectory}:${hostPath}` : "",
       SystemRoot: "C:\\Windows",
       ...input.environment,
     }),
@@ -179,12 +190,76 @@ it.effect.each(["0.156.0"])(
       expect((yield* h.installation.state).source).toBe("local");
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+it.effect("probes local Codex without ambient provider overrides", () =>
+  Effect.gen(function* () {
+    const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const spawns: Array<{ readonly env: unknown; readonly extendEnv: boolean | undefined }> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (command._tag === "StandardCommand") {
+        spawns.push({ env: command.options.env, extendEnv: command.options.extendEnv });
+      }
+      return nodeSpawner.spawn(command);
+    });
+    const ambientEntries = {
+      OPENAI_BASE_URL: "https://ambient.example.test/v1",
+      OPENAI_API_KEY: "ambient-openai-key",
+      ACCESS_TOKEN: "ambient-access-token",
+      N9CODE_CODEX_LAUNCH_ARGS: "--config model_provider=ambient",
+      T4CODE_CODEX_LAUNCH_ARGS: "--config model_provider=legacy",
+    } as const;
+    const original = Object.fromEntries(
+      Object.keys(ambientEntries).map((name) => [
+        name,
+        { present: Object.hasOwn(process.env, name), value: process.env[name] },
+      ]),
+    );
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        for (const [name, value] of Object.entries(ambientEntries)) process.env[name] = value;
+      }),
+      () =>
+        Effect.sync(() => {
+          for (const [name, entry] of Object.entries(original)) {
+            if (entry.present) process.env[name] = entry.value;
+            else delete process.env[name];
+          }
+        }),
+    );
+    const h = yield* makeHarness({
+      local: { version: "0.156.1" },
+      spawner,
+      environment: {
+        HOME: "/home/ada",
+        USERPROFILE: "C:\\Users\\ada",
+        TMPDIR: "/tmp/n9-codex",
+        ...ambientEntries,
+      },
+    });
+    expect((yield* h.installation.resolve()).source).toBe("local");
+    expect(spawns).toHaveLength(2);
+    for (const spawn of spawns) {
+      expect(spawn.extendEnv).toBe(false);
+      const env = effectiveChildEnvironment(spawn);
+      for (const name of Object.keys(ambientEntries)) expect(env).not.toHaveProperty(name);
+      expect(env.PATH).toBeTruthy();
+      expect(env.HOME).toBe("/home/ada");
+      expect(env.USERPROFILE).toBe("C:\\Users\\ada");
+      expect(env.TMPDIR).toBe("/tmp/n9-codex");
+      expect(env.SystemRoot).toBe("C:\\Windows");
+    }
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 it.effect("probes an installed Codex without the server's AppImage runtime", () =>
   Effect.gen(function* () {
     const nodeSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const probeEnvs: Array<ChildProcess.CommandOptions["env"]> = [];
+    const probeOptions: Array<{
+      readonly env: unknown;
+      readonly extendEnv: boolean | undefined;
+    }> = [];
     const spawner = ChildProcessSpawner.make((command) => {
-      if (command._tag === "StandardCommand") probeEnvs.push(command.options.env);
+      if (command._tag === "StandardCommand") {
+        probeOptions.push({ env: command.options.env, extendEnv: command.options.extendEnv });
+      }
       return nodeSpawner.spawn(command);
     });
     const appDir = "/tmp/.mount_N9-CodXXXX";
@@ -194,11 +269,13 @@ it.effect("probes an installed Codex without the server's AppImage runtime", () 
       environment: { APPIMAGE: "/home/ada/N9-Code.AppImage", APPDIR: appDir },
     });
     expect((yield* h.installation.resolve()).source).toBe("local");
-    expect(probeEnvs).toHaveLength(2);
-    // The spawn extends process.env, so only an explicit undefined keeps these out of the child.
-    for (const env of probeEnvs) {
-      expect(env).toHaveProperty("APPIMAGE", undefined);
-      expect(env).toHaveProperty("APPDIR", undefined);
+    expect(probeOptions).toHaveLength(2);
+    for (const probe of probeOptions) {
+      expect(probe.extendEnv).toBe(false);
+      const env = effectiveChildEnvironment(probe);
+      expect(env).not.toHaveProperty("APPIMAGE");
+      expect(env).not.toHaveProperty("APPDIR");
+      expect(env.PATH).toBeTruthy();
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

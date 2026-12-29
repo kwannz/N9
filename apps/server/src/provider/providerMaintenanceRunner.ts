@@ -7,7 +7,7 @@ import {
   type ServerProviderUpdatedPayload,
   type ServerProviderUpdateState,
 } from "@n9tools/contracts";
-import { stripAppImageRuntimeEnv } from "@n9tools/shared/appImageRuntimeEnv";
+import { cleanProviderChildEnvironment } from "./ProviderChildEnvironment.ts";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { resolveSpawnCommand } from "@n9tools/shared/shell";
 import * as Cause from "effect/Cause";
@@ -118,10 +118,10 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
       function* () {
         // Native updaters pass no env or a single variable, so the server's AppImage runtime is
         // removed here rather than trusted to the caller.
-        const environment = {
-          ...stripAppImageRuntimeEnv(yield* HostProcess.Environment),
-          ...input.env,
-        };
+        const environment = cleanProviderChildEnvironment(
+          yield* HostProcess.Environment,
+          input.env,
+        );
         if (input.homebrew && environment.HOMEBREW_CURLRC === undefined) {
           // Let curl fail a stalled fetch while Homebrew still owns the install and its locks.
           environment.HOMEBREW_CURLRC = yield* Effect.gen(function* () {
@@ -143,7 +143,7 @@ const runProviderMaintenanceCommandWithSpawner = Effect.fn("ProviderMaintenanceR
             ),
           );
         }
-        const env = { env: environment, extendEnv: true };
+        const env = { env: environment, extendEnv: false };
         // Windows batch shims require shell dispatch through resolveSpawnCommand.
         const resolved = yield* resolveSpawnCommand(input.command, input.args, env);
         const child = yield* input.spawner

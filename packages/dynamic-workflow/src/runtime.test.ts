@@ -1955,3 +1955,123 @@ it("clamps deadlines beyond the 32-bit timer limit and clears timers on settleme
   expect((await hungRun.result).status).toBe("failed");
   expect(timeoutCount()).toBe(baseline);
 });
+
+it("waits for agents started by guest microtask chains before completing", async () => {
+  const bStarted = deferred<void>();
+  const bGate = deferred<void>();
+  const endings: string[] = [];
+  const run = startWorkflow({
+    script: script(`agent("A").then(() => agent("B"))\nreturn "done"`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "A") {
+          return { status: "ok", value: "a", usage: { totalTokens: 1 } };
+        }
+        bStarted.resolve();
+        await bGate.promise;
+        return { status: "ok", value: "b", usage: { totalTokens: 2 } };
+      },
+    },
+    hooks: { onAgentEnd: (event) => endings.push(event.prompt) },
+  });
+  await bStarted.promise;
+  let resolved = false;
+  void run.result.then(() => {
+    resolved = true;
+  });
+  for (let index = 0; index < 100; index += 1) await Promise.resolve();
+  expect(resolved).toBe(false);
+  bGate.resolve();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toBe("done");
+  const agents = result.journal.filter((entry) => entry.kind === "agent");
+  expect(agents.map((entry) => entry.prompt)).toEqual(["A", "B"]);
+  expect(agents.find((entry) => entry.prompt === "B")).toMatchObject({
+    status: "completed",
+    outcome: "ok",
+    usage: { totalTokens: 2 },
+  });
+  expect(endings).toEqual(["A", "B"]);
+});
+
+it("waits for agents started by guest microtasks during nested finalize", async () => {
+  const bStarted = deferred<void>();
+  const bGate = deferred<void>();
+  const run = startWorkflow({
+    script: script(`return await workflow("inner", {})`),
+    budgetTotal: 1_000,
+    agentPort: {
+      async agent(request) {
+        if (request.prompt === "A") {
+          return { status: "ok", value: "a", usage: { totalTokens: 1 } };
+        }
+        bStarted.resolve();
+        await bGate.promise;
+        return { status: "ok", value: "b", usage: { totalTokens: 2 } };
+      },
+    },
+    loadWorkflow: {
+      async load() {
+        return {
+          script: `export const meta = { name: "inner", description: "inner" }\nagent("A").then(() => agent("B"))\nreturn "inner-done"`,
+        };
+      },
+    },
+  });
+  await bStarted.promise;
+  let resolved = false;
+  void run.result.then(() => {
+    resolved = true;
+  });
+  for (let index = 0; index < 100; index += 1) await Promise.resolve();
+  expect(resolved).toBe(false);
+  bGate.resolve();
+  const result = await run.result;
+  expect(result.status).toBe("completed");
+  expect(result.value).toBe("inner-done");
+  const agents = result.journal.filter((entry) => entry.kind === "agent");
+  expect(agents.map((entry) => entry.prompt)).toEqual(["A", "B"]);
+  expect(agents.find((entry) => entry.prompt === "B")?.status).toBe("completed");
+});
+
+it("preserves the explicit quiescence error when finalize exceeds its drain limit", async () => {
+  const chain = Array.from({ length: 8 }, (_, index) => `agent("A${index}")`).reduce(
+    (left, right) => `${left}.then(() => ${right})`,
+  );
+  const result = await runWorkflow({
+    script: script(`${chain}\nreturn "done"`),
+    agentPort: textPort().port,
+    finalizeQuiesceLimit: 2,
+  });
+  expect(result.status).toBe("failed");
+  expect(result.error?.message).toBe("workflow finalize did not quiesce");
+  expect(result.error?.message).not.toMatch(/interrupted/);
+});
+
+it("rejects BigInt and cyclic agent values without losing settlement", async () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  for (const malformed of [1n, cyclic]) {
+    const endings: string[] = [];
+    const result = await runWorkflow({
+      script: script(
+        `let caught = null\ntry { await agent("weird") } catch (error) { caught = error.message }\nreturn caught`,
+      ),
+      agentPort: {
+        async agent() {
+          return { status: "ok", value: malformed as never, usage: { totalTokens: 4 } };
+        },
+      },
+      idleExecutionLimitMs: 100,
+      hooks: { onAgentEnd: (event) => endings.push(event.prompt) },
+    });
+    expect(result.status).toBe("completed");
+    expect(String(result.value)).toMatch(/JSON-serializable/);
+    const entry = result.journal.find((item) => item.kind === "agent");
+    expect(entry?.status).toBe("failed");
+    expect(entry?.usage).toEqual({ totalTokens: 4 });
+    expect(endings).toEqual(["weird"]);
+  }
+});
