@@ -31,10 +31,12 @@ import {
   mentionTokenAt,
   type RoomMentionCandidate,
 } from "./roomTimeline.logic";
+import { formatQuotedFileSnippet, type RoomFileQuoteSelection } from "./roomFilePath.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export interface RoomComposerHandle {
   readonly insertMention: (memberName: string) => void;
+  readonly insertQuote: (quote: RoomFileQuoteSelection) => void;
 }
 
 export function RoomComposer(props: {
@@ -119,6 +121,21 @@ export function RoomComposer(props: {
       setActiveIndex(0);
       setClosedToken(null);
       setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (textarea === null) return;
+        textarea.focus();
+        textarea.setSelectionRange(next.length, next.length);
+      });
+    },
+    insertQuote: (quote: RoomFileQuoteSelection) => {
+      const snippet = formatQuotedFileSnippet(quote);
+      const separator = draft.trim().length > 0 ? "\n\n" : "";
+      const next = `${draft.trimEnd()}${separator}${snippet}\n`;
+      setDraft(next);
+      setCaret(next.length);
+      setActiveIndex(0);
+      setClosedToken(null);
       requestAnimationFrame(() => {
         const textarea = textareaRef.current;
         if (textarea === null) return;

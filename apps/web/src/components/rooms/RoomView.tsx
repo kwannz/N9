@@ -6,9 +6,11 @@ import {
   type EnvironmentId,
   type MessageId,
   type ProjectId,
+  type RoomGroupEngineMode,
   type RoomId,
   type RoomMember,
   type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
   type RoomTimeline,
   type RoomTimelineItem,
   type ScopedThreadRef,
@@ -33,6 +35,7 @@ import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
+  ChevronDownIcon,
   FolderIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
@@ -62,10 +65,12 @@ import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
 import { RoomActiveRosterStrip } from "./RoomActiveRosterStrip";
 import { RoomComposer, type RoomComposerHandle } from "./RoomComposer";
-import { RoomContextPanel } from "./RoomContextPanel";
+import { type RoomFilePreviewTarget } from "./RoomFilePreviewPane";
 import { RoomLiveMemberBubbles } from "./RoomLiveMemberBubbles";
 import { RoomMemberSessionDrawer } from "./RoomMemberSessionDrawer";
 import { RoomMessageBubble } from "./RoomMessageBubble";
+import { RoomRightDrawer, type RoomRightDrawerTab } from "./RoomRightDrawer";
+import type { RoomFileQuoteSelection } from "./roomFilePath.logic";
 import {
   failOptimisticRoomMessage,
   mergeRoomOptimisticMessages,
@@ -171,9 +176,15 @@ export function RoomView(props: {
   const removeMemberInstance = useAtomCommand(roomEnvironment.removeMemberInstance, {
     reportFailure: false,
   });
+  const updateOrchestration = useAtomCommand(roomEnvironment.updateOrchestration, {
+    reportFailure: false,
+  });
   const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
   // 操作类与成员管理类写操作分别按各自命令的 permissionAtom 门控。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canUpdateOrchestration = useAtomValue(
+    permissionAtomFor(roomEnvironment.updateOrchestration, props.environmentId),
+  );
   const canInstantiate = useAtomValue(
     permissionAtomFor(roomEnvironment.instantiateMember, props.environmentId),
   );
@@ -189,9 +200,12 @@ export function RoomView(props: {
   );
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
-  const [contextOpen, setContextOpen] = useState(
+  const [drawerOpen, setDrawerOpen] = useState(
     () => props.openContextForMemberId !== undefined && props.openContextForMemberId !== null,
   );
+  const [drawerTab, setDrawerTab] = useState<RoomRightDrawerTab>("context");
+  const [filePreviewTarget, setFilePreviewTarget] = useState<RoomFilePreviewTarget | null>(null);
+  const filePreviewRequestIdRef = useRef(0);
   const [focusMemberId, setFocusMemberId] = useState<string | null>(
     () => props.openContextForMemberId ?? null,
   );
@@ -487,8 +501,54 @@ export function RoomView(props: {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId);
       return;
     }
-    if (compactLayout) setContextOpen(false);
+    if (compactLayout) setDrawerOpen(false);
     setDrawerSession({ memberId, threadId: threadId ?? null });
+  };
+  const openFileInDrawer = (target: {
+    readonly path: string;
+    readonly line?: number | undefined;
+    readonly endLine?: number | undefined;
+  }) => {
+    filePreviewRequestIdRef.current += 1;
+    setFilePreviewTarget({
+      path: target.path,
+      ...(target.line === undefined ? {} : { line: target.line }),
+      ...(target.endLine === undefined ? {} : { endLine: target.endLine }),
+      requestId: filePreviewRequestIdRef.current,
+    });
+    setDrawerSession(null);
+    setDrawerTab("file");
+    setDrawerOpen(true);
+  };
+  const insertFileQuote = (quote: RoomFileQuoteSelection) => {
+    composerRef.current?.insertQuote(quote);
+  };
+  const switchCollaborationMode = async (mode: RoomGroupEngineMode) => {
+    if (!canUpdateOrchestration || archived || legacyRoom) return;
+    const activeBotInstances = visibleMembers.filter(
+      (member) => member.kind === "bot" && member.instanceId !== undefined,
+    );
+    const currentMod =
+      orchestration.mode === "group_engine" &&
+      orchestration.moderatorInstanceId !== null &&
+      activeBotInstances.some((member) => member.instanceId === orchestration.moderatorInstanceId)
+        ? orchestration.moderatorInstanceId
+        : (activeBotInstances[0]?.instanceId ?? null);
+    const nextOrchestration: RoomOrchestrationPolicy = {
+      mode: "group_engine",
+      engineMode: mode,
+      moderatorInstanceId: mode === "moderated" ? currentMod : null,
+      maxTurnsPerRound: orchestration.mode === "group_engine" ? orchestration.maxTurnsPerRound : 4,
+    };
+    await run(() =>
+      updateOrchestration({
+        environmentId: props.environmentId,
+        input: {
+          roomId: props.roomId,
+          orchestration: nextOrchestration,
+        },
+      }),
+    );
   };
   const openThread = (threadId: string) => {
     if (!threadCanOpen(threadId)) return;
@@ -602,7 +662,7 @@ export function RoomView(props: {
   const actionLabelClass = compactLayout ? "sr-only" : undefined;
   const replyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
-  const backgroundInert = (compactLayout && contextOpen) || drawerSession !== null;
+  const backgroundInert = (compactLayout && drawerOpen) || drawerSession !== null;
   const currentSummary = { room, members, state };
 
   return (
@@ -628,14 +688,49 @@ export function RoomView(props: {
             {room.name}
           </h1>
           <div className="flex flex-wrap items-center gap-1.5">
+            {!archived && !legacyRoom ? (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="compact"
+                      variant="outline"
+                      aria-label={gt`Collaboration mode`}
+                      disabled={!canUpdateOrchestration}
+                    />
+                  }
+                >
+                  <span>
+                    {orchestration.mode === "group_engine"
+                      ? groupEngineModeLabel(orchestration.engineMode, m)
+                      : m(msg("Free form"))}
+                  </span>
+                  <ChevronDownIcon className="size-3" aria-hidden />
+                </MenuTrigger>
+                <MenuPopup align="end">
+                  <MenuItem onClick={() => void switchCollaborationMode("moderated")}>
+                    <T>Coordinator-led</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => void switchCollaborationMode("free_form")}>
+                    <T>Free form</T>
+                  </MenuItem>
+                  <MenuItem onClick={() => void switchCollaborationMode("round_robin")}>
+                    <T>Round robin</T>
+                  </MenuItem>
+                </MenuPopup>
+              </Menu>
+            ) : null}
             <Button
               size="compact"
               variant="outline"
-              aria-expanded={contextOpen}
-              aria-controls={contextOpen ? contextPanelId : undefined}
+              aria-expanded={drawerOpen && drawerTab === "context"}
+              aria-controls={drawerOpen ? contextPanelId : undefined}
               aria-label={gt`Folders`}
               title={gt`Folders`}
-              onClick={() => setContextOpen(true)}
+              onClick={() => {
+                setDrawerTab("context");
+                setDrawerOpen(true);
+              }}
             >
               <FolderIcon aria-hidden />
               <span className={actionLabelClass}>
@@ -645,12 +740,19 @@ export function RoomView(props: {
             </Button>
             <Button
               size="compact"
-              variant={contextOpen ? "secondary" : "outline"}
-              aria-expanded={contextOpen}
-              aria-controls={contextOpen ? contextPanelId : undefined}
+              variant={drawerOpen ? "secondary" : "outline"}
+              aria-expanded={drawerOpen}
+              aria-controls={drawerOpen ? contextPanelId : undefined}
               aria-label={gt`Context`}
               title={gt`Context`}
-              onClick={() => setContextOpen((open) => !open)}
+              onClick={() => {
+                if (drawerOpen && drawerTab === "context") {
+                  setDrawerOpen(false);
+                } else {
+                  setDrawerTab("context");
+                  setDrawerOpen(true);
+                }
+              }}
             >
               <PanelRightIcon aria-hidden />
               <span className={actionLabelClass}>
@@ -843,7 +945,10 @@ export function RoomView(props: {
               type="button"
               data-room-legacy
               className="cursor-pointer rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
-              onClick={() => setContextOpen(true)}
+              onClick={() => {
+                setDrawerTab("context");
+                setDrawerOpen(true);
+              }}
             >
               <T>Legacy room · bind to a project</T>
             </button>
@@ -870,7 +975,8 @@ export function RoomView(props: {
           onOpenFolderThread={openThread}
           onOpenMemberSettings={(memberId) => {
             setFocusMemberId(memberId);
-            setContextOpen(true);
+            setDrawerTab("context");
+            setDrawerOpen(true);
           }}
           onRemoveMember={(member: RoomMember) => {
             if (member.instanceId === undefined) return;
@@ -955,6 +1061,7 @@ export function RoomView(props: {
                   canOpenThread={threadCanOpen}
                   onOpenThread={openThread}
                   onOpenMemberSession={openMemberSessionDrawer}
+                  onOpenFileInPanel={boundProject?.workspaceRoot ? openFileInDrawer : undefined}
                   onMentionClick={canChange ? insertMention : undefined}
                   onAccept={(deliveryId) => void accept(deliveryId)}
                   onIgnore={(deliveryId) =>
@@ -969,9 +1076,11 @@ export function RoomView(props: {
               members={visibleMembers}
               snapshot={snapshot}
               moderatorInstanceId={moderatorInstanceId}
+              canRespondApproval={canChange}
               mentionNames={mentionNames}
               persistedMessageIds={persistedMessageIds}
               onOpenMemberSession={openMemberSessionDrawer}
+              onOpenFileInPanel={boundProject?.workspaceRoot ? openFileInDrawer : undefined}
             />
             {proposalCount > 0 ? (
               <div className="mt-2 self-center">
@@ -1005,78 +1114,51 @@ export function RoomView(props: {
             onPostSettled={settlePost}
           />
         </div>
-        {contextOpen ? (
-          compactLayout ? (
-            <div
-              data-room-context-overlay=""
-              role="presentation"
-              className="absolute inset-0 z-20 flex justify-end bg-background/40"
-              onClick={() => setContextOpen(false)}
-            >
-              <div
-                className="flex h-full min-w-0 max-w-[92%] shadow-2xl"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <RoomContextPanel
-                  id={contextPanelId}
-                  environmentId={props.environmentId}
-                  roomId={props.roomId}
-                  room={room}
-                  members={visibleMembers}
-                  items={items}
-                  canEdit={!archived}
-                  discardPendingPinRemoval={discardPendingPinRemoval}
-                  compact
-                  fallbackFocusRef={roomHeadingRef}
-                  onClose={() => setContextOpen(false)}
-                  onJumpToTimeline={jumpToMessage}
-                  onOpenThread={openThread}
-                  onOpenMemberSession={(memberId) => openMemberSessionDrawer(memberId)}
-                  onRemoveMember={
-                    canRemoveMember && !archived && !legacyRoom
-                      ? (member: RoomInstanceMember) =>
-                          armAction({
-                            kind: "removeMember",
-                            roomId: props.roomId,
-                            memberId: member.memberId,
-                            instanceId: member.instanceId,
-                            name: member.name,
-                          })
-                      : undefined
-                  }
-                  focusMemberId={focusMemberId}
-                />
-              </div>
-            </div>
-          ) : (
-            <RoomContextPanel
-              id={contextPanelId}
-              environmentId={props.environmentId}
-              roomId={props.roomId}
-              room={room}
-              members={visibleMembers}
-              items={items}
-              canEdit={!archived}
-              discardPendingPinRemoval={discardPendingPinRemoval}
-              onClose={() => setContextOpen(false)}
-              onJumpToTimeline={jumpToMessage}
-              onOpenThread={openThread}
-              onOpenMemberSession={(memberId) => openMemberSessionDrawer(memberId)}
-              onRemoveMember={
-                canRemoveMember && !archived && !legacyRoom
-                  ? (member: RoomInstanceMember) =>
-                      armAction({
-                        kind: "removeMember",
-                        roomId: props.roomId,
-                        memberId: member.memberId,
-                        instanceId: member.instanceId,
-                        name: member.name,
-                      })
-                  : undefined
-              }
-              focusMemberId={focusMemberId}
-            />
-          )
+        {drawerOpen ? (
+          <RoomRightDrawer
+            id={contextPanelId}
+            environmentId={props.environmentId}
+            roomId={props.roomId}
+            room={room}
+            cwd={boundProject?.workspaceRoot}
+            members={visibleMembers}
+            items={items}
+            snapshot={snapshot}
+            pending={state.pending}
+            moderatorInstanceId={moderatorInstanceId}
+            activeTab={drawerTab}
+            onTabChange={setDrawerTab}
+            fileTarget={filePreviewTarget}
+            onOpenFileInPanel={openFileInDrawer}
+            onQuoteFileSelection={canChange ? insertFileQuote : undefined}
+            canEdit={!archived}
+            canMention={canChange}
+            compact={compactLayout}
+            fallbackFocusRef={roomHeadingRef}
+            discardPendingPinRemoval={discardPendingPinRemoval}
+            focusMemberId={focusMemberId}
+            onClose={() => setDrawerOpen(false)}
+            onMention={insertMention}
+            onOpenMemberSettings={(memberId) => {
+              setFocusMemberId(memberId);
+              setDrawerTab("context");
+            }}
+            onJumpToTimeline={jumpToMessage}
+            onOpenThread={openThread}
+            onOpenMemberSession={openMemberSessionDrawer}
+            onRemoveMember={
+              canRemoveMember && !archived && !legacyRoom
+                ? (member: RoomInstanceMember) =>
+                    armAction({
+                      kind: "removeMember",
+                      roomId: props.roomId,
+                      memberId: member.memberId,
+                      instanceId: member.instanceId,
+                      name: member.name,
+                    })
+                : undefined
+            }
+          />
         ) : null}
       </div>
       {drawerSession === null ? null : (

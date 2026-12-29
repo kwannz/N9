@@ -687,19 +687,25 @@ const tempDatabase = () => {
   return { dir, file: NodePath.join(dir, "statev2.sqlite") };
 };
 
-const roomInput = (handoffLimit: number, replyPolicy: "mentions" | "all" = "all") => ({
+const roomInput = (
+  handoffLimit: number,
+  replyPolicy: "mentions" | "all" = "all",
+  allowHandoffWithinCeiling?: boolean,
+) => ({
   name: "daily",
   projectId,
   hostThreadId: hostThread,
   replyPolicy,
   handoffLimit,
   runtimeModeCeiling: "full-access" as const,
+  ...(allowHandoffWithinCeiling === undefined ? {} : { allowHandoffWithinCeiling }),
 });
 
 const seed = (
   rooms: RoomService.RoomService["Service"],
   handoffLimit: number,
   replyPolicy: "mentions" | "all" = "all",
+  allowHandoffWithinCeiling?: boolean,
 ) =>
   Effect.gen(function* () {
     const red = yield* rooms.createBot({
@@ -714,7 +720,9 @@ const seed = (
       defaultModel: model,
       runtimeModeLimit: "full-access",
     });
-    const room = yield* rooms.createRoom(roomInput(handoffLimit, replyPolicy));
+    const room = yield* rooms.createRoom(
+      roomInput(handoffLimit, replyPolicy, allowHandoffWithinCeiling),
+    );
     const afterRed = yield* rooms.addMember({
       roomId: room.room.id,
       botId: red.id,
@@ -951,7 +959,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId } = yield* seed(harness.rooms, 5);
+          const { roomId } = yield* seed(harness.rooms, 5, "all", false);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -1732,7 +1740,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId } = yield* seed(harness.rooms, 10);
+          const { roomId } = yield* seed(harness.rooms, 10, "all", false);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "auto",
@@ -1783,7 +1791,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "all", false);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -2481,7 +2489,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
+        const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "all", false);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "approval-required",
@@ -2554,7 +2562,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10);
+        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10, "all", false);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "full-access",
@@ -3475,9 +3483,20 @@ describe("structured handoff schema", () => {
   it.effect("accepts a complete handoff and rejects every way of being incomplete", () =>
     Effect.sync(() => {
       assert.isTrue(Option.isSome(decode(base)));
-      // 缺必填项。
+      // 缺必填项；空 evidence 与 workspace_file 证据已允许用于调研/未提交文件交接。
       assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, done: "" } })));
-      assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, evidence: [] } })));
+      assert.isTrue(Option.isSome(decode({ ...base, handoff: { ...base.handoff, evidence: [] } })));
+      assert.isTrue(
+        Option.isSome(
+          decode({
+            ...base,
+            handoff: {
+              ...base.handoff,
+              evidence: [{ kind: "workspace_file", path: "src/parser.ts", line: 42 }],
+            },
+          }),
+        ),
+      );
       assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, nextStep: "" } })));
       // 证据指针类型不对：短提交号、空网址、未知 kind。
       assert.isTrue(
@@ -9899,5 +9918,123 @@ describe("RoomService wakeMember", () => {
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
+  );
+
+  it.effect(
+    "Slice 4: allows same-ceiling handoff by default, accepts workspace_file & empty evidence, allows post in group_engine, and auto-assigns first bot as Lead",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            // 1. Default allowHandoffWithinCeiling=true allows narrower -> broader within ceiling.
+            const { roomId } = yield* seed(harness.rooms, 6);
+            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
+              ...current,
+              [redThread]: "approval-required",
+              [blueThread]: "full-access",
+            }));
+            const toldWorkspace = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              threadId: redThread,
+              handoff: {
+                done: "Drafted changes in workspace",
+                evidence: [{ kind: "workspace_file", path: "src/index.ts", line: 12 }],
+                openQuestions: [],
+                nextStep: "Run tests",
+              },
+            });
+            assert.strictEqual(toldWorkspace.status, "delivered");
+
+            // 2. Empty evidence array succeeds for planning/research handoffs.
+            const toldEmpty = yield* harness.rooms.tell({
+              room: "daily",
+              target: "blue",
+              threadId: redThread,
+              handoff: {
+                done: "Outlined architecture options",
+                evidence: [],
+                openQuestions: ["Pick option A or B"],
+                nextStep: "Confirm choice",
+              },
+            });
+            assert.strictEqual(toldEmpty.status, "delivered");
+
+            // 3. Escaping workspace_file path is rejected.
+            const escaped = yield* harness.rooms
+              .tell({
+                room: "daily",
+                target: "blue",
+                threadId: redThread,
+                handoff: {
+                  done: "Bad path",
+                  evidence: [{ kind: "workspace_file", path: "../outside.txt" }],
+                  openQuestions: [],
+                  nextStep: "Should fail",
+                },
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(escaped), "invalid_request");
+
+            // 4. Moderated room without moderator auto-promotes the first added bot to Lead and allows n9_room_post.
+            const leadBot = yield* harness.bots.create({
+              name: "LeadBot",
+              spec: {
+                persona: "Coordinates the team",
+                defaultModel: model,
+                runtimeModeLimit: "full-access",
+                allowMcp: true,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const secondRoom = yield* harness.rooms.createRoom({
+              name: "coordinated",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 6,
+              runtimeModeCeiling: "full-access",
+              orchestration: {
+                mode: "group_engine",
+                engineMode: "moderated",
+                moderatorInstanceId: null,
+                maxTurnsPerRound: 4,
+              },
+            });
+            const added = yield* harness.members.addBotMember({
+              roomId: secondRoom.room.id,
+              botId: leadBot.botId as BotId,
+            });
+            const refreshed = yield* harness.rooms.getRoom(secondRoom.room.id);
+            assert.strictEqual(refreshed.room.orchestration?.mode, "group_engine");
+            if (refreshed.room.orchestration?.mode === "group_engine") {
+              assert.strictEqual(
+                refreshed.room.orchestration.moderatorInstanceId,
+                added.instanceId,
+              );
+            }
+            // Verify n9_room_post works in group_engine rooms once the member has a bound thread.
+            const sql = yield* SqlClient.SqlClient;
+            const groupThreadId = ThreadId.make("thread:group-lead");
+            const now = "2026-12-13T00:00:00.000Z";
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, thread_id, binding_kind, binding_status, created_at
+              ) VALUES (
+                ${secondRoom.room.id}, ${added.instanceId}, ${projectId}, ${groupThreadId}, 'mounted', 'active', ${now}
+              )
+            `;
+            const posted = yield* harness.rooms.post({
+              room: secondRoom.room.id,
+              threadId: groupThreadId,
+              text: "Progress update from group_engine member",
+            });
+            assert.strictEqual(posted.roomId, secondRoom.room.id);
+            assert.isTrue(roomId.length > 0);
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
   );
 });

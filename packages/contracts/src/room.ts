@@ -10,6 +10,7 @@ import {
   IsoDateTime,
   MessageId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -122,6 +123,11 @@ export const Room = Schema.Struct({
   hostThreadRuntimeMode: Schema.optional(RuntimeMode),
   /** Room orchestration mode (router or group_engine). */
   orchestration: Schema.optional(RoomOrchestrationPolicy),
+  /**
+   * When true (default), bots inside the same room may hand off to another authorized bot within
+   * the room's `runtimeModeCeiling` without unconditionally downgrading to a human proposal.
+   */
+  allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   /** Bumped on structural membership/folder/epoch/orchestration changes, never on rename. */
   routeGeneration: Schema.optional(NonNegativeInt),
   /** Bumped on rename and UI metadata updates without disturbing routeGeneration. */
@@ -289,14 +295,19 @@ export type RoomDeliveryStatus = typeof RoomDeliveryStatus.Type;
 
 /** One delivery the router owes a member thread; proposals wait for a human click (I7). */
 /**
- * 一条移交证据。指向文件时必须带完整提交号：未提交的工作区改动其他成员看不到，不能当证据。
- * 线程消息指针必须落在房间成员的线程里（服务端在路由时校验），网址与 PR 只做类型约束。
+ * 一条移交证据。指向已提交文件时带完整 40 位提交号；指向未提交工作区文件时使用 `workspace_file`
+ * （由服务端校验路径位于房间绑定项目目录内）；线程消息指针必须落在房间成员的线程里。
  */
 export const RoomEvidenceRef = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("file"),
     path: TrimmedNonEmptyString,
     commit: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/u)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("workspace_file"),
+    path: TrimmedNonEmptyString,
+    line: Schema.optional(PositiveInt),
   }),
   Schema.Struct({
     kind: Schema.Literal("message"),
@@ -308,10 +319,10 @@ export const RoomEvidenceRef = Schema.Union([
 ]);
 export type RoomEvidenceRef = typeof RoomEvidenceRef.Type;
 
-/** 类型化移交单：做了什么、证据指针、未决问题、建议的下一步；`pin` 供房间置顶记事使用。 */
+/** 类型化移交单：做了什么、证据指针（允许空数组用于调研/方案拆解交接）、未决问题、建议的下一步；`pin` 供房间置顶记事使用。 */
 export const RoomTellHandoff = Schema.Struct({
   done: Schema.String.check(Schema.isMinLength(1)),
-  evidence: Schema.Array(RoomEvidenceRef).check(Schema.isMinLength(1)),
+  evidence: Schema.Array(RoomEvidenceRef),
   openQuestions: Schema.Array(Schema.String.check(Schema.isMinLength(1))),
   nextStep: Schema.String.check(Schema.isMinLength(1)),
   pin: Schema.optional(Schema.String.check(Schema.isMinLength(1))),
@@ -734,6 +745,8 @@ export const RoomCreateInput = Schema.Struct({
   runtimeModeCeiling: Schema.optional(RuntimeMode),
   /** Room orchestration policy; defaults to router mode using replyPolicy and handoffLimit. */
   orchestration: Schema.optional(RoomOrchestrationPolicy),
+  /** Allow authorized room bots to hand off within `runtimeModeCeiling` without proposal downgrade; defaults to true. */
+  allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   /** Human display name in the room; defaults to the host thread's title. */
   hostName: Schema.optional(TrimmedNonEmptyString),
   /**

@@ -4,18 +4,25 @@ import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
   OrchestrationV2TurnItem,
+  ProviderApprovalDecision,
   RoomMember,
+  RuntimeRequestId,
   ThreadId,
 } from "@n9tools/contracts";
 import { isPendingRoomThreadId, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
+import { derivePendingThreadRequests } from "@n9tools/client-runtime/state/thread-requests";
 import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
-import { ArrowUpRightIcon, CheckIcon, TerminalIcon } from "lucide-react";
+import { ArrowUpRightIcon, CheckIcon, ShieldAlertIcon, TerminalIcon } from "lucide-react";
+import { useState } from "react";
 
 import { cn } from "../../lib/utils";
-import { useEnvironmentThread } from "../../state/threads";
+import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
 import ChatMarkdown from "../ChatMarkdown";
+import { Button } from "../ui/button";
 import { memberAvatarInitial, memberAvatarTone, shortModelName } from "./roomBubble.logic";
+import { roomCommandFailure } from "./roomCommandResult";
 
 const TOOL_ITEM_TYPES = new Set([
   "command_execution",
@@ -54,13 +61,28 @@ function LiveMemberWorkingBubble(props: {
   readonly member: RoomMember;
   readonly threadId: ThreadId;
   readonly isLead: boolean;
+  readonly canRespondApproval: boolean;
   readonly mentionNames: ReadonlyArray<string>;
   readonly persistedMessageIds: ReadonlySet<string>;
   readonly onOpenMemberSession: (memberId: string, threadId: ThreadId) => void;
+  readonly onOpenFileInPanel?:
+    | ((target: {
+        readonly path: string;
+        readonly line?: number | undefined;
+        readonly endLine?: number | undefined;
+      }) => void)
+    | undefined;
 }) {
   const gt = useGT();
   const threadState = useEnvironmentThread(props.environmentId, props.threadId);
+  const respondApproval = useAtomCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const [respondingId, setRespondingId] = useState<RuntimeRequestId | null>(null);
+  const [approvalError, setApprovalError] = useState<string | null>(null);
   const projection = Option.getOrNull(threadState.data);
+  const pendingApprovals =
+    projection === null ? [] : derivePendingThreadRequests(projection).approvals;
   const activeRunId =
     projection?.runs.findLast((run) => LIVE_RUN_STATUSES.has(run.status))?.id ?? null;
   const runItems =
@@ -82,16 +104,43 @@ function LiveMemberWorkingBubble(props: {
     ) ?? null;
 
   // When the run is already settled and its message has landed in rooms.timeline, avoid duplicate flash.
-  if (activeRunId === null && streamingMessage === null && props.member.health !== "working") {
+  if (
+    activeRunId === null &&
+    streamingMessage === null &&
+    pendingApprovals.length === 0 &&
+    props.member.health !== "working"
+  ) {
     return null;
   }
 
+  const handleApprovalDecision = async (
+    requestId: RuntimeRequestId,
+    decision: ProviderApprovalDecision,
+  ) => {
+    if (!props.canRespondApproval || respondingId !== null) return;
+    setRespondingId(requestId);
+    setApprovalError(null);
+    const result = await respondApproval({
+      environmentId: props.environmentId,
+      input: {
+        threadId: props.threadId,
+        requestId,
+        decision,
+      },
+    });
+    setRespondingId(null);
+    const failure = roomCommandFailure(result);
+    if (failure !== null) setApprovalError(failure);
+  };
+
   const phaseLabel =
-    streamingMessage !== null && streamingMessage.text.trim().length > 0
-      ? gt`Responding…`
-      : runningTool
-        ? gt`Running tool…`
-        : gt`Thinking…`;
+    pendingApprovals.length > 0
+      ? gt`Waiting for approval…`
+      : streamingMessage !== null && streamingMessage.text.trim().length > 0
+        ? gt`Responding…`
+        : runningTool
+          ? gt`Running tool…`
+          : gt`Thinking…`;
   const avatarSeed = String(props.member.botId ?? props.member.memberId);
   const modelLabel = shortModelName(props.member.defaultModel?.model);
 
@@ -160,11 +209,65 @@ function LiveMemberWorkingBubble(props: {
                 isStreaming
                 streamingId={streamingMessage.id}
                 mentionNames={props.mentionNames}
+                onOpenFileInPanel={props.onOpenFileInPanel}
                 className="text-foreground"
               />
             ) : (
               <p className="text-xs text-muted-foreground">{phaseLabel}</p>
             )}
+            {pendingApprovals.length > 0 ? (
+              <div
+                data-testid="room-inline-approvals"
+                className="mt-2 flex flex-col gap-2 border-t border-warning/40 pt-2"
+              >
+                {pendingApprovals.map((approval) => {
+                  const isLive = approval.responseCapability === "live";
+                  const busy = respondingId === approval.requestId;
+                  return (
+                    <div
+                      key={approval.requestId}
+                      data-testid="room-inline-approval-card"
+                      className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning/10 p-2 text-xs"
+                    >
+                      <div className="flex items-start gap-1.5 font-medium text-foreground">
+                        <ShieldAlertIcon
+                          className="mt-0.5 size-3.5 shrink-0 text-warning-foreground"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 break-words">
+                          {approval.detail || approval.requestKind}
+                        </span>
+                      </div>
+                      {approval.reason ? (
+                        <p className="text-muted-foreground">{approval.reason}</p>
+                      ) : null}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="compact"
+                          disabled={!props.canRespondApproval || !isLive || busy}
+                          onClick={() => void handleApprovalDecision(approval.requestId, "accept")}
+                        >
+                          <T>Approve</T>
+                        </Button>
+                        <Button
+                          size="compact"
+                          variant="outline"
+                          disabled={!props.canRespondApproval || !isLive || busy}
+                          onClick={() => void handleApprovalDecision(approval.requestId, "decline")}
+                        >
+                          <T>Deny</T>
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {approvalError === null ? null : (
+                  <p role="alert" className="text-xs text-destructive">
+                    {approvalError}
+                  </p>
+                )}
+              </div>
+            ) : null}
           </div>
         </div>
       </div>
@@ -178,14 +281,23 @@ export function RoomLiveMemberBubbles(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
   readonly moderatorInstanceId: string | null;
+  readonly canRespondApproval?: boolean | undefined;
   readonly mentionNames: ReadonlyArray<string>;
   readonly persistedMessageIds: ReadonlySet<string>;
   readonly onOpenMemberSession: (memberId: string, threadId: ThreadId) => void;
+  readonly onOpenFileInPanel?:
+    | ((target: {
+        readonly path: string;
+        readonly line?: number | undefined;
+        readonly endLine?: number | undefined;
+      }) => void)
+    | undefined;
 }) {
   const activeMembers = props.members.flatMap((member) => {
     if (member.kind !== "bot") return [];
     const threadState = roomMemberThreadState(props.snapshot, member);
-    const active = threadState?.active === true || member.health === "working";
+    const active =
+      threadState?.active === true || member.health === "working" || member.health === "waiting";
     if (!active || isPendingRoomThreadId(member.threadId)) return [];
     return [{ member, threadId: member.threadId }];
   });
@@ -206,9 +318,11 @@ export function RoomLiveMemberBubbles(props: {
             member.instanceId !== undefined &&
             member.instanceId === props.moderatorInstanceId
           }
+          canRespondApproval={props.canRespondApproval ?? true}
           mentionNames={props.mentionNames}
           persistedMessageIds={props.persistedMessageIds}
           onOpenMemberSession={props.onOpenMemberSession}
+          onOpenFileInPanel={props.onOpenFileInPanel}
         />
       ))}
     </>

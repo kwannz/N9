@@ -419,8 +419,10 @@ export function validateModeratorDecisionForState(input: {
   readonly activeMemberIds: ReadonlySet<RoomMemberInstanceId>;
 }): Effect.Effect<ModeratorDecision, RoomRoundError> {
   const { decision, budgetState, turnsUsed, maxTurns, activeMemberIds } = input;
+  const remainingTurns =
+    budgetState === "moderator_final_decision" ? 0 : Math.max(0, maxTurns - turnsUsed);
   if (decision.kind === "next_speaker") {
-    if (budgetState === "moderator_final_decision" || turnsUsed >= maxTurns) {
+    if (remainingTurns <= 0) {
       return Effect.fail(
         new RoomRoundError({
           code: "invalid_moderator_decision",
@@ -436,6 +438,45 @@ export function validateModeratorDecisionForState(input: {
           message: `Moderator selected inactive or unknown room member '${decision.instanceId}'.`,
         }),
       );
+    }
+  }
+  if (decision.kind === "next_speakers") {
+    if (remainingTurns <= 0) {
+      return Effect.fail(
+        new RoomRoundError({
+          code: "invalid_moderator_decision",
+          message:
+            "Moderator final decision with remainingTurns=0 only accepts conclude or needs_user; next_speakers is forbidden.",
+        }),
+      );
+    }
+    if (decision.speakers.length > remainingTurns) {
+      return Effect.fail(
+        new RoomRoundError({
+          code: "invalid_moderator_decision",
+          message: `Moderator requested ${decision.speakers.length} parallel speakers, exceeding remainingTurns=${remainingTurns}.`,
+        }),
+      );
+    }
+    const seen = new Set<RoomMemberInstanceId>();
+    for (const speaker of decision.speakers) {
+      if (!activeMemberIds.has(speaker.instanceId)) {
+        return Effect.fail(
+          new RoomRoundError({
+            code: "invalid_moderator_decision",
+            message: `Moderator selected inactive or unknown room member '${speaker.instanceId}'.`,
+          }),
+        );
+      }
+      if (seen.has(speaker.instanceId)) {
+        return Effect.fail(
+          new RoomRoundError({
+            code: "invalid_moderator_decision",
+            message: `Moderator listed duplicate room member '${speaker.instanceId}' in next_speakers.`,
+          }),
+        );
+      }
+      seen.add(speaker.instanceId);
     }
   }
   return Effect.succeed(decision);
@@ -476,6 +517,7 @@ function buildModeratorPrompt(input: {
         ].join(" OR ")
       : [
           '{"kind":"next_speaker","instanceId":"<active rmi:...>","instruction":"<optional focus>"}',
+          '{"kind":"next_speakers","speakers":[{"instanceId":"<active rmi:...>","instruction":"<optional focus>"}]}',
           '{"kind":"conclude","summary":"<concise final summary>"}',
           '{"kind":"needs_user","question":"<specific question for the user>"}',
         ].join(" OR ");
@@ -665,6 +707,13 @@ interface PlannedSpeakerAction {
   readonly instruction: string | null;
 }
 
+interface PlannedSpeakersAction {
+  readonly kind: "dispatch_speakers";
+  readonly roomId: RoomId;
+  readonly roundId: string;
+  readonly dispatches: ReadonlyArray<PlannedSpeakerAction>;
+}
+
 interface PlannedModeratorAction {
   readonly kind: "run_moderator";
   readonly roomId: RoomId;
@@ -684,6 +733,7 @@ interface PlannedModeratorAction {
 
 export type PostCommitAction =
   | PlannedSpeakerAction
+  | PlannedSpeakersAction
   | PlannedModeratorAction
   | { readonly kind: "none" };
 
@@ -1306,7 +1356,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
     );
 
     const { nowIso, leaseExpiresAt } = yield* nowIsoWithExpiry(leaseTtlMs);
-    let nextSpeakerAction: PlannedSpeakerAction | null = null;
+    let nextSpeakerActions: Array<PlannedSpeakerAction> = [];
     let moderatorOutcome: {
       readonly kind: "conclude" | "needs_user";
       readonly text: string;
@@ -1391,7 +1441,8 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
 
             if (validated._tag === "Failure") {
               const failReason =
-                parsedDecision.success.kind === "next_speaker" &&
+                (parsedDecision.success.kind === "next_speaker" ||
+                  parsedDecision.success.kind === "next_speakers") &&
                 (round.budget_state === "moderator_final_decision" ||
                   round.turns_used >= round.max_turns)
                   ? "moderator_final_decision_rejected_next_speaker"
@@ -1497,7 +1548,7 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
               return;
             }
 
-            // decision.kind === "next_speaker"
+            // decision.kind === "next_speaker" | "next_speakers"
             const updatedRounds = yield* sql<{ readonly round_id: string }>`
               UPDATE room_rounds
               SET
@@ -1511,30 +1562,39 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
               RETURNING round_id
             `;
             if (updatedRounds.length === 0) return;
-            const speakerTurn = yield* insertTurnRow({
-              roundId: action.roundId,
-              roomId: action.roomId,
-              ordinal: round.turns_used,
-              role: "speaker",
-              instanceId: decision.instanceId,
-              isolationMode: null,
-              fencingToken: round.route_generation,
-              instruction: decision.instruction ?? null,
-              nowIso,
-            });
+            const targets =
+              decision.kind === "next_speaker"
+                ? [{ instanceId: decision.instanceId, instruction: decision.instruction }]
+                : decision.speakers;
+            const plannedBatch: Array<PlannedSpeakerAction> = [];
+            for (let idx = 0; idx < targets.length; idx += 1) {
+              const target = targets[idx]!;
+              const speakerTurn = yield* insertTurnRow({
+                roundId: action.roundId,
+                roomId: action.roomId,
+                ordinal: round.turns_used + idx,
+                role: "speaker",
+                instanceId: target.instanceId,
+                isolationMode: null,
+                fencingToken: round.route_generation,
+                instruction: target.instruction ?? null,
+                nowIso,
+              });
+              plannedBatch.push({
+                kind: "dispatch_speaker",
+                roomId: action.roomId,
+                roundId: action.roundId,
+                turnId: speakerTurn.turnId,
+                attemptKey: speakerTurn.attemptKey,
+                instanceId: target.instanceId,
+                fencingToken: round.route_generation,
+                triggerUtteranceNumber: round.trigger_utterance_number,
+                roundCreatedAt: round.created_at,
+                instruction: target.instruction ?? null,
+              });
+            }
             appliedDecision = true;
-            nextSpeakerAction = {
-              kind: "dispatch_speaker",
-              roomId: action.roomId,
-              roundId: action.roundId,
-              turnId: speakerTurn.turnId,
-              attemptKey: speakerTurn.attemptKey,
-              instanceId: decision.instanceId,
-              fencingToken: round.route_generation,
-              triggerUtteranceNumber: round.trigger_utterance_number,
-              roundCreatedAt: round.created_at,
-              instruction: decision.instruction ?? null,
-            };
+            nextSpeakerActions = plannedBatch;
           }),
         )
         .pipe(Effect.mapError(mapSqlError("apply moderator decision"))),
@@ -1565,8 +1625,12 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
       }
     }
 
-    if (nextSpeakerAction !== null) {
-      yield* executeSpeakerAction(nextSpeakerAction);
+    if (nextSpeakerActions.length === 1) {
+      yield* executeSpeakerAction(nextSpeakerActions[0]!);
+    } else if (nextSpeakerActions.length > 1) {
+      yield* Effect.forEach(nextSpeakerActions, executeSpeakerAction, {
+        concurrency: "unbounded",
+      });
     }
   });
 
@@ -1576,6 +1640,10 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
         return Effect.void;
       case "dispatch_speaker":
         return executeSpeakerAction(action);
+      case "dispatch_speakers":
+        return Effect.forEach(action.dispatches, executeSpeakerAction, {
+          concurrency: "unbounded",
+        }).pipe(Effect.asVoid);
       case "run_moderator":
         return executeModeratorAction(action);
     }
@@ -1768,30 +1836,38 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
           ? [...new Set(mentionedValid)]
           : activeMembers.map((m) => m.instanceId);
       initialFreeFormTargets = targets;
-      const firstTarget = targets[0]!;
-      const turn = yield* insertTurnRow({
-        roundId,
-        roomId: input.roomId,
-        ordinal: 0,
-        role: "speaker",
-        instanceId: firstTarget,
-        isolationMode: null,
-        fencingToken,
-        instruction: null,
-        nowIso,
-      });
-      postCommitAction = {
-        kind: "dispatch_speaker",
-        roomId: input.roomId,
-        roundId,
-        turnId: turn.turnId,
-        attemptKey: turn.attemptKey,
-        instanceId: firstTarget,
-        fencingToken,
-        triggerUtteranceNumber: input.triggerUtteranceNumber,
-        roundCreatedAt: nowIso,
-        instruction: null,
-      };
+      const batch = targets.slice(0, maxTurnsPerRound);
+      const dispatches: Array<PlannedSpeakerAction> = [];
+      for (let idx = 0; idx < batch.length; idx += 1) {
+        const targetId = batch[idx]!;
+        const turn = yield* insertTurnRow({
+          roundId,
+          roomId: input.roomId,
+          ordinal: idx,
+          role: "speaker",
+          instanceId: targetId,
+          isolationMode: null,
+          fencingToken,
+          instruction: null,
+          nowIso,
+        });
+        dispatches.push({
+          kind: "dispatch_speaker",
+          roomId: input.roomId,
+          roundId,
+          turnId: turn.turnId,
+          attemptKey: turn.attemptKey,
+          instanceId: targetId,
+          fencingToken,
+          triggerUtteranceNumber: input.triggerUtteranceNumber,
+          roundCreatedAt: nowIso,
+          instruction: null,
+        });
+      }
+      postCommitAction =
+        dispatches.length === 1
+          ? dispatches[0]!
+          : { kind: "dispatch_speakers", roomId: input.roomId, roundId, dispatches };
     } else {
       // round_robin
       const firstMember = activeMembers[0]!;
@@ -2087,6 +2163,30 @@ export const makeRoomRoundEngine = Effect.fn("RoomRoundEngine.make")(function* (
                   RETURNING round_id
                 `;
                 shouldClearMemory = updatedRounds.length > 0;
+                return;
+              }
+
+              // Wait for sibling parallel speaker turns in the same wave before advancing the round.
+              const inFlightSiblings = yield* sql<{ readonly count: number }>`
+                SELECT COUNT(*) AS count
+                FROM room_round_turns
+                WHERE round_id = ${round.round_id}
+                  AND role = 'speaker'
+                  AND status IN ('dispatching', 'running')
+              `;
+              if (Number(inFlightSiblings[0]?.count ?? 0) > 0) {
+                yield* sql`
+                  UPDATE room_rounds
+                  SET
+                    turns_used = ${nextTurnsUsed},
+                    lease_owner = ${leaseOwner},
+                    lease_expires_at = ${leaseExpiresAt},
+                    heartbeat_at = ${nowIso},
+                    updated_at = ${nowIso}
+                  WHERE round_id = ${round.round_id}
+                    AND status = 'active'
+                    AND route_generation = ${round.route_generation}
+                `;
                 return;
               }
 

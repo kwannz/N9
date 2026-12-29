@@ -1546,4 +1546,62 @@ describe("room heartbeats and ask deadlines", () => {
       );
     }),
   );
+
+  it.effect(
+    "allowHandoffWithinCeiling lets narrower bots hand off within room ceiling while still proposing above ceiling",
+    () =>
+      Effect.sync(() => {
+        const cautious = bot("red", "approval-required");
+        const autoBot = bot("blue", "auto");
+        const fullBot = bot("green", "full-access");
+        const base = emptyRoomRouteState("room:ceiling", 5);
+
+        const withinCeiling = applyBotDelivery(base, {
+          tool: "tell",
+          sourceKey: "within",
+          sourceMessageId: MessageId.make("message:within"),
+          target: autoBot,
+          author: { kind: "bot", botId: cautious.botId!, name: cautious.name },
+          authorMemberId: cautious.memberId,
+          authorRuntimeMode: cautious.runtimeMode,
+          text: "continue implementation",
+          envelopeText: "continue implementation",
+          createdAt: "2026-12-14T08:16:00.000Z",
+          epoch: base.epoch,
+          allowHandoffWithinCeiling: true,
+          roomRuntimeModeCeiling: "auto",
+        });
+        assert.isNull(withinCeiling.refusal);
+        assert.strictEqual(withinCeiling.state.pending[0]?.status, "pending");
+        assert.isFalse(
+          requiresProposal(
+            withinCeiling.state.pending[0]!,
+            autoBot.runtimeMode,
+            cautious.runtimeMode,
+            {
+              allowHandoffWithinCeiling: true,
+              roomRuntimeModeCeiling: "auto",
+            },
+          ),
+        );
+
+        const aboveCeiling = applyBotDelivery(base, {
+          tool: "tell",
+          sourceKey: "above",
+          sourceMessageId: MessageId.make("message:above"),
+          target: fullBot,
+          author: { kind: "bot", botId: cautious.botId!, name: cautious.name },
+          authorMemberId: cautious.memberId,
+          authorRuntimeMode: cautious.runtimeMode,
+          text: "needs full access",
+          envelopeText: "needs full access",
+          createdAt: "2026-12-14T08:17:00.000Z",
+          epoch: base.epoch,
+          allowHandoffWithinCeiling: true,
+          roomRuntimeModeCeiling: "auto",
+        });
+        assert.isNull(aboveCeiling.refusal);
+        assert.strictEqual(aboveCeiling.state.pending[0]?.status, "proposal");
+      }),
+  );
 });

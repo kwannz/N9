@@ -54,6 +54,21 @@ const state = vi.hoisted(() => ({
   error: null as string | null,
 }));
 
+vi.mock(import("../../state/shell"), async (original) => {
+  const actual = await original<typeof import("../../state/shell")>();
+  return {
+    ...actual,
+    environmentSnapshotAtom: () =>
+      Atom.make({
+        projects: [
+          { id: ProjectId.make("project:home"), title: "Home", workspaceRoot: "/workspace/home" },
+        ],
+        threads: [],
+        archivedThreads: [],
+      }),
+  } as never;
+});
+
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original<typeof import("../../state/server")>();
   return {
@@ -218,6 +233,10 @@ vi.mock(
         unarchive: { __key: "unarchive", permissionAtom: () => Atom.make(state.canManage) },
         delete: { __key: "delete", permissionAtom: () => Atom.make(state.canManage) },
         acceptPending: { __key: "acceptPending" },
+        updateOrchestration: {
+          __key: "updateOrchestration",
+          permissionAtom: () => Atom.make(state.canManage),
+        },
         postMessage: { permissionAtom: () => Atom.make(state.canOperate) },
         removeMemberInstance: {
           __key: "removeMemberInstance",
@@ -744,7 +763,7 @@ describe("RoomView permissions", () => {
     const panel = page.getByTestId("room-context-panel");
     await expect.element(panel).toBeVisible();
     expect(panel).toHaveAttribute("data-compact", "true");
-    expect(panel.element().parentElement?.parentElement?.className).toContain("absolute");
+    expect(panel.element().closest("[data-room-context-overlay]")?.className).toContain("absolute");
     const widthAfter = composer.getBoundingClientRect().width;
     expect(Math.abs(widthAfter - widthBefore)).toBeLessThanOrEqual(1);
     expect(widthAfter).toBeGreaterThan(400);
@@ -1053,5 +1072,62 @@ describe("RoomView permissions", () => {
     expect(state.calls.some((call) => call.command === "delete")).toBe(true);
     expect(onDeleted).toHaveBeenCalledTimes(1);
     state.scheduledTasks = [];
+  });
+
+  it("opens the unified right drawer on File preview when clicking a modified file chip and supports switching tabs and collaboration mode", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    state.calls = [];
+    const summary = makeSummary();
+    const red = makeMember("thread:red");
+    configure(
+      summary,
+      [red],
+      [
+        {
+          type: "message",
+          messageId: MessageId.make("msg:bot:files"),
+          threadId: red.threadId,
+          order: 1,
+          eventSequence: 1,
+          role: "assistant",
+          author: { kind: "bot", botId: red.botId!, name: "red" },
+          text: "Updated the room drawer.",
+          createdAt: "2026-01-01T00:00:01.000Z",
+          runSummary: {
+            runId: "run:1",
+            toolCallCount: 2,
+            modifiedFiles: ["apps/web/src/components/rooms/RoomView.tsx"],
+          },
+        },
+      ],
+    );
+    await using _screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
+    );
+    const chip = page.getByTestId("room-modified-file-chip");
+    await expect.element(chip).toBeVisible();
+    await userEvent.click(chip);
+    const drawer = page.getByTestId("room-right-drawer");
+    await expect.element(drawer).toBeVisible();
+    expect(drawer).toHaveAttribute("data-active-tab", "file");
+
+    await userEvent.click(page.getByRole("tab", { name: /Members/ }));
+    expect(drawer).toHaveAttribute("data-active-tab", "members");
+    await expect.element(page.getByTestId("room-drawer-members-tab")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    await expect.element(drawer).not.toBeInTheDocument();
+
+    await userEvent.click(page.getByRole("button", { name: "Collaboration mode" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Coordinator-led" }));
+    await expect
+      .poll(() => state.calls.some((call) => call.command === "updateOrchestration"))
+      .toBe(true);
   });
 });

@@ -261,6 +261,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { resolveSafeRoomPreviewPath } from "./rooms/roomFilePath.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -311,6 +312,17 @@ interface ChatMarkdownProps {
   /** Room member names highlighted as colored `@Name` inline badges outside code/links. */
   mentionNames?: ReadonlyArray<string> | undefined;
   onMentionClick?: ((name: string) => void) | undefined;
+  /**
+   * Optional custom file-preview opener used outside ChatView (e.g. RoomView / BotConversationView).
+   * When set, clicking a safe workspace file link/chip calls this instead of requiring `threadRef`.
+   */
+  onOpenFileInPanel?:
+    | ((target: {
+        readonly path: string;
+        readonly line?: number | undefined;
+        readonly endLine?: number | undefined;
+      }) => void)
+    | undefined;
   headingLevelOffset?: number | undefined;
 }
 
@@ -742,6 +754,7 @@ function useChatMarkdownState(
     sourceControlMediaRepository,
     mentionNames = EMPTY_MENTION_NAMES,
     onMentionClick,
+    onOpenFileInPanel: customOpenFileInPanel,
   }: ChatMarkdownProps,
   streamingDocument: MarkdownStreamDocument | null,
 ) {
@@ -1130,6 +1143,30 @@ function useChatMarkdownState(
     );
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+    if (customOpenFileInPanel !== undefined) {
+      const emitSafe = (candidatePath: string) => {
+        const safePath = resolveSafeRoomPreviewPath(candidatePath, cwd);
+        if (safePath === null) return;
+        customOpenFileInPanel({
+          path: safePath,
+          ...(fileLinkMeta.line === undefined ? {} : { line: fileLinkMeta.line }),
+          ...(fileLinkMeta.endLine === undefined ? {} : { endLine: fileLinkMeta.endLine }),
+        });
+      };
+      if (
+        fileLinkMeta.workspaceLookupPath === null ||
+        !cwd ||
+        workspaceLinkLookupQuery(panelPath, cwd) === null
+      ) {
+        emitSafe(panelPath);
+        return;
+      }
+      void (async () => {
+        const match = await findWorkspaceFileMatch(fileLinkMeta);
+        emitSafe(match ?? panelPath);
+      })();
+      return;
+    }
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
@@ -1261,6 +1298,7 @@ function useChatMarkdownState(
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
+        hasCustomPanelOpener={customOpenFileInPanel !== undefined}
         onOpen={
           canOpenApp
             ? async () =>

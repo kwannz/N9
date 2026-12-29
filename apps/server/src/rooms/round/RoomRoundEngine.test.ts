@@ -1522,4 +1522,182 @@ describe("RoomRoundEngine stateful orchestration, r2-w1-01, GE-01, and fencing",
         assert.strictEqual(activeRound!.turns[1]?.status, "running");
       }).pipe(Effect.provide(testLayer)),
   );
+
+  it.effect(
+    "fans out @A @B in free_form and next_speakers in moderated mode concurrently and waits for all siblings",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const writeLock = makeRoomWriteLock();
+        const mod = makeMember("rmi:mod", "Lead", "2026-03-01T00:00:00.000Z");
+        const alpha = makeMember("rmi:alpha", "Alpha", "2026-03-01T00:00:01.000Z");
+        const beta = makeMember("rmi:beta", "Beta", "2026-03-01T00:00:02.000Z");
+
+        // Validate next_speakers budget and duplicate checks.
+        const activeIds = new Set([mod.instanceId, alpha.instanceId, beta.instanceId]);
+        const overBudget = yield* Effect.exit(
+          validateModeratorDecisionForState({
+            decision: {
+              kind: "next_speakers",
+              speakers: [{ instanceId: alpha.instanceId }, { instanceId: beta.instanceId }],
+            },
+            budgetState: "active",
+            turnsUsed: 1,
+            maxTurns: 2,
+            activeMemberIds: activeIds,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(overBudget));
+        const duplicateSpeaker = yield* Effect.exit(
+          validateModeratorDecisionForState({
+            decision: {
+              kind: "next_speakers",
+              speakers: [{ instanceId: alpha.instanceId }, { instanceId: alpha.instanceId }],
+            },
+            budgetState: "active",
+            turnsUsed: 0,
+            maxTurns: 3,
+            activeMemberIds: activeIds,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(duplicateSpeaker));
+
+        const ffRoom = RoomId.make("room-ff-parallel");
+        const modRoom = RoomId.make("room-mod-parallel");
+        const ffOrch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "free_form",
+          moderatorInstanceId: null,
+          maxTurnsPerRound: 4,
+        };
+        const modOrch: RoomOrchestrationPolicy = {
+          mode: "group_engine",
+          engineMode: "moderated",
+          moderatorInstanceId: mod.instanceId,
+          maxTurnsPerRound: 4,
+        };
+        yield* insertTestRoom(sql, ffRoom, ffOrch);
+        yield* insertTestRoom(sql, modRoom, modOrch);
+
+        const dispatches: Array<RoundDispatchSpeakerInput> = [];
+        const modReplies = [
+          JSON.stringify({
+            kind: "next_speakers",
+            speakers: [
+              { instanceId: alpha.instanceId, instruction: "Inspect API" },
+              { instanceId: beta.instanceId, instruction: "Inspect UI" },
+            ],
+          }),
+          JSON.stringify({ kind: "conclude", summary: "Both parallel checks passed." }),
+        ];
+        let modCalls = 0;
+        let runSeq = 0;
+        const engine = yield* makeRoomRoundEngine({
+          sql,
+          writeLock,
+          isolatedSessions: {
+            runIsolatedTurn: () =>
+              Effect.sync(() => {
+                modCalls += 1;
+                return {
+                  text: modReplies.shift() ?? '{"kind":"conclude","summary":"done"}',
+                  providerSessionId: ProviderSessionId.make("ps:mod"),
+                  providerTurnId: ProviderTurnId.make(`pt:mod:${modCalls}`),
+                };
+              }),
+            stopSessionsForRoom: () => Effect.succeed([]),
+          },
+          callbacks: {
+            loadRoomContext: (roomId) =>
+              Effect.succeed({
+                roomName: "Parallel Room",
+                archived: false,
+                paused: false,
+                epoch: 0,
+                routeGeneration: 0,
+                orchestration: roomId === ffRoom ? ffOrch : modOrch,
+                activeMembers: [mod, alpha, beta],
+                mountedReadRoots: [],
+              }),
+            readRoundMessages: () => Effect.succeed([]),
+            dispatchSpeakerTurn: (input) =>
+              Effect.sync(() => {
+                dispatches.push(input);
+                runSeq += 1;
+                return {
+                  threadId: ThreadId.make(`thread:${input.instanceId}`),
+                  runId: `run-${runSeq}`,
+                };
+              }),
+          },
+        });
+
+        // 1. free_form dispatches @Alpha @Beta concurrently in one shot.
+        yield* engine.startRound({
+          roomId: ffRoom,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-ff-par",
+          triggerAuthorName: "Alice",
+          triggerText: "@Alpha @Beta review in parallel",
+          mentionedInstanceIds: [alpha.instanceId, beta.instanceId],
+        });
+        assert.strictEqual(dispatches.length, 2);
+        assert.deepStrictEqual(
+          dispatches.map((d) => d.instanceId),
+          [alpha.instanceId, beta.instanceId],
+        );
+        const ffMid = yield* engine.onRunTerminal({
+          roomId: ffRoom,
+          threadId: ThreadId.make(`thread:${alpha.instanceId}`),
+          runId: "run-1",
+          status: "completed",
+        });
+        assert.strictEqual(ffMid.round?.status, "active");
+        assert.strictEqual(ffMid.round?.turnsUsed, 1);
+        const ffDone = yield* engine.onRunTerminal({
+          roomId: ffRoom,
+          threadId: ThreadId.make(`thread:${beta.instanceId}`),
+          runId: "run-2",
+          status: "completed",
+        });
+        assert.strictEqual(ffDone.round?.status, "completed");
+        assert.strictEqual(ffDone.round?.turnsUsed, 2);
+
+        // 2. moderated next_speakers dispatches both speakers concurrently and waits for both before re-invoking moderator.
+        const modStart = dispatches.length;
+        yield* engine.startRound({
+          roomId: modRoom,
+          triggerUtteranceNumber: 1,
+          triggerMessageId: "hu-mod-par",
+          triggerAuthorName: "Alice",
+          triggerText: "Split API and UI audit",
+        });
+        assert.strictEqual(modCalls, 1);
+        assert.strictEqual(dispatches.length - modStart, 2);
+        assert.strictEqual(dispatches[modStart]?.instruction, "Inspect API");
+        assert.strictEqual(dispatches[modStart + 1]?.instruction, "Inspect UI");
+
+        const modMid = yield* engine.onRunTerminal({
+          roomId: modRoom,
+          threadId: ThreadId.make(`thread:${alpha.instanceId}`),
+          runId: "run-3",
+          status: "completed",
+        });
+        // Sibling beta is still running -> moderator must NOT be invoked yet.
+        assert.strictEqual(modCalls, 1);
+        assert.strictEqual(modMid.round?.status, "active");
+        assert.strictEqual(modMid.round?.turnsUsed, 1);
+
+        const modDone = yield* engine.onRunTerminal({
+          roomId: modRoom,
+          threadId: ThreadId.make(`thread:${beta.instanceId}`),
+          runId: "run-4",
+          status: "completed",
+        });
+        assert.strictEqual(modCalls, 2);
+        assert.strictEqual(modDone.round?.status, "completed");
+        assert.strictEqual(modDone.round?.stopReason, "moderator_concluded");
+        assert.strictEqual(modDone.round?.turnsUsed, 2);
+      }).pipe(Effect.provide(testLayer)),
+  );
 });

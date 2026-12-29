@@ -2,11 +2,16 @@
 // 边界：只调用 rooms.create 与 projects.createNew；新房间必须绑定单个 active 项目，由其创建真实宿主线程；旧 0/N 目录形态不再可新建。
 // 不变量：项目必填且只能一个；不静默回退 projects[0]（唯一 active 项目可预选）；名称非空；移交上限为非负整数。
 import {
+  BotId,
   ROOM_DEFAULT_HANDOFF_LIMIT,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
   type RoomFolderAccessMode,
+  type RoomGroupEngineMode,
+  type RoomId,
+  type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
   type RoomReplyPolicy,
   type RuntimeMode,
 } from "@n9tools/contracts";
@@ -15,6 +20,8 @@ import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
+import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -53,7 +60,7 @@ import {
   runtimeModeOptions,
 } from "../chat/runtimeModeConfig";
 import { NoAgentNotice, useRoomLacksAgent } from "./NoAgentNotice";
-import { roomEnvironment } from "./roomAtoms";
+import { botEnvironment, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailureInfo } from "./roomCommandResult";
 
 interface CreatedProject {
@@ -72,6 +79,9 @@ interface CreateRoomFormState {
   readonly newProjectName: string;
   readonly createdProjects: ReadonlyArray<CreatedProject>;
   readonly modelKey: string;
+  readonly collaborationMode: RoomGroupEngineMode;
+  readonly selectedBotIds: ReadonlyArray<string>;
+  readonly leadBotId: string | null;
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
   readonly submitting: boolean;
@@ -88,6 +98,9 @@ const EMPTY_FORM: CreateRoomFormState = {
   newProjectName: "",
   createdProjects: [],
   modelKey: "",
+  collaborationMode: "moderated",
+  selectedBotIds: [],
+  leadBotId: null,
   replyPolicy: "mentions",
   handoffLimit: String(ROOM_DEFAULT_HANDOFF_LIMIT),
   submitting: false,
@@ -106,11 +119,21 @@ export function CreateRoomDialog(props: {
   const gt = useGT();
   const messages = useMessages();
   const create = useAtomCommand(roomEnvironment.create, { reportFailure: false });
+  const addBotMember = useAtomCommand(roomEnvironment.addBotMember, { reportFailure: false });
+  const updateOrchestration = useAtomCommand(roomEnvironment.updateOrchestration, {
+    reportFailure: false,
+  });
   const createProject = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const canCreate = useAtomValue(roomEnvironment.create.permissionAtom(props.environmentId));
   const canCreateProject = useAtomValue(
     projectEnvironment.createNew.permissionAtom(props.environmentId),
   );
+  const botsQuery = useEnvironmentQuery(
+    props.open && botEnvironment?.list
+      ? botEnvironment.list({ environmentId: props.environmentId, input: {} })
+      : null,
+  );
+  const activeBots = (botsQuery?.data?.bots ?? []).filter((bot) => bot.status === "active");
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const settings = useEnvironmentSettings(props.environmentId);
   const managedPolicy = useManagedPolicy(props.environmentId);
@@ -169,12 +192,34 @@ export function CreateRoomDialog(props: {
     newProjectName,
     createdProjects,
     modelKey,
+    collaborationMode,
+    selectedBotIds,
+    leadBotId,
     replyPolicy,
     handoffLimit,
     submitting,
     error,
     errorKind,
   } = form;
+  const effectiveLeadBotId =
+    collaborationMode === "moderated"
+      ? leadBotId !== null && selectedBotIds.includes(leadBotId)
+        ? leadBotId
+        : (selectedBotIds[0] ?? null)
+      : null;
+  const toggleBotSelection = (botId: string) => {
+    updateFormWith((current) => {
+      const exists = current.selectedBotIds.includes(botId);
+      const nextSelected = exists
+        ? current.selectedBotIds.filter((id) => id !== botId)
+        : [...current.selectedBotIds, botId];
+      const nextLead =
+        current.leadBotId !== null && nextSelected.includes(current.leadBotId)
+          ? current.leadBotId
+          : (nextSelected[0] ?? null);
+      return { selectedBotIds: nextSelected, leadBotId: nextLead };
+    });
+  };
   const [projectBusy, setProjectBusy] = useState(false);
   const [projectError, setProjectError] = useState<string | null>(null);
   const scratchWorkspaceRoot = config?.scratchWorkspaceRoot ?? null;
@@ -377,6 +422,12 @@ export function CreateRoomDialog(props: {
     if (!valid || effectiveProjectId === null || inFlightScopeRef.current === submitScope) return;
     inFlightScopeRef.current = submitScope;
     updateForm({ submitting: true, error: null, errorKind: null });
+    const initialOrchestration: RoomOrchestrationPolicy = {
+      mode: "group_engine",
+      engineMode: collaborationMode,
+      moderatorInstanceId: null,
+      maxTurnsPerRound: 4,
+    };
     const result = await create({
       environmentId: props.environmentId,
       input: {
@@ -386,6 +437,7 @@ export function CreateRoomDialog(props: {
         replyPolicy,
         handoffLimit: limit,
         runtimeModeCeiling: selectedRuntimeModeCeiling,
+        orchestration: initialOrchestration,
         ...(explicitModelSelection === null ? {} : { modelSelection: explicitModelSelection }),
       },
     }).finally(() => {
@@ -399,9 +451,42 @@ export function CreateRoomDialog(props: {
       updateForm({ submitting: false, error: failure.message, errorKind: failure.kind });
       return;
     }
-    setStoredForm({ scope: submitScope, form: EMPTY_FORM });
     if (result._tag === "Success") {
+      const createdRoomId = result.value.room.id as RoomId;
+      let chosenLeadInstanceId: RoomMemberInstanceId | null = null;
+      for (const botId of selectedBotIds) {
+        const added = await addBotMember({
+          environmentId: props.environmentId,
+          input: { roomId: createdRoomId, botId: BotId.make(botId) },
+        });
+        if (added._tag === "Success" && botId === effectiveLeadBotId) {
+          chosenLeadInstanceId = added.value.instanceId;
+        }
+      }
+      // Server auto-promotes the first bot to Lead; update if the user picked another bot as Lead.
+      if (
+        collaborationMode === "moderated" &&
+        chosenLeadInstanceId !== null &&
+        effectiveLeadBotId !== selectedBotIds[0]
+      ) {
+        await updateOrchestration({
+          environmentId: props.environmentId,
+          input: {
+            roomId: createdRoomId,
+            orchestration: {
+              mode: "group_engine",
+              engineMode: "moderated",
+              moderatorInstanceId: chosenLeadInstanceId,
+              maxTurnsPerRound: 4,
+            },
+          },
+        });
+      }
+      if (!mountedRef.current || activeScopeRef.current !== submitScope) return;
+      setStoredForm({ scope: submitScope, form: EMPTY_FORM });
       props.onCreated(result.value.room.id);
+    } else {
+      setStoredForm({ scope: submitScope, form: EMPTY_FORM });
     }
     props.onOpenChange(false);
   };
@@ -707,6 +792,126 @@ export function CreateRoomDialog(props: {
                 </p>
               ) : null}
             </label>
+            <fieldset className="flex flex-col gap-1.5 text-sm">
+              <legend className="mb-1 font-medium">
+                <T>Collaboration mode</T>
+              </legend>
+              <div
+                role="radiogroup"
+                aria-label={gt`Collaboration mode`}
+                className="grid grid-cols-3 gap-1.5"
+              >
+                {(
+                  [
+                    {
+                      value: "moderated" as const,
+                      label: messages(msg("Coordinator-led")),
+                      hint: messages(msg("Lead assigns and summarizes")),
+                    },
+                    {
+                      value: "free_form" as const,
+                      label: messages(msg("Free form")),
+                      hint: messages(msg("Direct @mentions run in parallel")),
+                    },
+                    {
+                      value: "round_robin" as const,
+                      label: messages(msg("Round robin")),
+                      hint: messages(msg("Members take turns in order")),
+                    },
+                  ] as const
+                ).map((option) => {
+                  const selected = collaborationMode === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      disabled={submitting}
+                      className={cn(
+                        "flex cursor-pointer flex-col gap-0.5 rounded-lg border px-2.5 py-2 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        selected
+                          ? "border-primary bg-primary/10 text-foreground"
+                          : "border-border/60 bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      )}
+                      onClick={() => updateForm({ collaborationMode: option.value })}
+                    >
+                      <span className="font-medium text-xs text-foreground">{option.label}</span>
+                      <span className="text-2xs text-muted-foreground">{option.hint}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            {activeBots.length > 0 ? (
+              <fieldset className="flex flex-col gap-1.5 text-sm">
+                <legend className="mb-1 font-medium">
+                  <T>Initial Bots (optional)</T>
+                </legend>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeBots.map((bot) => {
+                    const checked = selectedBotIds.includes(bot.botId);
+                    const isLead = effectiveLeadBotId === bot.botId;
+                    return (
+                      <button
+                        key={bot.botId}
+                        type="button"
+                        aria-pressed={checked}
+                        disabled={submitting}
+                        className={cn(
+                          "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          checked
+                            ? "border-primary bg-primary/10 font-medium text-foreground"
+                            : "border-border/60 bg-background text-muted-foreground hover:bg-accent/50",
+                        )}
+                        onClick={() => toggleBotSelection(bot.botId)}
+                      >
+                        <span>{bot.name}</span>
+                        {checked && isLead ? (
+                          <span className="rounded bg-primary/20 px-1 py-0.25 text-3xs font-medium text-primary">
+                            <T>Lead</T>
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+                {collaborationMode === "moderated" && selectedBotIds.length > 1 ? (
+                  <label className="mt-1 flex flex-col gap-1 text-xs">
+                    <span className="font-medium text-foreground">
+                      <T>Team Lead</T>
+                    </span>
+                    <Select
+                      value={effectiveLeadBotId ?? ""}
+                      disabled={submitting}
+                      onValueChange={(value) => {
+                        if (typeof value === "string" && value.length > 0) {
+                          updateForm({ leadBotId: value });
+                        }
+                      }}
+                    >
+                      <SelectTrigger aria-label={gt`Team Lead`}>
+                        <SelectValue>
+                          {activeBots.find((bot) => bot.botId === effectiveLeadBotId)?.name ??
+                            messages(msg("First selected Bot"))}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        {selectedBotIds.map((botId) => {
+                          const bot = activeBots.find((candidate) => candidate.botId === botId);
+                          if (bot === undefined) return null;
+                          return (
+                            <SelectItem key={bot.botId} value={bot.botId}>
+                              {bot.name}
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectPopup>
+                    </Select>
+                  </label>
+                ) : null}
+              </fieldset>
+            ) : null}
             <label className="flex flex-col gap-1.5 text-sm">
               <span className="font-medium">
                 <T>Who replies</T>

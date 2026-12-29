@@ -61,6 +61,7 @@ export const RoomOrchestrationPolicy = Schema.Union([
     mode: Schema.Literal("router"),
     replyPolicy: RoomReplyPolicy,
     handoffLimit: NonNegativeInt,
+    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     mode: Schema.Literal("group_engine"),

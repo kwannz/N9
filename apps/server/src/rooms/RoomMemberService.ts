@@ -1407,7 +1407,17 @@ const makeRoomMemberService = Effect.gen(function* () {
 
                 yield* sql`
                 UPDATE rooms
-                SET route_generation = route_generation + 1, updated_at = ${now}
+                SET
+                  orchestration_json = CASE
+                    WHEN json_valid(orchestration_json)
+                      AND json_extract(orchestration_json, '$.mode') = 'group_engine'
+                      AND json_extract(orchestration_json, '$.engineMode') = 'moderated'
+                      AND json_extract(orchestration_json, '$.moderatorInstanceId') IS NULL
+                    THEN json_set(orchestration_json, '$.moderatorInstanceId', ${instanceId})
+                    ELSE orchestration_json
+                  END,
+                  route_generation = route_generation + 1,
+                  updated_at = ${now}
                 WHERE room_id = ${input.roomId}
               `.pipe(Effect.mapError(mapSqlError));
 
@@ -1606,7 +1616,17 @@ const makeRoomMemberService = Effect.gen(function* () {
               `.pipe(Effect.mapError(mapSqlError));
                 yield* sql`
                 UPDATE rooms
-                SET route_generation = route_generation + 1, updated_at = ${now}
+                SET
+                  orchestration_json = CASE
+                    WHEN json_valid(orchestration_json)
+                      AND json_extract(orchestration_json, '$.mode') = 'group_engine'
+                      AND json_extract(orchestration_json, '$.engineMode') = 'moderated'
+                      AND json_extract(orchestration_json, '$.moderatorInstanceId') IS NULL
+                    THEN json_set(orchestration_json, '$.moderatorInstanceId', ${instanceId})
+                    ELSE orchestration_json
+                  END,
+                  route_generation = route_generation + 1,
+                  updated_at = ${now}
                 WHERE room_id = ${input.roomId}
               `.pipe(Effect.mapError(mapSqlError));
                 const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {

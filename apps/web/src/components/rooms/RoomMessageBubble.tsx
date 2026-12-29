@@ -73,6 +73,13 @@ export function RoomMessageBubble(props: {
   readonly canOpenThread: (threadId: string, openable?: boolean | undefined) => boolean;
   readonly onOpenThread: (threadId: string) => void;
   readonly onOpenMemberSession: (memberId: string, threadId?: ThreadId | null) => void;
+  readonly onOpenFileInPanel?:
+    | ((target: {
+        readonly path: string;
+        readonly line?: number | undefined;
+        readonly endLine?: number | undefined;
+      }) => void)
+    | undefined;
   readonly onMentionClick?: ((name: string) => void) | undefined;
   readonly onAccept: (deliveryId: MessageId) => void;
   readonly onIgnore: (deliveryId: MessageId) => void;
@@ -130,6 +137,7 @@ export function RoomMessageBubble(props: {
               environmentId={props.environmentId}
               mentionNames={props.mentionNames}
               onMentionClick={props.onMentionClick}
+              onOpenFileInPanel={props.onOpenFileInPanel}
               className="text-xs text-foreground"
             />
           </div>
@@ -157,7 +165,10 @@ export function RoomMessageBubble(props: {
         <p className="mt-1 whitespace-pre-wrap text-foreground/90">{item.delivery.text}</p>
         {item.delivery.handoff === undefined ? null : (
           <div className="mt-1.5">
-            <RoomHandoffCapsule handoff={item.delivery.handoff} />
+            <RoomHandoffCapsule
+              handoff={item.delivery.handoff}
+              onOpenFile={props.onOpenFileInPanel}
+            />
           </div>
         )}
         <div className="mt-2 flex items-center gap-1.5">
@@ -302,22 +313,39 @@ export function RoomMessageBubble(props: {
                 environmentId={props.environmentId}
                 mentionNames={props.mentionNames}
                 onMentionClick={props.onMentionClick}
+                onOpenFileInPanel={props.onOpenFileInPanel}
                 className="text-foreground"
               />
               {isBot && modifiedFiles.length > 0 ? (
                 <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-border/50 pt-1.5">
-                  {modifiedFiles.slice(0, 8).map((filePath) => (
-                    <span
-                      key={filePath}
-                      className="inline-flex max-w-full items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-2xs text-foreground"
-                    >
-                      <FileCode2Icon
-                        className="size-3 shrink-0 text-muted-foreground"
-                        aria-hidden
-                      />
-                      <span className="truncate">{filePath}</span>
-                    </span>
-                  ))}
+                  {modifiedFiles.slice(0, 8).map((filePath) =>
+                    props.onOpenFileInPanel !== undefined ? (
+                      <button
+                        key={filePath}
+                        type="button"
+                        data-testid="room-modified-file-chip"
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-2xs text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        onClick={() => props.onOpenFileInPanel?.({ path: filePath })}
+                      >
+                        <FileCode2Icon
+                          className="size-3 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <span className="truncate">{filePath}</span>
+                      </button>
+                    ) : (
+                      <span
+                        key={filePath}
+                        className="inline-flex max-w-full items-center gap-1 rounded bg-muted/60 px-1.5 py-0.5 font-mono text-2xs text-foreground"
+                      >
+                        <FileCode2Icon
+                          className="size-3 shrink-0 text-muted-foreground"
+                          aria-hidden
+                        />
+                        <span className="truncate">{filePath}</span>
+                      </span>
+                    ),
+                  )}
                 </div>
               ) : null}
             </div>
