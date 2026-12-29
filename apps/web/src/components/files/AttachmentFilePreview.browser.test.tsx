@@ -655,31 +655,22 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
       file={file}
     />,
   );
-  await vi.waitFor(
-    () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
-    { timeout: 10_000 },
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   await screen.getByRole("button", { name: "Expand diagram" }).click();
-  await vi.waitFor(
-    () => {
-      const image = document.querySelector<HTMLImageElement>('[role="dialog"] img');
-      expect(image?.alt).toBe("Mermaid diagram");
-      expect(image?.naturalWidth).toBeGreaterThan(0);
-    },
-    { timeout: 10_000 },
-  );
+  await vi.waitFor(() => {
+    const image = document.querySelector<HTMLImageElement>('[role="dialog"] img');
+    expect(image?.alt).toBe("Mermaid diagram");
+    expect(image?.naturalWidth).toBeGreaterThan(0);
+  });
   await page.getByRole("button", { name: "Close image preview" }).click();
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), {
-    timeout: 10_000,
-  });
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   await screen.getByRole("button", { name: "Show Mermaid source" }).click();
-  await vi.waitFor(() => expect(screen.container.querySelector("pre")?.textContent).toBe(text), {
-    timeout: 10_000,
-  });
+  await vi.waitFor(() => expect(screen.container.querySelector("pre")?.textContent).toBe(text));
   await screen.getByRole("button", { name: "Show rendered diagram" }).click();
-  await vi.waitFor(
-    () => expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
-    { timeout: 10_000 },
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-markdown-mermaid] svg path")).not.toBeNull(),
   );
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });

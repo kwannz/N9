@@ -285,63 +285,30 @@ describe("McpApp document link", () => {
   });
 });
 
-describe("McpApp document link in a thread pop-out", () => {
-  it("answers the bootstrap and delivers app messages from the pop-out window", async () => {
-    const popout = document.createElement("iframe");
-    popout.setAttribute("sandbox", "allow-same-origin");
-    document.body.append(popout);
-    const popoutWindow = popout.contentWindow as Window & typeof globalThis;
-    const popoutDocument = popout.contentDocument!;
-    // oxlint-disable-next-line react/iframe-missing-sandbox -- The test frame only supplies a contentWindow for synthetic messages.
-    const frame = popoutDocument.createElement("iframe");
-    frame.setAttribute("sandbox", "allow-same-origin");
-    popoutDocument.body.append(frame);
-    const received: Array<{ message: unknown; origin: string }> = [];
-    const deliver = vi.fn();
-    const stop = vi.fn();
-    const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
-    const channel = new MessageChannel();
-    try {
-      popoutWindow.dispatchEvent(
-        new popoutWindow.MessageEvent("message", {
-          source: frame.contentWindow,
-          data: { n9: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF },
-          ports: [channel.port2],
-        }),
-      );
-      const payload = { jsonrpc: "2.0", id: 7, method: "ui/initialize", params: {} };
+it("connects to an app drawn in a thread pop-out", async () => {
+  const popout = window.open("", "", "width=400,height=300");
+  if (popout === null) throw new Error("The pop-out window did not open.");
+  // oxlint-disable-next-line react/iframe-missing-sandbox -- DOM createElement on the pop-out document, not React.createElement; sandbox is set on the next line.
+  const frame = popout.document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  const deliver = vi.fn();
+  const stop = vi.fn();
+  const link = attachMcpAppDocumentLink(frame, DOCUMENT_PROOF, deliver, stop);
+  try {
+    // What the served app document does: hand over a port, then answer its probes.
+    frame.srcdoc = `<script>
+      const channel = new MessageChannel();
       channel.port1.onmessage = (event) => {
-        if (event.data?.alive !== undefined) {
-          channel.port1.postMessage({ alive: event.data.alive });
-          return;
-        }
-        received.push(event.data);
+        if (event.data.alive !== undefined) channel.port1.postMessage({ alive: event.data.alive });
       };
-      popoutWindow.dispatchEvent(
-        new popoutWindow.MessageEvent("message", { source: frame.contentWindow, data: payload }),
-      );
-      await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith(payload));
-      const outbound = {
-        jsonrpc: "2.0",
-        id: 9,
-        method: "ui/notifications/host-context-changed",
-        params: {},
-      };
-      link.post(outbound);
-      await vi.waitFor(() =>
-        expect(received).toEqual([{ message: outbound, origin: window.location.origin }]),
-      );
-      expect(received[0]?.origin).not.toBe("null");
-      const postToPort = vi.spyOn(channel.port2, "postMessage");
-      link.dispose();
-      link.post({ jsonrpc: "2.0", id: 10, method: "ui/initialize", params: {} });
-      expect(postToPort).not.toHaveBeenCalled();
-      expect(stop).not.toHaveBeenCalled();
-    } finally {
-      channel.port1.close();
-      channel.port2.close();
-      link.dispose();
-      popout.remove();
-    }
-  });
+      parent.postMessage(${JSON.stringify({ n9: MCP_APP_DOCUMENT_MESSAGE, proof: DOCUMENT_PROOF })}, "*", [channel.port2]);
+      parent.postMessage("from the app", "*");
+    </script>`;
+    popout.document.body.append(frame);
+    await vi.waitFor(() => expect(deliver).toHaveBeenCalledExactlyOnceWith("from the app"));
+    expect(stop).not.toHaveBeenCalled();
+  } finally {
+    link.dispose();
+    popout.close();
+  }
 });

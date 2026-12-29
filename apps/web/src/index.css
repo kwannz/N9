@@ -236,11 +236,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
       transparent calc(var(--chat-composer-attachment-overlap) + 10px)
     );
   --color-zinc-25: oklch(99.2% 0 0);
-  --animate-skeleton: skeleton 2.4s infinite;
+  --animate-skeleton: skeleton 2.4s infinite var(--inert-animation-play-state, running);
   /* Duty-cycled indicator animations: long holds with stepped ramps, so the
      compositor updates discrete frames instead of every vsync. */
-  --animate-status-pulse: status-pulse 2s infinite;
-  --animate-status-ping: status-ping 2s infinite;
+  --animate-status-pulse: status-pulse 2s infinite var(--inert-animation-play-state, running);
+  --animate-status-ping: status-ping 2s infinite var(--inert-animation-play-state, running);
   /* Stash pulses hold a highlight for 1.2s; the row then eases back over 200ms, the count snaps.
      The row alternates two identical keyframes so each stash restarts it without a remount. */
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
@@ -672,13 +672,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
     background-repeat: no-repeat;
     background-clip: text;
     animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
+    animation-play-state: var(--inert-animation-play-state, var(--visible-animation-state, paused));
   }
 }
 
 @utility visible-animate-spin {
   animation: var(--animate-spin);
-  animation-play-state: var(--visible-animation-state, paused);
+  animation-play-state: var(--inert-animation-play-state, var(--visible-animation-state, paused));
   will-change: var(--visible-animation-will-change, auto);
 }
 
@@ -731,7 +731,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
   );
   mask-repeat: no-repeat;
   animation: live-activity-focus 2.2s steps(30) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
+  animation-play-state: var(--inert-animation-play-state, var(--visible-animation-state, paused));
   will-change: var(--visible-animation-will-change, auto);
 
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
@@ -744,7 +744,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
 @utility live-activity-focus-counter {
   width: 100%;
   animation: live-activity-focus-counter 2.2s steps(30) infinite;
-  animation-play-state: var(--visible-animation-state, paused);
+  animation-play-state: var(--inert-animation-play-state, var(--visible-animation-state, paused));
   will-change: var(--visible-animation-will-change, auto);
 
   @media (prefers-reduced-motion: reduce), (forced-colors: active) {
@@ -1361,7 +1361,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
   --input: var(--color-zinc-300);
   --sidebar: var(--color-zinc-50);
   --sidebar-foreground: var(--color-zinc-900);
-  --sidebar-muted-foreground: var(--color-zinc-600);
+  --sidebar-muted-foreground: var(--color-zinc-500);
   --sidebar-control-surface: var(--color-zinc-100);
   --sidebar-row-hover: var(--color-zinc-25);
   --sidebar-row-active: var(--color-white);
@@ -2952,9 +2952,29 @@ code {
   }
 }
 
+/* Pause background looping animations only while a modal backdrop is open so
+   non-modal popovers keep live background indicators running. */
+[data-base-ui-inert]:has(
+  ~ [data-base-ui-portal]
+    > :is(
+      [data-slot="dialog-backdrop"],
+      [data-slot="alert-dialog-backdrop"],
+      [data-slot="command-dialog-backdrop"],
+      [data-slot="sheet-backdrop"]
+    ):not([data-closed])
+) {
+  --inert-animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .sidebar-stage-backdrop > svg {
     animation: n9-drift 19s ease-in-out infinite alternate;
+    animation-play-state: var(--inert-animation-play-state, running);
+  }
+  svg.n9-brand,
+  .n9-brand > svg,
+  .n9-brand .n9-eyes {
+    animation-play-state: var(--inert-animation-play-state, running);
   }
   @keyframes n9-drift {
     from {
@@ -3020,9 +3040,11 @@ code {
   & > div {
     animation: n9-next-sky 48s ease-in-out infinite;
     animation-delay: var(--sky-offset);
+    animation-play-state: var(--inert-animation-play-state, running);
   }
   & > svg {
     animation: n9-drift 19s ease-in-out infinite alternate;
+    animation-play-state: var(--inert-animation-play-state, running);
   }
   & .n9-day {
     background:

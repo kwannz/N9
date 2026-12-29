@@ -1439,6 +1439,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* fs.exists(restarted.installation.managedDirectory)).toBe(false);
       }),
   );
+
   it.effect(
     "keeps cross-process managed runtime leases through prune and cleans stale leases",
     () =>
@@ -1458,8 +1459,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const oldExecutable = yield* owner.installation.acquire().pipe(Scope.provide(leaseScope));
         const oldDirectory = oldExecutable.managedVersionDirectory!;
         const leasesDirectory = path.join(owner.installation.managedDirectory, "leases");
-        expect(yield* fs.exists(leasesDirectory)).toBe(true);
-        expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
 
         const other = yield* makeHarness({
           baseDir,
@@ -1471,6 +1470,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect((yield* terminalState(other.installation)).phase).toBe("succeeded");
         expect(yield* fs.exists(oldDirectory)).toBe(true);
         expect((yield* Effect.flip(other.installation.remove())).operation).toBe("remove");
+        expect(yield* fs.exists(leasesDirectory)).toBe(true);
+        expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
 
         yield* Scope.close(leaseScope, Exit.void);
         const staleLeases = [

@@ -233,6 +233,7 @@ export const SidebarFunctionCard = memo(function SidebarFunctionCard() {
   const serverInfo = primaryEnvironment.serverConfig?.environment;
   return (
     <ConnectedSidebarFunctionCard
+      key={primaryEnvironment.environmentId}
       environmentId={primaryEnvironment.environmentId}
       serverVersion={serverInfo?.serverVersion ?? null}
       serverPlatform={serverInfo ? `${serverInfo.platform.os}/${serverInfo.platform.arch}` : null}

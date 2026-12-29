@@ -783,8 +783,6 @@ it.effect("keeps cross-process managed runtime leases through prune and cleans s
     const previous = yield* owner.installation.acquire().pipe(Scope.provide(leaseScope));
     const oldDirectory = previous.managedVersionDirectory!;
     const leasesDirectory = path.join(owner.installation.managedDirectory, "leases");
-    expect(yield* fs.exists(leasesDirectory)).toBe(true);
-    expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
 
     yield* owner.installation.checkForUpdate;
     yield* owner.installation.start;
@@ -796,6 +794,8 @@ it.effect("keeps cross-process managed runtime leases through prune and cleans s
     expect((yield* Effect.flip(other.installation.remove())).detail).toContain(
       "Stop Codex sessions",
     );
+    expect(yield* fs.exists(leasesDirectory)).toBe(true);
+    expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
 
     yield* Scope.close(leaseScope, Exit.void);
     const staleLeases = [

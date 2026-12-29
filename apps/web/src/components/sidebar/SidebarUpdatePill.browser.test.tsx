@@ -7,7 +7,6 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render, stubGlobal } from "../../../test/render";
 import { toastManager } from "../ui/toast";
-import { getDesktopUpdateReleaseHistoryUrl } from "../desktopUpdate.logic";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -244,7 +243,7 @@ describe("SidebarUpdatePill live state", () => {
     );
     const toast = addToast.mock.calls.find(([added]) => added.description === failed.message)![0];
     toast.actionProps!.onClick!({} as never);
-    expect(openExternal).toHaveBeenCalledWith(getDesktopUpdateReleaseHistoryUrl());
+    expect(openExternal).toHaveBeenCalledWith("https://github.com/kwannz/N9/releases");
   });
 
   it("opens the download page for a build that cannot replace itself", async () => {
