@@ -248,6 +248,40 @@ describe("getDefaultProviderInstanceModel", () => {
       "claude-opus-4-8",
     );
   });
+
+  it("prefers a custom declared default and skips hidden built-in models", () => {
+    const providers = [
+      provider({
+        provider: ProviderDriverKind.make("claudeAgent"),
+        instanceId: "claudeAgent",
+        models: [model("claude-opus-5-5"), model("deepseek-v4.1-flash", true, true)],
+      }),
+    ];
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [ProviderInstanceId.make("claudeAgent")]: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          config: {},
+        },
+      },
+      providerModelPreferences: {
+        ...DEFAULT_SERVER_SETTINGS.providerModelPreferences,
+        [ProviderInstanceId.make("claudeAgent")]: {
+          hiddenModels: ["claude-opus-5-5"],
+          modelOrder: [],
+        },
+      },
+    };
+
+    expect(
+      getDefaultProviderInstanceModel(providers, ProviderInstanceId.make("claudeAgent"), {
+        settings,
+      }),
+    ).toBe("deepseek-v4.1-flash");
+  });
 });
 
 describe("resolveDefaultProviderModelSelection", () => {

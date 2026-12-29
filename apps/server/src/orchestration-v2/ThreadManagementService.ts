@@ -56,8 +56,6 @@ import { derivePendingBackgroundWork } from "@n9tools/shared/orchestrationV2Pend
 import { latestUnheldRun, runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@n9tools/shared/threadTranscript";
 import { AgentScope } from "@n9tools/shared/AgentScope";
-import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -69,6 +67,8 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import { ThreadManagementService } from "./ThreadManagementServiceContext.ts";
+export { ThreadManagementService };
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { activeRunBySubagent, stopPersistedRunBySubagent } from "../dynamicWorkflows/runStore.ts";
@@ -609,11 +609,6 @@ export interface ThreadManagementServiceShape {
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
   readonly streamDomainEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamDomainEventsFrom"];
 }
-
-export class ThreadManagementService extends Context.Service<
-  ThreadManagementService,
-  ThreadManagementServiceShape
->()("n9/orchestration-v2/ThreadManagementService") {}
 
 export const ACTIVE_RUN_STATUSES = [
   "preparing",
@@ -1873,11 +1868,16 @@ const make = Effect.gen(function* () {
             return yield* new OrchestrationV2ForceStopThreadError({ threadId: input.threadId });
           }
           // The run Force stop acts on: the active one, else the latest that started. Queued
-          // follow-ups never ran, so they neither count as targets nor supersede the request.
+          // follow-ups and runs cancelled before starting never ran, so they neither count as
+          // targets nor supersede the request.
           const target =
             latestActiveRun(records) ??
             records.runs
-              .filter((run) => run.status !== "queued")
+              .filter(
+                (run) =>
+                  run.status !== "queued" &&
+                  !(run.status === "cancelled" && run.startedAt === null),
+              )
               .reduce<OrchestrationV2Run | undefined>(
                 (current, run) =>
                   current === undefined || run.ordinal > current.ordinal ? run : current,
@@ -1897,6 +1897,25 @@ const make = Effect.gen(function* () {
                 })).providerTurns.findLast(
                   (turn) => !isActiveRun(target) || turn.status === "running",
                 );
+          if (input.providerTurnId !== undefined && providerTurn?.id !== input.providerTurnId) {
+            return yield* new OrchestrationV2ForceStopThreadError({
+              threadId: input.threadId,
+              reason: "superseded",
+            });
+          }
+          if (
+            input.providerSessionId !== undefined &&
+            !records.providerThreads.some(
+              (providerThread) =>
+                providerThread.appThreadId === input.threadId &&
+                providerThread.providerSessionId === input.providerSessionId,
+            )
+          ) {
+            return yield* new OrchestrationV2ForceStopThreadError({
+              threadId: input.threadId,
+              reason: "superseded",
+            });
+          }
           // Shared scopes are never tracked per thread, so this only kills the thread's own agent.
           const killed = yield* agentScope.kill(input.threadId);
           return { providerThreads: records.providerThreads, providerTurn, target, killed };
@@ -1913,9 +1932,20 @@ const make = Effect.gen(function* () {
       const run = target;
       if (run !== undefined) {
         const active = isActiveRun(run);
-        const commandId = CommandId.make(
-          `server:force-stop:${run.id}:${yield* Clock.currentTimeMillis}`,
-        );
+        const effectiveSessionId =
+          input.providerSessionId ??
+          (providerTurn === undefined
+            ? providerThreads.find(
+                (providerThread) => providerThread.appThreadId === input.threadId,
+              )?.providerSessionId
+            : providerThreads.find(
+                (providerThread) => providerThread.id === providerTurn.providerThreadId,
+              )?.providerSessionId);
+        const commandId =
+          input.commandId ??
+          CommandId.make(
+            `server:force-stop:${run.id}:${providerTurn?.id ?? "no-turn"}:${effectiveSessionId ?? "no-session"}`,
+          );
         yield* providerTurn === undefined && !active
           ? Effect.void
           : providerTurn === undefined

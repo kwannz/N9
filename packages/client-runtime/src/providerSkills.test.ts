@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
+  createProviderWorkspaceSnapshotsRefreshAtomFamily,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
@@ -260,5 +261,71 @@ describe("provider workspace snapshot refresh atom", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
     unmount();
+  });
+});
+describe("provider workspace snapshots refresh atom family", () => {
+  const cwd = "/workspace/project-a";
+  const environmentId = EnvironmentId.make("env");
+
+  it("returns idle before mounting and clears scanning after writeback", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-01-01T00:00:00.000Z") });
+    const secondInstanceId = ProviderInstanceId.make("claudeAgent");
+    const snapshot = {
+      cwd,
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      slashCommands: [],
+      skills: [],
+    };
+    const scanned = new Set<ProviderInstanceId>();
+    const makeProviders = () =>
+      [provider.instanceId, secondInstanceId].map((instanceId) => ({
+        ...provider,
+        instanceId,
+        workspaceSnapshots: scanned.has(instanceId) ? [snapshot] : [],
+      }));
+    const providersAtom = Atom.make<ReadonlyArray<ServerProvider> | null>(makeProviders());
+    const run = vi.fn((registry: AtomRegistry.AtomRegistry, input: unknown) => {
+      const target = input as {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly instanceId: ProviderInstanceId; readonly cwd: string };
+      };
+      return Effect.promise(async () => undefined).pipe(
+        Effect.map(() => {
+          scanned.add(target.input.instanceId);
+          const providers = makeProviders();
+          registry.set(providersAtom, providers);
+          return { providers };
+        }),
+      );
+    });
+    const single = createProviderWorkspaceSnapshotRefreshAtomFamily({
+      providers: () => providersAtom,
+      refreshProviders: { label: "refresh", run },
+    });
+    const multi = createProviderWorkspaceSnapshotsRefreshAtomFamily(single);
+    const registry = AtomRegistry.make();
+    const idle = multi({ environmentId: null, cwd, instanceIds: [provider.instanceId] });
+    const idleCwd = multi({ environmentId, cwd: null, instanceIds: [provider.instanceId] });
+    const idleEmpty = multi({ environmentId, cwd, instanceIds: [] });
+    expect(idleCwd).toBe(idle);
+    expect(idleEmpty).toBe(idle);
+    expect(registry.get(idle)).toBe(false);
+    expect(run).not.toHaveBeenCalled();
+
+    const sharedSingle = single({ environmentId, instanceId: provider.instanceId, cwd });
+    const unmountSingle = registry.mount(sharedSingle);
+    expect(run).toHaveBeenCalledTimes(1);
+    const atom = multi({
+      environmentId,
+      cwd,
+      instanceIds: [provider.instanceId, secondInstanceId],
+    });
+    const unmount = registry.mount(atom);
+    expect(registry.get(atom)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registry.get(atom)).toBe(false);
+    expect(isProviderWorkspaceSnapshotScanning(registry.get(sharedSingle))).toBe(false);
+    unmount();
+    unmountSingle();
   });
 });

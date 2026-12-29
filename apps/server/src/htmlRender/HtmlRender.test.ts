@@ -11,9 +11,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as NodeFS from "node:fs";
 import * as NodeDgram from "node:dgram";
 import * as NodeHttp from "node:http";
 import * as NodeURL from "node:url";
+import { vi } from "vite-plus/test";
 
 import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -146,6 +148,57 @@ describe("HtmlRender", () => {
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="n9-theme">'));
       expect(prepared.indexOf('<style id="n9-theme">')).toBeLessThan(prepared.indexOf("<title>"));
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "ignores local paths hidden inside tag attributes and re-checks authorized paths before reading",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-attrs-" });
+        const outside = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-outside-" });
+        const png = path.join(directory, "shot.png");
+        const secret = path.join(outside, "secret.png");
+        yield* fileSystem.writeFile(png, PNG_BYTES);
+        yield* fileSystem.writeFile(secret, PNG_BYTES);
+
+        const html = `<!doctype html><div title="<head><img src='${secret}'>">`;
+        const prepared = yield* htmlRender.prepare(html, true);
+        expect(prepared).not.toContain("data:image/png");
+        expect(prepared.endsWith(html.slice(html.indexOf("<div")))).toBe(true);
+
+        const denied = yield* htmlRender
+          .prepare(`<img src="${png}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(denied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const realPng = yield* fileSystem.realPath(png);
+        const allowed = yield* htmlRender.prepare(
+          `<img src="${png}">`,
+          true,
+          (real) => real === realPng,
+        );
+        expect(allowed).toContain("data:image/png;base64,");
+
+        const page = path.join(directory, "attr.html");
+        yield* fileSystem.writeFileString(page, html);
+        const pushed = yield* htmlRender.publish({
+          localImages: true,
+          threadId: ThreadId.make("thread-html-attr-guard"),
+          path: page,
+          title: "X",
+          height: 200,
+        });
+        const stored = yield* fileSystem.readFileString(
+          resolveAttachmentPathById({
+            attachmentsDir: config.attachmentsDir,
+            attachmentId: pushed.attachmentId,
+          }) ?? "",
+        );
+        expect(stored).toContain(`title="<head><img src='${secret}'>"`);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("rejects viewport height units, which make the fitted frame grow without end", () =>
@@ -541,5 +594,160 @@ describe("HtmlRender", () => {
       expect(requests).toEqual([]);
       expect(datagrams).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "authorizes local image paths before stat and authorizes page paths before opening",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r7-" });
+        const folder = path.join(directory, "folder.png");
+        yield* fileSystem.makeDirectory(folder);
+        const missing = path.join(directory, "missing.png");
+        const seen: Array<string> = [];
+        const deniedFolder = yield* htmlRender
+          .prepare(`<img src="${folder}">`, true, (candidate) => {
+            seen.push(candidate);
+            return false;
+          })
+          .pipe(Effect.flip);
+        expect(deniedFolder).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        expect(seen.length).toBeGreaterThan(0);
+        const deniedMissing = yield* htmlRender
+          .prepare(`<img src="${missing}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(deniedMissing).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const page = path.join(directory, "page.html");
+        yield* fileSystem.writeFileString(page, "<!doctype html><p>Secret</p>");
+        const pageSeen: Array<string> = [];
+        const deniedPage = yield* htmlRender
+          .publish({
+            localImages: true,
+            threadId: ThreadId.make("thread-html-r7-denied"),
+            path: page,
+            title: "X",
+            height: 200,
+            authorizeLocalImagePath: (candidate) => {
+              pageSeen.push(candidate);
+              return false;
+            },
+          })
+          .pipe(Effect.flip);
+        expect(deniedPage).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const realPage = yield* fileSystem.realPath(page);
+        expect(pageSeen).toEqual([realPage]);
+        const previewDenied = yield* htmlRender
+          .preview({
+            localImages: true,
+            path: page,
+            authorizeLocalImagePath: () => false,
+          })
+          .pipe(Effect.flip);
+        expect(previewDenied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        const allowed = yield* htmlRender.publish({
+          localImages: true,
+          threadId: ThreadId.make("thread-html-r7-allowed"),
+          path: page,
+          title: "X",
+          height: 200,
+          authorizeLocalImagePath: (candidate) => candidate === realPage,
+        });
+        expect(allowed.attachmentId).toBeTruthy();
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "inlines percent-encoded image paths under an allowed root with spaces and still denies missing unauthorized paths",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r8-" });
+        const root = path.join(directory, "My Projects");
+        yield* fileSystem.makeDirectory(root);
+        const png = path.join(root, "pic.png");
+        yield* fileSystem.writeFile(png, PNG_BYTES);
+        const realPng = path.join(yield* fileSystem.realPath(root), "pic.png");
+        const encoded = path.join(root, "pic.png").replaceAll(" ", "%20");
+        const seen: Array<string> = [];
+        const prepared = yield* htmlRender.prepare(`<img src="${encoded}">`, true, (candidate) => {
+          seen.push(candidate);
+          return candidate === realPng;
+        });
+        expect(prepared).toContain("data:image/png;base64,");
+        expect(seen.some((candidate) => candidate.includes("My%20Projects"))).toBe(true);
+        expect(seen).toContain(realPng);
+
+        const missing = path.join(root, "missing.png").replaceAll(" ", "%20");
+        const denied = yield* htmlRender
+          .prepare(`<img src="${missing}">`, true, () => false)
+          .pipe(Effect.flip);
+        expect(denied).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("denies network and UNC image candidates without touching the filesystem", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+      try {
+        const mixed = yield* htmlRender
+          .prepare('<img src="/\\attacker/share/a.png">', true, () => true)
+          .pipe(Effect.flip);
+        expect(mixed).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+        expect(realpathNative).not.toHaveBeenCalled();
+      } finally {
+        realpathNative.mockRestore();
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "refuses in-root symlinks to UNC shares for images and pages without native realpath",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const htmlRender = yield* HtmlRender.HtmlRender;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-html-r9-" });
+        const root = path.join(directory, "root");
+        yield* fileSystem.makeDirectory(root);
+        const forwardImage = path.join(root, "forward.png");
+        const backslashImage = path.join(root, "backslash.png");
+        const forwardPage = path.join(root, "forward.html");
+        const backslashPage = path.join(root, "backslash.html");
+        yield* fileSystem.symlink("//attacker/share/leak.png", forwardImage);
+        yield* fileSystem.symlink("\\\\attacker\\share\\leak.png", backslashImage);
+        yield* fileSystem.symlink("//attacker/share/page.html", forwardPage);
+        yield* fileSystem.symlink("\\\\attacker\\share\\page.html", backslashPage);
+        const realpathNative = vi.spyOn(NodeFS.realpathSync, "native");
+        try {
+          for (const link of [forwardImage, backslashImage]) {
+            const error = yield* htmlRender
+              .prepare(`<img src="${link}">`, true, () => true)
+              .pipe(Effect.flip);
+            expect(error).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+          }
+          for (const link of [forwardPage, backslashPage]) {
+            const error = yield* htmlRender
+              .publish({
+                localImages: true,
+                threadId: ThreadId.make("thread-html-r9-unc"),
+                path: link,
+                title: "X",
+                height: 200,
+              })
+              .pipe(Effect.flip);
+            expect(error).toBeInstanceOf(HtmlRender.HtmlRenderFileError);
+          }
+          expect(realpathNative).not.toHaveBeenCalled();
+        } finally {
+          realpathNative.mockRestore();
+        }
+      }).pipe(Effect.provide(layerTest)),
   );
 });

@@ -59,9 +59,19 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import * as OpenClawBotService from "../openclaw/OpenClawBotService.ts";
-import * as BotRuntimePolicy from "../rooms/botRuntimePolicy.ts";
+import * as BotTemplateService from "../bots/BotTemplateService.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as RoomAccessPolicy from "../rooms/access/RoomAccessPolicy.ts";
+import * as ContextHubService from "../contextHub/ContextHubService.ts";
+import * as DispatchEffects from "../dispatch/DispatchEffects.ts";
+import * as DispatchReactor from "../dispatch/DispatchReactor.ts";
+import * as DispatchRecoveryService from "../dispatch/DispatchRecoveryService.ts";
+import * as DispatchService from "../dispatch/DispatchService.ts";
+import * as RoomMemberService from "../rooms/RoomMemberService.ts";
+import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
+import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
+import * as IsolatedTurnSessionPort from "../rooms/round/IsolatedTurnSessionPort.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
@@ -91,8 +101,7 @@ const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
-const layerRuntimePolicyProvided = BotRuntimePolicy.layerWithinBotLimit.pipe(
-  Layer.provide(RuntimePolicy.layerFromProjectStore),
+const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(
   Layer.provide(layerWorkspaceFoldersProvided),
   Layer.provide(Layer.merge(ProjectStore.layer, FolderTrust.layer)),
 );
@@ -251,6 +260,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSessionManagerProvided,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
+      RoomAccessPolicy.layer,
       ThreadForkService.layer,
     ),
   ),
@@ -290,7 +300,7 @@ export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe
   // Whether a thread came from a linked environment, which skips setup.
   Layer.provide(ProjectionStore.layer),
 );
-const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
+export const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
 );
 const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
@@ -304,6 +314,25 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
       IdAllocator.layer,
     ).pipe(Layer.provideMerge(layerProjectService)),
   ),
+);
+const layerDispatchServiceProvided = DispatchService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, layerEventSink, layerThreadManagementProvided)),
+);
+const layerDispatchEffectsProvided = DispatchEffects.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      layerEventSink,
+      layerThreadLaunchProvided,
+      layerThreadManagementProvided,
+    ),
+  ),
+);
+const layerDispatchRecoveryProvided = DispatchRecoveryService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, layerEventSink, layerThreadManagementProvided)),
+);
+const layerDispatchReactorProvided = DispatchReactor.layer.pipe(
+  Layer.provide(Layer.merge(layerDispatchRecoveryProvided, layerDispatchServiceProvided)),
 );
 const layerThreadImportProvided = ThreadImportService.layer.pipe(
   Layer.provide(Layer.merge(layerEventSink, layerThreadManagementProvided)),
@@ -347,6 +376,10 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerRoomSharedInfrastructure = Layer.mergeAll(
+  RoomWriteLock.layer,
+  IsolatedTurnSessionPort.layerFromAdapterRegistry,
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -355,16 +388,18 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       ProcessRunner.layer,
-      // The same memoized reference layerRoomRouter starts, so room tasks post into that instance.
-      RoomService.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-    ),
-  ),
-);
-const layerOpenClawBotsProvided = OpenClawBotService.layer.pipe(
-  Layer.provide(
-    Layer.merge(
-      layerScheduledTaskProvided,
-      RoomService.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+      // The same memoized reference layerRoomRouter starts, so room tasks post into that instance
+      // while sharing the single memoized RoomWriteLock and IsolatedTurnSessionPort.
+      RoomService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerRoomSharedInfrastructure,
+            layerManagedProjectFoldersProvided,
+            layerThreadManagementProvided,
+            RoomAccessPolicy.layer,
+          ),
+        ),
+      ),
     ),
   ),
 );
@@ -403,7 +438,13 @@ const layerEffectWorkerProvided = EffectWorker.layer.pipe(
 );
 const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerEffectWorkerProvided, layerStores, layerEventSink, IdAllocator.layer),
+    Layer.mergeAll(
+      layerEffectWorkerProvided,
+      layerStores,
+      layerEventSink,
+      IdAllocator.layer,
+      layerDispatchRecoveryProvided,
+    ),
   ),
 );
 
@@ -450,7 +491,7 @@ export const layerCore = Layer.mergeAll(
   layerThreadTitleRegenerationProvided,
 );
 
-const layerLeaves = Layer.mergeAll(
+export const layerLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.
   ProviderContinuationRequests.layer,
@@ -469,15 +510,35 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 const layerRoomRouter = Layer.effectDiscard(
   Effect.gen(function* () {
     const rooms = yield* RoomService.RoomService;
+    yield* reconcileRoomRuntimeModes().pipe(Effect.ignore);
     yield* rooms.start();
     const scheduler = yield* Scheduler.Scheduler;
     yield* scheduler.register("room-due-work", rooms.runDueWork());
   }),
 ).pipe(
   Layer.provideMerge(RoomService.layer),
+  Layer.provideMerge(RoomMemberService.layer),
+  Layer.provideMerge(layerRoomSharedInfrastructure),
+  Layer.provide(layerManagedProjectFoldersProvided),
+  Layer.provideMerge(RoomAccessPolicy.layer),
   // The room service reads threads; provide its dependency here so the server layer's own
   // environment is unchanged for every caller (CLI, tests) that never touches rooms.
   Layer.provide(layerThreadManagementProvided),
+  Layer.provide(layerOrchestratorProvided),
+);
+
+// BotService reads ThreadManagementService/OrchestratorV2/ManagedProjectFolders and
+// ProviderSessionManager during layer construction; provide the same memoized references
+// so it shares the orchestration graph singletons.
+export const layerBotServiceProduction = BotService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerOrchestratorProvided,
+      layerManagedProjectFoldersProvided,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
 );
 
 export const layerProduction = Layer.mergeAll(
@@ -487,7 +548,6 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
-  layerOpenClawBotsProvided,
   layerWorkflowsProvided,
   ProcessStartGuards.admissionLayer,
   layerThreadWorkspaceServiceProvided,
@@ -500,12 +560,23 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  layerDispatchServiceProvided,
+  layerDispatchEffectsProvided,
+  layerDispatchRecoveryProvided,
+  layerDispatchReactorProvided,
 ).pipe(
   Layer.provideMerge(layerDynamicWorkflowsProvided),
+  Layer.provideMerge(BotTemplateService.layer),
+  Layer.provideMerge(layerBotServiceProduction),
   Layer.provideMerge(layerRoomRouter),
+  Layer.provideMerge(ContextHubService.layer),
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provideMerge(layerRoomSharedInfrastructure),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
+  // Must stay at the base of layerProduction so memoized Orchestrator/RoomService/Scheduler
+  // fibers built by ResourceCleanupService and layerRoomRouter inherit ThreadAccessPolicyPort.
+  Layer.provideMerge(RoomAccessPolicy.layer),
 );

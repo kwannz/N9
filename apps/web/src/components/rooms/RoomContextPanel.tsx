@@ -1,15 +1,22 @@
 // 职责：房间上下文面板：固定四节摘要（每条结论/未决问题可展开出处并跳转）、置顶记事、成员未完成事项、投向本房间的定时任务、bot 心跳与记事编辑器、上下文块统计与会话轮换/摘要重建操作。
-// 边界：只读 rooms.context / rooms.botNotes / 定时任务订阅三个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
-// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作必须经 canEdit 门控。
-import type {
-  EnvironmentId,
-  Room,
-  RoomBot,
-  RoomId,
-  RoomMember,
-  RoomTimelineItem,
+// 边界：只读 rooms.context / 定时任务订阅两个读模型与置顶、记事、心跳、摘要重建、成员轮换命令；摘要解析结果只来自服务端预算内的文本。
+// 不变量：未加载或加载失败不冒充为空摘要或空置顶；被移除成员不出现在分组、摘要工作项或轮换提示里；无法解析的出处不显示跳转；写操作经 canEdit 与各自命令的 permissionAtom 门控。
+import {
+  roomProjectBinding,
+  type EnvironmentId,
+  type Room,
+  type RoomId,
+  type RoomMember,
+  type RoomTimelineItem,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import {
+  roomInstanceMembers,
+  isPendingRoomThreadId,
+  roomThreadOpenable,
+  type RoomInstanceMember,
+} from "@n9tools/client-runtime/state/rooms";
 import { msg, T, useMessages } from "gt-react";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
@@ -18,7 +25,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOwnerWindow, isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { RelativeTime } from "../RelativeTime";
-import { BotAdminBadge } from "./BotAdminBadge";
 import { BotNotesEditor } from "./BotNotesEditor";
 import {
   filterMemberRotations,
@@ -33,6 +39,8 @@ import {
   type SummaryUnit,
 } from "./roomContext.logic";
 import { roomContextEnvironment } from "./roomContextAtoms";
+import { MemberInstanceEditor } from "./MemberInstanceEditor";
+import { RoomOrchestrationSection } from "./RoomOrchestrationSection";
 import { RoomHandoffSummaryCapsule } from "./RoomHandoffCapsule";
 import { RoomFoldersSection } from "./RoomFoldersSection";
 import { RoomHeartbeatEditor } from "./RoomHeartbeatEditor";
@@ -41,11 +49,9 @@ import { RoomScheduledTasksSection } from "./RoomScheduledTasksSection";
 import { RoomWorkLedgerSection } from "./RoomWorkLedgerSection";
 import { roomTimelineTailKey } from "./roomTimeline.logic";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
-import { roomEnvironment } from "./roomAtoms";
+import { botTemplateEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
-import { Textarea } from "../ui/textarea";
 
 const SECTION_ORDER: ReadonlyArray<SummarySection> = [
   "goal",
@@ -61,18 +67,45 @@ const panelStatus = (input: {
   readonly error: string | null;
 }): PanelStatus => (input.hasData ? "ready" : input.error === null ? "loading" : "failed");
 
+export type RoomContextRoom = Pick<
+  Room,
+  "id" | "projectId" | "folders" | "replyPolicy" | "handoffLimit"
+> &
+  Partial<
+    Pick<
+      Room,
+      | "mountedFolders"
+      | "isZeroFolder"
+      | "orchestration"
+      | "runtimeModeCeiling"
+      | "hostThreadRuntimeMode"
+      | "hasHostThread"
+      | "projectBinding"
+      | "paused"
+    >
+  > & {
+    readonly hostThreadId?: Room["hostThreadId"] | null;
+  };
+
+const ALWAYS_ALLOWED = Atom.make(true);
+
 export function RoomContextPanel(props: {
+  readonly id?: string;
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
-  readonly room: Pick<Room, "id" | "projectId" | "folders">;
+  readonly room: RoomContextRoom;
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
   readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => (() => void) | null) | null>;
   readonly compact?: boolean;
+  readonly fallbackFocusRef?: RefObject<HTMLElement | null> | undefined;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
   readonly onOpenThread: (threadId: string) => void;
+  readonly onOpenMemberSession?: ((memberId: string) => void) | undefined;
+  readonly onRemoveMember?: ((member: RoomInstanceMember) => void) | undefined;
+  readonly focusMemberId?: string | null | undefined;
 }) {
   const m = useMessages();
   const rebuildSummary = useAtomCommand(roomContextEnvironment.rebuildSummary, {
@@ -91,16 +124,35 @@ export function RoomContextPanel(props: {
     if (panel === null) return;
     const previousFocus = panel.ownerDocument.activeElement;
     panel.focus();
+    const focusableElements = () => [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
     const onKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.isComposing ||
-        event.keyCode === 229 ||
-        event.key !== "Escape" ||
-        event.defaultPrevented
-      )
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closePanel();
         return;
-      event.preventDefault();
-      closePanel();
+      }
+      if (event.key !== "Tab") return;
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = panel.ownerDocument.activeElement;
+      if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     ownerWindow.addEventListener("keydown", onKeyDown);
     return () => {
@@ -113,27 +165,48 @@ export function RoomContextPanel(props: {
         typeof previousFocus.focus === "function"
       ) {
         previousFocus.focus();
+      } else {
+        props.fallbackFocusRef?.current?.focus();
       }
     };
-  }, [closePanel, ownerWindow, props.compact]);
+  }, [closePanel, ownerWindow, props.compact, props.fallbackFocusRef]);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the member editor that the member session's settings action requested
+  useEffect(() => {
+    if (props.focusMemberId === undefined || props.focusMemberId === null) return;
+    const panel = panelRef.current;
+    if (panel === null) return;
+    const target = [...panel.querySelectorAll<HTMLElement>("[data-member-editor-id]")].find(
+      (element) => element.dataset.memberEditorId === props.focusMemberId,
+    );
+    if (target === undefined) return;
+    target.scrollIntoView({ block: "start" });
+    target.focus({ preventScroll: true });
+  }, [props.focusMemberId]);
   const contextAtom = roomContextEnvironment.context({
     environmentId: props.environmentId,
     input: { roomId: props.roomId },
   });
   const contextQuery = useEnvironmentQuery(contextAtom);
-  const botsQuery = useEnvironmentQuery(
-    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
-  const bots = botsQuery.data?.bots ?? [];
-  const botById = new Map(bots.map((bot) => [bot.id, bot]));
+  const templateById = new Map(
+    (templatesQuery.data?.templates ?? []).map((template) => [template.templateId, template]),
+  );
   const overview = contextQuery.data;
   const status = panelStatus({ hasData: overview !== null, error: contextQuery.error });
   const blockMetrics = roomContextBlockMetrics({
     contextBlockBytes: overview?.contextBlockBytes,
     droppedItems: overview?.droppedItems,
   });
+  const canRebuildSummary = useAtomValue(
+    roomContextEnvironment.rebuildSummary.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const projectBound = roomProjectBinding(props.room) === "project";
+  const canEditSummary = props.canEdit && canRebuildSummary && projectBound;
+  const canEditMembers = props.canEdit && projectBound;
   const rebuild = async () => {
-    if (!props.canEdit || rebuildBusy) return;
+    if (!canEditSummary || rebuildBusy) return;
     setRebuildBusy(true);
     setActionError(null);
     const result = await rebuildSummary({
@@ -160,22 +233,27 @@ export function RoomContextPanel(props: {
     overview === null
       ? parsed
       : filterSummaryUnits({ parsed, members: props.members, ledger: overview.ledger });
+  const threadCanOpen = (threadId: string) => roomThreadOpenable(threadId, props.room);
+  const targetJumpable = (target: NonNullable<ReturnType<typeof summaryUnitTarget>>) =>
+    target.kind === "timeline"
+      ? !isPendingRoomThreadId(target.threadId)
+      : threadCanOpen(target.threadId);
   const jumpableUnitIds = new Set<string>();
   for (const section of SECTION_ORDER) {
     for (const unit of visible.units[section]) {
-      if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+      const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+      if (target !== null && targetJumpable(target)) {
         jumpableUnitIds.add(unit.id);
       }
     }
   }
   for (const unit of visible.units.excerpt) {
-    if (summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null) {
+    const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
+    if (target !== null && targetJumpable(target)) {
       jumpableUnitIds.add(unit.id);
     }
   }
-  const botMembers = props.members.filter(
-    (member) => member.kind === "bot" && member.botId !== null,
-  );
+  const botMembers = roomInstanceMembers(props.members);
   const hostName = props.members.find((member) => member.kind === "human")?.name ?? "";
   const rotations = filterMemberRotations(overview?.rotations ?? [], props.members);
   const rotation = rotations[0] ?? null;
@@ -186,7 +264,7 @@ export function RoomContextPanel(props: {
 
   const jump = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target === null) return;
+    if (target === null || !targetJumpable(target)) return;
     if (target.kind === "timeline") props.onJumpToTimeline(target.messageId);
     else props.onOpenThread(target.threadId);
   };
@@ -194,6 +272,7 @@ export function RoomContextPanel(props: {
   return (
     <aside
       ref={panelRef}
+      id={props.id}
       role={props.compact ? "dialog" : undefined}
       aria-modal={props.compact ? true : undefined}
       aria-labelledby={props.compact ? titleId : undefined}
@@ -231,13 +310,23 @@ export function RoomContextPanel(props: {
             : null}
         </p>
       )}
-      <RoomFoldersSection environmentId={props.environmentId} room={props.room} />
+      <RoomFoldersSection
+        environmentId={props.environmentId}
+        room={props.room}
+        canEdit={props.canEdit}
+      />
+      <RoomOrchestrationSection
+        environmentId={props.environmentId}
+        room={props.room}
+        members={botMembers}
+        canEdit={props.canEdit}
+      />
       <SummaryPanel
         parsed={visible}
         status={status}
         hasSummary={overview !== null && overview.summary !== null}
         blockMetrics={blockMetrics}
-        canEdit={props.canEdit}
+        canEdit={canEditSummary}
         rebuilding={rebuildBusy}
         onRebuild={() => void rebuild()}
         jump={jump}
@@ -260,7 +349,7 @@ export function RoomContextPanel(props: {
       <RoomScheduledTasksSection environmentId={props.environmentId} roomId={props.roomId} />
       <section className="flex flex-col gap-3 px-4 py-3">
         <h3 className="font-medium text-sm">
-          <T>Bot notes</T>
+          <T>Members</T>
         </h3>
         {botMembers.length === 0 ? (
           <p className="text-xs text-muted-foreground">
@@ -270,22 +359,37 @@ export function RoomContextPanel(props: {
           botMembers.map((member) => (
             <div
               key={member.memberId}
-              className="flex flex-col gap-2 rounded-md border border-border/60 p-2"
+              data-member-editor-id={member.memberId}
+              tabIndex={-1}
+              className="flex flex-col gap-2 rounded-md border border-border/60 p-2 outline-none"
             >
-              <BotPersonaEditor
+              <MemberInstanceEditor
                 environmentId={props.environmentId}
                 roomId={props.roomId}
+                room={props.room}
                 member={member}
-                bot={member.botId === null ? null : (botById.get(member.botId) ?? null)}
-                loaded={botsQuery.data !== null}
-                loadError={botsQuery.error}
-                canEdit={props.canEdit}
+                template={
+                  member.templateId === undefined
+                    ? null
+                    : (templateById.get(member.templateId) ?? null)
+                }
+                canEdit={canEditMembers}
+                onOpenMemberSession={
+                  props.onOpenMemberSession === undefined
+                    ? undefined
+                    : () => props.onOpenMemberSession?.(member.memberId)
+                }
+                onRemove={
+                  props.onRemoveMember === undefined || !projectBound
+                    ? undefined
+                    : () => props.onRemoveMember?.(member)
+                }
               />
               <RoomHeartbeatEditor
                 environmentId={props.environmentId}
                 roomId={props.roomId}
                 member={member}
-                canEdit={props.canEdit}
+                canEdit={canEditMembers}
               />
               <div className="flex flex-col gap-1">
                 <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
@@ -293,7 +397,9 @@ export function RoomContextPanel(props: {
                 </p>
                 <BotNotesEditor
                   environmentId={props.environmentId}
-                  bot={member}
+                  roomId={props.roomId}
+                  instanceId={member.instanceId}
+                  name={member.name}
                   canEdit={props.canEdit}
                 />
               </div>
@@ -302,179 +408,6 @@ export function RoomContextPanel(props: {
         )}
       </section>
     </aside>
-  );
-}
-
-function BotPersonaEditor(props: {
-  readonly environmentId: EnvironmentId;
-  readonly roomId: RoomId;
-  readonly member: RoomMember;
-  readonly bot: RoomBot | null;
-  readonly loaded: boolean;
-  readonly loadError: string | null;
-  readonly canEdit: boolean;
-}) {
-  const m = useMessages();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [rotateBusy, setRotateBusy] = useState(false);
-  const [rotateError, setRotateError] = useState<string | null>(null);
-  const updateBot = useAtomCommand(roomEnvironment.updateBot, { reportFailure: false });
-  const canUpdateBot = useAtomValue(roomEnvironment.updateBot.permissionAtom(props.environmentId));
-  const [adminBusy, setAdminBusy] = useState(false);
-  const rotateMemberSession = useAtomCommand(roomContextEnvironment.rotateMemberSession, {
-    reportFailure: false,
-  });
-  const rotate = async () => {
-    if (!props.canEdit || rotateBusy) return;
-    setRotateBusy(true);
-    setRotateError(null);
-    const result = await rotateMemberSession({
-      environmentId: props.environmentId,
-      input: { roomId: props.roomId, memberId: props.member.memberId },
-    });
-    setRotateBusy(false);
-    const failure = roomCommandFailure(result);
-    if (failure !== null) setRotateError(failure);
-  };
-  const botId = props.bot?.id ?? null;
-  const savedPersona = props.bot?.persona ?? "";
-  const value = draft ?? savedPersona;
-  const dirty = draft !== null && draft !== savedPersona;
-  const save = async () => {
-    if (botId === null || !props.canEdit || busy || !dirty) return;
-    setBusy(true);
-    setError(null);
-    const result = await updateBot({
-      environmentId: props.environmentId,
-      input: { botId, persona: draft ?? "" },
-    });
-    setBusy(false);
-    const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setError(failure);
-      return;
-    }
-    setDraft(null);
-  };
-  const setAdmin = async (admin: boolean) => {
-    if (botId === null || !canUpdateBot || adminBusy) return;
-    setAdminBusy(true);
-    setError(null);
-    const result = await updateBot({ environmentId: props.environmentId, input: { botId, admin } });
-    setAdminBusy(false);
-    setError(roomCommandFailure(result));
-  };
-  return (
-    <section className="flex flex-col gap-1.5">
-      {props.bot === null ? null : (
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium">{props.member.name}</span>
-            {props.bot.admin ? <BotAdminBadge /> : null}
-          </span>
-          <label className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
-            <T>Admin: may work in any folder</T>
-            <Switch
-              size="sm"
-              checked={props.bot.admin}
-              disabled={!canUpdateBot || adminBusy}
-              onCheckedChange={(checked) => void setAdmin(checked)}
-            />
-          </label>
-        </div>
-      )}
-      <div className="flex items-center justify-between gap-2">
-        <p className="font-medium text-3xs text-muted-foreground uppercase tracking-wide">
-          <T>SOUL.md · Persona</T>
-        </p>
-        <div className="flex min-w-0 items-center gap-1.5">
-          {props.bot?.agentHint === undefined ? null : (
-            <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-              {props.bot.agentHint}
-            </span>
-          )}
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={!props.canEdit || rotateBusy}
-            onClick={() => void rotate()}
-          >
-            {rotateBusy ? <T>Rotating…</T> : <T>Rotate session</T>}
-          </Button>
-        </div>
-      </div>
-      {rotateError === null ? null : (
-        <p role="alert" className="text-xs text-destructive">
-          {rotateError}
-        </p>
-      )}
-      {props.loaded ? null : (
-        <p
-          role={props.loadError === null ? "status" : "alert"}
-          className={
-            props.loadError === null ? "text-xs text-muted-foreground" : "text-xs text-destructive"
-          }
-        >
-          {props.loadError === null ? <T>Loading persona…</T> : <T>Persona could not be loaded.</T>}
-        </p>
-      )}
-      {props.loaded && props.bot === null ? (
-        <p className="text-xs text-muted-foreground">
-          <T>This bot is no longer available.</T>
-        </p>
-      ) : null}
-      {botId === null ? null : (
-        <>
-          <Textarea
-            value={value}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setError(null);
-            }}
-            aria-label={`${props.member.name}: ${m(msg("Persona"))}`}
-            placeholder={m(msg("How this bot should work in rooms."))}
-            size="sm"
-            rows={3}
-            disabled={!props.canEdit || busy || !props.loaded}
-          />
-          {props.canEdit ? (
-            <div className="flex items-center justify-end gap-1.5">
-              {dirty ? (
-                <Button
-                  size="compact"
-                  variant="ghost"
-                  disabled={busy}
-                  onClick={() => {
-                    setDraft(null);
-                    setError(null);
-                  }}
-                >
-                  <T>Cancel</T>
-                </Button>
-              ) : null}
-              <Button
-                size="compact"
-                disabled={!dirty || busy || !props.loaded}
-                onClick={() => void save()}
-              >
-                <T>Save</T>
-              </Button>
-            </div>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              <T>Read-only connection: persona cannot be changed here.</T>
-            </p>
-          )}
-        </>
-      )}
-      {error === null ? null : (
-        <p role="alert" className="text-xs text-destructive">
-          {error}
-        </p>
-      )}
-    </section>
   );
 }
 

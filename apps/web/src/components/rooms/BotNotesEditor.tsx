@@ -1,19 +1,28 @@
-// 职责：一个 bot 成员的记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
-// 边界：只调用 rooms.botNotes / rooms.addBotNote / rooms.updateBotNote / rooms.removeBotNote。
+// 职责：一个成员实例的隔离记事编辑器：查看服务端托管的条目，人类可增、改、删；bot 自己只能提议。
+// 边界：只调用 rooms.listMemberNotes / rooms.addMemberNote / rooms.updateMemberNote / rooms.removeMemberNote。
 // 不变量：未加载到服务端真实列表前不展示“暂无记事”也不允许写入；只读客户端不能改；提交前按服务端同样的规范拦截。
-import type { EnvironmentId, RoomBotNote, RoomMember } from "@n9tools/contracts";
 import type { AsyncResult } from "effect/reactivity";
+import type {
+  EnvironmentId,
+  RoomInstanceNote,
+  RoomMemberInstanceId,
+  RoomId,
+} from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { msg, T, useMessages } from "gt-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
-import { roomContextEnvironment } from "./roomContextAtoms";
 import { BOT_NOTE_MAX_CHARS, noteAddRejection, type NoteAddRejection } from "./roomContext.logic";
+
+const ALWAYS_ALLOWED = Atom.make(true);
 
 function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useMessages>): string {
   if (rejection === "empty") return m(msg("A note needs some text."));
@@ -21,93 +30,140 @@ function rejectionMessage(rejection: NoteAddRejection, m: ReturnType<typeof useM
   return m(msg`Notes are limited to ${{ limit: BOT_NOTE_MAX_CHARS }} characters.`);
 }
 
+interface NotesState {
+  readonly draft: string;
+  readonly editing: { readonly noteId: string; readonly text: string } | null;
+  readonly busy: boolean;
+  readonly error: string | null;
+}
+
+const EMPTY_STATE: NotesState = {
+  draft: "",
+  editing: null,
+  busy: false,
+  error: null,
+};
+
 export function BotNotesEditor(props: {
   readonly environmentId: EnvironmentId;
-  readonly bot: Pick<RoomMember, "botId" | "name">;
+  readonly roomId: RoomId;
+  readonly instanceId: RoomMemberInstanceId;
+  readonly name: string;
   readonly canEdit: boolean;
 }) {
   const m = useMessages();
-  const botId = props.bot.botId;
-  const notesQuery =
-    botId === null
-      ? null
-      : roomContextEnvironment.botNotes({
-          environmentId: props.environmentId,
-          input: { botId },
-        });
+  const notesQuery = roomEnvironment.memberNotes({
+    environmentId: props.environmentId,
+    input: { roomId: props.roomId, instanceId: props.instanceId },
+  });
   const notesResult = useEnvironmentQuery(notesQuery);
   const notes = notesResult.data?.notes ?? [];
   // An empty array is a loaded, empty list; null is a read still in flight or one that failed.
   const loaded = notesResult.data !== null;
-  const [draft, setDraft] = useState("");
-  const [editing, setEditing] = useState<{ readonly noteId: string; readonly text: string } | null>(
-    null,
+  const canAdd = useAtomValue(
+    roomEnvironment.addMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const addNote = useAtomCommand(roomContextEnvironment.addBotNote, { reportFailure: false });
-  const updateNote = useAtomCommand(roomContextEnvironment.updateBotNote, { reportFailure: false });
-  const removeNote = useAtomCommand(roomContextEnvironment.removeBotNote, { reportFailure: false });
+  const canUpdate = useAtomValue(
+    roomEnvironment.updateMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canRemove = useAtomValue(
+    roomEnvironment.removeMemberNote.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
+  );
+  const canEdit = props.canEdit && canAdd && canUpdate && canRemove;
+  const addNote = useAtomCommand(roomEnvironment.addMemberNote, { reportFailure: false });
+  const updateNote = useAtomCommand(roomEnvironment.updateMemberNote, {
+    reportFailure: false,
+  });
+  const removeNote = useAtomCommand(roomEnvironment.removeMemberNote, {
+    reportFailure: false,
+  });
+  const scopeKey = `${props.environmentId}:${props.roomId}:${props.instanceId}`;
+  const [stored, setStored] = useState<{
+    readonly scope: string;
+    readonly state: NotesState;
+  }>(() => ({ scope: scopeKey, state: EMPTY_STATE }));
+  const local = stored.scope === scopeKey ? stored.state : EMPTY_STATE;
+  const { draft, editing, busy, error } = local;
+  const activeScopeRef = useRef(scopeKey);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores async note results after the editor switches member
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
 
-  if (botId === null) return null;
+  const update = (patch: Partial<NotesState>) => {
+    setStored((current) => {
+      const base = current.scope === scopeKey ? current.state : EMPTY_STATE;
+      return { scope: scopeKey, state: { ...base, ...patch } };
+    });
+  };
 
   const run = async (
     operation: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>,
   ): Promise<boolean> => {
-    setBusy(true);
-    setError(null);
+    const submitScope = scopeKey;
+    update({ busy: true, error: null });
     const result = await operation();
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return false;
     const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setError(failure);
-      return false;
-    }
-    return true;
+    update({ busy: false, error: failure });
+    return failure === null;
   };
 
   const add = async () => {
-    if (!props.canEdit || busy || !loaded) return;
+    if (!canEdit || busy || !loaded) return;
     const rejection = noteAddRejection(notes, draft);
     if (rejection !== null) {
-      setError(rejectionMessage(rejection, m));
+      update({ error: rejectionMessage(rejection, m) });
       return;
     }
     const text = draft.trim();
     const ok = await run(() =>
-      addNote({ environmentId: props.environmentId, input: { botId, text } }),
+      addNote({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, instanceId: props.instanceId, text },
+      }),
     );
-    if (ok) setDraft("");
+    if (ok) update({ draft: "" });
   };
 
   const saveEdit = async () => {
-    if (editing === null || busy || !props.canEdit || !loaded) return;
+    if (editing === null || busy || !canEdit || !loaded) return;
     const rejection = noteAddRejection(
       notes.filter((note) => note.noteId !== editing.noteId),
       editing.text,
     );
     if (rejection !== null) {
-      setError(rejectionMessage(rejection, m));
+      update({ error: rejectionMessage(rejection, m) });
       return;
     }
     const ok = await run(() =>
       updateNote({
         environmentId: props.environmentId,
-        input: { botId, noteId: editing.noteId, text: editing.text.trim() },
+        input: {
+          roomId: props.roomId,
+          instanceId: props.instanceId,
+          noteId: editing.noteId,
+          text: editing.text.trim(),
+        },
       }),
     );
-    if (ok) setEditing(null);
+    if (ok) update({ editing: null });
   };
 
   const remove = async (noteId: string) => {
-    if (!props.canEdit || busy || !loaded) return;
-    await run(() => removeNote({ environmentId: props.environmentId, input: { botId, noteId } }));
+    if (!canEdit || busy || !loaded) return;
+    await run(() =>
+      removeNote({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId, instanceId: props.instanceId, noteId },
+      }),
+    );
   };
 
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h4 className="font-medium text-xs">{props.bot.name}</h4>
+        <h4 className="font-medium text-xs">{props.name}</h4>
         {loaded ? (
           <span className="text-xs text-muted-foreground">
             {m(msg`${{ count: notes.length }} notes`)}
@@ -150,13 +206,23 @@ export function BotNotesEditor(props: {
             <BotNoteRow
               key={note.noteId}
               note={note}
-              canEdit={props.canEdit && loaded}
+              canEdit={canEdit && loaded}
               busy={busy}
               editing={editing}
-              onStartEdit={() => setEditing({ noteId: note.noteId, text: note.text })}
-              onCancelEdit={() => setEditing(null)}
+              onStartEdit={() => update({ editing: { noteId: note.noteId, text: note.text } })}
+              onCancelEdit={() => update({ editing: null })}
               onChangeEdit={(text) =>
-                setEditing((current) => (current === null ? current : { ...current, text }))
+                setStored((current) =>
+                  current.scope === scopeKey && current.state.editing !== null
+                    ? {
+                        scope: scopeKey,
+                        state: {
+                          ...current.state,
+                          editing: { ...current.state.editing, text },
+                        },
+                      }
+                    : current,
+                )
               }
               onSaveEdit={() => void saveEdit()}
               onRemove={() => void remove(note.noteId)}
@@ -164,13 +230,13 @@ export function BotNotesEditor(props: {
           ))}
         </ul>
       )}
-      {props.canEdit ? (
+      {canEdit ? (
         <div className="flex flex-col gap-1.5">
           <Textarea
             value={draft}
-            onChange={(event) => setDraft(event.target.value)}
+            onChange={(event) => update({ draft: event.target.value })}
             placeholder={m(msg("Add a note this bot should remember."))}
-            aria-label={m(msg`New note for ${{ name: props.bot.name }}`)}
+            aria-label={m(msg`New note for ${{ name: props.name }}`)}
             size="sm"
             disabled={!loaded}
           />
@@ -198,7 +264,7 @@ export function BotNotesEditor(props: {
 }
 
 function BotNoteRow(props: {
-  readonly note: RoomBotNote;
+  readonly note: RoomInstanceNote;
   readonly canEdit: boolean;
   readonly busy: boolean;
   readonly editing: { readonly noteId: string; readonly text: string } | null;
@@ -240,7 +306,9 @@ function BotNoteRow(props: {
             <span>
               {props.note.source === "bot"
                 ? m(msg("Proposed by the bot"))
-                : m(msg("Added by a person"))}
+                : props.note.source === "seed"
+                  ? m(msg("Seed note"))
+                  : m(msg("Added by a person"))}
             </span>
             <RelativeTime timestamp={props.note.createdAt} />
             {props.canEdit ? (

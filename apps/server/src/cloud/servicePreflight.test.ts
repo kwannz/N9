@@ -8,6 +8,11 @@ import * as Path from "effect/Path";
 
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
 import { forkMigrationManifest } from "../persistence/ForkMigrations.ts";
+import {
+  HARNESS_MIGRATIONS_TABLE,
+  harnessMigrationManifest,
+  legacyHarnessForkManifest,
+} from "../persistence/HarnessMigrations.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest } from "../persistence/Migrations.ts";
 
 import { runServicePreflight } from "./servicePreflight.ts";
@@ -111,15 +116,16 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         forkDb.close();
         return pathname;
       };
+      const futureForkId = forkMigrationManifest.at(-1)![0] + 1;
       const forkFuture = preflight(
         makeForkDatabase("fork-future", [
           [1, "F001_ForkLedgerBaseline"],
-          [999, "F999_FromNightly"],
+          [futureForkId, "F021_FromNightly"],
         ]),
       );
       expect(forkFuture.status).toBe("blocked");
       expect(forkFuture.status === "blocked" ? forkFuture.reason : "").toContain(
-        "999_F999_FromNightly",
+        `${futureForkId}_F021_FromNightly`,
       );
       const forkHole = preflight(
         makeForkDatabase("fork-hole", [
@@ -135,19 +141,18 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(forkHole.status === "blocked" ? forkHole.reason : "").toContain(
         "5_F005_DynamicWorkflows",
       );
+      const [lastForkId, lastForkName] = forkMigrationManifest.at(-1)!;
       const forkMaxRenamed = preflight(
         makeForkDatabase(
           "fork-max-renamed",
           forkMigrationManifest.map(([id, name]) =>
-            id === forkMigrationManifest.at(-1)![0]
-              ? ([id, "F000_OldRenamed"] as const)
-              : ([id, name] as const),
+            id === lastForkId ? ([id, "F000_OldRenamed"] as const) : ([id, name] as const),
           ),
         ),
       );
       expect(forkMaxRenamed.status).toBe("blocked");
       expect(forkMaxRenamed.status === "blocked" ? forkMaxRenamed.reason : "").toContain(
-        forkMigrationManifest.at(-1)!.join("_"),
+        `${lastForkId}_${lastForkName}`,
       );
       expect(
         preflight(
@@ -157,6 +162,74 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           ]),
         ).status,
       ).toBe("ready");
+
+      // Legacy N9-Harness databases (F001..F015 + F016_BotTemplates..F028/F032) are allowed to upgrade via atomic split.
+      const legacyF028 = makeForkDatabase("legacy-harness-f028", [
+        ...forkMigrationManifest.slice(0, 15),
+        ...legacyHarnessForkManifest.filter(([id]) => id <= 28),
+      ]);
+      expect(preflight(legacyF028).status).toBe("ready");
+      const legacyF032 = makeForkDatabase("legacy-harness-f032", [
+        ...forkMigrationManifest.slice(0, 15),
+        ...legacyHarnessForkManifest,
+      ]);
+      expect(preflight(legacyF032).status).toBe("ready");
+
+      // Corrupted or ahead-of-build legacy N9-Harness ledgers must be blocked before migration.
+      const legacyCorrupt = makeForkDatabase("legacy-harness-corrupt", [
+        ...forkMigrationManifest.slice(0, 15),
+        [16, "F016_BotTemplates"],
+        [18, "F018_RoomRoundsWave1"],
+      ]);
+      expect(preflight(legacyCorrupt).status).toBe("blocked");
+      const legacyFuture = makeForkDatabase("legacy-harness-future", [
+        ...forkMigrationManifest.slice(0, 15),
+        ...legacyHarnessForkManifest,
+        [33, "F033_FutureLegacy"],
+      ]);
+      expect(preflight(legacyFuture).status).toBe("blocked");
+
+      // Dual-ledger harness_sql_migrations downgrade/hole protection.
+      const makeDualLedgerDatabase = (
+        name: string,
+        harnessRows: ReadonlyArray<readonly [number, string]>,
+      ) => {
+        const pathname = makeForkDatabase(name, forkMigrationManifest);
+        const dualDb = new NodeSqlite.DatabaseSync(pathname);
+        dualDb.exec(
+          `CREATE TABLE ${HARNESS_MIGRATIONS_TABLE} (migration_id INTEGER PRIMARY KEY, name TEXT)`,
+        );
+        const insertHarness = dualDb.prepare(
+          `INSERT INTO ${HARNESS_MIGRATIONS_TABLE} VALUES (?, ?)`,
+        );
+        for (const [id, migrationName] of harnessRows) insertHarness.run(id, migrationName);
+        dualDb.close();
+        return pathname;
+      };
+      expect(preflight(makeDualLedgerDatabase("dual-ready", harnessMigrationManifest)).status).toBe(
+        "ready",
+      );
+      const futureHarnessId = harnessMigrationManifest.at(-1)![0] + 1;
+      const harnessFuture = preflight(
+        makeDualLedgerDatabase("harness-future", [
+          ...harnessMigrationManifest,
+          [futureHarnessId, "H033_FromNightly"],
+        ]),
+      );
+      expect(harnessFuture.status).toBe("blocked");
+      expect(harnessFuture.status === "blocked" ? harnessFuture.reason : "").toContain(
+        `${futureHarnessId}_H033_FromNightly`,
+      );
+      const harnessHole = preflight(
+        makeDualLedgerDatabase(
+          "harness-hole",
+          harnessMigrationManifest.filter(([id]) => id !== 20),
+        ),
+      );
+      expect(harnessHole.status).toBe("blocked");
+      expect(harnessHole.status === "blocked" ? harnessHole.reason : "").toContain(
+        "20_H020_ContextHubSkillExpiry",
+      );
 
       const newerId = BUILD_MIGRATION_HEAD + 1;
       insert.run(newerId, "FromNightly");

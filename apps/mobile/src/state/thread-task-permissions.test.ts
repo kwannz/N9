@@ -81,6 +81,7 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../features/rooms/roomAtoms", () => ({ roomListLookup: { label: "rooms" } }));
 vi.mock("react", () => ({
   useCallback: <A>(callback: A) => callback,
   useEffect: () => {},

@@ -130,8 +130,6 @@ const startApp = Effect.fn("startApp")(function* (input: {
       (yield* HostProcess.Platform) === "win32" ? ";" : ":",
     ),
     N9CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD: "0",
-    // A dev server otherwise resolves bots from the checkout's n9-bots folder and writes back.
-    N9_BOTS_DIR: path.join(input.home, "n9-bots"),
     ...SCENARIO_MACHINE_ENV,
   };
   const devRunner = (mode: string, args: ReadonlyArray<string>) => [

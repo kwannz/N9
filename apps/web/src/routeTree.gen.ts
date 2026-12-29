@@ -25,6 +25,10 @@ import { Route as ChatRoomsRouteImport } from './routes/_chat.rooms'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
+import { Route as ChatBotsRouteImport } from './routes/_chat.bots'
+import { Route as ChatBotTemplatesRouteImport } from './routes/_chat.bot-templates'
+import { Route as ChatRoomsIndexRouteImport } from './routes/_chat.rooms.index'
+import { Route as ChatBotsIndexRouteImport } from './routes/_chat.bots.index'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
@@ -54,8 +58,12 @@ import { Route as ChatSettingsArchivedRouteImport } from './routes/_chat.setting
 import { Route as ChatSettingsAppearanceRouteImport } from './routes/_chat.settings.appearance'
 import { Route as ChatSettingsAccessRouteImport } from './routes/_chat.settings.access'
 import { Route as ChatSettingsAboutRouteImport } from './routes/_chat.settings.about'
+import { Route as ChatRoomsRoomIdRouteImport } from './routes/_chat.rooms.$roomId'
 import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draftId'
+import { Route as ChatBotsBotIdRouteImport } from './routes/_chat.bots.$botId'
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
+import { Route as ChatBotsBotIdIndexRouteImport } from './routes/_chat.bots.$botId.index'
+import { Route as ChatBotsBotIdSettingsRouteImport } from './routes/_chat.bots.$botId.settings'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
 const WelcomeRoute = WelcomeRouteImport.update({
@@ -136,6 +144,26 @@ const ChatIssuesRoute = ChatIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
   getParentRoute: () => ChatRoute,
+} as any)
+const ChatBotsRoute = ChatBotsRouteImport.update({
+  id: '/bots',
+  path: '/bots',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatBotTemplatesRoute = ChatBotTemplatesRouteImport.update({
+  id: '/bot-templates',
+  path: '/bot-templates',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatRoomsIndexRoute = ChatRoomsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatRoomsRoute,
+} as any)
+const ChatBotsIndexRoute = ChatBotsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatBotsRoute,
 } as any)
 const ThreadsEnvironmentIdThreadIdRoute =
   ThreadsEnvironmentIdThreadIdRouteImport.update({
@@ -287,10 +315,20 @@ const ChatSettingsAboutRoute = ChatSettingsAboutRouteImport.update({
   path: '/about',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
+const ChatRoomsRoomIdRoute = ChatRoomsRoomIdRouteImport.update({
+  id: '/$roomId',
+  path: '/$roomId',
+  getParentRoute: () => ChatRoomsRoute,
+} as any)
 const ChatDraftDraftIdRoute = ChatDraftDraftIdRouteImport.update({
   id: '/draft/$draftId',
   path: '/draft/$draftId',
   getParentRoute: () => ChatRoute,
+} as any)
+const ChatBotsBotIdRoute = ChatBotsBotIdRouteImport.update({
+  id: '/$botId',
+  path: '/$botId',
+  getParentRoute: () => ChatBotsRoute,
 } as any)
 const ChatEnvironmentIdThreadIdRoute =
   ChatEnvironmentIdThreadIdRouteImport.update({
@@ -298,6 +336,16 @@ const ChatEnvironmentIdThreadIdRoute =
     path: '/$environmentId/$threadId',
     getParentRoute: () => ChatRoute,
   } as any)
+const ChatBotsBotIdIndexRoute = ChatBotsBotIdIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => ChatBotsBotIdRoute,
+} as any)
+const ChatBotsBotIdSettingsRoute = ChatBotsBotIdSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => ChatBotsBotIdRoute,
+} as any)
 const ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute =
   ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport.update(
     {
@@ -315,16 +363,20 @@ export interface FileRoutesByFullPath {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/bot-templates': typeof ChatBotTemplatesRoute
+  '/bots': typeof ChatBotsRouteWithChildren
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
-  '/rooms': typeof ChatRoomsRoute
+  '/rooms': typeof ChatRoomsRouteWithChildren
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+  '/bots/$botId': typeof ChatBotsBotIdRouteWithChildren
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/rooms/$roomId': typeof ChatRoomsRoomIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -354,6 +406,10 @@ export interface FileRoutesByFullPath {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/bots/': typeof ChatBotsIndexRoute
+  '/rooms/': typeof ChatRoomsIndexRoute
+  '/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
+  '/bots/$botId/': typeof ChatBotsBotIdIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesByTo {
@@ -363,10 +419,10 @@ export interface FileRoutesByTo {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/bot-templates': typeof ChatBotTemplatesRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
-  '/rooms': typeof ChatRoomsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
@@ -374,6 +430,7 @@ export interface FileRoutesByTo {
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/rooms/$roomId': typeof ChatRoomsRoomIdRoute
   '/settings/about': typeof ChatSettingsAboutRoute
   '/settings/access': typeof ChatSettingsAccessRoute
   '/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -403,6 +460,10 @@ export interface FileRoutesByTo {
   '/settings/voice': typeof ChatSettingsVoiceRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/bots': typeof ChatBotsIndexRoute
+  '/rooms': typeof ChatRoomsIndexRoute
+  '/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
+  '/bots/$botId': typeof ChatBotsBotIdIndexRoute
   '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRoutesById {
@@ -414,17 +475,21 @@ export interface FileRoutesById {
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
   '/welcome': typeof WelcomeRoute
+  '/_chat/bot-templates': typeof ChatBotTemplatesRoute
+  '/_chat/bots': typeof ChatBotsRouteWithChildren
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
-  '/_chat/rooms': typeof ChatRoomsRoute
+  '/_chat/rooms': typeof ChatRoomsRouteWithChildren
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
+  '/_chat/bots/$botId': typeof ChatBotsBotIdRouteWithChildren
   '/_chat/draft/$draftId': typeof ChatDraftDraftIdRoute
+  '/_chat/rooms/$roomId': typeof ChatRoomsRoomIdRoute
   '/_chat/settings/about': typeof ChatSettingsAboutRoute
   '/_chat/settings/access': typeof ChatSettingsAccessRoute
   '/_chat/settings/appearance': typeof ChatSettingsAppearanceRoute
@@ -454,6 +519,10 @@ export interface FileRoutesById {
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/threads/$environmentId/$threadId': typeof ThreadsEnvironmentIdThreadIdRoute
+  '/_chat/bots/': typeof ChatBotsIndexRoute
+  '/_chat/rooms/': typeof ChatRoomsIndexRoute
+  '/_chat/bots/$botId/settings': typeof ChatBotsBotIdSettingsRoute
+  '/_chat/bots/$botId/': typeof ChatBotsBotIdIndexRoute
   '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': typeof ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRoute
 }
 export interface FileRouteTypes {
@@ -466,6 +535,8 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/bot-templates'
+    | '/bots'
     | '/issues'
     | '/new'
     | '/pull-requests'
@@ -475,7 +546,9 @@ export interface FileRouteTypes {
     | '/workflows'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
+    | '/bots/$botId'
     | '/draft/$draftId'
+    | '/rooms/$roomId'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -505,6 +578,10 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/bots/'
+    | '/rooms/'
+    | '/bots/$botId/settings'
+    | '/bots/$botId/'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -514,10 +591,10 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/bot-templates'
     | '/issues'
     | '/new'
     | '/pull-requests'
-    | '/rooms'
     | '/settings'
     | '/usage'
     | '/workflows'
@@ -525,6 +602,7 @@ export interface FileRouteTypes {
     | '/'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
+    | '/rooms/$roomId'
     | '/settings/about'
     | '/settings/access'
     | '/settings/appearance'
@@ -554,6 +632,10 @@ export interface FileRouteTypes {
     | '/settings/voice'
     | '/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/bots'
+    | '/rooms'
+    | '/bots/$botId/settings'
+    | '/bots/$botId'
     | '/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   id:
     | '__root__'
@@ -564,6 +646,8 @@ export interface FileRouteTypes {
     | '/guest'
     | '/pair'
     | '/welcome'
+    | '/_chat/bot-templates'
+    | '/_chat/bots'
     | '/_chat/issues'
     | '/_chat/new'
     | '/_chat/pull-requests'
@@ -574,7 +658,9 @@ export interface FileRouteTypes {
     | '/projects/$projectKey'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
+    | '/_chat/bots/$botId'
     | '/_chat/draft/$draftId'
+    | '/_chat/rooms/$roomId'
     | '/_chat/settings/about'
     | '/_chat/settings/access'
     | '/_chat/settings/appearance'
@@ -604,6 +690,10 @@ export interface FileRouteTypes {
     | '/_chat/settings/voice'
     | '/_chat/settings/worktrees'
     | '/threads/$environmentId/$threadId'
+    | '/_chat/bots/'
+    | '/_chat/rooms/'
+    | '/_chat/bots/$botId/settings'
+    | '/_chat/bots/$botId/'
     | '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
   fileRoutesById: FileRoutesById
 }
@@ -732,6 +822,34 @@ declare module '@tanstack/react-router' {
       fullPath: '/issues'
       preLoaderRoute: typeof ChatIssuesRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/_chat/bots': {
+      id: '/_chat/bots'
+      path: '/bots'
+      fullPath: '/bots'
+      preLoaderRoute: typeof ChatBotsRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/bot-templates': {
+      id: '/_chat/bot-templates'
+      path: '/bot-templates'
+      fullPath: '/bot-templates'
+      preLoaderRoute: typeof ChatBotTemplatesRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/rooms/': {
+      id: '/_chat/rooms/'
+      path: '/'
+      fullPath: '/rooms/'
+      preLoaderRoute: typeof ChatRoomsIndexRouteImport
+      parentRoute: typeof ChatRoomsRoute
+    }
+    '/_chat/bots/': {
+      id: '/_chat/bots/'
+      path: '/'
+      fullPath: '/bots/'
+      preLoaderRoute: typeof ChatBotsIndexRouteImport
+      parentRoute: typeof ChatBotsRoute
     }
     '/threads/$environmentId/$threadId': {
       id: '/threads/$environmentId/$threadId'
@@ -936,6 +1054,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatSettingsAboutRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
+    '/_chat/rooms/$roomId': {
+      id: '/_chat/rooms/$roomId'
+      path: '/$roomId'
+      fullPath: '/rooms/$roomId'
+      preLoaderRoute: typeof ChatRoomsRoomIdRouteImport
+      parentRoute: typeof ChatRoomsRoute
+    }
     '/_chat/draft/$draftId': {
       id: '/_chat/draft/$draftId'
       path: '/draft/$draftId'
@@ -943,12 +1068,33 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatDraftDraftIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/_chat/bots/$botId': {
+      id: '/_chat/bots/$botId'
+      path: '/$botId'
+      fullPath: '/bots/$botId'
+      preLoaderRoute: typeof ChatBotsBotIdRouteImport
+      parentRoute: typeof ChatBotsRoute
+    }
     '/_chat/$environmentId/$threadId': {
       id: '/_chat/$environmentId/$threadId'
       path: '/$environmentId/$threadId'
       fullPath: '/$environmentId/$threadId'
       preLoaderRoute: typeof ChatEnvironmentIdThreadIdRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/_chat/bots/$botId/': {
+      id: '/_chat/bots/$botId/'
+      path: '/'
+      fullPath: '/bots/$botId/'
+      preLoaderRoute: typeof ChatBotsBotIdIndexRouteImport
+      parentRoute: typeof ChatBotsBotIdRoute
+    }
+    '/_chat/bots/$botId/settings': {
+      id: '/_chat/bots/$botId/settings'
+      path: '/settings'
+      fullPath: '/bots/$botId/settings'
+      preLoaderRoute: typeof ChatBotsBotIdSettingsRouteImport
+      parentRoute: typeof ChatBotsBotIdRoute
     }
     '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId': {
       id: '/_chat/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId'
@@ -959,6 +1105,48 @@ declare module '@tanstack/react-router' {
     }
   }
 }
+
+interface ChatBotsBotIdRouteChildren {
+  ChatBotsBotIdSettingsRoute: typeof ChatBotsBotIdSettingsRoute
+  ChatBotsBotIdIndexRoute: typeof ChatBotsBotIdIndexRoute
+}
+
+const ChatBotsBotIdRouteChildren: ChatBotsBotIdRouteChildren = {
+  ChatBotsBotIdSettingsRoute: ChatBotsBotIdSettingsRoute,
+  ChatBotsBotIdIndexRoute: ChatBotsBotIdIndexRoute,
+}
+
+const ChatBotsBotIdRouteWithChildren = ChatBotsBotIdRoute._addFileChildren(
+  ChatBotsBotIdRouteChildren,
+)
+
+interface ChatBotsRouteChildren {
+  ChatBotsBotIdRoute: typeof ChatBotsBotIdRouteWithChildren
+  ChatBotsIndexRoute: typeof ChatBotsIndexRoute
+}
+
+const ChatBotsRouteChildren: ChatBotsRouteChildren = {
+  ChatBotsBotIdRoute: ChatBotsBotIdRouteWithChildren,
+  ChatBotsIndexRoute: ChatBotsIndexRoute,
+}
+
+const ChatBotsRouteWithChildren = ChatBotsRoute._addFileChildren(
+  ChatBotsRouteChildren,
+)
+
+interface ChatRoomsRouteChildren {
+  ChatRoomsRoomIdRoute: typeof ChatRoomsRoomIdRoute
+  ChatRoomsIndexRoute: typeof ChatRoomsIndexRoute
+}
+
+const ChatRoomsRouteChildren: ChatRoomsRouteChildren = {
+  ChatRoomsRoomIdRoute: ChatRoomsRoomIdRoute,
+  ChatRoomsIndexRoute: ChatRoomsIndexRoute,
+}
+
+const ChatRoomsRouteWithChildren = ChatRoomsRoute._addFileChildren(
+  ChatRoomsRouteChildren,
+)
 
 interface ChatSettingsRouteChildren {
   ChatSettingsAboutRoute: typeof ChatSettingsAboutRoute
@@ -1027,10 +1215,12 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 )
 
 interface ChatRouteChildren {
+  ChatBotTemplatesRoute: typeof ChatBotTemplatesRoute
+  ChatBotsRoute: typeof ChatBotsRouteWithChildren
   ChatIssuesRoute: typeof ChatIssuesRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
-  ChatRoomsRoute: typeof ChatRoomsRoute
+  ChatRoomsRoute: typeof ChatRoomsRouteWithChildren
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatUsageRoute: typeof ChatUsageRoute
   ChatWorkflowsRoute: typeof ChatWorkflowsRoute
@@ -1041,10 +1231,12 @@ interface ChatRouteChildren {
 }
 
 const ChatRouteChildren: ChatRouteChildren = {
+  ChatBotTemplatesRoute: ChatBotTemplatesRoute,
+  ChatBotsRoute: ChatBotsRouteWithChildren,
   ChatIssuesRoute: ChatIssuesRoute,
   ChatNewRoute: ChatNewRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
-  ChatRoomsRoute: ChatRoomsRoute,
+  ChatRoomsRoute: ChatRoomsRouteWithChildren,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatUsageRoute: ChatUsageRoute,
   ChatWorkflowsRoute: ChatWorkflowsRoute,

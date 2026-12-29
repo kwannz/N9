@@ -20,7 +20,10 @@ import {
   clampBotNotesToBudget,
   deleteBotNote,
   normalizeBotNoteText,
+  readBotMemoryNotes,
   readBotNotes,
+  readInstanceNotePartitions,
+  readInstanceNotes,
 } from "./botNotes.ts";
 
 const red = BotId.make("bot:red");
@@ -34,6 +37,42 @@ const withDatabase = <A, E>(
   const database = testDatabase(file);
   return Effect.gen(function* () {
     yield* runMigrations();
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO bot_templates (
+        template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+      ) VALUES
+        ('tpl:legacy:bot:red', 'red', 'red', 'active', 1, '{"kind":"manual"}', '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL),
+        ('tpl:legacy:bot:blue', 'blue', 'blue', 'active', 1, '{"kind":"manual"}', '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL)
+    `;
+    yield* sql`
+      INSERT INTO bot_template_versions (
+        template_id, version, content_hash, spec_json, created_at
+      ) VALUES
+        ('tpl:legacy:bot:red', 1, 'hash:red', '{}', '2026-12-13T00:00:00.000Z'),
+        ('tpl:legacy:bot:blue', 1, 'hash:blue', '{}', '2026-12-13T00:00:00.000Z')
+    `;
+    yield* sql`
+      INSERT INTO rooms (
+        room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+        paused, archived_at, created_at, updated_at
+      ) VALUES (
+        'room:notes', 'Notes', NULL, 'User', 'all', 8,
+        'approval-required', '{"mode":"router","replyPolicy":"all","handoffLimit":8}',
+        0, 0, 0, 0, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z'
+      )
+    `;
+    yield* sql`
+      INSERT INTO room_member_instances (
+        instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+        display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+        current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+        created_at, updated_at
+      ) VALUES
+        ('rmi:red', 'room:notes', NULL, 'tpl:legacy:bot:red', 1, 'active', 'red', '{}', '{}', '{"kind":"none"}', '[]', NULL, NULL, '2026-12-13T00:00:00.000Z', NULL, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z'),
+        ('rmi:blue', 'room:notes', NULL, 'tpl:legacy:bot:blue', 1, 'active', 'blue', '{}', '{}', '{"kind":"none"}', '[]', NULL, NULL, '2026-12-13T00:00:00.000Z', NULL, NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z')
+    `;
     return yield* use;
   }).pipe(
     Effect.provide(database),
@@ -183,6 +222,67 @@ describe("bot notes", () => {
         { numRuns: 250, seed: 0xb071_0e5 },
       );
     }),
+  );
+
+  it.effect("merges Bot memory for bot members in a separate partition", () =>
+    withDatabase(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO bots (
+            bot_id, name, name_key, status, template_id, pinned_version, baseline_json,
+            overrides_json, standalone_thread_id, created_at, updated_at, deleted_at
+          ) VALUES (
+            'bot:scout', 'scout', 'scout', 'active', 'tpl:legacy:bot:red', 1, '{}', '{}',
+            NULL, '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
+          )
+        `;
+        yield* sql`
+          UPDATE room_member_instances SET source_bot_id = 'bot:scout'
+          WHERE instance_id = 'rmi:red'
+        `;
+        yield* sql`
+          INSERT INTO room_instance_notes (note_id, room_id, instance_id, text, source, created_at)
+          VALUES ('note:room-1', 'room:notes', 'rmi:red', 'room-local', 'person', '2026-12-13T00:00:00.000Z')
+        `;
+        yield* sql`
+          INSERT INTO bot_memory_notes (note_id, bot_id, text, source, created_at)
+          VALUES ('note:memory-1', 'bot:scout', 'shared memory', 'seed', '2026-12-13T00:00:00.000Z')
+        `;
+        const partitions = yield* readInstanceNotePartitions({
+          roomId: "room:notes",
+          instanceId: "rmi:red",
+          botId: BotId.make("bot:scout"),
+        });
+        assert.deepStrictEqual(
+          partitions.roomNotes.map((entry) => entry.text),
+          ["room-local"],
+        );
+        assert.deepStrictEqual(
+          partitions.botNotes.map((entry) => entry.text),
+          ["shared memory"],
+        );
+        const merged = yield* readInstanceNotes({
+          roomId: "room:notes",
+          instanceId: "rmi:red",
+          botId: BotId.make("bot:scout"),
+        });
+        assert.deepStrictEqual(
+          merged.map((entry) => entry.text),
+          ["room-local", "shared memory"],
+        );
+        const memory = yield* readBotMemoryNotes(BotId.make("bot:scout"));
+        assert.deepStrictEqual(
+          memory.map((entry) => entry.text),
+          ["shared memory"],
+        );
+        const templateMember = yield* readInstanceNotePartitions({
+          roomId: "room:notes",
+          instanceId: "rmi:blue",
+        });
+        assert.lengthOf(templateMember.botNotes, 0);
+      }),
+    ),
   );
 
   it.effect("readBotNotes drops the oldest notes when the total exceeds the byte cap", () =>

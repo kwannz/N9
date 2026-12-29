@@ -515,7 +515,9 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       /** A side chat in its parent's right panel; the parent keeps the keyboard and workspace UI. */
-      embedded?: SideChatParentPanel;
+      embedded?: SideChatParentPanel | undefined;
+      /** Room member sessions pass a reason here to block direct messages. */
+      composerDisabledReason?: string | null | undefined;
       routeKind: "server";
       draftId?: never;
     }
@@ -526,6 +528,7 @@ type ChatViewProps =
       reserveTitleBarControlInset?: boolean;
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
+      composerDisabledReason?: string | null | undefined;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -605,6 +608,7 @@ export default function ChatView(props: ChatViewProps) {
     onDiffPanelOpen,
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
+    composerDisabledReason = null,
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
@@ -4450,7 +4454,8 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  composerDisabledReason ??
+                                  (!canOperateThread
                                     ? gt`This connection cannot change threads.`
                                     : ((missingWorkspace && !queuedRunEdit.isEditing
                                         ? gt`Workspace folder missing`
@@ -4466,7 +4471,7 @@ export default function ChatView(props: ChatViewProps) {
                                               ? gt`Messages loading`
                                               : worktreeSetupBlocksSend
                                                 ? gt`Preparing worktree`
-                                                : projectCloneSendBlockReason))
+                                                : projectCloneSendBlockReason)))
                                 }
                                 isPreparingWorktree={isPreparingWorktree && !sendQueuesBehindSetup}
                                 scrollToEndShown={showScrollToBottom && !isThreadFindActive}

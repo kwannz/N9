@@ -249,6 +249,18 @@
       "types": "./src/projectScripts.ts",
       "import": "./src/projectScripts.ts"
     },
+    "./roomMentions": {
+      "types": "./src/roomMentions.ts",
+      "import": "./src/roomMentions.ts"
+    },
+    "./roomModelDefaults": {
+      "types": "./src/roomModelDefaults.ts",
+      "import": "./src/roomModelDefaults.ts"
+    },
+    "./modelOptions": {
+      "types": "./src/modelOptions.ts",
+      "import": "./src/modelOptions.ts"
+    },
     "./projectSettings": {
       "types": "./src/projectSettings.ts",
       "import": "./src/projectSettings.ts"

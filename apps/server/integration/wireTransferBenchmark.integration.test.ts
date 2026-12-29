@@ -119,7 +119,6 @@ import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
 import * as ServerHttp from "../src/http.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
-import * as OpenClawBotService from "../src/openclaw/OpenClawBotService.ts";
 import * as RoomService from "../src/rooms/RoomService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
 import * as GlobalInstructions from "../src/globalInstructions/GlobalInstructions.ts";
@@ -1383,7 +1382,6 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PullRequestReviewGuideService.PullRequestReviewGuideService)({}),
         Layer.mock(IssueService.IssueService)({}),
         Layer.mock(RoomService.RoomService)({}),
-        Layer.mock(OpenClawBotService.OpenClawBotService)({}),
         Layer.mock(AgentMcpServers.AgentMcpServers)({}),
         Layer.mock(ThreadIssueService.ThreadIssueService)({}),
         Layer.mock(IssueTrackerConnections.IssueTrackerConnections)({}),

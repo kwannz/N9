@@ -2,10 +2,8 @@ import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import {
   CommandId,
-  ProviderDriverKind,
   type RunId,
   idleCompactionOf,
-  isProviderAvailable,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -35,6 +33,7 @@ import {
   type OrchestratorMcpScheduledTask,
   type OrchestratorMcpScheduleTaskInput,
   type RoomId,
+  roomProjectBinding,
   type OrchestratorMcpScheduleTaskResult,
   type OrchestratorMcpTarget,
   type OrchestratorMcpTaskCancelInput,
@@ -78,7 +77,17 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@n9tools/contracts";
 import { parseRoleModels } from "@n9tools/pstack/roleModels";
-import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@n9tools/shared/model";
+import {
+  advertisedProviderModel as advertisedModel,
+  advertisedProviderModelError,
+  antigravitySuffixedProviderModel as antigravitySuffixedModel,
+  getProviderOptionCurrentValue,
+  normalizeProviderModelOptions,
+  providerModelCatalogSwitchedByOptions,
+  providerModelConstraints as providerConstraints,
+  withLegacyUltracodeEffort,
+  withWorkspaceProviderModels,
+} from "@n9tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@n9tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
@@ -99,6 +108,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -437,26 +447,6 @@ function listCapabilityModels(input: {
   return { listed, omitted: visible.length - listed.length };
 }
 
-/** Names advertised slugs to retry with: same last `/` segment first, else a short list. */
-function advertisedModelsHint(models: ReadonlyArray<ServerProviderModel>, requested: string) {
-  const lastSegment = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1).toLowerCase();
-  const wanted = lastSegment(requested);
-  const close = models.filter((model) => lastSegment(model.slug) === wanted);
-  if (close.length > 0) {
-    return `Did you mean ${close
-      .slice(0, LISTED_MODEL_LIMIT)
-      .map((model) => model.slug)
-      .join(", ")}?`;
-  }
-  const listed = models
-    .toSorted((a, b) => Number(a.isLegacy ?? false) - Number(b.isLegacy ?? false))
-    .slice(0, LISTED_MODEL_LIMIT);
-  const omitted = models.length - listed.length;
-  return `Advertised models: ${listed.map((model) => model.slug).join(", ")}${
-    omitted > 0 ? ` and ${omitted} more; orchestrator_capabilities with search finds them` : ""
-  }.`;
-}
-
 /** Option ids and allowed values are all a delegating agent needs; labels are UI copy. */
 function capabilityModelOption(descriptor: ProviderOptionDescriptor): OrchestratorMcpModelOption {
   const defaultValue = getProviderOptionCurrentValue(descriptor);
@@ -468,125 +458,14 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
   };
 }
 
-const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
-
-const advertisedModel = (provider: ServerProvider, model: string) =>
-  provider.models.find((candidate) => candidate.slug === model) ??
-  provider.models.find((candidate) =>
-    candidate.aliases?.some((alias) => alias.toLowerCase() === model.toLowerCase()),
-  );
-
-/** Antigravity 1.3 IDs append the thinking level (`gemini-3.8-flash-high`); the agent still accepts them. */
-function antigravitySuffixedModel(provider: ServerProvider, model: string) {
-  if (provider.driver !== "antigravity" || advertisedModel(provider, model)) return;
-  const separator = model.lastIndexOf("-");
-  if (separator === -1) return;
-  const family = model.slice(0, separator);
-  const value = model.slice(separator + 1);
-  const thinking = provider.models
-    .find((candidate) => candidate.slug === family)
-    ?.capabilities?.optionDescriptors?.find(
-      (descriptor) => descriptor.type === "select" && descriptor.role === "reasoning",
-    );
-  if (thinking?.type === "select" && thinking.options.some((choice) => choice.id === value)) {
-    return { model: family, thinking: { id: thinking.id, value } };
-  }
-}
-
-/** A folder's own provider config can add models that only its workspace snapshot lists. */
-export const withWorkspaceModels = (
-  providers: ReadonlyArray<ServerProvider>,
-  cwd: string | undefined,
-): ReadonlyArray<ServerProvider> =>
-  cwd === undefined
-    ? providers
-    : providers.map((provider) => {
-        const models = provider.workspaceSnapshots?.find(
-          (snapshot) => snapshot.cwd === cwd,
-        )?.models;
-        return models === undefined ? provider : { ...provider, models };
-      });
-
-const withV = (version: string) => (version.startsWith("v") ? version : `v${version}`);
-
-/**
- * On the generic ACP driver an unlisted model can belong to the catalog another picked option
- * switches to (an agent's provider choice). Returns the listed model whose descriptors offer that
- * switch; the ACP session checks the model against the catalog the agent advertises after applying
- * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
- */
-export const modelCatalogSwitchedByOptions = (
-  provider: ServerProvider,
-  model: string,
-  options: ReadonlyArray<ProviderOptionSelection> | undefined,
-) => {
-  if (
-    provider.driver !== ACP_DRIVER_KIND ||
-    options === undefined ||
-    advertisedModel(provider, model) !== undefined
-  ) {
-    return undefined;
-  }
-  return provider.models.find((candidate) =>
-    options.some((selection) => {
-      const descriptor = candidate.capabilities?.optionDescriptors?.find(
-        (entry) => entry.id === selection.id,
-      );
-      return (
-        descriptor?.type === "select" &&
-        descriptor.role === undefined &&
-        descriptor.currentValue !== selection.value &&
-        descriptor.options.some((choice) => choice.id === selection.value)
-      );
-    }),
-  );
-};
+export const withWorkspaceModels = withWorkspaceProviderModels;
+export const modelCatalogSwitchedByOptions = providerModelCatalogSwitchedByOptions;
 
 /** A provider that lists no models accepts any slug. */
 export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
-  if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
-    return Effect.void;
-  }
-  const updateRequired = provider.updateRequiredModels?.find(
-    (candidate) => candidate.slug === model,
-  );
-  const detectedVersion = provider.installedVersion ?? provider.version;
-  return Effect.fail(
-    failure(
-      "model_unavailable",
-      updateRequired === undefined
-        ? `Model ${model} is not advertised by provider ${provider.instanceId}. ${advertisedModelsHint(provider.models, model)}`
-        : `Model ${model} needs provider ${provider.instanceId} at ${withV(updateRequired.minVersion)} or newer, but the detected CLI is ${detectedVersion === null ? "an unknown version" : withV(detectedVersion)}. Ask the user to update it or point the provider's binary path at a newer install.`,
-    ),
-  );
+  const message = advertisedProviderModelError(provider, model);
+  return message === null ? Effect.void : Effect.fail(failure("model_unavailable", message));
 };
-
-function providerConstraints(
-  provider: ServerProvider | undefined,
-  supportsOrchestrationV2: boolean,
-): ReadonlyArray<string> {
-  const constraints: Array<string> = [];
-  if (!supportsOrchestrationV2) {
-    constraints.push("No V2 provider adapter is registered.");
-  }
-  if (provider === undefined) return constraints;
-  if (!isProviderAvailable(provider)) {
-    constraints.push(provider.unavailableReason ?? "Provider driver is unavailable.");
-  }
-  if (!provider.enabled) {
-    constraints.push("Provider instance is disabled.");
-    // Disabled snapshots contain placeholders for installation, health, and auth.
-    return constraints;
-  }
-  if (!provider.installed) constraints.push("Provider executable is not installed.");
-  if (provider.status === "error" || provider.status === "disabled") {
-    constraints.push(provider.message ?? `Provider status is ${provider.status}.`);
-  }
-  if (provider.auth.status === "unauthenticated") {
-    constraints.push("Provider is not authenticated.");
-  }
-  return constraints;
-}
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -753,41 +632,6 @@ const roleInheritDeclaration = (role: OrchestratorMcpTaskRole, usedRole: string)
 const roleUnusableDeclaration = (role: OrchestratorMcpTaskRole): string =>
   `Role "${role}" has no roleModels model enabled for this project; this task runs on the parent model.`;
 
-/** Skip checks without descriptors; reject duplicate IDs because consumers disagree on precedence. */
-function invalidOptionSelections(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined,
-): ReadonlyArray<string> {
-  const problems: Array<string> = [];
-  const seen = new Set<string>();
-  for (const selection of selections) {
-    if (seen.has(selection.id)) {
-      problems.push(`Option ${selection.id} was specified more than once.`);
-      continue;
-    }
-    seen.add(selection.id);
-    if (descriptors === undefined) continue;
-    const descriptor = descriptors.find((candidate) => candidate.id === selection.id);
-    if (descriptor === undefined) {
-      const known = descriptors.map((candidate) => candidate.id).join(", ");
-      problems.push(`Unknown option ${selection.id}; supported options: ${known || "none"}.`);
-      continue;
-    }
-    if (descriptor.type === "boolean" && typeof selection.value !== "boolean") {
-      problems.push(`Option ${selection.id} expects a boolean value.`);
-      continue;
-    }
-    if (
-      descriptor.type === "select" &&
-      !descriptor.options.some((choice) => choice.id === selection.value)
-    ) {
-      const choices = descriptor.options.map((choice) => choice.id).join(", ");
-      problems.push(`Option ${selection.id} must be one of: ${choices}.`);
-    }
-  }
-  return problems;
-}
-
 /** Validate and normalize requested options against the model's advertised option descriptors. */
 export const validateModelOptions = (
   provider: ServerProvider,
@@ -795,18 +639,15 @@ export const validateModelOptions = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
   descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = descriptorModel?.capabilities?.optionDescriptors;
-  const normalized = withLegacyUltracodeEffort(descriptors, options);
-  if (normalized === undefined) return Effect.undefined;
-  const invalid = invalidOptionSelections(normalized, descriptors);
-  return invalid.length > 0
+  const normalized = normalizeProviderModelOptions(provider, model, options, descriptorModel);
+  return normalized.problems.length > 0
     ? Effect.fail(
         failure(
           "invalid_request",
-          `Model ${model} on provider ${provider.instanceId} rejected options: ${invalid.join(" ")}`,
+          `Model ${model} on provider ${provider.instanceId} rejected options: ${normalized.problems.join(" ")}`,
         ),
       )
-    : Effect.succeed(normalized);
+    : Effect.succeed(normalized.options);
 };
 
 function taskStatusForRun(
@@ -3109,6 +2950,22 @@ const make = Effect.gen(function* () {
       ) {
         return yield* failure("invalid_request", "You can only schedule into a room you are in.");
       }
+      if (roomProjectBinding(room) !== "project") {
+        return yield* failure(
+          "invalid_request",
+          "This room is not bound to a project yet. Bind it to a project before scheduling a task into it.",
+        );
+      }
+      if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
+        const resolved = input.projectId ?? parent?.thread.projectId;
+        if (resolved !== undefined && (resolved as string) !== "__chat__") {
+          return resolved;
+        }
+        return yield* failure(
+          "invalid_request",
+          "A zero-folder room has no home folder; pass an explicit projectId when scheduling a task.",
+        );
+      }
       if (input.projectId !== undefined && input.projectId !== room.projectId) {
         return yield* failure(
           "invalid_request",
@@ -3235,6 +3092,20 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        // Only a readable legacy room blocks edits; deleted or unreadable rooms leave the task's
+        // unchanged target alone, matching ScheduledTaskService.requireRoomTarget.
+        if (existing.roomId !== undefined && Option.isSome(rooms)) {
+          const roomResult = yield* rooms.value.getRoom(existing.roomId).pipe(Effect.result);
+          if (
+            Result.isSuccess(roomResult) &&
+            roomProjectBinding(roomResult.success.room) !== "project"
+          ) {
+            return yield* failure(
+              "invalid_request",
+              "This room is not bound to a project yet. Bind it to a project before editing its scheduled task.",
+            );
+          }
+        }
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)

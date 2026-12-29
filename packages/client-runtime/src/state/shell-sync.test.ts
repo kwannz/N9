@@ -43,6 +43,7 @@ import {
   createEnvironmentShellAtoms,
   type EnvironmentShellState,
   makeEnvironmentShellState,
+  refreshEnvironmentShell,
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
@@ -2526,8 +2527,12 @@ const waitForAtom = <A>(
 
 const makeShellAtomsHarness = Effect.fn("test.makeShellAtomsHarness")(function* () {
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const subscriptions = yield* Queue.unbounded<void>();
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
+    [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () =>
+      Stream.unwrap(
+        Queue.offer(subscriptions, undefined).pipe(Effect.as(Stream.fromQueue(events))),
+      ),
   } as unknown as WsRpcProtocolClient;
   const rpcSession = session(client);
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -2579,7 +2584,34 @@ const makeShellAtomsHarness = Effect.fn("test.makeShellAtomsHarness")(function* 
   registry.mount(atoms.stateValueAtom(environmentId));
   registry.mount(historyAtom);
   registry.mount(statusAtom);
-  return { events, atoms, registry, environmentId, historyAtom, statusAtom, rpcSession };
+  return {
+    events,
+    atoms,
+    registry,
+    environmentId,
+    historyAtom,
+    statusAtom,
+    rpcSession,
+    subscriptions,
+  };
+});
+
+describe("shell refresh", () => {
+  it.effect("resubscribes the shell stream when refreshEnvironmentShell is called", () =>
+    Effect.gen(function* () {
+      const h = yield* makeShellAtomsHarness();
+      yield* waitForAtom(h.registry, h.statusAtom, (status) => status === "synchronizing");
+      const initialSnapshot: OrchestrationV2ShellSnapshot = {
+        ...v2ShellSnapshot,
+        snapshotSequence: 10,
+      };
+      yield* Queue.offer(h.events, { kind: "snapshot", snapshot: initialSnapshot });
+      yield* Queue.offer(h.events, { kind: "synchronized" });
+      yield* waitForAtom(h.registry, h.statusAtom, (status) => status === "live");
+      refreshEnvironmentShell(h.registry, h.environmentId);
+      yield* Queue.take(h.subscriptions);
+    }),
+  );
 });
 
 describe("shell command history invalidation", () => {

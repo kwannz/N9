@@ -77,6 +77,7 @@ import {
   FolderIcon,
   FolderPlusIcon,
   MessageSquareDashedIcon,
+  LayoutTemplateIcon,
   LinkIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
@@ -148,6 +149,8 @@ import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds
 import { WORKSPACE_MODE_OPTIONS } from "./chat/WorkspaceModeSwitcher";
 import { switchWorkspaceMode } from "./chat/workspaceModeStore";
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
+import { openBotCreateDialog } from "./rooms/botCreateDialogStore";
+import { botEnvironment, botTemplateEnvironment } from "./rooms/roomAtoms";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -624,6 +627,10 @@ function OpenCommandPaletteDialog(props: {
     : undefined;
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const roomsLabsEnabled = useRoomsLabsEnabled();
+  const canCreateBot = useAtomValue(botEnvironment.create.permissionAtom(primaryEnvironmentId));
+  const canCreateTemplate = useAtomValue(
+    botTemplateEnvironment.create.permissionAtom(primaryEnvironmentId),
+  );
   const serverConfigs = useServerConfigs();
   const activeThreadServerConfig = serverConfigs.get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
@@ -2573,6 +2580,58 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/rooms" });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:bots",
+      searchTerms: ["manage bots", "bot settings", "bots", "bot", "n9 bots", "standalone bot"],
+      title: gt`Manage bots`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({
+          to: "/bots",
+          search: primaryEnvironmentId === null ? {} : { env: primaryEnvironmentId },
+        });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-bot",
+      searchTerms: ["new bot", "bot", "create bot", "add bot", "n9 bots", "custom bot"],
+      title: gt`New Bot`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      disabled: primaryEnvironmentId === null || !canCreateBot,
+      run: async () => {
+        if (primaryEnvironmentId !== null && canCreateBot) {
+          openBotCreateDialog(primaryEnvironmentId);
+        }
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:bot-templates",
+      searchTerms: ["bot templates", "templates", "bot template", "rooms", "bots"],
+      title: gt`Open bot templates`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/bot-templates" });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:new-bot-template",
+      searchTerms: ["new bot template", "new template", "bot template", "templates", "bots"],
+      title: gt`New bot template`,
+      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
+      disabled: primaryEnvironmentId === null || !canCreateTemplate,
+      run: async () => {
+        if (primaryEnvironmentId !== null && canCreateTemplate) {
+          await navigate({
+            to: "/bot-templates",
+            search: { env: primaryEnvironmentId, new: "1" },
+          });
+        }
       },
     });
   }

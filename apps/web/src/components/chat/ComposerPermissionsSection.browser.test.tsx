@@ -97,3 +97,21 @@ it("opens permissions directly from the context strip and applies a supported mo
   await userEvent.keyboard("{Escape}");
   await expect.element(trigger).toHaveFocus();
 });
+
+it("reports the checked mode when it is picked again", async () => {
+  const picks: Array<RuntimeMode> = [];
+  await using screen = await render(
+    <ComposerContextPermissions
+      environmentId={null}
+      runtimeMode="approval-required"
+      supportedRuntimeModes={["approval-required", "full-access"]}
+      instanceId={undefined}
+      cwd={null}
+      onRuntimeModeChange={(mode) => picks.push(mode)}
+    />,
+    { router: false }, // no routes involved
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Permissions: Supervised" }));
+  await userEvent.click(page.getByRole("menuitemradio", { name: "Supervised" }));
+  expect(picks).toEqual(["approval-required"]);
+});

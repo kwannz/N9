@@ -29,6 +29,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
   managedPolicyDeniedMessage,
+  roomProjectBinding,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
 } from "@n9tools/contracts";
@@ -74,7 +75,6 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as RoomService from "../rooms/RoomService.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
-import * as Schedule from "effect/Schedule";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { backgroundWorkHoldsCompletion } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import { isAccountFailure } from "@n9tools/provider-core/server/failure";
@@ -321,7 +321,7 @@ export class ScheduledTaskService extends Context.Service<
       id: ScheduledTaskId,
     ) => Effect.Effect<ScheduledTask | null, ScheduledTaskError>;
     readonly subscribeList: () => Stream.Stream<ScheduledTaskListResult, ScheduledTaskError>;
-    /** Re-emits the task list and wakes due-task checks after external SQL updates. */
+    /** Re-emits the task list and wakes due-task checks after external SQL updates (e.g. room delete). */
     readonly notifyChanged: Effect.Effect<void>;
     /**
      * `linkOrigin` is the linked environment this save works for. A new task keeps it and is paused
@@ -621,10 +621,17 @@ export const layer = Layer.effect(
     // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
-        return strategy.type === "worktree" &&
-          ((yield* managedFolders.isScratchProject(projectId)) ||
-            ((strategy.repositories ?? []).length === 0 &&
-              (yield* threadLaunch.isNonGitProject(projectId))))
+        if (strategy.type !== "worktree") return strategy;
+        const isScratch = yield* managedFolders.isScratchProject(projectId).pipe(
+          Effect.mapError((error) =>
+            taskError("Could not check whether the project is the scratch project.", {
+              cause: error,
+            }),
+          ),
+        );
+        return isScratch ||
+          ((strategy.repositories ?? []).length === 0 &&
+            (yield* threadLaunch.isNonGitProject(projectId)))
           ? ({ type: "root" } as const)
           : strategy;
       },
@@ -1401,8 +1408,7 @@ export const layer = Layer.effect(
     // Posting as the user would resume a stopped room, so a run checks first and skips instead.
     const roomSkipReason = Effect.fn("ScheduledTaskService.roomSkipReason")(function* (
       roomId: RoomId,
-      /** A timed run's prompt; it repeats, so one more in a paused bot's queue helps nobody. */
-      timedPrompt: string | null,
+      _timedPrompt: string | null,
     ) {
       if (Option.isNone(rooms)) return ROOMS_UNAVAILABLE;
       const found = yield* Effect.result(rooms.value.getRoom(roomId));
@@ -1413,12 +1419,10 @@ export const layer = Layer.effect(
       }
       const { room } = found.success;
       if (room.archivedAt !== null) return "The room is archived.";
-      if (room.paused) return "The room is stopped.";
-      return timedPrompt === null
-        ? null
-        : yield* rooms.value
-            .pausedRecipientsReason({ roomId, text: timedPrompt })
-            .pipe(Effect.orElseSucceed(() => null));
+      if (roomProjectBinding(room) !== "project") {
+        return "The room is not bound to a project yet. Bind it to a project first.";
+      }
+      return room.paused ? "The room is stopped." : null;
     });
 
     const recordSkipped = Effect.fn("ScheduledTaskService.recordSkipped")(function* (
@@ -1457,47 +1461,13 @@ export const layer = Layer.effect(
       return null;
     });
 
-    /** Why a bot member's thread cannot start a run now, or null when it can. */
-    const memberThreadRefusal = (threadId: ThreadId) =>
-      Option.isNone(rooms)
-        ? Effect.succeed(null)
-        : rooms.value.startInMemberThread({ threadId, send: Effect.void }).pipe(
-            Effect.as(null),
-            Effect.catch((error) => Effect.succeed(error)),
-          );
+    const heldByBot = (_id: ScheduledTaskId) => Effect.succeed(false);
 
-    const heldByBot = Effect.fn("ScheduledTaskService.heldByBot")(function* (id: ScheduledTaskId) {
-      const task = yield* findTask(id);
-      if (task === null || !task.enabled || task.roomId !== undefined || task.threadId === null) {
-        return false;
-      }
-      const refusal = yield* memberThreadRefusal(ThreadId.make(task.threadId));
-      return refusal?.code === "paused" || refusal?.code === "conflict";
-    });
-
-    /**
-     * A bot member's thread starts a run only through its room service, which holds the bot's pause
-     * and mode limit. A busy thread is waited out here: a run queued inside it would start later
-     * without those checks. Run now reports the busy bot instead of holding its caller.
-     */
     const startInThread = <A, E>(
-      threadId: ThreadId,
-      trigger: "scheduled" | "manual" | "webhook",
+      _threadId: ThreadId,
+      _trigger: "scheduled" | "manual" | "webhook",
       send: Effect.Effect<A, E>,
-    ) =>
-      Option.isNone(rooms)
-        ? send
-        : rooms.value.startInMemberThread({ threadId, send }).pipe(
-            Effect.retry({
-              schedule: Schedule.spaced("5 seconds").pipe(
-                Schedule.upTo({ duration: RUN_OUTCOME_WAIT_MS }),
-              ),
-              while: (error) =>
-                trigger !== "manual" &&
-                isRoomError(error) &&
-                (error.code === "conflict" || (trigger === "webhook" && error.code === "paused")),
-            }),
-          );
+    ) => send;
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
@@ -1619,17 +1589,11 @@ export const layer = Layer.effect(
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
-        if (active.roomId !== undefined || (active.threadId !== null && webhook === undefined)) {
-          const refusal =
-            active.roomId !== undefined || active.threadId === null
-              ? null
-              : yield* memberThreadRefusal(ThreadId.make(active.threadId));
-          const reason =
-            active.roomId !== undefined
-              ? yield* roomSkipReason(active.roomId, trigger === "scheduled" ? active.prompt : null)
-              : refusal?.code === "paused"
-                ? refusal.message
-                : null;
+        if (active.roomId !== undefined) {
+          const reason = yield* roomSkipReason(
+            active.roomId,
+            trigger === "scheduled" ? active.prompt : null,
+          );
           if (reason !== null) {
             if (webhook !== undefined) return yield* new WebhookDeliverySkipped({ reason });
             return {
@@ -2259,6 +2223,12 @@ export const layer = Layer.effect(
           taskId,
         });
       }
+      if (changed && roomProjectBinding(room) !== "project") {
+        return yield* taskError(
+          "That room is not bound to a project yet. Bind it to a project before scheduling tasks into it.",
+          { taskId },
+        );
+      }
       return room;
     });
 
@@ -2298,7 +2268,29 @@ export const layer = Layer.effect(
         roomId === undefined
           ? null
           : yield* requireRoomTarget(roomId, roomId !== existingTask?.roomId, id);
-      const projectId = room?.projectId ?? input.projectId;
+      let projectId: ProjectId;
+      if (room === null) {
+        projectId = input.projectId;
+      } else if (room.isZeroFolder === true || (room.projectId as string) === "__chat__") {
+        if (input.projectId !== undefined && (input.projectId as string) !== "__chat__") {
+          projectId = input.projectId;
+        } else if (roomProjectBinding(room) !== "project") {
+          projectId = existingTask?.projectId ?? room.projectId;
+        } else {
+          const ensured = yield* managedFolders.ensureScratchProject.pipe(
+            Effect.mapError(
+              (err) =>
+                new ScheduledTaskError({
+                  message: `Failed to resolve scratch project for zero-folder room: ${err.message}`,
+                  taskId: id,
+                }),
+            ),
+          );
+          projectId = ensured.projectId;
+        }
+      } else {
+        projectId = room.projectId;
+      }
       // A room task posts into its room, so it never binds a thread.
       const threadMode =
         roomId === undefined ? resolveThreadMode(input, existingTask) : "new_thread";

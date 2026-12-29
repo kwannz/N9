@@ -206,7 +206,6 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
-import * as OpenClawBotService from "./openclaw/OpenClawBotService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
@@ -1788,7 +1787,6 @@ const layerUnusedConfigRpcServicesWithoutRooms = Layer.mergeAll(
 const layerUnusedConfigRpcServices = Layer.mergeAll(
   layerUnusedConfigRpcServicesWithoutRooms,
   Layer.mock(RoomService.RoomService)({}),
-  Layer.mock(OpenClawBotService.OpenClawBotService)({}),
 );
 
 const layerConfigSources = Layer.mergeAll(
@@ -4069,7 +4067,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
+          }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -4166,7 +4167,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
+          }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -4251,7 +4255,10 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -5452,7 +5459,10 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -5676,7 +5686,10 @@ const workflowRpcServices = (calls: Array<unknown>, options: WorkflowClientOptio
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
@@ -5845,7 +5858,10 @@ it.effect("auto-route uses text generator and provider instance fallbacks", () =
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -6077,6 +6093,7 @@ it.effect(
       }) {
         const services = Layer.mergeAll(
           layerUnusedConfigRpcServices,
+          Layer.mock(AnalyticsService.AnalyticsService)({ record: () => Effect.succeed(false) }),
           Layer.mock(ExternalLauncher.ExternalLauncher)({}),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed(input.providers ?? []),
@@ -6086,6 +6103,7 @@ it.effect(
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
             namedProjectsRoot: "/unused",
+            isScratchProject: () => Effect.succeed(false),
           }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
@@ -6106,7 +6124,8 @@ it.effect(
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
             hasReceipt: () => Effect.succeed(false),
-            dispatch: () => Effect.succeed({ sequence: 7 } as never),
+            dispatch: () =>
+              Effect.succeed({ sequence: 7, storedEvents: [], replayed: false } as never),
             getThreadShell: (id) =>
               Effect.succeed({
                 id,
@@ -7064,7 +7083,10 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -7404,7 +7426,11 @@ it.effect("workflows.start runs the shipped process-bug-fix playbook for its thr
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, layerWorkflowRpcTest)), Effect.scoped),
 );
 
-const roomTags = [WS_METHODS.roomsRebuildSummary, WS_METHODS.roomsRotateMemberSession] as const;
+const roomTags = [
+  WS_METHODS.roomsRebuildSummary,
+  WS_METHODS.roomsRotateMemberSession,
+  WS_METHODS.roomsWakeMember,
+] as const;
 const roomRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
     (
@@ -7443,7 +7469,6 @@ const layerRoomRpcTest = Layer.mergeAll(
 );
 const roomRpcServices = (calls: Array<unknown>) =>
   Layer.mergeAll(
-    Layer.mock(OpenClawBotService.OpenClawBotService)({}),
     layerUnusedConfigRpcServicesWithoutRooms,
     Layer.mock(RoomService.RoomService)({
       rebuildSummary: (roomId) =>
@@ -7463,13 +7488,25 @@ const roomRpcServices = (calls: Array<unknown>) =>
             lastRotationAt: "2026-01-01T00:00:00.000Z",
           };
         }),
+      wakeMember: (input) =>
+        Effect.sync(() => {
+          calls.push({ operation: "wakeMember", roomId: input.roomId, memberId: input.memberId });
+          return {
+            roomId: input.roomId,
+            memberId: input.memberId,
+            threadId: ThreadId.make("thread:woken"),
+          };
+        }),
     }),
     Layer.mock(ExternalLauncher.ExternalLauncher)({}),
     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -7554,6 +7591,35 @@ it.effect("routes rooms.rebuildSummary and rooms.rotateMemberSession behind oper
       { operation: "rebuildSummary", roomId },
       { operation: "rotateMemberSession", roomId, memberId },
     ]);
+  }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
+);
+
+it.effect("routes rooms.wakeMember behind operate scope", () =>
+  Effect.gen(function* () {
+    const calls: Array<unknown> = [];
+    const roomId = RoomId.make("room-1");
+    const memberId = RoomMemberId.make("bot:red");
+    const readClient = yield* makeRoomClient([AuthOrchestrationReadScope], calls);
+    const refused = yield* readClient[WS_METHODS.roomsWakeMember]({
+      roomId,
+      memberId,
+      commandId: "wake-1",
+    }).pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "EnvironmentAuthorizationError");
+    assert.deepEqual(calls, []);
+
+    const operateClient = yield* makeRoomClient([AuthOrchestrationOperateScope], calls);
+    const woken = yield* operateClient[WS_METHODS.roomsWakeMember]({
+      roomId,
+      memberId,
+      commandId: "wake-1",
+    });
+    assert.deepEqual(woken, {
+      roomId,
+      memberId,
+      threadId: ThreadId.make("thread:woken"),
+    });
+    assert.deepEqual(calls, [{ operation: "wakeMember", roomId, memberId }]);
   }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
 );
 
@@ -7672,7 +7738,10 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+      namedProjectsRoot: "/unused",
+      isScratchProject: () => Effect.succeed(false),
+    }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -9029,7 +9098,10 @@ it.effect(
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: "/unused",
+          isScratchProject: () => Effect.succeed(false),
+        }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
@@ -9506,7 +9578,10 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
-      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/unused",
+        isScratchProject: () => Effect.succeed(false),
+      }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),

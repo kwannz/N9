@@ -2,6 +2,8 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  RoomId,
+  RoomMemberInstanceId,
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   PullRequestOperationError,
@@ -57,6 +59,7 @@ const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  roomAccess?: McpInvocationContext.McpRoomAccess | undefined,
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
@@ -68,6 +71,7 @@ const invocation = (
   client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
+  ...(roomAccess === undefined ? {} : { roomMember: true, roomAccess }),
 });
 
 function makeProject(
@@ -162,6 +166,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly roomAccess?: McpInvocationContext.McpRoomAccess | undefined;
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -258,7 +263,10 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof PullRequestsToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, options.roomAccess),
+      ),
       Effect.provide(layerDependencies),
     );
   return { commands, guideRequests, call };
@@ -1753,6 +1761,65 @@ describe("source control tools", () => {
         .call("pull_request_update", { requestReviewers: ["nobody"] })
         .pipe(Effect.flip);
       expect(unknown.message).toContain("No reviewer named nobody");
+    }),
+  );
+
+  it.effect("room members cannot bypass allowedFolders with a repository", () =>
+    Effect.gen(function* () {
+      const other = ProjectId.make("project:other");
+      const project: OrchestrationProjectShell = {
+        ...makeProject({
+          canonicalKey: "github.com/acme/other",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: "git@github.com:Acme/Other.git",
+          },
+          provider: SourceControlProviderKind.make("github"),
+          displayName: "Acme/Other",
+          owner: "Acme",
+          name: "Other",
+        }),
+        id: other,
+        title: "Other",
+      };
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const denied = yield* makeHarness({ projects: [makeProject(), project], roomAccess });
+      expect(
+        yield* denied
+          .call("pull_request_read", { number: 1, repository: "Acme/Other" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+      expect(
+        yield* denied
+          .call("read_pull_request_guide", { url: "https://github.com/Acme/Other/pull/1" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+
+      const mixedAccess: McpInvocationContext.McpRoomAccess = {
+        ...roomAccess,
+        allowedFolders: [
+          { projectId: PROJECT_ID, access: "read-write" },
+          { projectId: other, access: "read-only" },
+        ],
+      };
+      const mixed = yield* makeHarness({
+        projects: [makeProject(), project],
+        roomAccess: mixedAccess,
+      });
+      expect(
+        yield* mixed
+          .call("pull_request_update", { number: 1, repository: "Acme/Other", title: "x" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
     }),
   );
 });

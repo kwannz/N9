@@ -36,6 +36,7 @@ export const DiscoveredRelayModel = Schema.Struct({
   ownedBy: Schema.optionalKey(TrimmedNonEmptyString),
   contextWindow: Schema.optionalKey(NonNegativeInt),
   maxTokens: Schema.optionalKey(NonNegativeInt),
+  supportsTextGeneration: Schema.optionalKey(Schema.Boolean),
 });
 export type DiscoveredRelayModel = typeof DiscoveredRelayModel.Type;
 

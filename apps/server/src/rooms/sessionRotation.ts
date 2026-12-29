@@ -122,6 +122,7 @@ interface MemberSessionRow {
   readonly wakes_since_rotation: number;
   readonly delivered_bytes_since_rotation: number;
   readonly rotation_count: number;
+  readonly pending_fresh_context: number;
   readonly last_rotation_at: string | null;
 }
 
@@ -135,11 +136,14 @@ const rowToCounters = (row: MemberSessionRow): RoomMemberSessionCounters => ({
 export const readMemberSessionCounters = Effect.fn("sessionRotation.read")(function* (input: {
   readonly roomId: string;
   readonly memberId: string;
+  readonly threadId?: string;
 }): Effect.fn.Return<RoomMemberSessionCounters, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
+  const threadKey = input.threadId ?? "";
   const rows = yield* sql<MemberSessionRow>`
-    SELECT wakes_since_rotation, delivered_bytes_since_rotation, rotation_count, last_rotation_at
-    FROM room_member_sessions WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+    SELECT wakes_since_rotation, delivered_bytes_since_rotation, rotation_count, pending_fresh_context, last_rotation_at
+    FROM room_instance_sessions
+    WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId} AND thread_id = ${threadKey}
     LIMIT 1
   `;
   const row = rows[0];
@@ -149,24 +153,76 @@ export const readMemberSessionCounters = Effect.fn("sessionRotation.read")(funct
 export const saveMemberSessionCounters = Effect.fn("sessionRotation.save")(function* (input: {
   readonly roomId: string;
   readonly memberId: string;
+  readonly threadId?: string;
   readonly counters: RoomMemberSessionCounters;
+  readonly pendingFreshContext?: boolean;
   readonly updatedAt: string;
 }): Effect.fn.Return<void, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
+  const threadKey = input.threadId ?? "";
+  const pendingFlag = input.pendingFreshContext === true ? 1 : 0;
   yield* sql`
-    INSERT INTO room_member_sessions (
-      room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
-      rotation_count, last_rotation_at, updated_at
+    INSERT INTO room_instance_sessions (
+      room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+      rotation_count, pending_fresh_context, last_rotation_at, updated_at
     ) VALUES (
-      ${input.roomId}, ${input.memberId}, ${input.counters.wakesSinceRotation},
+      ${input.roomId}, ${input.memberId}, ${threadKey}, ${input.counters.wakesSinceRotation},
       ${input.counters.deliveredBytesSinceRotation}, ${input.counters.rotationCount},
-      ${input.counters.lastRotationAt}, ${input.updatedAt}
+      ${pendingFlag}, ${input.counters.lastRotationAt}, ${input.updatedAt}
     )
-    ON CONFLICT(room_id, member_id) DO UPDATE SET
+    ON CONFLICT(room_id, instance_id, thread_id) DO UPDATE SET
       wakes_since_rotation = excluded.wakes_since_rotation,
       delivered_bytes_since_rotation = excluded.delivered_bytes_since_rotation,
       rotation_count = excluded.rotation_count,
+      pending_fresh_context = CASE
+        WHEN ${input.pendingFreshContext === undefined ? 1 : 0} = 1
+          THEN room_instance_sessions.pending_fresh_context
+        ELSE excluded.pending_fresh_context
+      END,
       last_rotation_at = excluded.last_rotation_at,
       updated_at = excluded.updated_at
   `;
 });
+
+export const readPendingFreshContext = Effect.fn("sessionRotation.readPendingFreshContext")(
+  function* (input: {
+    readonly roomId: string;
+    readonly instanceId: string;
+    readonly threadId: string;
+  }): Effect.fn.Return<boolean, SqlError.SqlError, SqlClient.SqlClient> {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly pending_fresh_context: number }>`
+      SELECT pending_fresh_context
+      FROM room_instance_sessions
+      WHERE room_id = ${input.roomId}
+        AND instance_id = ${input.instanceId}
+        AND thread_id = ${input.threadId}
+      LIMIT 1
+    `;
+    return (rows[0]?.pending_fresh_context ?? 0) === 1;
+  },
+);
+
+export const setPendingFreshContext = Effect.fn("sessionRotation.setPendingFreshContext")(
+  function* (input: {
+    readonly roomId: string;
+    readonly instanceId: string;
+    readonly threadId: string;
+    readonly pending: boolean;
+    readonly updatedAt: string;
+  }): Effect.fn.Return<void, SqlError.SqlError, SqlClient.SqlClient> {
+    const sql = yield* SqlClient.SqlClient;
+    const flag = input.pending ? 1 : 0;
+    yield* sql`
+      INSERT INTO room_instance_sessions (
+        room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+        rotation_count, pending_fresh_context, last_rotation_at, updated_at
+      ) VALUES (
+        ${input.roomId}, ${input.instanceId}, ${input.threadId}, 0, 0, 0, ${flag}, NULL, ${input.updatedAt}
+      )
+      ON CONFLICT(room_id, instance_id, thread_id) DO UPDATE SET
+        pending_fresh_context = excluded.pending_fresh_context,
+        updated_at = excluded.updated_at
+    `;
+  },
+);

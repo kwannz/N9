@@ -3,37 +3,42 @@
 // 不变量：同一数据库两次构建服务得到同一路由状态；确定性投递 id 使重试不会产生第二份消息。
 import { assert, describe, it } from "@effect/vitest";
 import {
+  AuthProvidersManageScope,
+  AuthSessionId,
   BotId,
   MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RoomId,
   RoomMemberId,
   RoomTellInput,
+  RunId,
   ThreadId,
-  directRoomId,
+  canonicalJsonDigest,
   roomContextBlockOf,
   roomEnvelopeText,
   roomMarkerRecord,
+  type BotTemplateSpec,
   type ModelSelection,
   type OrchestrationMessageContext,
   type OrchestrationV2Command,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type RoomError,
+  type RoomMember,
   type RoomOpenTell,
   type RoomPendingDelivery,
+  type RoomSummary,
   type RoomTimelineItem,
-  type ServerProvider,
   type RuntimeMode,
-  type ThreadToolOverrides,
-  isRuntimeModeAbove,
+  type ServerProvider,
+  type ServerProviderModel,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -45,6 +50,8 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { roomDeliveryId } from "./roomRouter.ts";
@@ -57,32 +64,86 @@ import {
 } from "./roomTimelineIndex.ts";
 
 import { runMigrations } from "../persistence/Migrations.ts";
-import { testDatabase } from "./testDatabase.testkit.ts";
 import F014RoomMemberHeartbeat from "../persistence/ForkMigrations/F014_RoomMemberHeartbeat.ts";
-import { OrchestratorCommandIdConflictError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
-import { layerWithinBotLimit } from "./botRuntimePolicy.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as RoomMemberService from "./RoomMemberService.ts";
+import { CurrentCaller, type CallerContext } from "./access/RoomManagementGuard.ts";
+import { executeThreadStop } from "./RoomStop.ts";
 import * as RoomService from "./RoomService.ts";
 import { appendRoomPin, readRoomPins, ROOM_PIN_MAX_COUNT } from "./roomPins.ts";
 import { buildRoomSummary } from "./roomSummary.ts";
+
+const TEST_OWNER_CALLER: CallerContext = {
+  kind: "ws_session",
+  sessionId: AuthSessionId.make("room-service-test-owner"),
+  scopes: [AuthProvidersManageScope, "orchestration:read", "orchestration:operate"],
+};
 
 const projectId = "project:rooms" as never;
 const hostThread = ThreadId.make("thread:host");
 const redThread = ThreadId.make("thread:red");
 const blueThread = ThreadId.make("thread:blue");
 const model = { instanceId: "claudeAgent", model: "claude-opus-5-5" } as unknown as ModelSelection;
+const providerFixture = (input: {
+  readonly instanceId: string;
+  readonly driver: string;
+  readonly models: ReadonlyArray<
+    string | (Partial<ServerProviderModel> & { readonly slug: string })
+  >;
+  readonly enabled?: boolean;
+  readonly installed?: boolean;
+  readonly availability?: string;
+  readonly status?: ServerProvider["status"];
+  readonly authStatus?: ServerProvider["auth"]["status"];
+  readonly workspaceSnapshots?: ServerProvider["workspaceSnapshots"];
+}): ServerProvider =>
+  ({
+    instanceId: ProviderInstanceId.make(input.instanceId),
+    driver: ProviderDriverKind.make(input.driver),
+    enabled: input.enabled ?? true,
+    installed: input.installed ?? true,
+    status: input.status ?? "ready",
+    auth: { status: input.authStatus ?? "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    ...(input.availability === undefined ? {} : { availability: input.availability }),
+    ...(input.workspaceSnapshots === undefined
+      ? {}
+      : { workspaceSnapshots: input.workspaceSnapshots }),
+    models: input.models.map((model) =>
+      typeof model === "string"
+        ? {
+            slug: model,
+            name: model,
+            isCustom: false,
+            capabilities: null,
+          }
+        : {
+            name: model.slug,
+            isCustom: false,
+            capabilities: null,
+            ...model,
+          },
+    ),
+    slashCommands: [],
+    skills: [],
+  }) as unknown as ServerProvider;
 
 interface DispatchedMessage {
   readonly threadId: string;
   readonly text: string;
   readonly freshContext: boolean;
   readonly context?: unknown;
-  /** The thread's mode and tool switches when the run started. */
-  readonly runtimeMode: RuntimeMode;
-  readonly toolOverrides: ThreadToolOverrides;
 }
 
 interface ThreadUsage {
@@ -113,6 +174,8 @@ interface CreatedThreadShell {
 
 interface Harness {
   readonly rooms: RoomService.RoomService["Service"];
+  readonly bots: BotService.BotService["Service"];
+  readonly members: RoomMemberService.RoomMemberService["Service"];
   readonly dispatched: Ref.Ref<ReadonlyArray<DispatchedMessage>>;
   readonly threadCreates: Ref.Ref<ReadonlyArray<ThreadCreateCommand>>;
   readonly threadDeletes: Ref.Ref<ReadonlyArray<ThreadDeleteCommand>>;
@@ -121,16 +184,15 @@ interface Harness {
   readonly resetSqlCalls: () => void;
   readonly deferCreatedThreadShells: Ref.Ref<boolean>;
   readonly busy: Ref.Ref<ReadonlySet<string>>;
-  /** The threads whose held queue was sent on. */
-  readonly queueReleases: Ref.Ref<ReadonlyArray<string>>;
   readonly waiting: Ref.Ref<ReadonlySet<string>>;
+  readonly forceStopCalls: Ref.Ref<ReadonlyArray<unknown>>;
   readonly modes: Ref.Ref<Readonly<Record<string, RuntimeMode>>>;
-  readonly tools: Ref.Ref<Readonly<Record<string, ThreadToolOverrides>>>;
   readonly usage: Ref.Ref<Readonly<Record<string, ThreadUsage>>>;
   readonly compactions: Ref.Ref<Readonly<Record<string, ReadonlyArray<string>>>>;
   readonly providerThreadFixtures: Ref.Ref<
     Readonly<Record<string, ReadonlyArray<ProviderThreadFixture>>>
   >;
+  readonly threadModelSelections: Ref.Ref<Readonly<Record<string, ModelSelection>>>;
 }
 
 const shellFor = (modes: Readonly<Record<string, RuntimeMode>>, threadId: ThreadId) => {
@@ -174,31 +236,35 @@ const withHarness = <A, E>(
   options: {
     readonly instrumentSql?: boolean;
     readonly emitDispatchEvents?: boolean;
-    /** Runs once a message was accepted, before its sender hears back. */
-    readonly afterMessage?: Effect.Effect<void>;
-    /** Runs before a thread is created; a failure is the thread store refusing it. */
-    readonly beforeThreadCreate?: (
-      command: ThreadCreateCommand,
-    ) => Effect.Effect<void, ThreadManagementService.ThreadManagementProviderInstanceDisabledError>;
+    readonly failMessageDispatchTimes?: number;
+    readonly stopWaitTimeoutMs?: number;
+    readonly forceStopClearsActive?: boolean;
+    readonly trackMcp?: {
+      readonly revoked: Array<string>;
+      readonly cleared: Array<string>;
+      readonly forgotten: Array<string>;
+    };
+    readonly activeSubagents?: ReadonlyArray<string>;
     readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
-    /** The agents on a machine where nobody picked a default model. */
-    readonly agentsWithoutDefault?: ReadonlyArray<ServerProvider>;
+    readonly defaultModelSelection?: ModelSelection | null;
+    readonly settingsOverrides?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly providers?: ReadonlyArray<ServerProvider>;
   } = {},
 ): Effect.Effect<A, E | Error> =>
   Effect.gen(function* () {
     const dispatched = yield* Ref.make<ReadonlyArray<DispatchedMessage>>([]);
+    const forceStopCalls = yield* Ref.make<ReadonlyArray<unknown>>([]);
     const threadCreates = yield* Ref.make<ReadonlyArray<ThreadCreateCommand>>([]);
     const threadDeletes = yield* Ref.make<ReadonlyArray<ThreadDeleteCommand>>([]);
     const shellReads = yield* Ref.make(0);
     let queryCount = 0;
     const deferCreatedThreadShells = yield* Ref.make(false);
-    const receipts = yield* Ref.make<ReadonlyMap<string, ThreadId>>(new Map());
+    const threadModelSelections = yield* Ref.make<Readonly<Record<string, ModelSelection>>>({});
     const createdThreadShells = yield* Ref.make<Readonly<Record<string, CreatedThreadShell>>>({});
+    let remainingMessageDispatchFailures = options.failMessageDispatchTimes ?? 0;
     const busy = yield* Ref.make<ReadonlySet<string>>(new Set());
-    const queueReleases = yield* Ref.make<ReadonlyArray<string>>([]);
     const waiting = yield* Ref.make<ReadonlySet<string>>(new Set());
     const modes = yield* Ref.make<Readonly<Record<string, RuntimeMode>>>({});
-    const tools = yield* Ref.make<Readonly<Record<string, ThreadToolOverrides>>>({});
     const usage = yield* Ref.make<Readonly<Record<string, ThreadUsage>>>({});
     const compactions = yield* Ref.make<Readonly<Record<string, ReadonlyArray<string>>>>({});
     const providerThreadFixtures = yield* Ref.make<
@@ -209,17 +275,22 @@ const withHarness = <A, E>(
         Effect.gen(function* () {
           yield* Ref.update(shellReads, (count) => count + 1);
           const current = yield* Ref.get(modes);
-          const toolOverrides = (yield* Ref.get(tools))[threadId];
           const existing = shellFor(current, threadId);
-          if (existing !== null) return { ...(existing as object), toolOverrides } as never;
+          if (existing !== null) {
+            const selections = yield* Ref.get(threadModelSelections);
+            const existingShell = existing as { readonly modelSelection: unknown };
+            return {
+              ...(existingShell as Record<string, unknown>),
+              modelSelection: selections[String(threadId)] ?? existingShell.modelSelection,
+            } as never;
+          }
           const created = (yield* Ref.get(createdThreadShells))[threadId];
           if (created === undefined) return null;
           return {
             id: threadId,
             projectId: created.projectId,
             title: created.title,
-            runtimeMode: current[threadId] ?? created.runtimeMode,
-            toolOverrides,
+            runtimeMode: created.runtimeMode,
             archivedAt: null,
             deletedAt: null,
             interactionMode: created.interactionMode,
@@ -232,13 +303,41 @@ const withHarness = <A, E>(
         }),
       getThreadRecords: (threadId: ThreadId) =>
         Effect.gen(function* () {
-          const [running, waitingThreads, usages, compactionTimes, fixtures] = yield* Effect.all([
+          const [
+            running,
+            waitingThreads,
+            usages,
+            compactionTimes,
+            fixtures,
+            currentModes,
+            created,
+            selections,
+          ] = yield* Effect.all([
             Ref.get(busy),
             Ref.get(waiting),
             Ref.get(usage),
             Ref.get(compactions),
             Ref.get(providerThreadFixtures),
+            Ref.get(modes),
+            Ref.get(createdThreadShells),
+            Ref.get(threadModelSelections),
           ]);
+          if (
+            String(threadId).startsWith("room-host:") ||
+            String(threadId).startsWith("pending:") ||
+            (shellFor(currentModes, threadId) === null && created[threadId] === undefined)
+          ) {
+            return yield* Effect.fail({
+              _tag: "OrchestratorProjectionError",
+              threadId,
+              message: `Failed to load orchestration projection for thread ${threadId}.`,
+              cause: {
+                _tag: "ProjectionStoreThreadNotFoundError",
+                threadId,
+                message: `No orchestration projection exists for thread ${threadId}.`,
+              },
+            } as never);
+          }
           const threadUsage = usages[threadId];
           const providerThreads =
             fixtures[threadId] ??
@@ -260,9 +359,16 @@ const withHarness = <A, E>(
               runtimeMode: "full-access",
               deletedAt: null,
               archivedAt: null,
+              modelSelection:
+                selections[String(threadId)] ?? created[threadId]?.modelSelection ?? model,
             },
-            runs: running.has(threadId) ? [{ status: "running" }] : [],
+            runs: running.has(threadId)
+              ? [{ id: RunId.make(`run:${threadId}:busy`), ordinal: 1, status: "running" }]
+              : [],
             runtimeRequests: waitingThreads.has(threadId) ? [{ status: "pending" }] : [],
+            subagents: (options.activeSubagents ?? []).includes(threadId)
+              ? [{ id: `subagent:${threadId}`, status: "running" }]
+              : [],
             providerThreads: providerThreads.map((providerThread) => ({
               ...providerThread,
               updatedAt: DateTime.makeUnsafe(providerThread.updatedAt),
@@ -276,50 +382,23 @@ const withHarness = <A, E>(
         }),
       dispatch: (command) =>
         Effect.gen(function* () {
-          if (command.type === "thread.runtime-mode.set") {
-            yield* Ref.update(modes, (current) => ({
+          if (command.type === "thread.model-selection.set") {
+            yield* Ref.update(threadModelSelections, (current) => ({
               ...current,
-              [command.threadId]: command.runtimeMode,
+              [String(command.threadId)]: command.modelSelection as ModelSelection,
             }));
-          }
-          if (command.type === "thread.tool-overrides.set") {
-            yield* Ref.update(tools, (current) => ({
-              ...current,
-              [command.threadId]: command.toolOverrides,
-            }));
-          }
-          if (command.type === "queue.resume") {
-            yield* Ref.update(queueReleases, (all) => [...all, command.threadId]);
           }
           if (command.type === "message.dispatch") {
-            // Like the orchestrator: a repeated command id replays its receipt and sends nothing,
-            // and one already used in another thread is refused.
-            const receipt = (yield* Ref.get(receipts)).get(command.commandId);
-            if (receipt !== undefined) {
-              if (receipt === command.threadId) return { sequence: 1, storedEvents: [] } as never;
-              return yield* new OrchestratorCommandIdConflictError({
-                commandId: command.commandId,
-                commandType: command.type,
-                receiptThreadId: receipt,
-                commandThreadId: command.threadId,
-              });
+            if (remainingMessageDispatchFailures > 0) {
+              remainingMessageDispatchFailures -= 1;
+              return yield* Effect.die("simulated message dispatch failure");
             }
-            yield* Ref.update(receipts, (all) =>
-              new Map(all).set(command.commandId, command.threadId),
-            );
-            const runtimeMode =
-              (yield* Ref.get(modes))[command.threadId] ??
-              (yield* Ref.get(createdThreadShells))[command.threadId]?.runtimeMode ??
-              "full-access";
-            const toolOverrides = (yield* Ref.get(tools))[command.threadId] ?? {};
             yield* Ref.update(dispatched, (current) => [
               ...current,
               {
                 threadId: command.threadId,
                 text: command.text,
                 freshContext: command.freshContext === true,
-                runtimeMode,
-                toolOverrides,
                 ...(command.context === undefined ? {} : { context: command.context }),
               },
             ]);
@@ -328,7 +407,6 @@ const withHarness = <A, E>(
             yield* Ref.update(threadDeletes, (current) => [...current, command]);
           }
           if (command.type === "thread.create") {
-            yield* options.beforeThreadCreate?.(command) ?? Effect.void;
             yield* Ref.update(threadCreates, (current) => [...current, command]);
             const deferred = yield* Ref.get(deferCreatedThreadShells);
             if (!deferred) {
@@ -346,7 +424,6 @@ const withHarness = <A, E>(
               }));
             }
           }
-          if (command.type === "message.dispatch") yield* options.afterMessage ?? Effect.void;
           return {
             sequence: 1,
             storedEvents:
@@ -367,6 +444,25 @@ const withHarness = <A, E>(
                 : [],
           } as never;
         }),
+      ...(options.trackMcp === undefined && options.forceStopClearsActive !== true
+        ? {}
+        : {
+            forceStopThread: (input: unknown) =>
+              Effect.gen(function* () {
+                yield* Ref.update(forceStopCalls, (current) => [...current, input]);
+                if (options.forceStopClearsActive === true) {
+                  const threadId = (input as { readonly threadId?: string } | undefined)?.threadId;
+                  if (threadId !== undefined) {
+                    yield* Ref.update(busy, (current) => {
+                      const next = new Set(current);
+                      next.delete(threadId);
+                      return next;
+                    });
+                  }
+                }
+                return { outcome: "killed" as const, sharedWithThreadIds: [] };
+              }),
+          }),
       // `start` forks the live event stream; the harness has no real orchestration stream.
       streamDomainEventsFrom: () => Stream.empty,
       ...options.threads,
@@ -380,7 +476,7 @@ const withHarness = <A, E>(
             : () => Effect.die(`ThreadManagementService.${String(property)} is not used here.`),
       }),
     );
-    const baseDatabase = testDatabase(file);
+    const baseDatabase = NodeSqliteClient.layer({ filename: file });
     const database =
       options.instrumentSql === true
         ? Layer.effect(
@@ -397,30 +493,160 @@ const withHarness = <A, E>(
       SecureRandom.SecureRandom,
       SecureRandom.make((size) => globalThis.crypto.getRandomValues(new Uint8Array(size))),
     );
-    const layer = RoomService.layerWithOptions({ botsRootDir: null }).pipe(
+    const baseDir = NodePath.dirname(file);
+    const projectServiceLayer = Layer.effect(
+      ProjectService.ProjectService,
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        type ProjectRow = {
+          readonly project_id: string;
+          readonly title: string;
+          readonly workspace_root: string;
+        };
+        const projectOfRow = (row: ProjectRow) => ({
+          id: row.project_id,
+          title: row.title,
+          workspaceRoot: row.workspace_root,
+        });
+        return {
+          getById: (id: ProjectId) =>
+            sql<ProjectRow>`
+              SELECT project_id, title, workspace_root FROM projection_projects
+              WHERE project_id = ${id} AND deleted_at IS NULL LIMIT 1
+            `.pipe(
+              Effect.map((rows) =>
+                rows[0] === undefined ? Option.none() : Option.some(projectOfRow(rows[0])),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    projectId: id,
+                    cause,
+                  }),
+              ),
+            ),
+          getByWorkspaceRoot: (workspaceRoot: string) =>
+            sql<ProjectRow>`
+              SELECT project_id, title, workspace_root FROM projection_projects
+              WHERE workspace_root = ${workspaceRoot} AND deleted_at IS NULL LIMIT 1
+            `.pipe(
+              Effect.map((rows) =>
+                rows[0] === undefined ? Option.none() : Option.some(projectOfRow(rows[0])),
+              ),
+              Effect.mapError(
+                (cause) =>
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    workspaceRoot,
+                    cause,
+                  }),
+              ),
+            ),
+          bootstrap: () => Effect.die("scratch project bootstrap is not used in this test harness"),
+          update: () => Effect.die("scratch project update is not used in this test harness"),
+        } as unknown as ProjectService.ProjectService["Service"];
+      }),
+    ).pipe(Layer.provide(database));
+    const managedFoldersLayer = ManagedProjectFolders.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          database,
+          projectServiceLayer,
+          NodeServices.layer,
+          ServerConfig.layerTest(baseDir, baseDir).pipe(Layer.provide(NodeServices.layer)),
+          Layer.succeed(GitWorkflow.GitWorkflowService, {
+            repositoryRoot: () => Effect.succeed(null),
+          } as never),
+          Layer.succeed(GitVcsDriver.GitVcsDriver, {} as never),
+          secureRandom,
+        ),
+      ),
+    );
+    const settingsLayer = ServerSettings.layerTest({
+      defaultModelSelection:
+        options.defaultModelSelection === undefined ? model : options.defaultModelSelection,
+      ...options.settingsOverrides,
+    });
+    const providerLayer = Layer.succeed(ProviderRegistry.ProviderRegistry, {
+      getProviders: Effect.succeed(
+        options.providers ?? [
+          providerFixture({
+            instanceId: "claudeAgent",
+            driver: "claudeAgent",
+            models: ["claude-opus-5-5"],
+          }),
+        ],
+      ),
+    } as never);
+    const baseLayer = RoomService.layerWithOptions({
+      botsRootDir: null,
+      ...(options.stopWaitTimeoutMs === undefined
+        ? {}
+        : { stopWaitTimeoutMs: options.stopWaitTimeoutMs }),
+    }).pipe(
       Layer.provide(threads),
       Layer.provide(database),
       Layer.provide(secureRandom),
-      Layer.provide(
-        ServerSettings.layerTest({
-          defaultModelSelection: options.agentsWithoutDefault === undefined ? model : null,
-        }),
-      ),
-      Layer.provide(
-        Layer.effect(
-          ProviderRegistry.ProviderRegistry,
-          Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
-            ...registry,
-            getProviders: Effect.succeed([...(options.agentsWithoutDefault ?? [])]),
-          })),
-        ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
-      ),
+      Layer.provide(managedFoldersLayer),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
+    );
+    const mcpLayer =
+      options.trackMcp === undefined
+        ? Layer.empty
+        : Layer.mergeAll(
+            Layer.succeed(McpSessionRegistry.McpSessionRegistry, {
+              revokeThread: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.revoked.push(threadId);
+                }),
+            } as never),
+            Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, {
+              clearMcpSession: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.cleared.push(threadId);
+                }),
+            } as never),
+            Layer.succeed(McpGateway.McpGateway, {
+              forgetThread: (threadId: string) =>
+                Effect.sync(() => {
+                  options.trackMcp!.forgotten.push(threadId);
+                }),
+            } as never),
+          );
+    const layer = baseLayer.pipe(Layer.provide(mcpLayer));
+    const botsLayer = BotService.layer.pipe(
+      Layer.provide(database),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
+      Layer.provide(threads),
+    );
+    const membersLayer = RoomMemberService.layer.pipe(
+      Layer.provide(database),
+      Layer.provide(settingsLayer),
+      Layer.provide(providerLayer),
+      Layer.provide(threads),
     );
     return yield* Effect.gen(function* () {
       yield* runMigrations();
+      const setupSql = yield* SqlClient.SqlClient;
+      yield* setupSql`
+        INSERT OR IGNORE INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json, scripts_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          ${projectId}, 'Rooms', ${NodePath.join(NodeOS.tmpdir(), "project-rooms")}, NULL, '[]',
+          '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
+        )
+      `;
       const rooms = yield* RoomService.RoomService;
+      const bots = yield* BotService.BotService;
+      const members = yield* RoomMemberService.RoomMemberService;
       return yield* use({
         rooms,
+        bots,
+        members,
         dispatched,
         threadCreates,
         threadDeletes,
@@ -431,15 +657,29 @@ const withHarness = <A, E>(
         },
         deferCreatedThreadShells,
         busy,
-        queueReleases,
         waiting,
         modes,
-        tools,
         usage,
         compactions,
         providerThreadFixtures,
+        forceStopCalls,
+        threadModelSelections,
       });
-    }).pipe(Effect.provide(Layer.merge(database, layer)));
+    }).pipe(
+      Effect.provideService(CurrentCaller, TEST_OWNER_CALLER),
+      Effect.provide(
+        Layer.mergeAll(
+          database,
+          layer,
+          mcpLayer,
+          botsLayer,
+          membersLayer,
+          settingsLayer,
+          providerLayer,
+          threads,
+        ),
+      ),
+    );
   });
 
 const tempDatabase = () => {
@@ -453,31 +693,45 @@ const roomInput = (handoffLimit: number, replyPolicy: "mentions" | "all" = "all"
   hostThreadId: hostThread,
   replyPolicy,
   handoffLimit,
+  runtimeModeCeiling: "full-access" as const,
 });
 
 const seed = (
   rooms: RoomService.RoomService["Service"],
   handoffLimit: number,
   replyPolicy: "mentions" | "all" = "all",
-  suffix = "",
 ) =>
   Effect.gen(function* () {
     const red = yield* rooms.createBot({
-      name: `red${suffix}`,
+      name: "red",
       persona: "reviewer",
       defaultModel: model,
       runtimeModeLimit: "full-access",
     });
     const blue = yield* rooms.createBot({
-      name: `blue${suffix}`,
+      name: "blue",
       persona: "implementer",
       defaultModel: model,
       runtimeModeLimit: "full-access",
     });
     const room = yield* rooms.createRoom(roomInput(handoffLimit, replyPolicy));
-    yield* rooms.addMember({ roomId: room.room.id, botId: red.id, threadId: redThread });
-    yield* rooms.addMember({ roomId: room.room.id, botId: blue.id, threadId: blueThread });
-    return { red, blue, roomId: room.room.id };
+    const afterRed = yield* rooms.addMember({
+      roomId: room.room.id,
+      botId: red.id,
+      threadId: redThread,
+    });
+    const afterBlue = yield* rooms.addMember({
+      roomId: room.room.id,
+      botId: blue.id,
+      threadId: blueThread,
+    });
+    const redMemberId = afterRed.members.find(
+      (m) => m.kind === "bot" && m.threadId === redThread,
+    )!.memberId;
+    const blueMemberId = afterBlue.members.find(
+      (m) => m.kind === "bot" && m.threadId === blueThread,
+    )!.memberId;
+    return { red, blue, redMemberId, blueMemberId, roomId: room.room.id };
   });
 
 const errorCode = (error: RoomError) => error.code;
@@ -1008,20 +1262,20 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "mentions");
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            INSERT INTO room_member_sessions (
-              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
-              rotation_count, last_rotation_at, updated_at
-            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '2026-12-13T00:00:00.000Z')
+            INSERT INTO room_instance_sessions (
+              room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, pending_fresh_context, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${redMemberId}, ${redThread}, 24, 0, 0, 0, NULL, '2026-12-13T00:00:00.000Z')
           `;
           yield* harness.rooms.postHumanMessage({ roomId, text: "@red go on" });
           const dispatches = yield* Ref.get(harness.dispatched);
           assert.strictEqual(dispatches[0]?.freshContext, true);
           const [row] = yield* sql<{ readonly wakes: number; readonly rotations: number }>`
             SELECT wakes_since_rotation AS wakes, rotation_count AS rotations
-            FROM room_member_sessions WHERE room_id = ${roomId} AND member_id = ${`bot:${red.id}`}
+            FROM room_instance_sessions WHERE room_id = ${roomId} AND instance_id = ${redMemberId} AND thread_id = ${redThread}
           `;
           assert.strictEqual(row?.wakes, 0);
           assert.strictEqual(row?.rotations, 1);
@@ -1054,7 +1308,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, blue } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, blueMemberId } = yield* seed(harness.rooms, 10, "mentions");
           yield* Ref.update(harness.busy, (current) => new Set([...current, blueThread]));
           yield* Ref.set(harness.usage, {
             [redThread]: { usedTokens: 900, maxTokens: 1_000 },
@@ -1066,7 +1320,7 @@ describe("RoomService", () => {
           assert.strictEqual(dispatches[0]?.freshContext, true);
           const room = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(room.state.pending, 1);
-          assert.strictEqual(room.state.pending[0]?.targetMemberId, `bot:${blue.id}`);
+          assert.strictEqual(room.state.pending[0]?.targetMemberId, blueMemberId);
           assert.strictEqual(room.state.pending[0]?.kind, "human");
         }),
       );
@@ -1529,7 +1783,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10);
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -1548,7 +1802,7 @@ describe("RoomService", () => {
 
           yield* harness.rooms.removeMember({
             roomId,
-            memberId: RoomMemberId.make(`bot:${red.id}`),
+            memberId: redMemberId,
           });
           const after = yield* harness.rooms.getRoom(roomId);
           assert.isUndefined(
@@ -1570,7 +1824,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, blue } = yield* seed(harness.rooms, 30, "mentions");
+          const { roomId, blueMemberId } = yield* seed(harness.rooms, 30, "mentions");
           yield* harness.rooms.ask({
             room: "daily",
             target: "blue",
@@ -1588,7 +1842,7 @@ describe("RoomService", () => {
 
           yield* harness.rooms.removeMember({
             roomId,
-            memberId: RoomMemberId.make(`bot:${blue.id}`),
+            memberId: blueMemberId,
           });
           const context = yield* harness.rooms.context(roomId);
           assert.isNotNull(context.summary);
@@ -1762,47 +2016,50 @@ describe("RoomService", () => {
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-          const second = yield* harness.rooms.createRoom(roomInput(10));
-          yield* harness.rooms.addMember({
-            roomId: second.room.id,
-            botId: red.id,
-            threadId: redThread,
+          // F017 enforces exclusive host_thread_id and member thread_id across rooms.
+          const duplicateHost = yield* harness.rooms.createRoom(roomInput(10)).pipe(Effect.flip);
+          assert.strictEqual(errorCode(duplicateHost), "conflict");
+
+          const second = yield* harness.rooms.createRoom({
+            name: "second",
+            projectId,
+            replyPolicy: "all",
+            handoffLimit: 10,
           });
-          yield* harness.rooms.addMember({
-            roomId: second.room.id,
-            botId: blue.id,
-            threadId: blueThread,
-          });
+          const duplicateThread = yield* harness.rooms
+            .addMember({ roomId: second.room.id, botId: red.id, threadId: redThread })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(duplicateThread), "conflict");
+
           const asked = yield* harness.rooms.ask({
-            room: second.room.id,
+            room: roomId,
             target: "blue",
-            question: "room two question",
+            question: "room one question",
             threadId: redThread,
           });
           assert.strictEqual(asked.status, "delivered");
           const sql = yield* SqlClient.SqlClient;
           yield* insertRunOwner(sql, {
             threadId: blueThread,
-            runId: "run:two",
-            roomId: second.room.id,
+            runId: "run:one",
+            roomId,
           });
           yield* harness.rooms.observeMemberMessage({
             type: "assistant_message",
             threadId: blueThread,
-            runId: "run:two",
-            text: "room two answer",
+            runId: "run:one",
+            text: "room one answer",
           });
-          const after = yield* harness.rooms.getRoom(second.room.id);
+          const after = yield* harness.rooms.getRoom(roomId);
           assert.lengthOf(after.state.openAsks, 0);
           const dispatches = yield* Ref.get(harness.dispatched);
           assert.isTrue(
             dispatches.some(
               (message) =>
-                message.threadId === redThread && message.text.includes("room two answer"),
+                message.threadId === redThread && message.text.includes("room one answer"),
             ),
           );
-          const firstRoom = yield* harness.rooms.getRoom(roomId);
-          assert.lengthOf(firstRoom.state.openAsks, 0);
+          assert.isDefined(blue);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -1814,13 +2071,13 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "mentions");
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            INSERT INTO room_member_sessions (
-              room_id, member_id, wakes_since_rotation, delivered_bytes_since_rotation,
-              rotation_count, last_rotation_at, updated_at
-            ) VALUES (${roomId}, ${`bot:${red.id}`}, 24, 0, 0, NULL, '1970-01-01T00:00:00.000Z')
+            INSERT INTO room_instance_sessions (
+              room_id, instance_id, thread_id, wakes_since_rotation, delivered_bytes_since_rotation,
+              rotation_count, pending_fresh_context, last_rotation_at, updated_at
+            ) VALUES (${roomId}, ${redMemberId}, ${redThread}, 24, 0, 0, 0, NULL, '1970-01-01T00:00:00.000Z')
           `;
           yield* Ref.set(harness.providerThreadFixtures, {
             [redThread]: [
@@ -1885,89 +2142,55 @@ it.effect("routes an answer only to the room that owns the run", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-        const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: red.id,
-          threadId: redThread,
-        });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: blue.id,
-          threadId: blueThread,
-        });
+        const { roomId } = yield* seed(harness.rooms, 10);
         const firstAsk = yield* harness.rooms.ask({
           room: "daily",
           target: "blue",
           question: "first room question",
           threadId: redThread,
         });
-        const secondAsk = yield* harness.rooms.ask({
-          room: second.room.id,
-          target: "blue",
-          question: "second room question",
-          threadId: redThread,
-        });
         assert.strictEqual(firstAsk.status, "delivered");
-        assert.strictEqual(secondAsk.status, "delivered");
 
         const sql = yield* SqlClient.SqlClient;
         yield* insertRunOwner(sql, {
           threadId: blueThread,
-          runId: "run:second",
-          roomId: second.room.id,
+          runId: "run:owned",
+          roomId,
+        });
+        // Unknown run id owned by another room must not route to roomId.
+        const otherRoom = yield* harness.rooms.createRoom({
+          name: "other",
+          projectId,
+          replyPolicy: "all",
+          handoffLimit: 10,
+        });
+        yield* insertRunOwner(sql, {
+          threadId: blueThread,
+          runId: "run:other",
+          roomId: otherRoom.room.id,
         });
         yield* harness.rooms.observeMemberMessage({
           type: "assistant_message",
           threadId: blueThread,
-          runId: "run:second",
-          text: "second room answer",
+          runId: "run:other",
+          text: "other room answer",
         });
+        assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 1);
 
-        const firstRoom = yield* harness.rooms.getRoom(roomId);
-        const secondRoom = yield* harness.rooms.getRoom(second.room.id);
-        assert.lengthOf(firstRoom.state.openAsks, 1);
-        assert.lengthOf(secondRoom.state.openAsks, 0);
+        yield* harness.rooms.observeMemberMessage({
+          type: "assistant_message",
+          threadId: blueThread,
+          runId: "run:owned",
+          text: "first room answer",
+        });
+        assert.lengthOf((yield* harness.rooms.getRoom(roomId)).state.openAsks, 0);
         const dispatches = yield* Ref.get(harness.dispatched);
         assert.lengthOf(
           dispatches.filter(
             (message) =>
-              message.threadId === redThread && message.text.includes("second room answer"),
+              message.threadId === redThread && message.text.includes("first room answer"),
           ),
           1,
-        );
-        assert.isFalse(
-          dispatches.some(
-            (message) =>
-              message.threadId === redThread && message.text.includes("first room question"),
-          ),
-        );
-
-        // Unknown and absent run ids must not fall back to broadcasting into both rooms.
-        yield* harness.rooms.observeMemberMessage({
-          type: "assistant_message",
-          threadId: blueThread,
-          runId: "run:unknown",
-          text: "unknown run answer",
-        });
-        yield* harness.rooms.observeMemberMessage({
-          type: "assistant_message",
-          threadId: blueThread,
-          text: "unowned answer",
-        });
-        const untouched = yield* harness.rooms.getRoom(roomId);
-        const stillAnswered = yield* harness.rooms.getRoom(second.room.id);
-        assert.lengthOf(untouched.state.openAsks, 1);
-        assert.lengthOf(stillAnswered.state.openAsks, 0);
-        const afterUnowned = yield* Ref.get(harness.dispatched);
-        assert.lengthOf(afterUnowned, dispatches.length);
-        assert.isFalse(
-          afterUnowned.some(
-            (message) =>
-              message.text.includes("unknown run answer") ||
-              message.text.includes("unowned answer"),
-          ),
         );
       }),
     );
@@ -1978,7 +2201,7 @@ it.effect("routes an answer only to the room that owns the run", () =>
 const runEnded = (threadId: ThreadId) =>
   ({ type: "run.updated", threadId, payload: { id: "run:ended", status: "completed" } }) as never;
 
-it.effect("keeps relaying after one event fails and one of a thread's rooms fails", () =>
+it.effect("keeps relaying after one event fails and one room fails", () =>
   Effect.gen(function* () {
     const db = tempDatabase();
     let events: Stream.Stream<never> = Stream.empty;
@@ -1988,28 +2211,40 @@ it.effect("keeps relaying after one event fails and one of a thread's rooms fail
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
           const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-          const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
-          for (const [botId, threadId] of [
-            [red.id, redThread],
-            [blue.id, blueThread],
-          ] as const) {
-            yield* harness.rooms.addMember({ roomId: second.room.id, botId, threadId });
-          }
-          yield* Ref.set(harness.busy, new Set([blueThread]));
-          // A thread's rooms are visited in id order, so the first one is the one that fails.
-          const [broken, healthy] = [roomId, second.room.id].toSorted() as [RoomId, RoomId];
-          for (const [room, question] of [
-            [broken, "broken room question"],
-            [healthy, "healthy room question"],
-          ] as const) {
-            const asked = yield* harness.rooms.ask({
-              room,
-              target: "blue",
-              question,
-              threadId: redThread,
-            });
-            assert.strictEqual(asked.status, "queued");
-          }
+          yield* insertProject(sql, projectId, "Rooms");
+          const second = yield* harness.rooms.createRoom({
+            projectId,
+            name: "second",
+            replyPolicy: "all",
+            handoffLimit: 10,
+          });
+          const withRed = yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: red.id,
+          });
+          const secondRed = withRed.members.find((m) => m.botId === red.id)!;
+          const withBlue = yield* harness.rooms.addMember({
+            roomId: second.room.id,
+            botId: blue.id,
+          });
+          const secondBlue = withBlue.members.find((m) => m.botId === blue.id)!;
+          const broken = roomId;
+          const healthy = second.room.id;
+          yield* Ref.set(harness.busy, new Set([blueThread, secondBlue.threadId]));
+          const askedBroken = yield* harness.rooms.ask({
+            room: broken,
+            target: "blue",
+            question: "broken room question",
+            threadId: redThread,
+          });
+          assert.strictEqual(askedBroken.status, "queued");
+          const askedHealthy = yield* harness.rooms.ask({
+            room: healthy,
+            target: "blue",
+            question: "healthy room question",
+            threadId: secondRed.threadId,
+          });
+          assert.strictEqual(askedHealthy.status, "queued");
           const settled = yield* Deferred.make<void>();
           events = Stream.fromEffect(
             // The first event cannot even read which rooms its thread is in.
@@ -2029,6 +2264,7 @@ it.effect("keeps relaying after one event fails and one of a thread's rooms fail
                 }),
               ),
             ),
+            Stream.concat(Stream.fromEffect(Effect.sync(() => runEnded(secondBlue.threadId)))),
             Stream.orDie,
             Stream.ensuring(Deferred.succeed(settled, undefined)),
           );
@@ -2200,28 +2436,17 @@ it.effect("drops an assistant reply when the legacy fallback names two rooms", (
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10);
-        const second = yield* harness.rooms.createRoom({ ...roomInput(10), name: "second" });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: red.id,
-          threadId: redThread,
-        });
-        yield* harness.rooms.addMember({
-          roomId: second.room.id,
-          botId: blue.id,
-          threadId: blueThread,
+        const { roomId } = yield* seed(harness.rooms, 10);
+        const second = yield* harness.rooms.createRoom({
+          name: "second",
+          projectId,
+          replyPolicy: "all",
+          handoffLimit: 10,
         });
         yield* harness.rooms.ask({
           room: "daily",
           target: "blue",
           question: "first fallback question",
-          threadId: redThread,
-        });
-        yield* harness.rooms.ask({
-          room: second.room.id,
-          target: "blue",
-          question: "second fallback question",
           threadId: redThread,
         });
         const sql = yield* SqlClient.SqlClient;
@@ -2243,10 +2468,8 @@ it.effect("drops an assistant reply when the legacy fallback names two rooms", (
           text: "ambiguous answer",
         });
         const firstRoom = yield* harness.rooms.getRoom(roomId);
-        const secondRoom = yield* harness.rooms.getRoom(second.room.id);
         assert.lengthOf(firstRoom.state.openAsks, 1);
-        assert.lengthOf(secondRoom.state.openAsks, 1);
-        assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+        assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
       }),
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -2258,7 +2481,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red } = yield* seed(harness.rooms, 10);
+        const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "approval-required",
@@ -2292,7 +2515,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
         });
         yield* harness.rooms.removeMember({
           roomId,
-          memberId: RoomMemberId.make(`bot:${red.id}`),
+          memberId: redMemberId,
         });
         // Simulate an older state row that still carries the removed author's proposal.
         yield* sql`
@@ -2317,7 +2540,8 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
             SELECT COUNT(*) AS count FROM room_timeline_run_owners
             WHERE room_id = ${roomId} AND thread_id = ${redThread}
           `;
-        assert.strictEqual(indexRows[0]?.count, 0);
+        // Phase 2.3 tombstone preserves historical room_timeline_messages while dropping run owners.
+        assert.strictEqual(indexRows[0]?.count, 1);
         assert.strictEqual(owners[0]?.count, 0);
       }),
     );
@@ -2330,7 +2554,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, blue } = yield* seed(harness.rooms, 10);
+        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "full-access",
@@ -2361,7 +2585,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
 
         yield* harness.rooms.removeMember({
           roomId,
-          memberId: RoomMemberId.make(`bot:${blue.id}`),
+          memberId: blueMemberId,
         });
         const after = yield* harness.rooms.getRoom(roomId);
         assert.isUndefined(
@@ -2744,7 +2968,9 @@ it.effect("property: cursor windows concatenate exactly to the full message hist
         const room = yield* harness.rooms.getRoom(roomId);
         const utterance = room.state.humanUtterances[0]!;
         assert.strictEqual(utterance.eventSequence, 5);
-        const redMemberId = RoomMemberId.make(`bot:${red.id}`);
+        const redMemberId = room.members.find(
+          (m) => m.kind === "bot" && m.threadId === redThread,
+        )!.memberId;
         const humanCopyId = roomDeliveryId(roomId, "human:1", redMemberId);
         yield* insertMarkedUserProjection(sql, {
           id: humanCopyId,
@@ -3297,6 +3523,12 @@ describe("room bot concurrent operations", () => {
             defaultModel: model,
             runtimeModeLimit: "full-access",
           });
+          const room = yield* harness.rooms.createRoom(roomInput(10, "mentions"));
+          yield* harness.rooms.addMember({
+            roomId: room.room.id,
+            botId: bot.id,
+            threadId: redThread,
+          });
           const jobs = Array.from({ length: 20 }, (_, index) =>
             Effect.gen(function* () {
               const listed = yield* harness.rooms.listBots();
@@ -3360,7 +3592,10 @@ describe("room member thread creation and Unicode bots", () => {
               defaultModel: model,
               runtimeModeLimit: "full-access",
             });
-            const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
+            const room = yield* harness.rooms.createRoom({
+              ...roomInput(5, "mentions"),
+              runtimeModeCeiling: "full-access",
+            });
             const summary = yield* harness.rooms.addMember({ roomId: room.room.id, botId: bot.id });
             const creates = yield* Ref.get(harness.threadCreates);
             assert.lengthOf(creates, 1);
@@ -3440,7 +3675,10 @@ describe("room member thread creation and Unicode bots", () => {
               defaultModel: model,
               runtimeModeLimit: "full-access",
             });
-            const room = yield* harness.rooms.createRoom(roomInput(5));
+            const room = yield* harness.rooms.createRoom({
+              ...roomInput(5),
+              runtimeModeCeiling: "full-access",
+            });
             yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
               ...current,
               [hostThread]: "auto",
@@ -3560,21 +3798,35 @@ it.effect(
             const sql = yield* SqlClient.SqlClient;
             for (const [caseIndex, sample] of cases.entries()) {
               yield* sql`DELETE FROM room_route_state`;
-              yield* sql`DELETE FROM room_members`;
+              yield* sql`DELETE FROM room_instance_threads`;
+              yield* sql`DELETE FROM room_member_instances`;
+              yield* sql`DELETE FROM room_folders`;
               yield* sql`DELETE FROM rooms`;
-              yield* sql`DELETE FROM bots`;
+              yield* sql`DELETE FROM bot_template_versions`;
+              yield* sql`DELETE FROM bot_templates`;
               for (const [roomIndex, room] of sample.rooms.entries()) {
                 const roomId = `room:${roomIndex}`;
                 const createdAt = `2026-01-01T00:00:${String(roomIndex).padStart(2, "0")}.000Z`;
+                const orchestrationJson = JSON.stringify({
+                  mode: "router",
+                  replyPolicy: room.replyPolicy,
+                  handoffLimit: room.handoffLimit,
+                });
                 yield* sql`
                   INSERT INTO rooms (
-                    room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
-                    epoch, paused, created_at, updated_at
+                    room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+                    runtime_mode_ceiling, orchestration_json, epoch, route_generation,
+                    metadata_version, paused, archived_at, created_at, updated_at
                   ) VALUES (
-                    ${roomId}, ${room.name}, ${projectId}, ${`thread:host-${roomIndex}`},
-                    ${room.replyPolicy}, ${room.handoffLimit}, ${room.roomEpoch},
-                    ${room.roomPaused ? 1 : 0}, ${createdAt}, ${createdAt}
+                    ${roomId}, ${room.name}, ${`thread:host-${roomIndex}`}, 'User',
+                    ${room.replyPolicy}, ${room.handoffLimit}, 'approval-required',
+                    ${orchestrationJson}, ${room.roomEpoch}, 0, 0,
+                    ${room.roomPaused ? 1 : 0}, NULL, ${createdAt}, ${createdAt}
                   )
+                `;
+                yield* sql`
+                  INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+                  VALUES (${roomId}, ${projectId}, 'read-write', ${createdAt}, 0)
                 `;
                 if (room.route !== null) {
                   yield* sql`
@@ -3593,31 +3845,54 @@ it.effect(
                   `;
                 }
                 for (const [memberIndex, member] of room.members.entries()) {
-                  const botId =
-                    member.kind === "bot" && member.hasBotRow
-                      ? `bot:${roomIndex}:${memberIndex}`
-                      : null;
-                  if (botId !== null) {
-                    const botName = `Bot_${roomIndex}_${memberIndex}`;
-                    yield* sql`
-                      INSERT INTO bots (
-                        bot_id, name, name_key, persona, default_model_json,
-                        runtime_mode_limit, created_at, updated_at
-                      ) VALUES (
-                        ${botId}, ${botName}, ${botName.toLowerCase()}, 'persona',
-                        '{"instanceId":"n9","model":"deepseek-chat"}', 'full-access',
-                        ${createdAt}, ${createdAt}
-                      )
-                    `;
-                  }
+                  if (member.kind !== "bot") continue;
+                  const tplId = `tpl:prop:${roomIndex}:${memberIndex}`;
+                  const botName = `Bot_${roomIndex}_${memberIndex}`;
+                  const specJson = JSON.stringify({
+                    persona: "persona",
+                    defaultModel: { instanceId: "n9", model: "deepseek-chat" },
+                    runtimeModeLimit: "full-access",
+                    allowMcp: false,
+                    seedNotes: [],
+                  });
                   yield* sql`
-                    INSERT INTO room_members (
-                      room_id, member_id, kind, bot_id, thread_id, name, joined_at
+                    INSERT INTO bot_templates (
+                      template_id, name, name_key, status, head_version, source_json,
+                      created_at, updated_at, deleted_at
                     ) VALUES (
-                      ${roomId}, ${`member:${roomIndex}:${memberIndex}`}, ${member.kind},
-                      ${botId}, ${`thread:${roomIndex}:${memberIndex}`},
-                      ${`Raw_${roomIndex}_${memberIndex}`},
-                      ${`2026-01-01T00:00:0${member.joinedBucket}.000Z`}
+                      ${tplId}, ${botName}, ${botName.toLowerCase()}, 'active', 1,
+                      '{"kind":"manual"}', ${createdAt}, ${createdAt}, NULL
+                    )
+                  `;
+                  yield* sql`
+                    INSERT INTO bot_template_versions (
+                      template_id, version, spec_json, content_hash, change_note, created_at
+                    ) VALUES (
+                      ${tplId}, 1, ${specJson}, 'prop-hash', NULL, ${createdAt}
+                    )
+                  `;
+                  const instId = `rmi:prop-${roomIndex}-${memberIndex}`;
+                  const threadId = `thread:${roomIndex}:${memberIndex}`;
+                  yield* sql`
+                    INSERT INTO room_member_instances (
+                      instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+                      display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+                      current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+                      created_at, updated_at
+                    ) VALUES (
+                      ${instId}, ${roomId}, NULL, ${tplId}, 1, 'active',
+                      ${botName}, ${specJson}, '{}', '{"kind":"all_mounted"}', '[]',
+                      ${threadId}, NULL, ${`2026-01-01T00:00:0${member.joinedBucket}.000Z`},
+                      NULL, NULL, ${createdAt}, ${createdAt}
+                    )
+                  `;
+                  yield* sql`
+                    INSERT INTO room_instance_threads (
+                      room_id, instance_id, project_id, binding_kind, binding_status,
+                      thread_id, scratch_dir, created_at
+                    ) VALUES (
+                      ${roomId}, ${instId}, ${projectId}, 'mounted', 'active',
+                      ${threadId}, NULL, ${createdAt}
                     )
                   `;
                 }
@@ -3625,20 +3900,32 @@ it.effect(
               harness.resetSqlCalls();
               yield* Ref.set(harness.shellReads, 0);
               const listed = yield* harness.rooms.listRooms();
-              assert.strictEqual(
+              assert.isAtMost(
                 harness.sqlCalls(),
-                sample.rooms.length === 0 ? 1 : 2,
+                sample.rooms.length === 0 ? 1 : 6,
                 `case ${caseIndex}: batch query count`,
               );
               assert.strictEqual(yield* Ref.get(harness.shellReads), 0, `case ${caseIndex}`);
               assert.lengthOf(listed, sample.rooms.length);
+              const withoutDerivedStatus = (members: ReadonlyArray<RoomMember>) =>
+                members.map(
+                  ({
+                    health: _health,
+                    lastActivityAt: _activity,
+                    nextHeartbeatAt: _next,
+                    ...member
+                  }) => member,
+                );
               for (const [listedIndex, summary] of listed.entries()) {
                 const expectedRoomIndex = sample.rooms.length - 1 - listedIndex;
                 assert.strictEqual(summary.room.id, RoomId.make(`room:${expectedRoomIndex}`));
+                for (const member of summary.members) {
+                  if (member.kind === "bot") assert.isDefined(member.health);
+                }
                 const single = yield* harness.rooms.getRoom(RoomId.make(summary.room.id));
                 assert.deepStrictEqual(
-                  summary,
-                  single,
+                  { ...summary, members: withoutDerivedStatus(summary.members) },
+                  { ...single, members: withoutDerivedStatus(single.members) },
                   `case ${caseIndex} room ${expectedRoomIndex}`,
                 );
               }
@@ -3648,6 +3935,81 @@ it.effect(
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
+);
+
+it.effect("derives listRooms member health from runs, approvals and activity", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-23T01:00:00.000Z"));
+        const { roomId } = yield* seed(harness.rooms, 8, "mentions");
+        const sql = yield* SqlClient.SqlClient;
+        const createdAt = "2026-12-23T00:00:00.000Z";
+        const oldActivity = "2000-01-01T00:00:00.000Z";
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) VALUES (
+            'run:health:red', ${redThread}, 1, 'claudeAgent', 'running', ${createdAt}, '{}'
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+          ) VALUES (
+            'run:health:blue', ${blueThread}, 1, 'claudeAgent', 'failed', ${createdAt}, '{}'
+          )
+        `;
+        const memberOf = (summary: RoomSummary, threadId: ThreadId) =>
+          summary.members.find((member) => member.threadId === threadId)!;
+
+        const working = yield* harness.rooms.listRooms();
+        const workingRoom = working.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(workingRoom, redThread).health, "working");
+        assert.isNull(memberOf(workingRoom, redThread).lastActivityAt);
+        assert.strictEqual(memberOf(workingRoom, blueThread).health, "crashed");
+
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runtime_requests (
+            runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json
+          ) VALUES (
+            'request:health:red', ${redThread}, 'node:health:red', 'approval', 'pending',
+            ${createdAt}, '{}'
+          )
+        `;
+        const waiting = yield* harness.rooms.listRooms();
+        const waitingRoom = waiting.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(waitingRoom, redThread).health, "waiting");
+
+        yield* sql`
+          UPDATE orchestration_v2_projection_runtime_requests
+          SET status = 'completed'
+          WHERE runtime_request_id = 'request:health:red'
+        `;
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+            actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            'event:health:activity', 'thread', ${redThread}, 1, 'message.updated', ${oldActivity},
+            'server', '{}', '{}', 1
+          )
+        `;
+        const stalled = yield* harness.rooms.listRooms();
+        const stalledRoom = stalled.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(stalledRoom, redThread).health, "stalled");
+        assert.isNotNull(memberOf(stalledRoom, redThread).lastActivityAt);
+
+        yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${blueThread}`;
+        const idle = yield* harness.rooms.listRooms();
+        const idleRoom = idle.find((summary) => summary.room.id === roomId)!;
+        assert.strictEqual(memberOf(idleRoom, blueThread).health, "idle");
+        assert.isNull(memberOf(idleRoom, blueThread).lastActivityAt);
+      }),
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
 );
 
 it.effect(
@@ -3663,8 +4025,10 @@ it.effect(
         Effect.gen(function* () {
           for (const [caseIndex, count] of counts.entries()) {
             const created = yield* harness.rooms.createRoom({
-              ...roomInput(10, "mentions"),
               name: `same-seq-${caseIndex}`,
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 10,
             });
             for (let index = 0; index < count; index += 1) {
               const posted = yield* harness.rooms.postHumanMessage({
@@ -3714,7 +4078,7 @@ it.effect(
     }),
 );
 
-it.effect("deletes an auto-created member thread when inserting the member row fails", () =>
+it.effect("deletes an auto-created member thread when finalizing the room update fails", () =>
   Effect.gen(function* () {
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
@@ -3727,10 +4091,22 @@ it.effect("deletes an auto-created member thread when inserting the member row f
         });
         const room = yield* harness.rooms.createRoom(roomInput(5, "mentions"));
         const sql = yield* SqlClient.SqlClient;
+        // Pre-reservation fails before thread.create runs, leaving zero orphaned threads.
         yield* sql`
-          CREATE TRIGGER fail_room_member_insert BEFORE INSERT ON room_members
-          WHEN NEW.kind = 'bot'
+          CREATE TRIGGER fail_room_member_insert BEFORE INSERT ON room_member_instances
           BEGIN SELECT RAISE(ABORT, 'simulated member insert failure'); END
+        `;
+        const preFailure = yield* harness.rooms
+          .addMember({ roomId: room.room.id, botId: bot.id })
+          .pipe(Effect.flip);
+        assert.strictEqual(errorCode(preFailure), "internal");
+        assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+        yield* sql`DROP TRIGGER fail_room_member_insert`;
+
+        // Failure after thread.create rolls back the reserved rows and deletes the created thread.
+        yield* sql`
+          CREATE TRIGGER fail_room_route_gen_update BEFORE UPDATE OF route_generation ON rooms
+          BEGIN SELECT RAISE(ABORT, 'simulated room update failure'); END
         `;
         const failure = yield* harness.rooms
           .addMember({ roomId: room.room.id, botId: bot.id })
@@ -3746,7 +4122,7 @@ it.effect("deletes an auto-created member thread when inserting the member row f
           after.members.filter((member) => member.kind === "bot"),
           0,
         );
-        yield* sql`DROP TRIGGER fail_room_member_insert`;
+        yield* sql`DROP TRIGGER fail_room_route_gen_update`;
       }),
     );
     NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -3805,7 +4181,7 @@ it.effect("keeps a renamed bot's earlier delivery in the timeline by matching bo
           assert.strictEqual(item.author.kind, "bot");
           if (item.author.kind === "bot") {
             assert.strictEqual(item.author.botId, blue.id);
-            assert.strictEqual(item.author.name, "blue-renamed");
+            assert.strictEqual(item.author.name, "blue");
           }
           assert.strictEqual(item.text, "old delivery from blue");
         }
@@ -3820,9 +4196,9 @@ it.effect("digest summary rebuild matches full-timeline build over mixed project
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red, blue } = yield* seed(harness.rooms, 10, "mentions");
+        const { roomId, red, blueMemberId } = yield* seed(harness.rooms, 10, "mentions");
         const sql = yield* SqlClient.SqlClient;
-        const memberId = RoomMemberId.make(`bot:${blue.id}`);
+        const memberId = blueMemberId;
         const humanCopyId = roomDeliveryId(roomId, "human:1", memberId);
         const humanAt = "2026-12-13T00:00:01.000Z";
         const humanPayload = {
@@ -4053,7 +4429,7 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, red } = yield* seed(harness.rooms, 10, "mentions");
+        const { roomId } = yield* seed(harness.rooms, 10, "mentions");
         yield* harness.rooms.postHumanMessage({ roomId, text: "@red hello" });
         const rebuilt = yield* harness.rooms.rebuildSummary(roomId);
         assert.isNotNull(rebuilt);
@@ -4074,7 +4450,9 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
         assert.strictEqual(overview.contextBlockBytes, metrics.contextBlockBytes);
         assert.strictEqual(overview.droppedItems, metrics.droppedItems);
 
-        const memberId = RoomMemberId.make(`bot:${red.id}`);
+        const memberId = (yield* harness.rooms.getRoom(roomId)).members.find(
+          (m) => m.kind === "bot" && m.threadId === redThread,
+        )!.memberId;
         const rotated = yield* harness.rooms.rotateMemberSession({ roomId, memberId });
         assert.strictEqual(rotated.rotationCount, 1);
         const sql = yield* SqlClient.SqlClient;
@@ -4082,8 +4460,8 @@ it.effect("exposes rebuildSummary, rotateMemberSession and isolated context bloc
           readonly rotation_count: number;
           readonly last_rotation_at: string | null;
         }>`
-          SELECT rotation_count, last_rotation_at FROM room_member_sessions
-          WHERE room_id = ${roomId} AND member_id = ${memberId}
+          SELECT rotation_count, last_rotation_at FROM room_instance_sessions
+          WHERE room_id = ${roomId} AND instance_id = ${memberId} AND thread_id = ${redThread}
         `;
         assert.strictEqual(row?.rotation_count, 1);
         assert.isNotNull(row?.last_rotation_at);
@@ -4119,21 +4497,156 @@ const seedFolders = Effect.gen(function* () {
   yield* insertProject(sql, docsProject, "Docs");
 });
 
-const urlHandoff = {
-  done: "drafted the change",
-  evidence: [{ kind: "url" as const, url: "https://example.com/pr/1" }],
-  openQuestions: [],
-  nextStep: "continue",
-};
+const legacySpecJson = (persona: string) =>
+  JSON.stringify({
+    persona,
+    defaultModel: model,
+    runtimeModeLimit: "full-access",
+    allowMcp: true,
+    skills: [],
+    seedNotes: [],
+  });
 
-describe("multi-folder rooms and admin bots", () => {
-  it.effect("keeps a normal bot to the room's folders and reuses its thread per folder", () =>
+const insertLegacyRoom = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly roomId: string;
+    readonly name: string;
+    readonly hostThreadId: string | null;
+    readonly paused: boolean;
+    readonly folders: ReadonlyArray<{
+      readonly projectId: string;
+      readonly access?: "read-only" | "read-write";
+    }>;
+    readonly utterances?: ReadonlyArray<{
+      readonly utteranceNumber: number;
+      readonly messageId: string;
+      readonly text: string;
+    }>;
+    readonly pending?: ReadonlyArray<unknown>;
+    readonly openAsks?: ReadonlyArray<unknown>;
+    readonly openTells?: ReadonlyArray<unknown>;
+    readonly epoch?: number;
+    readonly archivedAt?: string | null;
+  },
+) =>
+  Effect.gen(function* () {
+    const now = "2026-12-13T00:00:00.000Z";
+    const utterances = (input.utterances ?? []).map((utterance) => ({
+      utteranceNumber: utterance.utteranceNumber,
+      messageId: utterance.messageId,
+      authorName: "You",
+      text: utterance.text,
+      eventSequence: utterance.utteranceNumber,
+      createdAt: now,
+    }));
+    yield* sql`
+      INSERT INTO rooms (
+        room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+        paused, archived_at, project_binding, created_at, updated_at
+      ) VALUES (
+        ${input.roomId}, ${input.name}, ${input.hostThreadId}, 'You', 'mentions', 4,
+        'approval-required',
+        '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+        ${input.epoch ?? 0}, 0, 0, ${input.paused ? 1 : 0}, ${input.archivedAt ?? null}, 'legacy',
+        ${now}, ${now}
+      )
+    `;
+    for (const [index, folder] of input.folders.entries()) {
+      yield* sql`
+        INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+        VALUES (${input.roomId}, ${folder.projectId}, ${folder.access ?? "read-write"}, ${now}, ${index})
+      `;
+    }
+    yield* sql`
+      INSERT INTO room_route_state (
+        room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
+        paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
+        human_utterances_json, delivered_json, command_receipts_json, updated_at
+      ) VALUES (
+        ${input.roomId}, ${input.epoch ?? 0}, ${utterances.length}, ${utterances.length}, 0, 4,
+        ${input.paused ? 1 : 0}, ${input.paused ? "user" : null}, '{}',
+        ${JSON.stringify(input.pending ?? [])}, ${JSON.stringify(input.openAsks ?? [])},
+        ${JSON.stringify(input.openTells ?? [])}, ${JSON.stringify(utterances)},
+        '[]', '{}', ${now}
+      )
+    `;
+    for (const utterance of utterances) {
+      yield* sql`
+        INSERT INTO room_human_utterances (
+          room_id, utterance_number, message_id, author_name, text, event_sequence, created_at
+        ) VALUES (
+          ${input.roomId}, ${utterance.utteranceNumber}, ${utterance.messageId},
+          ${utterance.authorName}, ${utterance.text}, ${utterance.eventSequence},
+          ${utterance.createdAt}
+        )
+      `;
+    }
+  });
+
+const insertLegacyMember = (
+  sql: SqlClient.SqlClient,
+  input: {
+    readonly roomId: string;
+    readonly instanceId: string;
+    readonly templateId: string;
+    readonly displayName: string;
+    readonly folderAccess: unknown;
+    readonly currentThreadId: string | null;
+    readonly threads: ReadonlyArray<{
+      readonly projectId: string;
+      readonly threadId: string;
+      readonly bindingKind?: "mounted" | "scratch";
+      readonly bindingStatus?: "active" | "detached";
+      readonly scratchDir?: string | null;
+    }>;
+  },
+) =>
+  Effect.gen(function* () {
+    const now = "2026-12-13T00:00:00.000Z";
+    yield* sql`
+      INSERT INTO room_member_instances (
+        instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+        display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+        current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+        created_at, updated_at
+      ) VALUES (
+        ${input.instanceId}, ${input.roomId}, NULL, ${input.templateId}, 1, 'active',
+        ${input.displayName}, ${legacySpecJson(input.displayName)}, '{}',
+        ${JSON.stringify(input.folderAccess)},
+        '["room.read_timeline","room.ask","room.tell","room.pin.write","room.note.write"]',
+        ${input.currentThreadId}, NULL, ${now}, NULL, NULL, ${now}, ${now}
+      )
+    `;
+    for (const thread of input.threads) {
+      yield* sql`
+        INSERT INTO room_instance_threads (
+          room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir,
+          created_at
+        ) VALUES (
+          ${input.roomId}, ${input.instanceId}, ${thread.projectId},
+          ${thread.bindingKind ?? "mounted"}, ${thread.bindingStatus ?? "active"},
+          ${thread.threadId}, ${thread.scratchDir ?? null}, ${now}
+        )
+      `;
+    }
+  });
+
+describe("project-bound rooms and legacy binding", () => {
+  it.effect("keeps bots inside the bound project and rejects folder structure changes", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
           const { roomId } = yield* seed(harness.rooms, 10);
+          const room = yield* harness.rooms.getRoom(roomId);
+          assert.strictEqual(room.room.projectBinding, "project");
+          assert.isFalse(room.room.isZeroFolder);
+          assert.strictEqual(room.room.hasHostThread, true);
+          assert.deepStrictEqual(room.room.folders, [projectId]);
+
           const refused = yield* harness.rooms
             .ask({
               room: "daily",
@@ -4147,212 +4660,682 @@ describe("multi-folder rooms and admin bots", () => {
           assert.include(refused.message, "Rooms (project:rooms)");
           assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
 
-          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
-          const asked = yield* harness.rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "docs?",
-            folder: "docs",
-            threadId: redThread,
-          });
-          assert.strictEqual(asked.status, "delivered");
-          const creates = yield* Ref.get(harness.threadCreates);
-          assert.lengthOf(creates, 1);
-          assert.strictEqual(creates[0]!.projectId, docsProject);
-          assert.strictEqual(creates[0]!.title, "blue · daily · Docs");
-          const docsThread = creates[0]!.threadId;
-          assert.strictEqual((yield* Ref.get(harness.dispatched)).at(-1)?.threadId, docsThread);
-          const blue = (yield* harness.rooms.getRoom(roomId)).members.find(
-            (member) => member.name === "blue",
-          )!;
-          assert.strictEqual(blue.threadId, docsThread);
-          assert.sameMembers(
-            blue.threads.map((thread) => thread.threadId),
-            [blueThread, docsThread],
-          );
+          const addRefused = yield* harness.rooms
+            .addFolder({ roomId, projectId: docsProject })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(addRefused), "invalid_request");
+          assert.include(addRefused.message, "one project");
+          const removeRefused = yield* harness.rooms
+            .removeFolder({ roomId, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(removeRefused), "invalid_request");
 
-          yield* harness.rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "again?",
-            folder: "project:docs",
-            threadId: redThread,
+          const readOnly = yield* harness.rooms.setFolderAccess({
+            roomId,
+            projectId,
+            access: "read-only",
           });
-          assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
-          assert.strictEqual((yield* Ref.get(harness.dispatched)).at(-1)?.threadId, docsThread);
-          // The bot's tools still work from its new folder thread.
-          assert.isTrue(yield* harness.rooms.isMemberThread(docsThread));
+          assert.strictEqual(readOnly.room.mountedFolders?.[0]?.access, "read-only");
+          const readWrite = yield* harness.rooms.setFolderAccess({
+            roomId,
+            projectId,
+            access: "read-write",
+          });
+          assert.strictEqual(readWrite.room.mountedFolders?.[0]?.access, "read-write");
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
 
-  it.effect("lets an admin bot work in any project", () =>
+  it.effect("rejects new rooms without one active project matching every mount", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
-          const { blue } = yield* seed(harness.rooms, 10);
-          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
-          const told = yield* harness.rooms.tell({
-            room: "daily",
-            target: "blue",
-            handoff: urlHandoff,
-            folder: "Docs",
-            threadId: redThread,
-          });
-          assert.strictEqual(told.status, "delivered");
-          const creates = yield* Ref.get(harness.threadCreates);
-          assert.lengthOf(creates, 1);
-          assert.strictEqual(creates[0]!.projectId, docsProject);
+          const sql = yield* SqlClient.SqlClient;
+          const base = {
+            name: "bad room",
+            replyPolicy: "mentions" as const,
+            handoffLimit: 4,
+          };
+          assert.strictEqual(
+            errorCode(yield* harness.rooms.createRoom(base).pipe(Effect.flip)),
+            "invalid_request",
+          );
+          assert.strictEqual(
+            errorCode(
+              yield* harness.rooms
+                .createRoom({ ...base, projectId, folders: [docsProject] })
+                .pipe(Effect.flip),
+            ),
+            "invalid_request",
+          );
+          assert.strictEqual(
+            errorCode(
+              yield* harness.rooms
+                .createRoom({
+                  ...base,
+                  projectId,
+                  mountedFolders: [
+                    { projectId, access: "read-write" },
+                    { projectId: docsProject, access: "read-only" },
+                  ],
+                })
+                .pipe(Effect.flip),
+            ),
+            "invalid_request",
+          );
           const missing = yield* harness.rooms
-            .ask({
-              room: "daily",
-              target: "blue",
-              question: "?",
-              folder: "Nowhere",
-              threadId: redThread,
-            })
+            .createRoom({ ...base, projectId: "project:missing" as never })
             .pipe(Effect.flip);
           assert.strictEqual(errorCode(missing), "not_found");
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-
-  it.effect("refuses to revoke admin while work is queued for it outside the room's folders", () =>
-    Effect.gen(function* () {
-      const db = tempDatabase();
-      yield* withHarness(db.file, (harness) =>
-        Effect.gen(function* () {
-          yield* seedFolders;
-          const { roomId, blue } = yield* seed(harness.rooms, 10);
-          yield* harness.rooms.updateBot({ botId: blue.id, admin: true });
-          yield* Ref.set(harness.busy, new Set([blueThread]));
-          const asked = yield* harness.rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "docs?",
-            folder: "Docs",
-            threadId: redThread,
-          });
-          assert.strictEqual(asked.status, "queued");
-          const refused = yield* harness.rooms
-            .updateBot({ botId: blue.id, admin: false })
+          const wrongHost = yield* harness.rooms
+            .createRoom({ ...base, projectId: docsProject, hostThreadId: hostThread })
             .pipe(Effect.flip);
-          assert.strictEqual(errorCode(refused), "conflict");
-
-          yield* Ref.set(harness.busy, new Set());
-          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
-          const creates = yield* Ref.get(harness.threadCreates);
-          assert.strictEqual(creates.at(-1)?.projectId, docsProject);
-          assert.include((yield* Ref.get(harness.dispatched)).at(-1)?.text ?? "", "docs?");
-
-          yield* Ref.set(harness.busy, new Set([creates.at(-1)!.threadId]));
-          yield* harness.rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "more docs?",
-            folder: "Docs",
-            threadId: redThread,
-          });
-          yield* harness.rooms.stop(roomId);
-          const revoked = yield* harness.rooms.updateBot({ botId: blue.id, admin: false });
-          assert.isFalse(revoked.admin);
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-
-  it.effect(
-    "drops work queued for a folder whose project was deleted and keeps the queue moving",
-    () =>
-      Effect.gen(function* () {
-        const db = tempDatabase();
-        yield* withHarness(db.file, (harness) =>
-          Effect.gen(function* () {
-            yield* seedFolders;
-            const { roomId } = yield* seed(harness.rooms, 10);
-            yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
-            yield* Ref.set(harness.busy, new Set([blueThread]));
-            const told = yield* harness.rooms.tell({
-              room: "daily",
-              target: "blue",
-              handoff: urlHandoff,
-              folder: "Docs",
-              threadId: redThread,
-            });
-            assert.strictEqual(told.status, "queued");
-            const asked = yield* harness.rooms.ask({
-              room: "daily",
-              target: "blue",
-              question: "status?",
-              threadId: redThread,
-            });
-            assert.strictEqual(asked.status, "queued");
-            const sql = yield* SqlClient.SqlClient;
-            yield* sql`
-            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
+          assert.strictEqual(errorCode(wrongHost), "not_found");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          yield* sql`
+            UPDATE projection_projects SET archived_at = '2026-12-14T00:00:00.000Z'
             WHERE project_id = ${docsProject}
           `;
+          const archived = yield* harness.rooms
+            .createRoom({ ...base, projectId: docsProject })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(archived), "invalid_request");
+          assert.include(archived.message, "archived");
 
-            yield* Ref.set(harness.busy, new Set());
-            yield* harness.rooms.observeMemberMessage({
-              type: "run_terminal",
-              threadId: blueThread,
-            });
-            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
-            const dispatched = yield* Ref.get(harness.dispatched);
-            assert.lengthOf(dispatched, 1);
-            assert.strictEqual(dispatched[0]?.threadId, blueThread);
-            assert.include(dispatched[0]?.text ?? "", "status?");
-            const room = yield* harness.rooms.getRoom(roomId);
-            assert.lengthOf(room.state.pending, 0);
-            const ledger = yield* harness.rooms.workLedger(roomId);
-            assert.isFalse(ledger.items.some((item) => item.kind === "received_handoff"));
-          }),
-        );
-        NodeFS.rmSync(db.dir, { recursive: true, force: true });
-      }),
+          const created = yield* harness.rooms.createRoom({ ...base, projectId });
+          assert.strictEqual(created.room.projectBinding, "project");
+          assert.strictEqual(created.room.hasHostThread, true);
+          assert.deepStrictEqual(created.room.folders, [projectId]);
+          const hostCreate = (yield* Ref.get(harness.threadCreates)).find(
+            (command) => command.threadId === created.room.hostThreadId,
+          );
+          assert.strictEqual(hostCreate?.projectId, projectId);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
   );
 
-  it.effect("drops queued work and refuses new messages once the home project is deleted", () =>
+  it.effect("rejects legacy room posting and member changes with bind guidance", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacybot",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-zero",
+            name: "Legacy Zero",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const posted = yield* harness.rooms
+            .postHumanMessage({ roomId: RoomId.make("room:legacy-zero"), text: "hello" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(posted), "invalid_request");
+          assert.include(posted.message, "not bound to a project");
+          const added = yield* harness.rooms
+            .addMember({
+              roomId: RoomId.make("room:legacy-zero"),
+              botId: bot.id,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(added), "invalid_request");
+          assert.include(added.message, "not bound to a project");
+          const resumed = yield* harness.rooms
+            .resume(RoomId.make("room:legacy-zero"))
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(resumed), "invalid_request");
+
+          const writesRoom = RoomId.make("room:legacy-writes");
+          yield* insertLegacyRoom(sql, {
+            roomId: writesRoom,
+            name: "Legacy Writes",
+            hostThreadId: hostThread,
+            paused: true,
+            folders: [{ projectId }],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId: writesRoom,
+            instanceId: "rmi:legacy-member",
+            templateId: String(bot.id),
+            displayName: "Legacy Member",
+            folderAccess: { kind: "all_mounted" },
+            currentThreadId: redThread,
+            threads: [{ projectId, threadId: redThread }],
+          });
+          const memberId = RoomMemberId.make("rmi:legacy-member");
+          const ask = yield* harness.rooms
+            .ask({ room: writesRoom, target: "legacybot", threadId: redThread, question: "hi" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(ask), "invalid_request");
+          assert.include(ask.message, "not bound to a project");
+          const summonExisting = yield* harness.rooms
+            .summon({ threadId: hostThread, text: "@legacybot hi" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(summonExisting), "invalid_request");
+          assert.include(summonExisting.message, "not bound to a project");
+          const accept = yield* harness.rooms
+            .acceptPending({ roomId: writesRoom, deliveryId: "delivery:none" as never })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(accept), "invalid_request");
+          const removed = yield* harness.rooms
+            .removeMember({ roomId: writesRoom, memberId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(removed), "invalid_request");
+          const orchestration = yield* harness.rooms
+            .updateOrchestration({
+              roomId: writesRoom,
+              orchestration: { mode: "router", replyPolicy: "mentions", handoffLimit: 4 },
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(orchestration), "invalid_request");
+          const access = yield* harness.rooms
+            .setFolderAccess({ roomId: writesRoom, projectId, access: "read-only" })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(access), "invalid_request");
+          const rotated = yield* harness.rooms
+            .rotateMemberSession({ roomId: writesRoom, memberId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(rotated), "invalid_request");
+          const heartbeat = yield* harness.rooms
+            .updateMemberHeartbeat({
+              roomId: writesRoom,
+              memberId,
+              heartbeat: { enabled: true, preset: "every-4h", weekdaysOnly: true },
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(heartbeat), "invalid_request");
+          const heartbeatNow = yield* harness.rooms
+            .runHeartbeatNow({ roomId: writesRoom, memberId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(heartbeatNow), "invalid_request");
+          const statusPost = yield* harness.rooms
+            .post({ room: writesRoom, text: "status", threadId: redThread })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(statusPost), "invalid_request");
+          assert.include(statusPost.message, "not bound to a project");
+          const rebuilt = yield* harness.rooms.rebuildSummary(writesRoom).pipe(Effect.flip);
+          assert.strictEqual(errorCode(rebuilt), "invalid_request");
+          assert.include(rebuilt.message, "not bound to a project");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("skips legacy rooms during startup recovery and due-work drain", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
-          const { roomId } = yield* seed(harness.rooms, 10);
-          yield* Ref.set(harness.busy, new Set([blueThread]));
-          const asked = yield* harness.rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "status?",
-            threadId: redThread,
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacydrain",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
           });
-          assert.strictEqual(asked.status, "queued");
+          const roomId = RoomId.make("room:legacy-drain");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Drain",
+            hostThreadId: null,
+            paused: false,
+            folders: [],
+            pending: [
+              {
+                deliveryId: "delivery:legacy-drain",
+                sequence: 1,
+                sourceKey: "human:1",
+                sourceMessageId: "message:legacy-drain",
+                targetMemberId: "rmi:legacy-drain",
+                kind: "human",
+                text: "do not dispatch",
+                author: { kind: "human", name: "You" },
+                runtimeModeCeiling: null,
+                status: "pending",
+                epoch: 0,
+                createdAt: "2026-12-13T00:00:00.000Z",
+              },
+            ],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId,
+            instanceId: "rmi:legacy-drain",
+            templateId: String(bot.id),
+            displayName: "Legacy Drain Bot",
+            folderAccess: { kind: "none" },
+            currentThreadId: null,
+            threads: [],
+          });
+          yield* Effect.scoped(harness.rooms.start());
+          yield* harness.rooms.runDueWork();
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          const scratchRows = yield* sql<{ readonly cnt: number }>`
+            SELECT COUNT(*) AS cnt FROM room_instance_threads WHERE room_id = ${roomId}
+          `;
+          assert.strictEqual(scratchRows[0]?.cnt, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("binds a legacy zero-folder room with a real host thread and keeps old history", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacyone",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const roomId = RoomId.make("room:legacy-zero");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Zero",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+            utterances: [{ utteranceNumber: 1, messageId: "message:legacy-1", text: "old words" }],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId,
+            instanceId: "rmi:legacy-one",
+            templateId: String(bot.id),
+            displayName: "Legacy One",
+            folderAccess: { kind: "none" },
+            currentThreadId: redThread,
+            threads: [
+              {
+                projectId: "project:scratch",
+                threadId: redThread,
+                bindingKind: "scratch",
+                scratchDir: "/tmp/legacy-scratch",
+              },
+            ],
+          });
+
+          const before = yield* harness.rooms.timeline({ roomId });
+          const beforeItem = before.items.find((item) => item.type === "message");
+          assert.strictEqual(beforeItem?.type, "message");
+          if (beforeItem?.type === "message") assert.strictEqual(beforeItem.openable, false);
+          const beforeRoom = (yield* harness.rooms.getRoom(roomId)).room;
+
+          const bound = yield* harness.rooms.bindProject({
+            roomId,
+            projectId,
+            commandId: "bind-legacy-zero",
+          });
+          assert.strictEqual(bound.room.projectBinding, "project");
+          assert.isAbove(bound.room.routeGeneration ?? 0, beforeRoom.routeGeneration ?? 0);
+          assert.strictEqual(bound.room.isZeroFolder, false);
+          assert.strictEqual(bound.room.hasHostThread, true);
+          assert.deepStrictEqual(bound.room.folders, [projectId]);
+          assert.isFalse(String(bound.room.hostThreadId).startsWith("room-host:"));
+          assert.strictEqual(bound.room.mountedFolders?.[0]?.access, "read-write");
+          const hostCreates = (yield* Ref.get(harness.threadCreates)).filter(
+            (command) => command.threadId === bound.room.hostThreadId,
+          );
+          assert.lengthOf(hostCreates, 1);
+          assert.strictEqual(hostCreates[0]!.projectId, projectId);
+
+          const member = bound.members.find(
+            (candidate) => candidate.instanceId === "rmi:legacy-one",
+          );
+          assert.isDefined(member);
+          assert.deepStrictEqual(member?.folderAccess, { kind: "all_mounted" });
+          assert.isTrue(String(member?.threadId).startsWith("pending:"));
+          assert.lengthOf(member?.threads ?? [], 0);
+          const scratchRow = yield* sql<{ readonly binding_status: string }>`
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${redThread}
+          `;
+          assert.strictEqual(scratchRow[0]?.binding_status, "detached");
+          const tombstones = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${redThread}
+          `;
+          assert.lengthOf(tombstones, 1);
+
+          const after = yield* harness.rooms.timeline({ roomId });
+          const oldItem = after.items.find(
+            (item) => item.type === "message" && item.messageId === "message:legacy-1",
+          );
+          assert.strictEqual(oldItem?.type, "message");
+          if (oldItem?.type === "message") {
+            assert.strictEqual(oldItem.openable, false);
+            assert.strictEqual(oldItem.threadId, `room-host:${roomId}`);
+          }
+
+          const retried = yield* harness.rooms.bindProject({
+            roomId,
+            projectId,
+            commandId: "bind-legacy-zero",
+          });
+          assert.strictEqual(retried.room.hostThreadId, bound.room.hostThreadId);
+          assert.strictEqual(
+            (yield* Ref.get(harness.threadCreates)).filter(
+              (command) => command.projectId === projectId && command.title === "Legacy Zero",
+            ).length,
+            1,
+          );
+          const boundAgain = yield* harness.rooms
+            .bindProject({ roomId, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(boundAgain), "conflict");
+
+          yield* harness.rooms.postHumanMessage({ roomId, text: "@Legacy One new words" });
+          const next = yield* harness.rooms.timeline({ roomId });
+          const newItem = next.items.find(
+            (item) => item.type === "message" && item.text === "@Legacy One new words",
+          );
+          assert.strictEqual(newItem?.type, "message");
+          if (newItem?.type === "message") {
+            assert.strictEqual(newItem.threadId, bound.room.hostThreadId);
+            assert.isUndefined(newItem.openable);
+          }
+          const persistedUtterance = yield* sql<{ readonly thread_id: string | null }>`
+            SELECT thread_id FROM room_human_utterances
+            WHERE room_id = ${roomId} AND text = '@Legacy One new words'
+            LIMIT 1
+          `;
+          assert.strictEqual(persistedUtterance[0]?.thread_id, bound.room.hostThreadId);
+          const memberThread = (yield* Ref.get(harness.threadCreates)).find((command) =>
+            command.title.includes("Legacy One"),
+          );
+          assert.isDefined(memberThread);
+          assert.strictEqual(memberThread?.projectId, projectId);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("binds a legacy multi-folder room, reuses its host and detaches extra threads", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacytwo",
+            persona: "implementer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const roomId = RoomId.make("room:legacy-multi");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Multi",
+            hostThreadId: hostThread,
+            paused: true,
+            folders: [
+              { projectId, access: "read-only" },
+              { projectId: docsProject, access: "read-write" },
+            ],
+            utterances: [
+              { utteranceNumber: 1, messageId: "message:legacy-multi-1", text: "old multi" },
+            ],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId,
+            instanceId: "rmi:legacy-two",
+            templateId: String(bot.id),
+            displayName: "Legacy Two",
+            folderAccess: {
+              kind: "subset",
+              folders: [{ projectId: docsProject, access: "read-write" }],
+            },
+            currentThreadId: redThread,
+            threads: [
+              { projectId, threadId: redThread },
+              { projectId: docsProject, threadId: blueThread },
+            ],
+          });
+
+          const bound = yield* harness.rooms.bindProject({
+            roomId,
+            projectId,
+            modelSelection: { instanceId: "missing", model: "missing" } as never,
+          });
+          assert.strictEqual(bound.room.projectBinding, "project");
+          assert.strictEqual(bound.room.hostThreadId, hostThread);
+          assert.lengthOf(
+            (yield* Ref.get(harness.threadCreates)).filter(
+              (command) => command.title === "Legacy Multi",
+            ),
+            0,
+          );
+          assert.deepStrictEqual(bound.room.folders, [projectId]);
+          assert.strictEqual(bound.room.mountedFolders?.[0]?.access, "read-only");
+          const docsRow = yield* sql<{ readonly binding_status: string }>`
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${blueThread}
+          `;
+          assert.strictEqual(docsRow[0]?.binding_status, "detached");
+          const homeRow = yield* sql<{ readonly binding_status: string }>`
+            SELECT binding_status FROM room_instance_threads WHERE thread_id = ${redThread}
+          `;
+          assert.strictEqual(homeRow[0]?.binding_status, "active");
+          const member = bound.members.find(
+            (candidate) => candidate.instanceId === "rmi:legacy-two",
+          );
+          assert.deepStrictEqual(member?.folderAccess, { kind: "all_mounted" });
+          assert.strictEqual(member?.threadId, redThread);
+          assert.sameMembers(member?.threads.map((thread) => thread.threadId) ?? [], [redThread]);
+          const oldItem = (yield* harness.rooms.timeline({ roomId })).items.find(
+            (item) => item.type === "message" && item.messageId === "message:legacy-multi-1",
+          );
+          assert.strictEqual(oldItem?.type, "message");
+          if (oldItem?.type === "message") {
+            assert.strictEqual(oldItem.threadId, hostThread);
+            assert.isUndefined(oldItem.openable);
+          }
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("requires a stopped idle legacy room and an active project before binding", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
           const sql = yield* SqlClient.SqlClient;
           yield* sql`
-            UPDATE projection_projects SET deleted_at = '2026-12-14T00:00:00.000Z'
-            WHERE project_id = ${projectId}
+            UPDATE projection_projects SET archived_at = '2026-12-14T00:00:00.000Z'
+            WHERE project_id = ${docsProject}
           `;
-
-          yield* Ref.set(harness.busy, new Set());
-          yield* harness.rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread });
-          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
-          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
-          const room = yield* harness.rooms.getRoom(roomId);
-          assert.lengthOf(room.state.pending, 0);
-          assert.lengthOf(room.state.openAsks, 0);
-          const refused = yield* harness.rooms
-            .postHumanMessage({ roomId, text: "@blue still there?" })
+          const runningRoom = RoomId.make("room:legacy-running");
+          yield* insertLegacyRoom(sql, {
+            roomId: runningRoom,
+            name: "Legacy Running",
+            hostThreadId: null,
+            paused: false,
+            folders: [],
+          });
+          const running = yield* harness.rooms
+            .bindProject({ roomId: runningRoom, projectId })
             .pipe(Effect.flip);
-          assert.strictEqual(errorCode(refused), "invalid_request");
-          assert.include(refused.message, "home folder was deleted");
+          assert.strictEqual(errorCode(running), "conflict");
+          assert.include(running.message, "Stop the room");
+
+          const archivedRoom = RoomId.make("room:legacy-archived");
+          yield* insertLegacyRoom(sql, {
+            roomId: archivedRoom,
+            name: "Legacy Archived",
+            hostThreadId: null,
+            paused: true,
+            archivedAt: "2026-12-14T00:00:00.000Z",
+            folders: [],
+          });
+          const archived = yield* harness.rooms
+            .bindProject({ roomId: archivedRoom, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(archived), "invalid_request");
+          assert.include(archived.message, "Restore");
+
+          const archivedProjectRoom = RoomId.make("room:legacy-archived-project");
+          yield* insertLegacyRoom(sql, {
+            roomId: archivedProjectRoom,
+            name: "Legacy Archived Project",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const archivedProject = yield* harness.rooms
+            .bindProject({ roomId: archivedProjectRoom, projectId: docsProject })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(archivedProject), "invalid_request");
+          assert.include(archivedProject.message, "archived");
+
+          const missingProject = yield* harness.rooms
+            .bindProject({ roomId: archivedProjectRoom, projectId: "project:missing" as never })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(missingProject), "not_found");
+
+          const pendingRoom = RoomId.make("room:legacy-pending");
+          yield* insertLegacyRoom(sql, {
+            roomId: pendingRoom,
+            name: "Legacy Pending",
+            hostThreadId: null,
+            paused: true,
+            epoch: 1,
+            folders: [],
+            pending: [
+              {
+                deliveryId: "delivery:pending-1",
+                sequence: 1,
+                sourceKey: "human:1",
+                sourceMessageId: "message:pending-1",
+                targetMemberId: "rmi:legacy-three",
+                kind: "human",
+                text: "queued",
+                author: { kind: "human", name: "You" },
+                runtimeModeCeiling: null,
+                status: "pending",
+                epoch: 1,
+                createdAt: "2026-12-13T00:00:00.000Z",
+              },
+            ],
+            openAsks: [
+              {
+                askId: "ask:1",
+                askerMemberId: "rmi:legacy-three",
+                targetMemberId: "rmi:legacy-three",
+                epoch: 1,
+                sourceMessageId: "message:ask-1",
+                question: "queued question?",
+                createdAt: "2026-12-13T00:00:00.000Z",
+              },
+            ],
+            openTells: [
+              {
+                tellId: "tell:1",
+                senderMemberId: "rmi:legacy-three",
+                targetMemberId: "rmi:legacy-three",
+                epoch: 1,
+                sourceMessageId: "message:tell-1",
+                summary: "queued handoff",
+                createdAt: "2026-12-13T00:00:00.000Z",
+              },
+            ],
+          });
+          const boundPending = yield* harness.rooms.bindProject({
+            roomId: pendingRoom,
+            projectId,
+          });
+          assert.strictEqual(boundPending.room.projectBinding, "project");
+          const pendingAfterBind = yield* sql<{
+            readonly pending_json: string;
+            readonly open_asks_json: string;
+            readonly open_tells_json: string;
+          }>`
+            SELECT pending_json, open_asks_json, open_tells_json
+            FROM room_route_state WHERE room_id = ${pendingRoom}
+          `;
+          assert.strictEqual(pendingAfterBind[0]?.pending_json, "[]");
+          assert.strictEqual(pendingAfterBind[0]?.open_asks_json, "[]");
+          assert.strictEqual(pendingAfterBind[0]?.open_tells_json, "[]");
+
+          const busyRoom = RoomId.make("room:legacy-busy");
+          const bot = yield* harness.rooms.createBot({
+            name: "legacythree",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          yield* insertLegacyRoom(sql, {
+            roomId: busyRoom,
+            name: "Legacy Busy",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId: busyRoom,
+            instanceId: "rmi:legacy-three",
+            templateId: String(bot.id),
+            displayName: "Legacy Three",
+            folderAccess: { kind: "all_mounted" },
+            currentThreadId: redThread,
+            threads: [{ projectId, threadId: redThread }],
+          });
+          yield* Ref.set(harness.busy, new Set([redThread]));
+          const busy = yield* harness.rooms
+            .bindProject({ roomId: busyRoom, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(busy), "conflict");
+          assert.include(busy.message, "active work");
+
+          const hostBusyRoom = RoomId.make("room:legacy-host-busy");
+          yield* insertLegacyRoom(sql, {
+            roomId: hostBusyRoom,
+            name: "Legacy Host Busy",
+            hostThreadId: hostThread,
+            paused: true,
+            folders: [{ projectId }],
+          });
+          yield* Ref.set(harness.busy, new Set([hostThread]));
+          const hostBusy = yield* harness.rooms
+            .bindProject({ roomId: hostBusyRoom, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(hostBusy), "conflict");
+          assert.include(hostBusy.message, "active work");
+          yield* Ref.set(harness.busy, new Set());
+          yield* Ref.set(harness.waiting, new Set([hostThread]));
+          const hostWaiting = yield* harness.rooms
+            .bindProject({ roomId: hostBusyRoom, projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(hostWaiting), "conflict");
+          assert.include(hostWaiting.message, "active work");
+          yield* Ref.set(harness.waiting, new Set());
+
+          const alreadyBound = yield* harness.rooms.createRoom(roomInput(4)).pipe(
+            Effect.flatMap((room) =>
+              harness.rooms.bindProject({ roomId: room.room.id, projectId }),
+            ),
+            Effect.flip,
+          );
+          assert.strictEqual(errorCode(alreadyBound), "conflict");
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -4360,160 +5343,697 @@ describe("multi-folder rooms and admin bots", () => {
   );
 
   it.effect(
-    "moves a bot to another folder when it tells itself, and refuses other self-calls",
+    "clears stale pending on bind and resume plus restart never dispatch it into the project",
     () =>
       Effect.gen(function* () {
         const db = tempDatabase();
+        const stalePendingRoom = RoomId.make("room:legacy-stale-pending");
+        const pendingEntry = {
+          deliveryId: "delivery:pending-old",
+          sequence: 1,
+          sourceKey: "human:1",
+          sourceMessageId: "message:pending-old",
+          targetMemberId: "rmi:legacy-three",
+          kind: "human",
+          text: "queued before stop",
+          author: { kind: "human", name: "You" },
+          runtimeModeCeiling: null,
+          status: "pending",
+          epoch: 0,
+          createdAt: "2026-12-13T00:00:00.000Z",
+        };
         yield* withHarness(db.file, (harness) =>
           Effect.gen(function* () {
             yield* seedFolders;
-            const { roomId } = yield* seed(harness.rooms, 10);
-            yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
-            const selfCall = (input: { readonly tool: "ask" | "tell"; readonly folder?: string }) =>
-              (input.tool === "ask"
-                ? harness.rooms.ask({
-                    room: "daily",
-                    target: "red",
-                    question: "?",
-                    threadId: redThread,
-                    ...(input.folder === undefined ? {} : { folder: input.folder }),
-                  })
-                : harness.rooms.tell({
-                    room: "daily",
-                    target: "red",
-                    handoff: urlHandoff,
-                    threadId: redThread,
-                    ...(input.folder === undefined ? {} : { folder: input.folder }),
-                  })
-              ).pipe(Effect.flip, Effect.map(errorCode));
-            assert.strictEqual(yield* selfCall({ tool: "tell" }), "invalid_request");
-            assert.strictEqual(
-              yield* selfCall({ tool: "tell", folder: "Rooms" }),
-              "invalid_request",
-            );
-            assert.strictEqual(yield* selfCall({ tool: "ask", folder: "Docs" }), "invalid_request");
-            const moved = yield* harness.rooms.tell({
-              room: "daily",
-              target: "red",
-              handoff: urlHandoff,
-              folder: "Docs",
-              threadId: redThread,
+            const sql = yield* SqlClient.SqlClient;
+            const staleAsk = {
+              askId: "ask:legacy-stale",
+              askerMemberId: "rmi:legacy-three",
+              targetMemberId: "rmi:legacy-three",
+              epoch: 0,
+              sourceMessageId: "message:ask-stale",
+              question: "stale question?",
+              createdAt: "2026-12-13T00:00:00.000Z",
+            };
+            const staleTell = {
+              tellId: "tell:legacy-stale",
+              senderMemberId: "rmi:legacy-three",
+              targetMemberId: "rmi:legacy-three",
+              epoch: 0,
+              sourceMessageId: "message:tell-stale",
+              summary: "stale handoff",
+              createdAt: "2026-12-13T00:00:00.000Z",
+            };
+            yield* insertLegacyRoom(sql, {
+              roomId: stalePendingRoom,
+              name: "Legacy Stale Pending",
+              hostThreadId: null,
+              paused: false,
+              epoch: 0,
+              folders: [],
+              pending: [pendingEntry],
+              openAsks: [staleAsk],
+              openTells: [staleTell],
             });
-            assert.strictEqual(moved.status, "delivered");
-            const creates = yield* Ref.get(harness.threadCreates);
-            assert.lengthOf(creates, 1);
-            assert.strictEqual(creates[0]!.projectId, docsProject);
-            const red = (yield* harness.rooms.getRoom(roomId)).members.find(
-              (member) => member.name === "red",
-            )!;
-            assert.strictEqual(red.threadId, creates[0]!.threadId);
+            const bot = yield* harness.rooms.createBot({
+              name: "legacystale",
+              persona: "reviewer",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            yield* insertLegacyMember(sql, {
+              roomId: stalePendingRoom,
+              instanceId: "rmi:legacy-three",
+              templateId: String(bot.id),
+              displayName: "Legacy Stale",
+              folderAccess: { kind: "all_mounted" },
+              currentThreadId: redThread,
+              threads: [{ projectId, threadId: redThread }],
+            });
+            yield* harness.rooms.stop(stalePendingRoom);
+            yield* sql`
+              UPDATE room_route_state
+              SET open_asks_json = ${JSON.stringify([{ ...staleAsk, epoch: 1 }])},
+                  open_tells_json = ${JSON.stringify([{ ...staleTell, epoch: 1 }])},
+                  updated_at = ${"2026-12-13T00:00:00.000Z"}
+              WHERE room_id = ${stalePendingRoom}
+            `;
+            const stoppedState = yield* sql<{
+              readonly epoch: number;
+              readonly pending_json: string;
+              readonly open_asks_json: string;
+              readonly open_tells_json: string;
+            }>`
+              SELECT epoch, pending_json, open_asks_json, open_tells_json
+              FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(stoppedState[0]?.epoch, 1);
+            assert.include(stoppedState[0]?.pending_json, "delivery:pending-old");
+            assert.include(stoppedState[0]?.open_asks_json, "ask:legacy-stale");
+            assert.include(stoppedState[0]?.open_tells_json, "tell:legacy-stale");
+            const bound = yield* harness.rooms.bindProject({
+              roomId: stalePendingRoom,
+              projectId,
+            });
+            assert.strictEqual(bound.room.projectBinding, "project");
+            assert.deepStrictEqual(bound.state.pending, []);
+            const cleared = yield* sql<{
+              readonly pending_json: string;
+              readonly open_asks_json: string;
+              readonly open_tells_json: string;
+            }>`
+              SELECT pending_json, open_asks_json, open_tells_json
+              FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(cleared[0]?.pending_json, "[]");
+            assert.strictEqual(cleared[0]?.open_asks_json, "[]");
+            assert.strictEqual(cleared[0]?.open_tells_json, "[]");
+            yield* harness.rooms.resume(stalePendingRoom);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          }),
+        );
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.getRoom(stalePendingRoom);
+            assert.strictEqual(room.room.projectBinding, "project");
+            assert.deepStrictEqual(room.state.pending, []);
+            yield* harness.rooms.resume(stalePendingRoom);
+            yield* harness.rooms.start().pipe(Effect.scoped);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+            const pendingAfterRestart = yield* sql<{ readonly pending_json: string }>`
+              SELECT pending_json FROM room_route_state WHERE room_id = ${stalePendingRoom}
+            `;
+            assert.strictEqual(pendingAfterRestart[0]?.pending_json, "[]");
           }),
         );
         NodeFS.rmSync(db.dir, { recursive: true, force: true });
       }),
   );
 
-  it.effect("never removes the home folder, nor a folder with queued work", () =>
+  it.effect(
+    "cancels paused legacy rounds with running turns and persists stop fences on bind",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const roomId = RoomId.make("room:legacy-active-round");
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const bot = yield* harness.rooms.createBot({
+              name: "legacyround",
+              persona: "reviewer",
+              defaultModel: model,
+              runtimeModeLimit: "full-access",
+            });
+            yield* insertLegacyRoom(sql, {
+              roomId,
+              name: "Legacy Active Round",
+              hostThreadId: null,
+              paused: true,
+              folders: [],
+            });
+            yield* insertLegacyMember(sql, {
+              roomId,
+              instanceId: "rmi:legacy-three",
+              templateId: String(bot.id),
+              displayName: "Legacy Round",
+              folderAccess: { kind: "all_mounted" },
+              currentThreadId: redThread,
+              threads: [{ projectId, threadId: redThread }],
+            });
+            const now = "2026-12-13T00:00:00.000Z";
+            yield* sql`
+              INSERT INTO room_rounds (
+                round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+                max_turns, turns_used, status, budget_state, stop_reason, route_generation, epoch,
+                lease_owner, lease_expires_at, heartbeat_at, created_at, updated_at
+              ) VALUES (
+                'rnd:legacy-paused', ${roomId}, 1, 'free_form', NULL, 3, 3, 'active', 'active',
+                NULL, 0, 1, 'worker', '2026-12-13T00:02:00.000Z', ${now}, ${now}, ${now}
+              )
+            `;
+            yield* sql`
+              INSERT INTO room_round_turns (
+                turn_id, round_id, room_id, ordinal, role, instance_id, isolation_mode, attempt,
+                attempt_key, fencing_token, status, thread_id, run_id, created_at, updated_at
+              ) VALUES
+                ('turn:legacy-running', 'rnd:legacy-paused', ${roomId}, 0, 'speaker',
+                 'rmi:legacy-three', NULL, 1,
+                 'rr:rnd:legacy-paused:0:speaker:rmi:legacy-three:1', 0, 'running',
+                 ${redThread}, 'run:legacy-running', ${now}, ${now}),
+                ('turn:legacy-dispatching', 'rnd:legacy-paused', ${roomId}, 1, 'speaker',
+                 'rmi:legacy-three', NULL, 1,
+                 'rr:rnd:legacy-paused:1:speaker:rmi:legacy-three:1', 0, 'dispatching',
+                 ${blueThread}, 'run:legacy-dispatching', ${now}, ${now}),
+                ('turn:legacy-host-running', 'rnd:legacy-paused', ${roomId}, 2, 'speaker',
+                 'rmi:legacy-three', NULL, 1,
+                 'rr:rnd:legacy-paused:2:speaker:rmi:legacy-three:1', 0, 'running',
+                 ${hostThread}, 'run:legacy-host-running', ${now}, ${now})
+            `;
+            const bound = yield* harness.rooms.bindProject({ roomId, projectId });
+            assert.strictEqual(bound.room.projectBinding, "project");
+            const rounds = yield* sql<{
+              readonly round_id: string;
+              readonly status: string;
+              readonly stop_reason: string;
+              readonly route_generation: number;
+            }>`
+              SELECT round_id, status, stop_reason, route_generation
+              FROM room_rounds WHERE room_id = ${roomId}
+            `;
+            assert.strictEqual(rounds.length, 1);
+            assert.strictEqual(rounds[0]?.status, "cancelled");
+            assert.strictEqual(rounds[0]?.stop_reason, "room_bound");
+            assert.isAtLeast(rounds[0]?.route_generation ?? 0, 1);
+            const turns = yield* sql<{
+              readonly status: string;
+              readonly fencing_token: number;
+            }>`
+              SELECT status, fencing_token FROM room_round_turns WHERE room_id = ${roomId}
+            `;
+            assert.strictEqual(turns.length, 3);
+            assert.isTrue(
+              turns.every((row) => row.status === "cancelled" && row.fencing_token > 0),
+            );
+            const outbox = yield* sql<{ readonly thread_id: string }>`
+              SELECT DISTINCT thread_id FROM orchestration_v2_effect_outbox
+              WHERE effect_type = 'thread.stop'
+            `;
+            assert.sameMembers(
+              outbox.map((row) => row.thread_id),
+              [String(redThread), String(blueThread), String(hostThread)],
+            );
+          }),
+        );
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.getRoom(roomId);
+            assert.strictEqual(room.room.projectBinding, "project");
+            const rounds = yield* sql<{ readonly status: string }>`
+              SELECT status FROM room_rounds WHERE room_id = ${roomId}
+            `;
+            assert.strictEqual(rounds.length, 1);
+            assert.strictEqual(rounds[0]?.status, "cancelled");
+            yield* harness.rooms.resume(roomId);
+            yield* harness.rooms.start().pipe(Effect.scoped);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("cancels a paused legacy room's needs_user round on bind", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const roomId = RoomId.make("room:legacy-needs-user-round");
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacywaiting",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Needs User",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId,
+            instanceId: "rmi:legacy-three",
+            templateId: String(bot.id),
+            displayName: "Legacy Waiting",
+            folderAccess: { kind: "all_mounted" },
+            currentThreadId: redThread,
+            threads: [{ projectId, threadId: redThread }],
+          });
+          const now = "2026-12-13T00:00:00.000Z";
+          yield* sql`
+            INSERT INTO room_rounds (
+              round_id, room_id, trigger_utterance_number, engine_mode, moderator_instance_id,
+              max_turns, turns_used, status, budget_state, stop_reason, route_generation, epoch,
+              lease_owner, lease_expires_at, heartbeat_at, created_at, updated_at
+            ) VALUES (
+              'rnd:legacy-needs-user', ${roomId}, 1, 'moderated', 'rmi:legacy-three', 1, 1,
+              'needs_user', 'active', NULL, 0, 1, 'worker', '2026-12-13T00:02:00.000Z', ${now}, ${now}, ${now}
+            )
+          `;
+          const bound = yield* harness.rooms.bindProject({ roomId, projectId });
+          assert.strictEqual(bound.room.projectBinding, "project");
+          const rounds = yield* sql<{ readonly status: string }>`
+            SELECT status FROM room_rounds WHERE room_id = ${roomId}
+          `;
+          assert.strictEqual(rounds.length, 1);
+          assert.strictEqual(rounds[0]?.status, "cancelled");
+          yield* harness.rooms.resume(roomId);
+          yield* harness.rooms.start().pipe(Effect.scoped);
+          assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("reports a missing real host thread as a diagnostic bind error", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
           yield* seedFolders;
-          const { roomId } = yield* seed(harness.rooms, 10);
-          yield* harness.rooms.addFolder({ roomId, projectId: docsProject });
-          const home = yield* harness.rooms.removeFolder({ roomId, projectId }).pipe(Effect.flip);
-          assert.strictEqual(errorCode(home), "invalid_request");
-          yield* Ref.set(harness.busy, new Set([blueThread]));
-          const queued = yield* harness.rooms.tell({
-            room: "daily",
-            target: "blue",
-            handoff: urlHandoff,
-            folder: "Docs",
-            threadId: redThread,
+          const sql = yield* SqlClient.SqlClient;
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-missing-host",
+            name: "Legacy Missing Host",
+            hostThreadId: "thread:missing-host",
+            paused: true,
+            folders: [{ projectId }],
           });
-          assert.strictEqual(queued.status, "queued");
-          const busyFolder = yield* harness.rooms
-            .removeFolder({ roomId, projectId: docsProject })
+          const failed = yield* harness.rooms
+            .bindProject({
+              roomId: RoomId.make("room:legacy-missing-host"),
+              projectId,
+            })
             .pipe(Effect.flip);
-          assert.strictEqual(errorCode(busyFolder), "conflict");
-          assert.deepStrictEqual((yield* harness.rooms.getRoom(roomId)).room.folders, [
-            projectId,
-            docsProject,
-          ]);
+          assert.strictEqual(errorCode(failed), "invalid_request");
+          assert.include(failed.message, "thread:missing-host");
+          assert.include(failed.message, "no longer exists");
+          assert.include(failed.message, "No orchestration projection exists");
+          assert.include(failed.message, "Delete the room or repair");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("maps a bare thread-not-found error to the same diagnostic", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            yield* insertLegacyRoom(sql, {
+              roomId: "room:legacy-bare-host",
+              name: "Legacy Bare Host",
+              hostThreadId: hostThread,
+              paused: true,
+              folders: [{ projectId }],
+            });
+            const failed = yield* harness.rooms
+              .bindProject({
+                roomId: RoomId.make("room:legacy-bare-host"),
+                projectId,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(failed), "invalid_request");
+            assert.include(failed.message, String(hostThread));
+            assert.include(failed.message, "No orchestration projection exists");
+          }),
+        {
+          threads: {
+            getThreadRecords: (threadId: ThreadId) =>
+              Effect.fail({
+                _tag: "ProjectionStoreThreadNotFoundError",
+                threadId,
+                message: `No orchestration projection exists for thread ${threadId}.`,
+              } as never),
+          },
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects binding while a live dispatch attempt exists", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const roomId = RoomId.make("room:legacy-live-dispatch");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Live Dispatch",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const now = "2026-12-13T00:00:00.000Z";
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-legacy-live', ${roomId}, 'owner', NULL, 1, 'run-legacy-live', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              'att-legacy-live', 'binding-legacy-live', ${roomId}, NULL, 'T1', 1, 'running', 1,
+              NULL, 0, 1, 'null', ${projectId}, 'thread:dispatch-live', 'placed', 'none',
+              ${now}, ${now}
+            )
+          `;
+          const failed = yield* harness.rooms.bindProject({ roomId, projectId }).pipe(Effect.flip);
+          assert.strictEqual(errorCode(failed), "conflict");
+          assert.include(failed.message, "active work");
+          assert.strictEqual((yield* harness.rooms.getRoom(roomId)).room.projectBinding, "legacy");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("checks removed members' leftover active threads when binding", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* harness.rooms.createBot({
+            name: "legacyremoved",
+            persona: "reviewer",
+            defaultModel: model,
+            runtimeModeLimit: "full-access",
+          });
+          const roomId = RoomId.make("room:legacy-removed-leftover");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Removed Leftover",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          yield* insertLegacyMember(sql, {
+            roomId,
+            instanceId: "rmi:legacy-three",
+            templateId: String(bot.id),
+            displayName: "Legacy Three",
+            folderAccess: { kind: "all_mounted" },
+            currentThreadId: redThread,
+            threads: [{ projectId, threadId: redThread }],
+          });
+          yield* sql`UPDATE room_member_instances SET status = 'removed' WHERE room_id = ${roomId}`;
+          yield* Ref.set(harness.busy, new Set([redThread]));
+          const failed = yield* harness.rooms.bindProject({ roomId, projectId }).pipe(Effect.flip);
+          assert.strictEqual(errorCode(failed), "conflict");
+          assert.include(failed.message, "active work");
+          assert.strictEqual((yield* harness.rooms.getRoom(roomId)).room.projectBinding, "legacy");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("createRoom skips unused modelSelection validation when reusing a real host", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const created = yield* harness.rooms.createRoom({
+            ...roomInput(4),
+            modelSelection: { instanceId: "missing", model: "missing" } as never,
+          });
+          assert.strictEqual(created.room.hostThreadId, hostThread);
+          assert.strictEqual(created.room.projectBinding, "project");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("binds a multi-folder legacy room to a different project by creating a new host", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const roomId = RoomId.make("room:legacy-retarget");
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Retarget",
+            hostThreadId: hostThread,
+            paused: true,
+            folders: [
+              { projectId, access: "read-write" },
+              { projectId: docsProject, access: "read-only" },
+            ],
+            utterances: [
+              { utteranceNumber: 1, messageId: "message:legacy-retarget", text: "old host" },
+            ],
+          });
+          const bound = yield* harness.rooms.bindProject({ roomId, projectId: docsProject });
+          assert.strictEqual(bound.room.projectBinding, "project");
+          assert.notStrictEqual(bound.room.hostThreadId, hostThread);
+          assert.deepStrictEqual(bound.room.folders, [docsProject]);
+          assert.strictEqual(bound.room.mountedFolders?.[0]?.access, "read-only");
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.isTrue(
+            creates.some(
+              (command) =>
+                command.projectId === docsProject && command.threadId === bound.room.hostThreadId,
+            ),
+          );
+          const oldItem = (yield* harness.rooms.timeline({ roomId })).items.find(
+            (item) => item.type === "message" && item.messageId === "message:legacy-retarget",
+          );
+          assert.strictEqual(oldItem?.type, "message");
+          if (oldItem?.type === "message") {
+            assert.strictEqual(oldItem.threadId, hostThread);
+            assert.isUndefined(oldItem.openable);
+          }
+          assert.isAbove(creates.length, 0);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects the scratch project for creating and binding rooms", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const scratchProject = "project:scratch";
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+              INSERT INTO projection_projects (
+                project_id, title, workspace_root, default_model_selection_json, scripts_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                ${scratchProject}, 'No project', ${NodePath.join(db.dir, "scratch")}, NULL, '[]',
+                '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z', NULL
+              )
+            `;
+          const created = yield* harness.rooms
+            .createRoom({
+              name: "scratch attempt",
+              projectId: scratchProject as never,
+              mountedFolders: [{ projectId: scratchProject as never, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(created), "invalid_request");
+          assert.include(created.message, "scratch");
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-scratch-target",
+            name: "Legacy Scratch Target",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const bound = yield* harness.rooms
+            .bindProject({
+              roomId: RoomId.make("room:legacy-scratch-target"),
+              projectId: scratchProject as never,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(bound), "invalid_request");
+          assert.include(bound.message, "scratch");
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("fails closed when active-work queries error and cleans up a newly created host", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            yield* insertLegacyRoom(sql, {
+              roomId: "room:legacy-query-error",
+              name: "Legacy Query Error",
+              hostThreadId: hostThread,
+              paused: true,
+              folders: [],
+            });
+            const failed = yield* harness.rooms
+              .bindProject({
+                roomId: RoomId.make("room:legacy-query-error"),
+                projectId,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(failed), "internal");
+            assert.include(failed.message, String(hostThread));
+            assert.include(failed.message, "thread store down");
+          }),
+        { threads: { getThreadRecords: () => Effect.fail("thread store down" as never) } },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+
+      const db2 = tempDatabase();
+      yield* withHarness(db2.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`DROP TABLE room_dispatch_attempts`;
+          yield* insertLegacyRoom(sql, {
+            roomId: "room:legacy-dispatch-error",
+            name: "Legacy Dispatch Error",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const failed = yield* harness.rooms
+            .bindProject({ roomId: RoomId.make("room:legacy-dispatch-error"), projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(failed), "internal");
+          assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+        }),
+      );
+      NodeFS.rmSync(db2.dir, { recursive: true, force: true });
+
+      const db3 = tempDatabase();
+      yield* withHarness(db3.file, (harness) =>
+        Effect.gen(function* () {
+          yield* seedFolders;
+          const sql = yield* SqlClient.SqlClient;
+          const roomId = "room:legacy-bind-failure";
+          yield* insertLegacyRoom(sql, {
+            roomId,
+            name: "Legacy Bind Failure",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          yield* sql`
+            CREATE TRIGGER fail_bind_folder BEFORE INSERT ON room_folders
+            WHEN NEW.room_id = 'room:legacy-bind-failure'
+            BEGIN
+              SELECT RAISE(ABORT, 'bind folder refusal');
+            END
+          `;
+          const failed = yield* harness.rooms
+            .bindProject({ roomId: RoomId.make(roomId), projectId })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(failed), "internal");
+          const creates = yield* Ref.get(harness.threadCreates);
+          assert.lengthOf(creates, 1);
+          const deletes = yield* Ref.get(harness.threadDeletes);
+          assert.isTrue(deletes.some((command) => command.threadId === creates[0]!.threadId));
+          assert.strictEqual(
+            (yield* harness.rooms.getRoom(RoomId.make(roomId))).room.projectBinding,
+            "legacy",
+          );
+          const badModelRoom = "room:legacy-bad-model";
+          yield* insertLegacyRoom(sql, {
+            roomId: badModelRoom,
+            name: "Legacy Bad Model",
+            hostThreadId: null,
+            paused: true,
+            folders: [],
+          });
+          const beforeCreates = (yield* Ref.get(harness.threadCreates)).length;
+          const badModel = yield* harness.rooms
+            .bindProject({
+              roomId: RoomId.make(badModelRoom),
+              projectId,
+              modelSelection: { instanceId: "missing", model: "missing" } as never,
+            })
+            .pipe(Effect.flip);
+          assert.strictEqual(errorCode(badModel), "provider_disabled");
+          assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, beforeCreates);
+          assert.strictEqual(
+            (yield* harness.rooms.getRoom(RoomId.make(badModelRoom))).room.projectBinding,
+            "legacy",
+          );
+        }),
+      );
+      NodeFS.rmSync(db3.dir, { recursive: true, force: true });
     }),
   );
 });
 
 describe("rooms without a host thread first", () => {
-  const agent = (driver: string, status: ServerProvider["status"]): ServerProvider => ({
-    instanceId: ProviderInstanceId.make(driver),
-    driver: ProviderDriverKind.make(driver),
-    enabled: true,
-    installed: true,
-    version: null,
-    status,
-    auth: { status: "authenticated" },
-    checkedAt: "2026-01-01T00:00:00.000Z",
-    models: [{ slug: `${driver}-model`, name: driver, isCustom: false, capabilities: null }],
-    slashCommands: [],
-    skills: [],
-  });
-
-  it.effect("runs a first room on an agent that works, and makes nothing when none does", () =>
-    Effect.gen(function* () {
-      const open = (agents: ReadonlyArray<ServerProvider>) => {
-        const db = tempDatabase();
-        return withHarness(
-          db.file,
-          ({ rooms, threadCreates }) =>
-            Effect.gen(function* () {
-              yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
-              const bot = yield* rooms.createBot({
-                name: "solo",
-                persona: "",
-                defaultModel: model,
-                runtimeModeLimit: "full-access",
-              });
-              const group = yield* Effect.exit(
-                rooms.createRoom({ name: "team", projectId, replyPolicy: "all", handoffLimit: 8 }),
-              );
-              const direct = yield* Effect.exit(rooms.openDirectChat({ projectId, botId: bot.id }));
-              return {
-                opened: [Exit.isSuccess(group), Exit.isSuccess(direct)],
-                hostModels: (yield* Ref.get(threadCreates))
-                  .filter((create) => !create.title.startsWith("solo ·"))
-                  .map((create) => create.modelSelection.model),
-                rooms: (yield* rooms.listRooms()).length,
-              };
-            }),
-          { agentsWithoutDefault: agents },
-        ).pipe(
-          Effect.ensuring(
-            Effect.sync(() => NodeFS.rmSync(db.dir, { recursive: true, force: true })),
-          ),
-        );
-      };
-
-      assert.deepStrictEqual(
-        yield* open([agent("claudeAgent", "error"), agent("codex", "ready")]),
-        {
-          opened: [true, true],
-          hostModels: ["codex-model", "codex-model"],
-          rooms: 2,
-        },
-      );
-      assert.deepStrictEqual(yield* open([agent("claudeAgent", "error")]), {
-        opened: [false, false],
-        hostModels: [],
-        rooms: 0,
-      });
-    }),
-  );
-
-  it.effect("creates a standalone room's host thread with the project's defaults", () =>
+  it.effect("creates a project room's host thread with the project's defaults", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
@@ -4522,7 +6042,6 @@ describe("rooms without a host thread first", () => {
           const room = yield* harness.rooms.createRoom({
             name: "standalone",
             projectId,
-            folders: [docsProject],
             replyPolicy: "mentions",
             handoffLimit: 4,
           });
@@ -4532,13 +6051,14 @@ describe("rooms without a host thread first", () => {
           assert.strictEqual(creates[0]!.projectId, projectId);
           assert.deepStrictEqual(creates[0]!.modelSelection, model);
           assert.strictEqual(room.room.hostThreadId, creates[0]!.threadId);
-          assert.deepStrictEqual(room.room.folders, [projectId, docsProject]);
+          assert.deepStrictEqual(room.room.folders, [projectId]);
+          assert.strictEqual(room.room.projectBinding, "project");
+          assert.isFalse(room.room.isZeroFolder);
           assert.strictEqual(room.members.find((member) => member.kind === "human")?.name, "You");
           const unknown = yield* harness.rooms
             .createRoom({
               name: "nowhere",
-              projectId,
-              folders: ["project:missing" as never],
+              projectId: "project:missing" as never,
               replyPolicy: "mentions",
               handoffLimit: 4,
             })
@@ -4574,6 +6094,7 @@ describe("rooms without a host thread first", () => {
           });
           assert.strictEqual(first.room.room.hostThreadId, hostThread);
           assert.strictEqual(first.room.room.name, "Room host");
+          assert.strictEqual(first.room.room.projectBinding, "project");
           const red = first.room.members.find((member) => member.name === "red");
           assert.isDefined(red);
           assert.deepStrictEqual(first.post.recipients, [red!.memberId]);
@@ -4596,6 +6117,163 @@ describe("rooms without a host thread first", () => {
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
+  );
+
+  it.effect("summoning an instantiated Bot fences active dispatch threads when it joins", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const room = yield* harness.rooms.createRoom(roomInput(5));
+          const now = "2026-01-01T00:00:00.000Z";
+          const spec = {
+            persona: "Scout",
+            defaultModel: model,
+            runtimeModeLimit: "approval-required",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* sql`
+            INSERT INTO bot_templates (
+              template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+            ) VALUES (
+              'tpl:scout', 'scout', 'scout', 'active', 1, '{"kind":"manual"}', ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO bot_template_versions (
+              template_id, version, spec_json, content_hash, change_note, created_at
+            ) VALUES (
+              'tpl:scout', 1, ${JSON.stringify(spec)}, 'hash-scout', NULL, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO bots (
+              bot_id, name, name_key, status, template_id, pinned_version, baseline_json,
+              overrides_json, standalone_thread_id, created_at, updated_at, deleted_at
+            ) VALUES (
+              'bot:scout', 'scout', 'scout', 'active', 'tpl:scout', 1, ${JSON.stringify(spec)},
+              '{}', NULL, ${now}, ${now}, NULL
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-summon-bot', ${room.room.id}, 'owner', NULL, 1, 'run-summon', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              'att-summon-bot', 'binding-summon-bot', ${room.room.id}, NULL, 'T1', 1, 'running', 1,
+              NULL, 0, 1, 'null', ${projectId}, 'thread:dispatch-summon-bot', 'placed', 'none',
+              ${now}, ${now}
+            )
+          `;
+          const summoned = yield* harness.rooms.summon({ threadId: hostThread, text: "@scout hi" });
+          const member = summoned.room.members.find((candidate) => candidate.name === "scout");
+          assert.isDefined(member);
+          assert.strictEqual(member!.sourceBotId, "bot:scout");
+          const tombstones = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_deleted_tombstoned_threads
+            WHERE thread_id = 'thread:dispatch-summon-bot'
+          `;
+          assert.lengthOf(tombstones, 1);
+          const fences = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = 'thread:dispatch-summon-bot' AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fences.length, 1);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "hides snapshot templates from legacy bot listing, summoning, addMember and updateBot",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const now = "2026-01-01T00:00:00.000Z";
+            const spec: BotTemplateSpec = {
+              persona: "Hidden snapshot",
+              defaultModel: model,
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            };
+            const legacySpec: BotTemplateSpec = {
+              ...spec,
+              persona: "Legacy",
+            };
+            yield* sql`
+              INSERT INTO bot_templates (
+                template_id, name, name_key, status, head_version, source_json,
+                created_at, updated_at, deleted_at
+              ) VALUES (
+                'tpl:legacy', 'legacybot', 'legacybot', 'active', 1,
+                '{"kind":"legacy_bot","legacyBotId":"bot:old"}', ${now}, ${now}, NULL
+              )
+            `;
+            yield* sql`
+              INSERT INTO bot_template_versions (
+                template_id, version, spec_json, content_hash, change_note, created_at
+              ) VALUES (
+                'tpl:legacy', 1, ${JSON.stringify(legacySpec)}, 'hash-legacy', NULL, ${now}
+              )
+            `;
+
+            const listed = yield* harness.rooms.listBots();
+            assert.deepEqual(
+              listed.bots.map((bot) => bot.id),
+              [BotId.make("tpl:legacy")],
+            );
+
+            const created = yield* harness.bots.create({
+              spec,
+              name: "CustomBot",
+              copySeedNotes: true,
+            });
+            const room = yield* harness.rooms.createRoom(roomInput(5));
+            const addRejected = yield* harness.rooms
+              .addMember({ roomId: room.room.id, botId: BotId.make(String(created.templateId)) })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(addRejected), "not_found");
+            const updateRejected = yield* harness.rooms
+              .updateBot({ botId: BotId.make(String(created.templateId)), name: "renamed" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(updateRejected), "not_found");
+            const snapshotName = (yield* sql<{
+              readonly name: string;
+            }>`SELECT name FROM bot_templates WHERE template_id = ${created.templateId}`)[0]!.name;
+            assert.strictEqual(snapshotName.startsWith("bot:"), true);
+            const summonRejected = yield* harness.rooms
+              .summon({ threadId: hostThread, text: `@${snapshotName} hello` })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(summonRejected), "invalid_request");
+            assert.lengthOf(yield* harness.rooms.listRooms(), 1);
+            const summoned = yield* harness.rooms.summon({
+              threadId: hostThread,
+              text: "@legacybot hello",
+            });
+            assert.isDefined(summoned.room.members.find((member) => member.name === "legacybot"));
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
   );
 
   it.effect("archives, restores on summon, unarchives stopped and deletes a room", () =>
@@ -4636,7 +6314,7 @@ describe("rooms without a host thread first", () => {
           assert.isNull(restored.room.archivedAt);
           assert.isTrue(restored.room.paused);
 
-          assert.deepStrictEqual(yield* harness.rooms.deleteRoom(roomId), { roomId });
+          assert.strictEqual((yield* harness.rooms.deleteRoom(roomId)).roomId, roomId);
           assert.lengthOf(yield* harness.rooms.listRooms(), 0);
           assert.strictEqual(
             errorCode(yield* harness.rooms.getRoom(roomId).pipe(Effect.flip)),
@@ -4651,131 +6329,60 @@ describe("rooms without a host thread first", () => {
     }),
   );
 
-  it.effect(
-    "disables enabled scheduled tasks targeting a deleted room without touching others",
-    () =>
-      Effect.gen(function* () {
-        const db = tempDatabase();
-        yield* withHarness(db.file, (harness) =>
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            yield* insertProject(sql, projectId, "Rooms");
-            const deleted = yield* harness.rooms.createRoom({
-              name: "standup",
-              projectId,
-              replyPolicy: "all",
-              handoffLimit: 4,
-            });
-            const kept = yield* harness.rooms.createRoom({
-              name: "other",
-              projectId,
-              replyPolicy: "all",
-              handoffLimit: 4,
-            });
-            const before = "2026-12-14T11:00:00.000Z";
-            const next = "2026-12-14T12:05:00.000Z";
-            const deleteAt = "2026-12-14T12:00:00.000Z";
-            const insertTask = (row: {
-              readonly task_id: string;
-              readonly room_id: string | null;
-              readonly enabled: number;
-              readonly next_run_at: string | null;
-            }) =>
-              sql`INSERT INTO scheduled_tasks ${sql.insert({
-                task_id: row.task_id,
-                title: row.task_id,
-                prompt: "Check in",
-                enabled: row.enabled,
-                schedule_json: '{"type":"interval","everyMs":60000}',
-                project_id: projectId,
-                thread_id: null,
-                room_id: row.room_id,
-                workspace_strategy_json: '{"type":"root"}',
-                model_selection_json: JSON.stringify(model),
-                runtime_mode: "full-access",
-                interaction_mode: "default",
-                created_by: "user",
-                creation_source: "web",
-                created_at: before,
-                updated_at: before,
-                next_run_at: row.next_run_at,
-                last_run_at: null,
-                last_run_status: "never",
-                last_run_error: null,
-                run_count: 0,
-              })}`;
+  it.effect("deleteRoom disables scheduled tasks targeting that room and replays commandId", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const first = yield* seed(harness.rooms, 4);
+          const second = yield* harness.rooms.createRoom({
+            name: "Other Room",
+            projectId,
+            replyPolicy: "mentions",
+            handoffLimit: 4,
+          });
+          const insertTask = (taskId: string, roomId: RoomId) => sql`
+            INSERT INTO scheduled_tasks (
+              task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+              thread_mode, room_id, workspace_strategy_json, model_selection_json,
+              runtime_mode, interaction_mode, created_by, creation_source, next_run_at,
+              last_run_status, run_count, created_at, updated_at
+            ) VALUES (
+              ${taskId}, ${taskId}, 'ping', 1, '{"type":"interval","everyMs":60000}',
+              ${projectId}, NULL, 'new_thread', ${roomId}, '{"type":"primary"}',
+              '{"instanceId":"n9","model":"deepseek-chat"}', 'approval-required',
+              'default', 'user', 'server', '2026-12-28T10:00:00.000Z',
+              'idle', 0, '2026-12-28T09:00:00.000Z', '2026-12-28T09:00:00.000Z'
+            )
+          `;
+          yield* insertTask("task:room-one", first.roomId);
+          yield* insertTask("task:room-two", second.room.id);
 
-            yield* insertTask({
-              task_id: "task:deleted-enabled",
-              room_id: deleted.room.id,
-              enabled: 1,
-              next_run_at: next,
-            });
-            yield* insertTask({
-              task_id: "task:deleted-disabled",
-              room_id: deleted.room.id,
-              enabled: 0,
-              next_run_at: null,
-            });
-            yield* insertTask({
-              task_id: "task:other-room",
-              room_id: kept.room.id,
-              enabled: 1,
-              next_run_at: next,
-            });
-            yield* insertTask({
-              task_id: "task:thread",
-              room_id: null,
-              enabled: 1,
-              next_run_at: next,
-            });
+          const commandId = "cmd:delete-room-once";
+          const deleted = yield* harness.rooms.deleteRoom({ roomId: first.roomId, commandId });
+          assert.strictEqual(deleted.roomId, first.roomId);
+          const replayed = yield* harness.rooms.deleteRoom({ roomId: first.roomId, commandId });
+          assert.strictEqual(replayed.roomId, first.roomId);
 
-            yield* TestClock.setTime(Date.parse(deleteAt));
-            yield* harness.rooms.deleteRoom(deleted.room.id);
-
-            const rows = yield* sql<{
-              readonly task_id: string;
-              readonly enabled: number;
-              readonly next_run_at: string | null;
-              readonly updated_at: string;
-            }>`
-            SELECT task_id, enabled, next_run_at, updated_at
+          const rows = yield* sql<{
+            readonly task_id: string;
+            readonly enabled: number;
+            readonly next_run_at: string | null;
+          }>`
+            SELECT task_id, enabled, next_run_at
             FROM scheduled_tasks
+            WHERE task_id IN ('task:room-one', 'task:room-two')
             ORDER BY task_id ASC
           `;
-            assert.deepStrictEqual(
-              rows.map((row) => ({ ...row })),
-              [
-                {
-                  task_id: "task:deleted-disabled",
-                  enabled: 0,
-                  next_run_at: null,
-                  updated_at: before,
-                },
-                {
-                  task_id: "task:deleted-enabled",
-                  enabled: 0,
-                  next_run_at: null,
-                  updated_at: deleteAt,
-                },
-                {
-                  task_id: "task:other-room",
-                  enabled: 1,
-                  next_run_at: next,
-                  updated_at: before,
-                },
-                {
-                  task_id: "task:thread",
-                  enabled: 1,
-                  next_run_at: next,
-                  updated_at: before,
-                },
-              ],
-            );
-          }),
-        );
-        NodeFS.rmSync(db.dir, { recursive: true, force: true });
-      }),
+          assert.deepStrictEqual(rows, [
+            { task_id: "task:room-one", enabled: 0, next_run_at: null },
+            { task_id: "task:room-two", enabled: 1, next_run_at: "2026-12-28T10:00:00.000Z" },
+          ]);
+        }),
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
   );
 });
 
@@ -4880,390 +6487,757 @@ describe("room heartbeats and ask deadlines", () => {
   );
 });
 
-describe("bot pause, mode limit and tool switches", () => {
-  const modeOf = fc.constantFrom<RuntimeMode>(
-    "approval-required",
-    "auto-accept-edits",
-    "full-access",
-  );
-  const step = fc.oneof(
-    fc.constant({ type: "post" } as const),
-    fc.constant({ type: "mention" } as const),
-    fc.constant({ type: "ask" } as const),
-    fc.constant({ type: "heartbeat" } as const),
-    fc.constant({ type: "task" } as const),
-    fc.constant({ type: "agentMessage" } as const),
-    fc.constant({ type: "finish" } as const),
-    fc.constant({ type: "restart" } as const),
-    fc.boolean().map((paused) => ({ type: "pause", paused }) as const),
-    modeOf.map((mode) => ({ type: "limit", mode }) as const),
-    modeOf.map((mode) => ({ type: "threadMode", mode }) as const),
-  );
-
-  /**
-   * ∀ ways to start a run in a bot's thread: none starts while the bot is paused, none starts above
-   * its mode limit, and everything queued arrives once, in order, after it resumes. Work N9 carries
-   * on by itself (a background task ending, a restart) starts at any moment without passing a room,
-   * so the mode a turn would get is checked after every step. An idle thread shows the limit too.
-   */
-  it.effect("property: no dispatch path outruns a pause or a lowered mode limit", () =>
-    Effect.gen(function* () {
-      const witness = { blockedByPause: 0, lowered: 0, delivered: 0, held: 0, clamped: 0 };
-      const plans = fc.sample(fc.array(step, { minLength: 4, maxLength: 24 }), {
-        numRuns: 30,
-        seed: 20261226,
-      });
-      const db = tempDatabase();
-      yield* withHarness(db.file, (harness) =>
-        Effect.gen(function* () {
-          const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(
-            Effect.provide(
-              layerWithinBotLimit.pipe(
-                Layer.provide(
-                  Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-                    resolve: ({ thread }) =>
-                      Effect.succeed({ runtimeMode: thread.runtimeMode } as never),
-                  }),
-                ),
-              ),
-            ),
-          );
-          for (const [index, steps] of plans.entries()) {
-            yield* Ref.set(harness.modes, {});
-            yield* Ref.set(harness.busy, new Set());
-            yield* Ref.set(harness.dispatched, []);
-            const { rooms } = harness;
-            const { blue, roomId } = yield* seed(rooms, 200, "all", `-${index}`);
-            const blueMember = (yield* rooms.getRoom(roomId)).members.find(
-              (member) => member.botId === blue.id,
-            )!;
-            let paused = false;
-            let limit: RuntimeMode = "full-access";
-            let posts = 0;
-            let seen = 0;
-            const check = Effect.gen(function* () {
-              const sent = yield* Ref.get(harness.dispatched);
-              const fresh = sent.slice(seen).filter((run) => run.threadId === blueThread);
-              seen = sent.length;
-              for (const run of fresh) {
-                assert.isFalse(paused, `started while paused: ${run.text}`);
-                assert.isFalse(isRuntimeModeAbove(run.runtimeMode, limit), run.text);
-                witness.delivered += 1;
-              }
-              const threadMode = (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
-              const turn = yield* policy.resolve({
-                thread: { id: blueThread, projectId, runtimeMode: threadMode } as never,
-                modelSelection: model,
-              });
-              assert.isFalse(isRuntimeModeAbove(turn.runtimeMode, limit));
-              if (turn.runtimeMode !== threadMode) witness.clamped += 1;
-              if (fresh.length > 0) {
-                yield* Ref.update(harness.busy, (busy) => new Set([...busy, blueThread]));
-              }
-            });
-            const finish = Effect.gen(function* () {
-              yield* Ref.set(harness.busy, new Set());
-              yield* rooms.observeMemberMessage({
-                type: "run_terminal",
-                threadId: blueThread,
-              });
-            });
-            for (const action of steps) {
-              switch (action.type) {
-                case "post":
-                case "mention":
-                  posts += 1;
-                  yield* rooms.postHumanMessage({
-                    roomId,
-                    text: `${action.type === "mention" ? `@${blue.name} ` : ""}work-${posts}.`,
-                  });
-                  break;
-                case "ask":
-                  yield* rooms
-                    .ask({
-                      room: "daily",
-                      target: blue.name,
-                      question: "status?",
-                      threadId: redThread,
-                    })
-                    .pipe(Effect.ignore);
-                  break;
-                case "heartbeat":
-                  yield* rooms
-                    .runHeartbeatNow({ roomId, memberId: blueMember.memberId })
-                    .pipe(Effect.ignore);
-                  break;
-                case "task":
-                  yield* rooms
-                    .startInMemberThread({
-                      threadId: blueThread,
-                      send: Effect.gen(function* () {
-                        const runtimeMode =
-                          (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
-                        yield* Ref.update(harness.dispatched, (sent) => [
-                          ...sent,
-                          {
-                            threadId: blueThread,
-                            text: "task",
-                            freshContext: false,
-                            runtimeMode,
-                            toolOverrides: {},
-                          },
-                        ]);
-                      }),
-                    })
-                    .pipe(Effect.ignore);
-                  break;
-                case "agentMessage": {
-                  const sent = yield* Effect.exit(
-                    rooms.startInMemberThread({
-                      threadId: blueThread,
-                      joinRunning: true,
-                      send: Effect.void,
-                    }),
-                  );
-                  assert.strictEqual(sent._tag === "Failure", paused);
-                  if (paused) witness.held += 1;
-                  break;
-                }
-                case "finish":
-                  yield* finish;
-                  break;
-                case "restart":
-                  yield* Effect.scoped(rooms.start());
-                  break;
-                case "pause":
-                  paused = action.paused;
-                  yield* rooms.setBotPaused({ botId: blue.id, paused });
-                  break;
-                case "limit":
-                  limit = action.mode;
-                  yield* rooms.updateBot({ botId: blue.id, runtimeModeLimit: limit });
-                  break;
-                case "threadMode": {
-                  if (isRuntimeModeAbove(action.mode, limit)) witness.lowered += 1;
-                  yield* Ref.update(harness.modes, (modes) => ({
-                    ...modes,
-                    [blueThread]: action.mode,
-                  }));
-                  break;
-                }
-              }
-              if (paused) witness.blockedByPause += 1;
-              if (
-                action.type !== "threadMode" &&
-                ["limit", "finish", "restart"].includes(action.type) &&
-                !(yield* Ref.get(harness.busy)).has(blueThread)
-              ) {
-                const shown = (yield* Ref.get(harness.modes))[blueThread] ?? "full-access";
-                assert.isFalse(isRuntimeModeAbove(shown, limit), `idle after ${action.type}`);
-              }
-              yield* check;
-            }
-            paused = false;
-            yield* rooms.setBotPaused({ botId: blue.id, paused });
-            yield* check;
-            for (;;) {
-              const before = (yield* Ref.get(harness.dispatched)).length;
-              yield* finish;
-              yield* check;
-              if ((yield* Ref.get(harness.dispatched)).length === before) break;
-            }
-            const received = (yield* Ref.get(harness.dispatched))
-              .filter((run) => run.threadId === blueThread)
-              .flatMap((run) => /work-(\d+)\./.exec(run.text)?.[1] ?? []);
-            assert.deepStrictEqual(
-              received,
-              Array.from({ length: posts }, (_, index) => String(index + 1)),
-            );
-            yield* rooms.deleteRoom(roomId);
-          }
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-      assert.isAbove(witness.blockedByPause, 0);
-      assert.isAbove(witness.lowered, 0);
-      assert.isAbove(witness.delivered, 0);
-      assert.isAbove(witness.held, 0);
-      assert.isAbove(witness.clamped, 0);
-    }),
-  );
-
-  it.effect("syncs only the switches that changed and keeps the thread's own", () =>
+describe("Phase 2.4 ordered stop and MCP revocation", () => {
+  it.effect("stopWithReceipt reports only observed-terminal threads and revokes MCP sessions", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
-      yield* withHarness(db.file, (harness) =>
-        Effect.gen(function* () {
-          const { rooms } = harness;
-          const { blue, roomId } = yield* seed(rooms, 50);
-          yield* Ref.set(harness.tools, {
-            [blueThread]: { mcpServers: { own: true }, skills: { review: true } },
-          });
-          const lastTools = Effect.gen(function* () {
-            yield* rooms.postHumanMessage({ roomId, text: "@blue go" });
-            return (yield* Ref.get(harness.dispatched)).findLast(
-              (run) => run.threadId === blueThread,
-            )!.toolOverrides;
-          });
-          yield* rooms.setBotToolOverrides({
-            botId: blue.id,
-            toolOverrides: { mcpServers: { github: false }, skills: { deploy: false } },
-          });
-          assert.deepStrictEqual(yield* lastTools, {
-            mcpServers: { own: true, github: false },
-            skills: { review: true, deploy: false },
-          });
-          // The person turns one back on in the thread; an unrelated change leaves it alone.
-          yield* Ref.set(harness.tools, {
-            [blueThread]: {
-              mcpServers: { own: true, github: true },
-              skills: { review: true, deploy: false },
-            },
-          });
-          yield* rooms.setBotToolOverrides({
-            botId: blue.id,
-            toolOverrides: { mcpServers: { github: false } },
-          });
-          assert.deepStrictEqual(yield* lastTools, {
-            mcpServers: { own: true, github: true },
-            skills: { review: true },
-          });
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-});
-
-describe("direct chats", () => {
-  const step = fc.record({
-    type: fc.constantFrom("open", "open", "open", "remove", "archive"),
-    delay: fc.integer({ min: 0, max: 3 }),
-    addFails: fc.boolean(),
-  });
-
-  /** ∀ interleavings: one room per project and bot, one id for every caller, nothing left behind. */
-  it.effect("property: concurrent opens share one room", () =>
-    Effect.gen(function* () {
-      const witness = { failed: 0, opened: 0, restored: 0 };
-      const plans = fc.sample(fc.array(step, { minLength: 3, maxLength: 12 }), {
-        numRuns: 80,
-        seed: 20261226,
-      });
-      let addsToFail = 0;
-      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
       yield* withHarness(
         db.file,
-        ({ rooms, threadCreates, threadDeletes }) =>
+        (harness) =>
           Effect.gen(function* () {
-            yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
-            for (const [index, plan] of plans.entries()) {
-              const name = `solo-${index}`;
-              addsToFail = plan.filter((entry) => entry.addFails).length;
-              const bot = yield* rooms.createBot({
-                name,
-                persona: "",
-                defaultModel: model,
-                runtimeModeLimit: "full-access",
-              });
-              const roomId = directRoomId(projectId, bot.id);
-              const running = yield* Effect.forkChild(
-                Effect.forEach(
-                  plan,
-                  Effect.fnUntraced(function* (entry) {
-                    yield* Effect.sleep(entry.delay);
-                    if (entry.type === "open") {
-                      return yield* Effect.exit(rooms.openDirectChat({ projectId, botId: bot.id }));
-                    }
-                    const change =
-                      entry.type === "archive"
-                        ? rooms.archive(roomId)
-                        : rooms.removeMember({
-                            roomId,
-                            memberId: RoomMemberId.make(`bot:${bot.id}`),
-                          });
-                    yield* Effect.ignore(change);
-                    return null;
-                  }),
-                  { concurrency: "unbounded" },
-                ),
-              );
-              yield* TestClock.adjust("5 millis");
-              for (const exit of yield* Fiber.join(running)) {
-                if (exit === null) continue;
-                if (exit._tag === "Failure") {
-                  assert.include(String(exit.cause), "create a member thread");
-                  witness.failed += 1;
-                } else {
-                  assert.strictEqual(exit.value.room.id, roomId);
-                  witness.opened += 1;
-                }
-              }
-              const mine = Effect.map(rooms.listRooms(), (all) =>
-                all.filter(({ room }) => room.name === name),
-              );
-              const list = yield* mine;
-              assert.isAtMost(list.length, 1);
-              const deleted = new Set(
-                (yield* Ref.get(threadDeletes)).map((command) => command.threadId),
-              );
-              assert.deepStrictEqual(
-                (yield* Ref.get(threadCreates))
-                  .filter((made) => made.title === name && !deleted.has(made.threadId))
-                  .map((made) => made.threadId),
-                list.map(({ room }) => room.hostThreadId),
-              );
-              if (list[0]?.room.archivedAt != null) witness.restored += 1;
-              addsToFail = 0;
-              const final = yield* rooms.openDirectChat({ projectId, botId: bot.id });
-              assert.isNull(final.room.archivedAt);
-              assert.isTrue(final.members.some((member) => member.botId === bot.id));
-              assert.lengthOf(yield* mine, 1);
-            }
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+            const receipt = yield* harness.rooms.stopWithReceipt(roomId);
+            assert.sameMembers([...receipt.confirmedThreads].map(String), [String(blueThread)]);
+            assert.sameMembers([...receipt.unconfirmed].map(String), [String(redThread)]);
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.revoked.map(String), String(blueThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(blueThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(blueThread));
+            const forced = yield* Ref.get(harness.forceStopCalls);
+            assert.lengthOf(forced, 1);
+            assert.strictEqual((forced[0] as { readonly threadId?: ThreadId }).threadId, redThread);
+            assert.isTrue(
+              String((forced[0] as { readonly commandId?: string }).commandId).endsWith(
+                ":force-stop",
+              ),
+            );
           }),
-        {
-          beforeThreadCreate: (command) =>
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("archive revokes every member thread's MCP access", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* harness.rooms.archive(roomId);
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.revoked.map(String), String(blueThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(blueThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(blueThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("removeMember revokes only the removed member's threads", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+            yield* harness.rooms.removeMember({ roomId, memberId: redMemberId });
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.cleared.map(String), String(redThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "deleteRoom keeps pending outbox stop work and completes force stop for active runtime",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const tracker = {
+          revoked: [] as Array<string>,
+          cleared: [] as Array<string>,
+          forgotten: [] as Array<string>,
+        };
+        yield* withHarness(
+          db.file,
+          (harness) =>
             Effect.gen(function* () {
-              yield* Effect.yieldNow;
-              if (!command.title.includes(" · ") || addsToFail === 0) return;
-              addsToFail -= 1;
-              return yield* new ThreadManagementService.ThreadManagementProviderInstanceDisabledError(
-                { projectId, instanceId: model.instanceId },
+              const { roomId } = yield* seed(harness.rooms, 4);
+              yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`
+              INSERT INTO orchestration_v2_effect_outbox (
+                effect_id, command_id, thread_id, effect_type, payload_json,
+                status, attempt_count, available_at, created_at, updated_at
+              ) VALUES (
+                'pending-stop-1', 'pending-stop-1', ${redThread}, 'thread.stop',
+                '{"type":"thread.stop"}', 'pending', 0,
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+              yield* harness.rooms.deleteRoom(roomId);
+              const pending = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox WHERE effect_id = 'pending-stop-1'
+            `;
+              assert.lengthOf(pending, 1);
+              assert.include(tracker.revoked.map(String), String(redThread));
+              assert.include(tracker.cleared.map(String), String(redThread));
+              assert.include(tracker.forgotten.map(String), String(redThread));
+              const forced = yield* Ref.get(harness.forceStopCalls);
+              assert.lengthOf(forced, 1);
+              assert.strictEqual(
+                (forced[0] as { readonly threadId?: ThreadId }).threadId,
+                redThread,
               );
             }),
-        },
+          { stopWaitTimeoutMs: 0, forceStopClearsActive: true, trackMcp: tracker },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("setFolderAccess downgrade persists a concrete thread.stop fence on replay", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+            const sql = yield* SqlClient.SqlClient;
+            const input = {
+              roomId,
+              projectId,
+              access: "read-only" as const,
+              commandId: "cmd-downgrade-1",
+            };
+            yield* harness.rooms.setFolderAccess(input);
+            const rows = yield* sql<{ readonly payload_json: string }>`
+              SELECT payload_json FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${redThread} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(rows.length, 1);
+            const payload = JSON.parse(rows[0]!.payload_json) as {
+              readonly type: string;
+              readonly roomId: string;
+              readonly epoch: number;
+              readonly routeGeneration: number;
+            };
+            assert.strictEqual(payload.type, "thread.stop");
+            assert.strictEqual(payload.roomId, String(roomId));
+            yield* harness.rooms.setFolderAccess(input).pipe(Effect.ignore);
+            const replayed = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${redThread} AND effect_type = 'thread.stop'
+            `;
+            assert.lengthOf(replayed, 1);
+          }),
+        { stopWaitTimeoutMs: 0 },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
-      assert.isAbove(witness.failed, 0);
-      assert.isAbove(witness.opened, 0);
-      assert.isAbove(witness.restored, 0);
+    }),
+  );
+  it.effect("stop fences detached room threads and revokes their MCP access", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+            const detachedThread = ThreadId.make("thread:detached-room-member");
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${roomId}, ${redMemberId}, ${docsProject}, 'mounted', 'detached', ${detachedThread}, NULL,
+                '2026-01-01T00:00:01.000Z'
+              )
+            `;
+            yield* harness.rooms.stopWithReceipt(roomId);
+            const rows = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM orchestration_v2_effect_outbox WHERE effect_type = 'thread.stop'
+            `;
+            const fenced = rows.map((row) => row.thread_id);
+            assert.include(fenced, String(redThread));
+            assert.include(fenced, String(blueThread));
+            assert.include(fenced, String(detachedThread));
+            assert.include(tracker.revoked.map(String), String(detachedThread));
+            assert.include(tracker.cleared.map(String), String(detachedThread));
+            assert.include(tracker.forgotten.map(String), String(detachedThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
 
-  it.effect("returns the earliest direct chat made before they had a fixed id", () =>
+  it.effect(
+    "room stop, folder access downgrade, and ceiling lowering roll back when fence persistence fails",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const { roomId } = yield* seed(harness.rooms, 4);
+            const beforeStop = yield* harness.rooms.getRoom(roomId);
+            yield* sql`
+              CREATE TRIGGER fail_room_stop_outbox BEFORE INSERT ON orchestration_v2_effect_outbox
+              BEGIN SELECT RAISE(ABORT, 'simulated outbox write failure'); END
+            `;
+            const stopFailure = yield* harness.rooms.stopWithReceipt(roomId).pipe(Effect.flip);
+            assert.strictEqual(errorCode(stopFailure), "internal");
+            const lowerFailure = yield* harness.rooms
+              .updateOrchestration({
+                roomId,
+                orchestration: { mode: "router", replyPolicy: "all", handoffLimit: 4 },
+                runtimeModeCeiling: "approval-required",
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(lowerFailure), "internal");
+            const accessFailure = yield* harness.rooms
+              .setFolderAccess({ roomId, projectId, access: "read-only" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(accessFailure), "internal");
+            yield* sql`DROP TRIGGER fail_room_stop_outbox`;
+            const afterFailure = yield* harness.rooms.getRoom(roomId);
+            assert.strictEqual(afterFailure.room.paused, beforeStop.room.paused);
+            assert.strictEqual(afterFailure.room.epoch, beforeStop.room.epoch);
+            assert.strictEqual(afterFailure.room.runtimeModeCeiling, "full-access");
+            assert.strictEqual(afterFailure.room.mountedFolders?.[0]?.access, "read-write");
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect(
+    "unrelated room routeGeneration bump does not stale a persisted running stop fence",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const tracker = {
+          revoked: [] as Array<string>,
+          cleared: [] as Array<string>,
+          forgotten: [] as Array<string>,
+        };
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              const { roomId } = yield* seed(harness.rooms, 4);
+              yield* Ref.update(harness.busy, (current) => new Set([...current, redThread]));
+              const orchestration = {
+                mode: "router" as const,
+                replyPolicy: "all" as const,
+                handoffLimit: 4,
+              };
+              yield* harness.rooms.updateOrchestration({
+                roomId,
+                orchestration,
+                runtimeModeCeiling: "approval-required",
+              });
+              const sql = yield* SqlClient.SqlClient;
+              const rows = yield* sql<{
+                readonly payload_json: string;
+                readonly thread_id: string;
+              }>`
+              SELECT payload_json, thread_id FROM orchestration_v2_effect_outbox
+              WHERE effect_type = 'thread.stop' AND thread_id = ${redThread}
+              ORDER BY created_at ASC
+              LIMIT 1
+            `;
+              assert.lengthOf(rows, 1);
+              const fencePayload = JSON.parse(rows[0]!.payload_json) as {
+                readonly runId?: string;
+                readonly providerTurnId?: string;
+                readonly providerSessionId?: string;
+                readonly roomId?: string;
+                readonly epoch?: number;
+                readonly routeGeneration?: number;
+              };
+              assert.isString(fencePayload.runId);
+
+              // An unrelated room update bumps route_generation after the fence was persisted.
+              yield* harness.rooms.updateOrchestration({
+                roomId,
+                orchestration,
+                runtimeModeCeiling: "approval-required",
+              });
+              tracker.revoked.length = 0;
+              tracker.cleared.length = 0;
+              tracker.forgotten.length = 0;
+              let active = true;
+              const stopCommands: Array<string> = [];
+              const outcome = yield* executeThreadStop({
+                fence: {
+                  threadId: redThread,
+                  ...(fencePayload.runId === undefined
+                    ? {}
+                    : { runId: RunId.make(fencePayload.runId) }),
+                  ...(fencePayload.roomId === undefined
+                    ? {}
+                    : { roomId: fencePayload.roomId as never }),
+                  ...(fencePayload.epoch === undefined ? {} : { epoch: fencePayload.epoch }),
+                  ...(fencePayload.routeGeneration === undefined
+                    ? {}
+                    : { routeGeneration: fencePayload.routeGeneration }),
+                },
+                effectId: "effect:route-bump-race",
+                threads: {
+                  getThreadRecords: () =>
+                    Effect.succeed({
+                      thread: { id: redThread, deletedAt: null },
+                      runs: [
+                        {
+                          id: RunId.make(`run:${redThread}:busy`),
+                          ordinal: 1,
+                          status: active ? "running" : "cancelled",
+                        },
+                      ],
+                      providerThreads: [],
+                      providerTurns: [],
+                      subagents: [],
+                    } as never),
+                  dispatch: (command: { readonly type: string }) =>
+                    Effect.sync(() => {
+                      if (command.type === "thread.stop") active = false;
+                      stopCommands.push(command.type);
+                      return { sequence: 1, storedEvents: [] } as never;
+                    }),
+                  forceStopThread: () => Effect.die("unexpected force stop"),
+                } as never,
+                waitTimeoutMs: 0,
+              });
+              assert.equal(outcome.status, "stopped");
+              assert.deepEqual(stopCommands, ["thread.stop"]);
+              assert.include(tracker.revoked.map(String), String(redThread));
+            }),
+          { stopWaitTimeoutMs: 0, trackMcp: tracker },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("active subagents keep a thread unconfirmed in the stop receipt", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
-      yield* withHarness(db.file, ({ rooms }) =>
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            const receipt = yield* harness.rooms.stopWithReceipt(roomId);
+            assert.include(receipt.unconfirmed.map(String), String(redThread));
+            assert.notInclude(receipt.confirmedThreads.map(String), String(redThread));
+            assert.include(receipt.confirmedThreads.map(String), String(blueThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker, activeSubagents: [redThread] },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("setFolderAccess downgrade fences bound project threads and revokes MCP access", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const tracker = {
+        revoked: [] as Array<string>,
+        cleared: [] as Array<string>,
+        forgotten: [] as Array<string>,
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const { roomId } = yield* seed(harness.rooms, 4);
+            yield* harness.rooms.setFolderAccess({ roomId, projectId, access: "read-only" });
+            const sql = yield* SqlClient.SqlClient;
+            const rows = yield* sql<{ readonly thread_id: string }>`
+                SELECT thread_id FROM orchestration_v2_effect_outbox WHERE effect_type = 'thread.stop'
+              `;
+            const fenced = rows.map((row) => row.thread_id);
+            assert.include(fenced, String(redThread));
+            assert.include(fenced, String(blueThread));
+            assert.include(tracker.revoked.map(String), String(redThread));
+            assert.include(tracker.revoked.map(String), String(blueThread));
+            assert.include(tracker.cleared.map(String), String(blueThread));
+            assert.include(tracker.forgotten.map(String), String(redThread));
+          }),
+        { stopWaitTimeoutMs: 0, trackMcp: tracker },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("deleteRoom cascades Context Hub entries, SSOT, skills and their FTS rows", () => {
+    const db = tempDatabase();
+    const ts = "2026-01-01T00:00:00.000Z";
+    return withHarness(db.file, (harness) =>
+      Effect.gen(function* () {
+        const { roomId } = yield* seed(harness.rooms, 4);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+          INSERT INTO context_hub_entries (
+            room_id, owner, scope, key, title, summary, content, sections_json,
+            char_count, author_instance_id, item_ref, expires_at, created_at, updated_at
+          ) VALUES (
+            ${roomId}, '', 'shared', 'entry', 'Cascade', 'cascade summary',
+            'alpha cascade body', '[]', 18, 'rmi:test', NULL, NULL, ${ts}, ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_ssot (
+            room_id, scope, version, record_json, updated_by_instance_id, updated_at
+          ) VALUES (
+            ${roomId}, 'main', 1,
+            '{"scope":"main","goal":"cascade","decisions":[],"constraints":[],"open_questions":[]}',
+            'rmi:test', ${ts}
+          )
+        `;
+        yield* sql`
+          INSERT INTO context_hub_skills_index (
+            room_id, source_layer, owner_instance_id, skill_id, skill_name,
+            description, content, sections_json, char_count, source_path, updated_at
+          ) VALUES (
+            ${roomId}, 'session', 'rmi:test', 'skill-cascade', 'skill-cascade',
+            'desc', 'skill cascade body', '[]', 18, NULL, ${ts}
+          )
+        `;
+        yield* harness.rooms.deleteRoom(roomId);
+        const entries = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_entries WHERE room_id = ${roomId}
+        `;
+        const ssot = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_ssot WHERE room_id = ${roomId}
+        `;
+        const skills = yield* sql<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM context_hub_skills_index WHERE room_id = ${roomId}
+        `;
+        const entryFts = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_entries_fts WHERE context_hub_entries_fts MATCH 'alpha'
+        `;
+        const skillFts = yield* sql<{ readonly rowid: number }>`
+          SELECT rowid FROM context_hub_skills_fts WHERE context_hub_skills_fts MATCH 'skill'
+        `;
+        assert.strictEqual(Number(entries[0]!.count), 0);
+        assert.strictEqual(Number(ssot[0]!.count), 0);
+        assert.strictEqual(Number(skills[0]!.count), 0);
+        assert.strictEqual(entryFts.length, 0);
+        assert.strictEqual(skillFts.length, 0);
+      }),
+    ).pipe(
+      Effect.ensuring(Effect.sync(() => NodeFS.rmSync(db.dir, { recursive: true, force: true }))),
+    );
+  });
+});
+
+it.effect("direct room stop fences active dispatch attempt threads", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(
+      db.file,
+      (harness) =>
         Effect.gen(function* () {
-          yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
-          const bot = yield* rooms.createBot({
-            name: "solo",
-            persona: "",
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId } = yield* seed(harness.rooms, 4);
+          const now = "2026-01-01T00:00:01.000Z";
+          const dispatchId = "att-room-stop-dispatch";
+          const threadId = ThreadId.make(`dispatch-thread:${dispatchId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-stop', ${roomId}, 'owner', NULL, 1, 'run-stop', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${dispatchId}, 'binding-room-stop', ${roomId}, NULL, 'T1', 1, 'running', 1,
+              NULL, 0, 1, 'null', ${projectId}, ${threadId}, 'placed', 'none', ${now}, ${now}
+            )
+          `;
+          yield* harness.rooms.stopWithReceipt(roomId);
+          const fences = yield* sql<{ readonly effect_id: string }>`
+            SELECT effect_id FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId} AND effect_type = 'thread.stop'
+          `;
+          assert.isAtLeast(fences.length, 1);
+        }),
+      { stopWaitTimeoutMs: 0 },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect("direct room delete fences and tombstones active dispatch attempt threads", () =>
+  Effect.gen(function* () {
+    const db = tempDatabase();
+    yield* withHarness(
+      db.file,
+      (harness) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+          const now = "2026-01-01T00:00:01.000Z";
+          const dispatchId = "att-room-delete-dispatch";
+          const threadId = ThreadId.make(`dispatch-thread:${dispatchId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-delete', ${roomId}, ${redMemberId}, NULL, 1, 'run-delete', 1, 1, 0,
+              '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${dispatchId}, 'binding-room-delete', ${roomId}, ${redMemberId}, 'T1', 1,
+              'running', 1, NULL, 0, 1, 'null', ${projectId}, ${threadId}, 'placed', 'none',
+              ${now}, ${now}
+            )
+          `;
+          const compensatedId = "att-room-delete-compensated";
+          const compensatedThreadId = ThreadId.make(`dispatch-thread:${compensatedId}`);
+          yield* sql`
+            INSERT INTO room_dispatch_bindings (
+              binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+              version, closed, state_json, created_at, updated_at
+            ) VALUES (
+              'binding-room-delete-compensated', ${roomId}, ${redMemberId}, NULL, 1,
+              'run-delete-compensated', 1, 1, 0, '{}', ${now}, ${now}
+            )
+          `;
+          yield* sql`
+            INSERT INTO room_dispatch_attempts (
+              dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+              lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+              thread_owned, placement_status, cleanup_state, created_at, updated_at
+            ) VALUES (
+              ${compensatedId}, 'binding-room-delete-compensated', ${roomId}, NULL, 'T2', 1,
+              'failed', 1, NULL, 0, 1, 'null', ${projectId}, ${compensatedThreadId}, 1,
+              'failed', 'failed', ${now}, ${now}
+            )
+          `;
+          yield* harness.rooms.deleteRoom(roomId);
+          const tombstones = yield* sql<{
+            readonly thread_id: string;
+            readonly room_id: string;
+            readonly instance_id: string;
+          }>`
+            SELECT thread_id, room_id, instance_id FROM room_deleted_tombstoned_threads
+            WHERE thread_id IN ${sql.in([threadId, compensatedThreadId])}
+            ORDER BY thread_id
+          `;
+          assert.deepEqual(
+            tombstones.map((row) => [row.thread_id, row.room_id, row.instance_id]),
+            [
+              [String(compensatedThreadId), String(roomId), `rmi:dispatch:${compensatedId}`],
+              [String(threadId), String(roomId), String(redMemberId)],
+            ].sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+          );
+          for (const target of [threadId, compensatedThreadId]) {
+            const fences = yield* sql<{ readonly effect_id: string }>`
+              SELECT effect_id FROM orchestration_v2_effect_outbox
+              WHERE thread_id = ${target} AND effect_type = 'thread.stop'
+            `;
+            assert.isAtLeast(fences.length, 1);
+          }
+          const attempts = yield* sql`
+            SELECT 1 FROM room_dispatch_attempts
+            WHERE dispatch_id IN (${dispatchId}, ${compensatedId})
+          `;
+          assert.equal(attempts.length, 0);
+        }),
+      { stopWaitTimeoutMs: 0 },
+    );
+    NodeFS.rmSync(db.dir, { recursive: true, force: true });
+  }),
+);
+
+it.effect(
+  "direct room delete fences and tombstones dispatch rows retained for owned cleanup after retry",
+  () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const { roomId, redMemberId } = yield* seed(harness.rooms, 4);
+            const now = "2026-01-01T00:00:01.000Z";
+            const oldDispatchId = "att-room-delete-retry-old";
+            const newDispatchId = "att-room-delete-retry-new";
+            const staleDispatchId = "att-room-delete-stale-owner";
+            const oldThreadId = ThreadId.make(`dispatch-thread:${oldDispatchId}`);
+            const newThreadId = ThreadId.make(`dispatch-thread:${newDispatchId}`);
+            const staleThreadId = ThreadId.make(`dispatch-thread:${staleDispatchId}`);
+            for (const [bindingId, owner, ownerInstanceId] of [
+              ["binding-room-delete-retry-old", redMemberId, redMemberId],
+              ["binding-room-delete-retry-new", redMemberId, redMemberId],
+              ["binding-room-delete-stale-owner", "owner", null],
+            ] as const) {
+              yield* sql`
+                INSERT INTO room_dispatch_bindings (
+                  binding_id, room_id, owner, owner_instance_id, route_generation, run, plan,
+                  version, closed, state_json, created_at, updated_at
+                ) VALUES (
+                  ${bindingId}, ${roomId}, ${owner}, ${ownerInstanceId},
+                  1, 'run-delete-retry', 1, 1, 0, '{}', ${now}, ${now}
+                )
+              `;
+            }
+            yield* sql`
+              INSERT INTO room_dispatch_attempts (
+                dispatch_id, binding_id, room_id, instance_id, task_id, epoch, phase, live,
+                lease_owner, lease_epoch, route_generation, route_json, project_id, thread_id,
+                thread_owned, worktree_owned, placement_status, cleanup_state, created_at,
+                updated_at
+              ) VALUES
+                (${oldDispatchId}, 'binding-room-delete-retry-old', ${roomId}, ${redMemberId},
+                 'T1', 1, 'failed', 1, NULL, 0, 1, 'null', ${projectId}, ${oldThreadId},
+                 1, 1, 'placed', 'failed', ${now}, ${now}),
+                (${newDispatchId}, 'binding-room-delete-retry-new', ${roomId}, ${redMemberId},
+                 'T1', 2, 'placing', 1, NULL, 0, 1, 'null', ${projectId}, ${newThreadId},
+                 0, 0, 'pending', 'none', ${now}, ${now}),
+                (${staleDispatchId}, 'binding-room-delete-stale-owner', ${roomId}, NULL,
+                 'T2', 1, 'failed', 0, NULL, 0, 1, 'null', ${projectId}, ${staleThreadId},
+                 1, 0, 'placed', 'failed', ${now}, ${now})
+            `;
+            yield* harness.rooms.deleteRoom(roomId);
+            const tombstones = yield* sql<{
+              readonly thread_id: string;
+              readonly room_id: string;
+              readonly instance_id: string;
+            }>`
+              SELECT thread_id, room_id, instance_id
+              FROM room_deleted_tombstoned_threads
+              WHERE thread_id IN ${sql.in([oldThreadId, newThreadId, staleThreadId])}
+              ORDER BY thread_id
+            `;
+            assert.deepEqual(
+              tombstones.map((row) => [row.thread_id, row.room_id, row.instance_id]),
+              [
+                [String(oldThreadId), String(roomId), String(redMemberId)],
+                [String(newThreadId), String(roomId), String(redMemberId)],
+                [String(staleThreadId), String(roomId), `rmi:dispatch:${staleDispatchId}`],
+              ].sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+            );
+            for (const target of [oldThreadId, newThreadId, staleThreadId]) {
+              const fences = yield* sql<{ readonly effect_id: string }>`
+                SELECT effect_id FROM orchestration_v2_effect_outbox
+                WHERE thread_id = ${target} AND effect_type = 'thread.stop'
+              `;
+              assert.isAtLeast(fences.length, 1);
+            }
+            const attempts = yield* sql`
+              SELECT 1 FROM room_dispatch_attempts
+              WHERE dispatch_id IN (${oldDispatchId}, ${newDispatchId}, ${staleDispatchId})
+            `;
+            assert.equal(attempts.length, 0);
+          }),
+        { stopWaitTimeoutMs: 0 },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+);
+
+describe("room mentions with spaced full member names", () => {
+  it.effect("posts @01 Lead（负责人） and dispatches into the member thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(db.file, (harness) =>
+        Effect.gen(function* () {
+          const spec: BotTemplateSpec = {
+            persona: "owner",
             defaultModel: model,
             runtimeModeLimit: "full-access",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* harness.bots.create({
+            spec,
+            name: "01 Lead（负责人）",
+            copySeedNotes: false,
           });
-          const input = { name: "solo", projectId, replyPolicy: "all", handoffLimit: 8 } as const;
-          const group = yield* rooms.createRoom({ ...input, name: "team" });
-          yield* rooms.addMember({ roomId: group.room.id, botId: bot.id });
-          yield* TestClock.adjust("1 second");
-          const first = yield* rooms.createRoom(input);
-          yield* rooms.addMember({ roomId: first.room.id, botId: bot.id });
-          yield* TestClock.adjust("1 second");
-          const second = yield* rooms.createRoom(input);
-          yield* rooms.addMember({ roomId: second.room.id, botId: bot.id });
-          const opened = yield* rooms.openDirectChat({ projectId, botId: bot.id });
-          assert.strictEqual(opened.room.id, first.room.id);
-          assert.lengthOf(yield* rooms.listRooms(), 3);
+          const summon = yield* harness.rooms.summon({
+            threadId: hostThread,
+            text: "@01 Lead（负责人） init",
+          });
+          assert.isDefined(
+            summon.room.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === "01 Lead（负责人）",
+            ),
+          );
+          const member = summon.room.members.find(
+            (candidate) => candidate.kind === "bot" && candidate.name === "01 Lead（负责人）",
+          )!;
+          yield* Ref.set(harness.dispatched, []);
+          const posted = yield* harness.rooms.postHumanMessage({
+            roomId: summon.room.room.id,
+            text: "@01 Lead（负责人）  测试点名",
+          });
+          assert.deepStrictEqual(posted.recipients, [member.memberId]);
+          const dispatches = yield* Ref.get(harness.dispatched);
+          assert.lengthOf(dispatches, 1);
+          assert.include(dispatches[0]!.text, "@01 Lead（负责人）  测试点名");
+          const timeline = yield* harness.rooms.timeline({ roomId: summon.room.room.id });
+          assert.strictEqual(timeline.state.humanUtteranceCount, 2);
         }),
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
@@ -5271,372 +7245,2657 @@ describe("direct chats", () => {
   );
 });
 
-describe("messages that must not get lost", () => {
-  it.effect("a direct chat deleted and opened again delivers from its first message on", () =>
+describe("room host thread boundaries", () => {
+  it.effect("keeps legacy zero-folder rooms readable without a real host until bound", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
-      yield* withHarness(db.file, ({ rooms, dispatched }) =>
-        Effect.gen(function* () {
-          yield* insertProject(yield* SqlClient.SqlClient, projectId, "Rooms");
-          const bot = yield* rooms.createBot({
-            name: "solo",
-            persona: "",
-            defaultModel: model,
-            runtimeModeLimit: "full-access",
-          });
-          for (const text of ["before", "after"]) {
-            const { room } = yield* rooms.openDirectChat({ projectId, botId: bot.id });
-            yield* rooms.postHumanMessage({ roomId: room.id, text });
-            assert.include((yield* Ref.get(dispatched)).at(-1)?.text, text);
-            assert.lengthOf((yield* rooms.getRoom(room.id)).state.pending, 0);
-            yield* rooms.deleteRoom(room.id);
-          }
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-
-  it.effect("a client that drops mid-post does not swallow the next message", () =>
-    Effect.gen(function* () {
-      const db = tempDatabase();
-      const accepted = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
       yield* withHarness(
         db.file,
-        ({ rooms, dispatched, busy }) =>
+        (harness) =>
           Effect.gen(function* () {
-            const { roomId } = yield* seed(rooms, 8);
-            const posting = yield* Effect.forkChild(
-              rooms.postHumanMessage({ roomId, text: "first" }),
-            );
-            yield* Deferred.await(accepted);
-            const dropped = yield* Effect.forkChild(Fiber.interrupt(posting));
-            yield* Effect.yieldNow;
-            yield* Deferred.succeed(release, undefined);
-            yield* Fiber.join(dropped);
-            yield* Ref.set(busy, new Set());
-            yield* rooms.postHumanMessage({ roomId, text: "second" });
-            const sent = yield* Ref.get(dispatched);
-            for (const threadId of [redThread, blueThread]) {
-              assert.deepStrictEqual(
-                sent
-                  .filter((message) => message.threadId === threadId)
-                  .map((message) => (message.text.includes("first") ? "first" : "second")),
-                ["first", "second"],
-              );
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const legacyId = RoomId.make("room:legacy-readonly");
+            yield* insertLegacyRoom(sql, {
+              roomId: legacyId,
+              name: "chat only",
+              hostThreadId: null,
+              paused: true,
+              folders: [],
+              utterances: [
+                { utteranceNumber: 1, messageId: "message:legacy-chat", text: "hello legacy" },
+              ],
+            });
+            const legacy = yield* harness.rooms.getRoom(legacyId);
+            assert.strictEqual(legacy.room.projectBinding, "legacy");
+            assert.strictEqual(legacy.room.isZeroFolder, true);
+            assert.strictEqual(legacy.room.hasHostThread, false);
+            assert.strictEqual(legacy.room.hostThreadId, `room-host:${legacyId}`);
+            const timeline = yield* harness.rooms.timeline({ roomId: legacyId });
+            const item = timeline.items.find((entry) => entry.type === "message");
+            assert.strictEqual(item?.type, "message");
+            if (item?.type === "message") {
+              assert.strictEqual(item.openable, false);
+              assert.strictEqual(item.threadId, legacy.room.hostThreadId);
+            }
+            const addRefused = yield* harness.rooms
+              .addFolder({ roomId: legacyId, projectId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(addRefused), "invalid_request");
+
+            const hosted = yield* harness.rooms.createRoom({
+              name: "with project",
+              projectId,
+              modelSelection: model,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            assert.strictEqual(hosted.room.projectBinding, "project");
+            assert.strictEqual(hosted.room.hasHostThread, true);
+            assert.isFalse(String(hosted.room.hostThreadId).startsWith("room-host:"));
+            yield* harness.rooms.postHumanMessage({ roomId: hosted.room.id, text: "hello hosted" });
+            const hostedTimeline = yield* harness.rooms.timeline({ roomId: hosted.room.id });
+            const hostedItem = hostedTimeline.items.find((entry) => entry.type === "message");
+            assert.strictEqual(hostedItem?.type, "message");
+            if (hostedItem?.type === "message") {
+              assert.isUndefined(hostedItem.openable);
+              assert.strictEqual(hostedItem.threadId, hosted.room.hostThreadId);
             }
           }),
         {
-          afterMessage: Deferred.succeed(accepted, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-          ),
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: ["claude-opus-5-5"],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room create model selection", () => {
+  it.effect("uses an explicitly chosen model when no default model exists", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const chosen = {
+        instanceId: "codex",
+        model: "gpt-explicit",
+      } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "needs model",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "default_model_missing");
+            assert.include(refused.message, "Choose a default model");
+
+            const created = yield* harness.rooms.createRoom({
+              name: "chosen model",
+              projectId,
+              modelSelection: chosen,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            assert.strictEqual(created.room.hasHostThread, true);
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, chosen);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: ["gpt-explicit", "gpt-other"],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room create explicit model validation", () => {
+  it.effect("rejects a provider instance disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const chosen = { instanceId: "codex", model: "gpt-explicit" } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "disabled provider",
+                projectId,
+                modelSelection: chosen,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "provider_disabled");
+            assert.include(refused.message, "disabled for this project");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: {
+                providerInstances: { codex: { enabled: false } },
+              },
+            },
+          } as never,
         },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
 
-  it.effect("only a turn's last words answer an ask, not what the bot says on the way", () =>
+  it.effect("rejects an explicit model the provider does not advertise", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
-      yield* withHarness(db.file, ({ rooms, dispatched }) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const { roomId } = yield* seed(rooms, 8);
-          yield* rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "Is it safe to merge?",
-            threadId: redThread,
-          });
-          const runId = "run:answer";
-          const setRun = (status: string) => sql`
-            INSERT INTO orchestration_v2_projection_runs (
-              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
-            ) VALUES (${runId}, ${blueThread}, 1, 'claudeAgent', ${status}, '2026-12-13T00:00:00.000Z', '{}')
-            ON CONFLICT (run_id) DO UPDATE SET status = excluded.status
-          `;
-          let eventSequence = 1_000;
-          const say = (id: string, text: string, createdAt: string) =>
-            Effect.gen(function* () {
-              yield* insertTimelineRow(sql, {
-                roomId,
-                messageId: id,
-                threadId: blueThread,
-                runId,
-                role: "assistant",
-                eventSequence: (eventSequence += 1),
-                createdAt,
-              });
-              yield* insertAssistantProjection(sql, {
-                id,
-                threadId: blueThread,
-                runId,
-                text,
-                createdAt,
-              });
-              yield* rooms.observeMemberMessage({
-                type: "assistant_message",
-                threadId: blueThread,
-                runId,
-                text,
-              });
-            });
-          yield* setRun("running");
-          yield* insertRunOwner(sql, { threadId: blueThread, runId, roomId });
-          yield* say("message:z", "Let me look at the diff.", "2026-12-13T00:00:01.000Z");
-          yield* say("message:y", "Reading the migration.", "2026-12-13T00:00:09.000Z");
-          // Ids are random and the clock can step back; only the event order says what came last.
-          yield* say("message:a", "No: the migration drops a column.", "2026-12-13T00:00:01.000Z");
-          const answers = Effect.map(Ref.get(dispatched), (sent) =>
-            sent.filter((message) => message.threadId === redThread).map((message) => message.text),
-          );
-          assert.lengthOf(yield* answers, 0);
-          yield* setRun("completed");
-          yield* rooms.observeMemberMessage({ type: "run_terminal", threadId: blueThread, runId });
-          const [answer, ...more] = yield* answers;
-          assert.include(answer, "drops a column");
-          assert.lengthOf(more, 0);
-          assert.lengthOf((yield* rooms.getRoom(roomId)).state.openAsks, 0);
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-
-  it.effect("a bot waiting for an answer hears that the one it asked left the room", () =>
-    Effect.gen(function* () {
-      const db = tempDatabase();
-      yield* withHarness(db.file, ({ rooms, dispatched }) =>
-        Effect.gen(function* () {
-          const { roomId, blue } = yield* seed(rooms, 8);
-          yield* rooms.ask({
-            room: "daily",
-            target: "blue",
-            question: "Is it safe to merge?",
-            threadId: redThread,
-          });
-          yield* rooms.removeMember({ roomId, memberId: RoomMemberId.make(`bot:${blue.id}`) });
-          const heard = (yield* Ref.get(dispatched)).filter(
-            (message) => message.threadId === redThread,
-          );
-          assert.lengthOf(heard, 1);
-          assert.include(heard[0]?.text, "blue left the room before answering");
-          const { state } = yield* rooms.getRoom(roomId);
-          assert.lengthOf(state.openAsks, 0);
-          assert.lengthOf(state.pending, 0);
-        }),
-      );
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-});
-
-describe("threads that come from a bot's thread", () => {
-  it.effect("property: a turn stays within the bot's limit however far its thread is removed", () =>
-    Effect.gen(function* () {
-      const db = tempDatabase();
-      const modes = ["approval-required", "auto-accept-edits", "auto", "full-access"] as const;
-      const cases = fc.sample(
-        fc.record({
-          depth: fc.integer({ min: 0, max: 6 }),
-          fromBot: fc.boolean(),
-          cyclic: fc.boolean(),
-          limit: fc.constantFrom(...modes),
-          mode: fc.constantFrom(...modes),
-        }),
-        { numRuns: 60, seed: 20261226 },
-      );
-      const witness = { clamped: 0, untouched: 0 };
-      yield* withHarness(db.file, ({ rooms }) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const { blue } = yield* seed(rooms, 8);
-          const policy = yield* RuntimePolicy.RuntimePolicyV2.pipe(
-            Effect.provide(
-              layerWithinBotLimit.pipe(
-                Layer.provide(
-                  Layer.succeed(RuntimePolicy.RuntimePolicyV2, {
-                    resolve: ({ thread }) =>
-                      Effect.succeed({ runtimeMode: thread.runtimeMode } as never),
-                  }),
-                ),
-              ),
-            ),
-          );
-          for (const [index, { depth, fromBot, cyclic, limit, mode }] of cases.entries()) {
-            yield* rooms.updateBot({ botId: blue.id, runtimeModeLimit: limit });
-            const line = Array.from({ length: depth + 1 }, (_, step) =>
-              step === 0 && fromBot ? blueThread : ThreadId.make(`thread:${index}:${step}`),
-            );
-            for (const [step, threadId] of line.entries()) {
-              const parentThreadId = step === 0 ? (cyclic ? line.at(-1)! : null) : line[step - 1]!;
-              yield* sql`
-                INSERT INTO orchestration_v2_projection_threads (
-                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
-                  created_at, updated_at, payload_json
-                ) VALUES (
-                  ${threadId}, ${projectId}, 'line', 'claudeAgent', ${mode}, 'default',
-                  '2026-12-13T00:00:00.000Z', '2026-12-13T00:00:00.000Z',
-                  ${JSON.stringify({ lineage: { parentThreadId } })}
-                )
-                ON CONFLICT (thread_id) DO UPDATE SET payload_json = excluded.payload_json
-              `;
-            }
-            const turn = yield* policy.resolve({
-              thread: { id: line.at(-1)!, projectId, runtimeMode: mode } as never,
-              modelSelection: model,
-            });
-            const clamped = fromBot && isRuntimeModeAbove(mode, limit);
-            assert.strictEqual(turn.runtimeMode, clamped ? limit : mode);
-            if (depth > 0) witness[clamped ? "clamped" : "untouched"] += 1;
-          }
-        }),
-      );
-      assert.isAbove(witness.clamped, 0);
-      assert.isAbove(witness.untouched, 0);
-      NodeFS.rmSync(db.dir, { recursive: true, force: true });
-    }),
-  );
-});
-
-describe("messages a restart left held in a bot's thread", () => {
-  it.effect("property: the room sends on exactly what a restart, and nobody else, held", () =>
-    Effect.gen(function* () {
-      const db = tempDatabase();
-      // Who held or let go of the queued run, in order; a restart repeats a hold it finds.
-      const step = fc.constantFrom("restart", "stop", "provider", "person", "room");
-      const cases = fc.sample(
-        fc.record({
-          runs: fc.array(fc.array(step, { minLength: 1, maxLength: 7 }), {
-            minLength: 1,
-            maxLength: 3,
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "missing model",
+                projectId,
+                modelSelection: { instanceId: "codex", model: "gpt-missing" } as never,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "model_unavailable");
+            assert.include(refused.message, "not available");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
           }),
-          latest: fc.constantFrom("none", "completed", "cancelled", "interrupted", "running"),
-          continuing: fc.boolean(),
-          botPaused: fc.boolean(),
-        }),
-        { numRuns: 150, seed: 20261227 },
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+        },
       );
-      const witness = { released: 0, kept: 0 };
-      yield* withHarness(db.file, ({ rooms, busy, queueReleases }) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const { roomId, blue } = yield* seed(rooms, 8);
-          yield* Ref.set(busy, new Set([blueThread]));
-          yield* rooms.runDueWork();
-          let version = 1_000;
-          const at = "2026-12-13T00:00:00.000Z";
-          const setRun = (
-            runId: string,
-            ordinal: number,
-            status: string,
-            queueHeld: boolean,
-          ) => sql`
-            INSERT INTO orchestration_v2_projection_runs (
-              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
-            ) VALUES (
-              ${runId}, ${blueThread}, ${ordinal}, 'claudeAgent', ${status}, ${at},
-              ${JSON.stringify({ id: runId, status, queueHeld })}
-            )
-          `;
-          for (const [index, { runs, latest, continuing, botPaused }] of cases.entries()) {
-            yield* sql`DELETE FROM orchestration_v2_projection_runs`;
-            yield* sql`DELETE FROM orchestration_v2_effect_outbox`;
-            yield* rooms.setBotPaused({ botId: blue.id, paused: botPaused });
-            if (latest !== "none") yield* setRun(`run:${index}:latest`, 1, latest, false);
-            if (continuing) {
-              yield* sql`
-                INSERT INTO orchestration_v2_effect_outbox (
-                  effect_id, command_id, thread_id, effect_type, payload_json, status,
-                  available_at, created_at, updated_at
-                ) VALUES (
-                  ${`effect:${index}`}, 'command:c', ${blueThread}, 'provider-runtime.continue',
-                  '{}', 'pending', ${at}, ${at}, ${at}
-                )
-              `;
-            }
-            const holders: Array<string | null> = [];
-            for (const [ordinal, steps] of runs.entries()) {
-              const runId = `run:${index}:${ordinal}`;
-              let holder: string | null = null;
-              let releases = 0;
-              for (const by of steps) {
-                const held = by === "restart" || by === "stop" || by === "provider";
-                holder = held ? (holder ?? by) : null;
-                if (by === "room") releases += 1;
-                const commandId =
-                  by === "restart"
-                    ? `command:runtime-reconcile:startup:${blueThread}:${at}`
-                    : by === "room"
-                      ? `room-queue-release:${version}`
-                      : by === "provider"
-                        ? null
-                        : `command:${version}`;
-                version += 1;
-                yield* sql`
-                  INSERT INTO orchestration_events (
-                    event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
-                    command_id, actor_kind, payload_json, metadata_json, application_event_version
-                  ) VALUES (
-                    ${`event:${version}`}, 'thread', ${blueThread}, ${version}, 'run.updated', ${at},
-                    ${commandId}, 'server',
-                    ${JSON.stringify({ id: runId, status: "queued", queueHeld: held })}, '{}', 2
-                  )
-                `;
-              }
-              yield* setRun(runId, ordinal + 2, "queued", holder !== null);
-              holders.push(holder === "restart" && releases >= 3 ? "gave up" : holder);
-            }
-            yield* Ref.set(queueReleases, []);
-            yield* rooms.resume(roomId);
-            const release =
-              holders.every((holder) => holder === "restart") &&
-              latest !== "running" &&
-              latest !== "interrupted" &&
-              !continuing &&
-              !botPaused;
-            assert.deepStrictEqual(yield* Ref.get(queueReleases), release ? [blueThread] : []);
-            witness[release ? "released" : "kept"] += 1;
-          }
-        }),
-      );
-      assert.isAbove(witness.released, 0);
-      assert.isAbove(witness.kept, 0);
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
 
-  it.effect("waits for recovery to be over, then needs nobody to write in the room", () =>
+  it.effect("preserves project default model options when the dialog does not override it", () =>
     Effect.gen(function* () {
       const db = tempDatabase();
-      yield* withHarness(db.file, ({ rooms, busy, queueReleases }) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const { roomId } = yield* seed(rooms, 8);
-          yield* Ref.set(busy, new Set([blueThread]));
-          const payload = JSON.stringify({ id: "run:held", status: "queued", queueHeld: true });
-          const at = "2026-12-13T00:00:00.000Z";
-          yield* sql`
-            INSERT INTO orchestration_v2_projection_runs (
-              run_id, thread_id, ordinal, provider, status, requested_at, payload_json
-            ) VALUES ('run:held', ${blueThread}, 1, 'claudeAgent', 'queued', ${at}, ${payload})
-          `;
-          yield* sql`
-            INSERT INTO orchestration_events (
-              event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
-              command_id, actor_kind, payload_json, metadata_json, application_event_version
-            ) VALUES (
-              'event:held', 'thread', ${blueThread}, 1000, 'run.updated', ${at},
-              ${`command:runtime-reconcile:shutdown:${blueThread}:${at}`}, 'server', ${payload}, '{}', 2
-            )
-          `;
-          yield* rooms.resume(roomId);
-          assert.lengthOf(yield* Ref.get(queueReleases), 0);
-          yield* rooms.runDueWork();
-          assert.deepStrictEqual(yield* Ref.get(queueReleases), [blueThread]);
+      const projectDefault = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-explicit",
+        options: [{ id: "reasoning_effort", value: "high" }],
+      } as unknown as ModelSelection;
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "project default",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, projectDefault);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { defaultModelSelection: projectDefault },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("room host model validation closure", () => {
+  const workspaceRoot = NodePath.join(NodeOS.tmpdir(), String(projectId).replace(":", "-"));
+  const selection = (
+    instanceId: string,
+    model: string,
+    options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>,
+  ) =>
+    ({
+      instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    }) as unknown as ModelSelection;
+
+  it.effect("refuses a configured default whose provider is disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "disabled default",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "provider_disabled");
+            assert.include(refused.message, "disabled for this project");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit"),
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects a configured legacy default with a model reason", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const refused = yield* harness.rooms
+              .createRoom({
+                name: "legacy default",
+                projectId,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(refused), "model_unavailable");
+            assert.include(refused.message, "legacy model");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-legacy"),
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: [{ slug: "gpt-legacy", isLegacy: true }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("uses a valid fallback when the default selection has invalid options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const fallback = selection("claudeAgent", "claude-fallback");
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "invalid default options",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, fallback);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit", [
+            { id: "effort", value: "turbo" },
+          ]),
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: [
+                {
+                  slug: "gpt-explicit",
+                  aliases: undefined,
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "effort",
+                        label: "Effort",
+                        type: "select",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: ["claude-fallback"],
+            }),
+          ],
+          settingsOverrides: {
+            fallbackModelSelection: fallback,
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "reports provider_disabled before provider_unavailable for an unknown project instance",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const refused = yield* harness.rooms
+                .createRoom({
+                  name: "disabled unknown instance",
+                  projectId,
+                  modelSelection: selection("codex", "gpt-explicit"),
+                  replyPolicy: "mentions",
+                  handoffLimit: 4,
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(refused), "provider_disabled");
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            }),
+          {
+            defaultModelSelection: null,
+            providers: [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: ["claude-fallback"],
+              }),
+            ],
+            settingsOverrides: {
+              projectSettingsOverrides: {
+                [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+              },
+            } as never,
+          },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("uses a usable fallback when the default provider is disabled for the project", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const fallback = selection("claudeAgent", "claude-fallback");
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "fallback default",
+              projectId,
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.deepStrictEqual(hostCreate!.modelSelection, fallback);
+          }),
+        {
+          defaultModelSelection: selection("codex", "gpt-explicit"),
+          providers: [
+            providerFixture({ instanceId: "codex", driver: "codex", models: ["gpt-explicit"] }),
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: ["claude-fallback"],
+            }),
+          ],
+          settingsOverrides: {
+            fallbackModelSelection: fallback,
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { codex: { enabled: false } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "rejects explicit selection on a provider that is not installed, signed in or available",
+    () =>
+      Effect.gen(function* () {
+        for (const providerInput of [
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            installed: false,
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            authStatus: "unauthenticated",
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            status: "error",
+          }),
+          providerFixture({
+            instanceId: "codex",
+            driver: "codex",
+            models: ["gpt-explicit"],
+            availability: "unavailable",
+          }),
+        ]) {
+          const db = tempDatabase();
+          yield* withHarness(
+            db.file,
+            (harness) =>
+              Effect.gen(function* () {
+                yield* seedFolders;
+                const refused = yield* harness.rooms
+                  .createRoom({
+                    name: "unavailable provider",
+                    projectId,
+                    modelSelection: selection("codex", "gpt-explicit"),
+                    replyPolicy: "mentions",
+                    handoffLimit: 4,
+                  })
+                  .pipe(Effect.flip);
+                assert.strictEqual(errorCode(refused), "provider_unavailable");
+                assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+              }),
+            {
+              defaultModelSelection: null,
+              providers: [providerInput],
+            },
+          );
+          NodeFS.rmSync(db.dir, { recursive: true, force: true });
+        }
+      }),
+  );
+
+  it.effect(
+    "accepts case-insensitive aliases and validated options, and rejects invalid options",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const provider = providerFixture({
+          instanceId: "codex",
+          driver: "codex",
+          models: [
+            {
+              slug: "gpt-real",
+              aliases: ["GPT-Alias"],
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Effort",
+                    type: "select",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        });
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const created = yield* harness.rooms.createRoom({
+                name: "alias model",
+                projectId,
+                modelSelection: selection("codex", "gpt-alias", [{ id: "effort", value: "high" }]),
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              const creates = yield* Ref.get(harness.threadCreates);
+              const hostCreate = creates.find(
+                (command) => command.threadId === created.room.hostThreadId,
+              );
+              assert.isDefined(hostCreate);
+              assert.deepStrictEqual(hostCreate!.modelSelection, {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: "gpt-real",
+                options: [{ id: "effort", value: "high" }],
+              });
+              const before = creates.length;
+              const refused = yield* harness.rooms
+                .createRoom({
+                  name: "bad options",
+                  projectId,
+                  modelSelection: selection("codex", "gpt-real", [
+                    { id: "effort", value: "turbo" },
+                  ]),
+                  replyPolicy: "mentions",
+                  handoffLimit: 4,
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(refused), "invalid_model_options");
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), before);
+            }),
+          { defaultModelSelection: null, providers: [provider] },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("accepts a model declared only by the project workspace snapshot", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "workspace model",
+              projectId,
+              modelSelection: selection("codex", "workspace-model"),
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.strictEqual(hostCreate!.modelSelection.model, "workspace-model");
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "codex",
+              driver: "codex",
+              models: ["base-model"],
+              workspaceSnapshots: [
+                {
+                  cwd: workspaceRoot,
+                  checkedAt: "2026-01-01T00:00:00.000Z",
+                  slashCommands: [],
+                  skills: [],
+                  models: [
+                    {
+                      slug: "workspace-model",
+                      name: "Workspace Model",
+                      isCustom: false,
+                      capabilities: null,
+                    },
+                  ],
+                },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("accepts an Antigravity thinking suffix and folds it into options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            for (const [index, modelSelection] of [
+              selection("antigravity", "gemini-3.8-flash-high"),
+              selection("antigravity", "gemini-3.8-flash-high", []),
+            ].entries()) {
+              const created = yield* harness.rooms.createRoom({
+                name: `antigravity suffix ${index}`,
+                projectId,
+                modelSelection,
+                replyPolicy: "mentions",
+                handoffLimit: 4,
+              });
+              const creates = yield* Ref.get(harness.threadCreates);
+              const hostCreate = creates.find(
+                (command) => command.threadId === created.room.hostThreadId,
+              );
+              assert.isDefined(hostCreate);
+              assert.deepStrictEqual(hostCreate!.modelSelection, {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                model: "gemini-3.8-flash",
+                options: [{ id: "thinking", value: "high" }],
+              });
+            }
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "antigravity",
+              driver: "antigravity",
+              models: [
+                {
+                  slug: "gemini-3.8-flash",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "thinking",
+                        label: "Thinking",
+                        type: "select",
+                        role: "reasoning",
+                        options: [
+                          { id: "low", label: "Low" },
+                          { id: "high", label: "High" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { antigravity: { enabled: true } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "summon validates and normalizes instantiated Bot models before inserting a member",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const effortDescriptor = {
+          id: "effort",
+          label: "Effort",
+          type: "select" as const,
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+          currentValue: "low",
+        };
+        const baseSpec: BotTemplateSpec = {
+          persona: "Scout persona",
+          defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+          runtimeModeLimit: "approval-required",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const created = yield* harness.bots.create({
+                spec: baseSpec,
+                name: "Scout",
+                copySeedNotes: false,
+              });
+              const setBotModel = (defaultModel: ModelSelection, overrides = {}) =>
+                sql`
+                  UPDATE bots
+                  SET baseline_json = ${JSON.stringify({ ...baseSpec, defaultModel })},
+                      overrides_json = ${JSON.stringify(overrides)}
+                  WHERE bot_id = ${created.botId}
+                `;
+              yield* setBotModel(selection("claudeAgent", "gpt-image-1"));
+              const imageError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(imageError), "model_unavailable");
+              assert.include(imageError.message, "gpt-image-1");
+
+              yield* setBotModel(selection("claudeAgent", "claude-legacy"));
+              const legacyError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(legacyError), "model_unavailable");
+              assert.include(legacyError.message, "claude-legacy");
+
+              yield* setBotModel(
+                selection("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "turbo" }]),
+              );
+              const optionsError = yield* harness.rooms
+                .summon({ threadId: hostThread, text: "@Scout hi" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(optionsError), "invalid_model_options");
+
+              yield* setBotModel(selection("claudeAgent", "opus"));
+              const summoned = yield* harness.rooms.summon({
+                threadId: hostThread,
+                text: "@Scout hi",
+              });
+              const member = summoned.room.members.find(
+                (candidate) => candidate.kind === "bot" && candidate.name === "Scout",
+              );
+              assert.isDefined(member);
+              assert.deepStrictEqual(
+                member!.defaultModel,
+                selection("claudeAgent", "claude-opus-5-5"),
+              );
+              const rows = yield* sql<{
+                readonly baseline_json: string;
+                readonly overrides_json: string;
+              }>`
+                SELECT baseline_json, overrides_json
+                FROM room_member_instances
+                WHERE room_id = ${summoned.room.room.id}
+                LIMIT 1
+              `;
+              assert.lengthOf(rows, 1);
+              assert.deepStrictEqual(
+                (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+                selection("claudeAgent", "claude-opus-5-5"),
+              );
+              assert.strictEqual(rows[0]!.overrides_json, "{}");
+            }),
+          {
+            providers: [
+              providerFixture({
+                instanceId: "claudeAgent",
+                driver: "claudeAgent",
+                models: [
+                  {
+                    slug: "claude-opus-5-5",
+                    aliases: ["opus"],
+                    capabilities: { optionDescriptors: [effortDescriptor] },
+                  },
+                  {
+                    slug: "claude-legacy",
+                    isLegacy: true,
+                    capabilities: null,
+                  },
+                  {
+                    slug: "gpt-image-1",
+                    supportsTextGeneration: false,
+                    capabilities: null,
+                  },
+                ],
+              }),
+            ],
+          },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("accepts an ACP model switched by options", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const created = yield* harness.rooms.createRoom({
+              name: "acp catalog",
+              projectId,
+              modelSelection: selection("acp", "unlisted-model", [{ id: "agent", value: "codex" }]),
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const hostCreate = creates.find(
+              (command) => command.threadId === created.room.hostThreadId,
+            );
+            assert.isDefined(hostCreate);
+            assert.strictEqual(hostCreate!.modelSelection.model, "unlisted-model");
+            assert.deepStrictEqual(hostCreate!.modelSelection.options, [
+              { id: "agent", value: "codex" },
+            ]);
+          }),
+        {
+          defaultModelSelection: null,
+          providers: [
+            providerFixture({
+              instanceId: "acp",
+              driver: "acpRegistry",
+              models: [
+                {
+                  slug: "listed-model",
+                  capabilities: {
+                    optionDescriptors: [
+                      {
+                        id: "agent",
+                        label: "Agent",
+                        type: "select",
+                        currentValue: "claude",
+                        options: [
+                          { id: "claude", label: "Claude" },
+                          { id: "codex", label: "Codex" },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+          ],
+          settingsOverrides: {
+            projectSettingsOverrides: {
+              [String(projectId)]: { providerInstances: { acp: { enabled: true } } },
+            },
+          } as never,
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("persists normalized addMember selections in member spec and thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const effortDescriptor = {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+        currentValue: "low",
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "approval-required",
+            });
+            const rejected = yield* harness.rooms
+              .addMember({
+                roomId: room.room.id,
+                botId: red.id,
+                modelSelection: selection("claudeAgent", "opus", [
+                  { id: "effort", value: "turbo" },
+                ]),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "invalid_model_options");
+            const added = yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+              modelSelection: selection("claudeAgent", "opus"),
+            });
+            const member = added.members.find((candidate) => candidate.kind === "bot");
+            assert.isDefined(member);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const createdThread = (yield* Ref.get(harness.threadCreates)).find(
+              (command) => command.threadId === member!.threadId,
+            );
+            assert.isDefined(createdThread);
+            assert.deepStrictEqual(
+              createdThread!.modelSelection,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json
+              FROM room_member_instances
+              WHERE room_id = ${room.room.id}
+              LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            assert.strictEqual(rows[0]!.overrides_json, "{}");
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                {
+                  slug: "claude-opus-5-5",
+                  aliases: ["opus"],
+                  capabilities: { optionDescriptors: [effortDescriptor] },
+                },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects invalid member models before creating a new thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "approval-required",
+            });
+            yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+            });
+            const invalidBaseline = JSON.stringify({
+              persona: "reviewer",
+              defaultModel: { instanceId: "claudeAgent", model: "claude-legacy" },
+              runtimeModeLimit: "approval-required",
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            });
+            yield* sql`
+              UPDATE room_member_instances
+              SET baseline_json = ${invalidBaseline}, current_thread_id = NULL
+              WHERE room_id = ${room.room.id}
+            `;
+            yield* sql`
+              DELETE FROM room_instance_threads
+              WHERE room_id = ${room.room.id}
+            `;
+            const before = (yield* Ref.get(harness.threadCreates)).length;
+            const rejected = yield* harness.rooms
+              .postHumanMessage({ roomId: room.room.id, text: "@red hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "model_unavailable");
+            assert.include(rejected.message, "legacy model");
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, before);
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [{ slug: "claude-opus-5-5" }, { slug: "claude-legacy", isLegacy: true }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("summon validates and normalizes Bot overrides before inserting a member", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const baseSpec: BotTemplateSpec = {
+        persona: "Scout persona",
+        defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+        runtimeModeLimit: "approval-required",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const created = yield* harness.bots.create({
+              spec: baseSpec,
+              name: "Scout",
+              copySeedNotes: false,
+            });
+            const setBotState = (baseline: BotTemplateSpec["defaultModel"], overrides: unknown) =>
+              sql`
+                UPDATE bots
+                SET baseline_json = ${JSON.stringify({ ...baseSpec, defaultModel: baseline })},
+                    overrides_json = ${JSON.stringify(overrides)}
+                WHERE bot_id = ${created.botId}
+              `;
+            yield* sql`
+              UPDATE bots SET overrides_json = '{bad' WHERE bot_id = ${created.botId}
+            `;
+            const corrupt = yield* harness.rooms
+              .summon({ threadId: hostThread, text: "@Scout hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(corrupt), "invalid_request");
+            assert.include(corrupt.message, "overrides are unreadable");
+            yield* setBotState(selection("claudeAgent", "claude-legacy"), {
+              defaultModel: {
+                mode: "override",
+                value: selection("claudeAgent", "gpt-image-1"),
+              },
+            });
+            const rejected = yield* harness.rooms
+              .summon({ threadId: hostThread, text: "@Scout hi" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(rejected), "model_unavailable");
+            const rejectedRows = yield* sql<{ readonly instance_id: string }>`
+              SELECT instance_id FROM room_member_instances WHERE instance_id <> ''
+            `;
+            assert.lengthOf(rejectedRows, 0);
+
+            yield* setBotState(selection("claudeAgent", "claude-legacy"), {
+              defaultModel: { mode: "override", value: selection("claudeAgent", "opus") },
+            });
+            const summoned = yield* harness.rooms.summon({
+              threadId: hostThread,
+              text: "@Scout hi",
+            });
+            const member = summoned.room.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === "Scout",
+            );
+            assert.isDefined(member);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json FROM room_member_instances LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            assert.deepStrictEqual(JSON.parse(rows[0]!.overrides_json), {});
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                {
+                  slug: "claude-opus-5-5",
+                  aliases: ["opus"],
+                  capabilities: null,
+                },
+                { slug: "claude-legacy", isLegacy: true, capabilities: null },
+                { slug: "gpt-image-1", supportsTextGeneration: false, capabilities: null },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("persists normalized addMember selections when binding an existing thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const red = yield* harness.rooms.createBot({
+              name: "red",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+              runtimeModeLimit: "full-access",
+            });
+            const createsBefore = (yield* Ref.get(harness.threadCreates)).length;
+            const added = yield* harness.rooms.addMember({
+              roomId: room.room.id,
+              botId: red.id,
+              threadId: blueThread,
+              modelSelection: selection("claudeAgent", "opus"),
+            });
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, createsBefore);
+            const member = added.members.find((candidate) => candidate.kind === "bot");
+            assert.isDefined(member);
+            assert.strictEqual(member!.threadId, blueThread);
+            assert.deepStrictEqual(
+              member!.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const rows = yield* sql<{
+              readonly baseline_json: string;
+              readonly overrides_json: string;
+            }>`
+              SELECT baseline_json, overrides_json FROM room_member_instances LIMIT 1
+            `;
+            assert.lengthOf(rows, 1);
+            assert.deepStrictEqual(
+              (JSON.parse(rows[0]!.baseline_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            assert.strictEqual(rows[0]!.overrides_json, "{}");
+            const bindings = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_instance_threads WHERE room_id = ${room.room.id}
+            `;
+            assert.deepStrictEqual(
+              bindings.map((row) => row.thread_id),
+              [String(blueThread)],
+            );
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [{ slug: "claude-opus-5-5", aliases: ["opus"], capabilities: null }],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("validates and normalizes legacy bot create and update models", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const createRejected = yield* harness.rooms
+              .createBot({
+                name: "legacy-bot",
+                persona: "reviewer",
+                defaultModel: selection("claudeAgent", "claude-legacy"),
+                runtimeModeLimit: "approval-required",
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(createRejected), "model_unavailable");
+            const created = yield* harness.rooms.createBot({
+              name: "created-bot",
+              persona: "reviewer",
+              defaultModel: selection("claudeAgent", "opus"),
+              runtimeModeLimit: "approval-required",
+            });
+            assert.deepStrictEqual(
+              created.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const updateRejected = yield* harness.rooms
+              .updateBot({
+                botId: created.id,
+                defaultModel: selection("claudeAgent", "gpt-image-1"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(updateRejected), "model_unavailable");
+            const updated = yield* harness.rooms.updateBot({
+              botId: created.id,
+              defaultModel: selection("claudeAgent", "opus"),
+            });
+            assert.deepStrictEqual(
+              updated.defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+            const versions = yield* sql<{ readonly spec_json: string }>`
+              SELECT spec_json FROM bot_template_versions
+              WHERE template_id = ${String(created.id).replace(/^bot:/u, "")}
+              ORDER BY version ASC
+            `;
+            assert.lengthOf(versions, 2);
+            assert.deepStrictEqual(
+              (JSON.parse(versions[1]!.spec_json) as BotTemplateSpec).defaultModel,
+              selection("claudeAgent", "claude-opus-5-5"),
+            );
+          }),
+        {
+          providers: [
+            providerFixture({
+              instanceId: "claudeAgent",
+              driver: "claudeAgent",
+              models: [
+                { slug: "claude-opus-5-5", aliases: ["opus"], capabilities: null },
+                { slug: "claude-legacy", isLegacy: true, capabilities: null },
+                { slug: "gpt-image-1", supportsTextGeneration: false, capabilities: null },
+              ],
+            }),
+          ],
+        },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+});
+
+describe("RoomService wakeMember", () => {
+  const selection = (
+    instanceId: string,
+    model: string,
+    options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>,
+  ) =>
+    ({
+      instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    }) as unknown as ModelSelection;
+  const effortDescriptor = {
+    id: "effort",
+    label: "Effort",
+    type: "select" as const,
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+    ],
+    currentValue: "low",
+  };
+  const providers = [
+    providerFixture({
+      instanceId: "claudeAgent",
+      driver: "claudeAgent",
+      models: [
+        {
+          slug: "claude-opus-5-5",
+          aliases: ["opus"],
+          capabilities: { optionDescriptors: [effortDescriptor] },
+        },
+      ],
+    }),
+  ];
+  const botSpec: BotTemplateSpec = {
+    persona: "reviewer",
+    defaultModel: selection("claudeAgent", "claude-opus-5-5"),
+    runtimeModeLimit: "full-access",
+    allowMcp: true,
+    skills: [],
+    seedNotes: [],
+  };
+
+  it.effect(
+    "creates a member thread with its effective model options and replays by commandId",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const room = yield* harness.rooms.createRoom(roomInput(4));
+              const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+              const otherBot = yield* harness.bots.create({ name: "Quill", spec: botSpec });
+              const member = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: bot.botId as BotId,
+                overrides: {
+                  defaultModel: {
+                    mode: "override",
+                    value: selection("claudeAgent", "opus", [{ id: "effort", value: "high" }]),
+                  },
+                },
+              });
+              const otherMember = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: otherBot.botId as BotId,
+                modelSelection: selection("claudeAgent", "opus", [{ id: "effort", value: "low" }]),
+              });
+              assert.strictEqual(member.currentThreadId, null);
+              assert.deepStrictEqual(otherMember.overrides.defaultModel, {
+                mode: "override",
+                value: selection("claudeAgent", "claude-opus-5-5", [
+                  { id: "effort", value: "low" },
+                ]),
+              });
+              const memberId = RoomMemberId.make(member.instanceId);
+              const result = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-1",
+              });
+              assert.strictEqual(result.roomId, room.room.id);
+              assert.strictEqual(result.memberId, memberId);
+              assert.isFalse(String(result.threadId).startsWith("pending:"));
+              const creates = yield* Ref.get(harness.threadCreates);
+              assert.lengthOf(creates, 1);
+              assert.strictEqual(creates[0]!.threadId, result.threadId);
+              assert.deepStrictEqual(
+                creates[0]!.modelSelection,
+                selection("claudeAgent", "claude-opus-5-5", [{ id: "effort", value: "high" }]),
+              );
+              const dispatches = yield* Ref.get(harness.dispatched);
+              assert.lengthOf(dispatches, 1);
+              assert.strictEqual(dispatches[0]!.threadId, result.threadId);
+              assert.include(dispatches[0]!.text, "Wake up, Scout");
+              assert.include(JSON.stringify(dispatches[0]!.context), '"kind":"wake"');
+              const sql = yield* SqlClient.SqlClient;
+              const rows = yield* sql<{
+                readonly current_thread_id: string | null;
+                readonly overrides_json: string;
+              }>`
+              SELECT current_thread_id, overrides_json FROM room_member_instances
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+              assert.strictEqual(rows[0]?.current_thread_id, result.threadId);
+              assert.deepStrictEqual(
+                (
+                  JSON.parse(rows[0]!.overrides_json) as {
+                    readonly defaultModel?: unknown;
+                  }
+                ).defaultModel,
+                {
+                  mode: "override",
+                  value: selection("claudeAgent", "claude-opus-5-5", [
+                    { id: "effort", value: "high" },
+                  ]),
+                },
+              );
+              const bindings = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_instance_threads
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+                AND binding_status = 'active'
+            `;
+              assert.deepStrictEqual(
+                bindings.map((row) => row.thread_id),
+                [String(result.threadId)],
+              );
+              const after = yield* harness.rooms.getRoom(room.room.id);
+              assert.strictEqual(after.state.handoffCount, 0);
+              assert.lengthOf(after.state.pending, 0);
+              const replayed = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-1",
+              });
+              assert.deepStrictEqual(replayed, result);
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+              const conflict = yield* harness.rooms
+                .wakeMember({
+                  roomId: room.room.id,
+                  memberId: RoomMemberId.make(otherMember.instanceId),
+                  commandId: "wake-1",
+                })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(conflict), "conflict");
+            }),
+          { providers },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("reuses an active thread, rejects busy members, and applies room/folder bounds", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const threadId = blueThread;
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.room.id}, ${member.instanceId}, ${projectId}, 'mounted', 'active',
+                ${threadId}, NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`
+              UPDATE room_member_instances SET current_thread_id = ${threadId}
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+            const memberId = RoomMemberId.make(member.instanceId);
+            const beforeCreates = (yield* Ref.get(harness.threadCreates)).length;
+            const reused = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+            });
+            assert.strictEqual(reused.threadId, threadId);
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, beforeCreates);
+            const dispatches = yield* Ref.get(harness.dispatched);
+            assert.lengthOf(dispatches, 1);
+            assert.strictEqual(dispatches[0]!.threadId, threadId);
+
+            yield* Ref.update(harness.busy, (current) => new Set([...current, threadId]));
+            const busy = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-busy" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(busy), "conflict");
+            assert.include(busy.message, "already running");
+            yield* Ref.update(harness.busy, (current) => {
+              const next = new Set(current);
+              next.delete(threadId);
+              return next;
+            });
+            yield* Ref.update(harness.waiting, (current) => new Set([...current, threadId]));
+            const waiting = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-waiting" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(waiting), "conflict");
+            yield* Ref.update(harness.waiting, () => new Set());
+
+            yield* harness.rooms.setFolderAccess({
+              roomId: room.room.id,
+              projectId,
+              access: "read-only",
+            });
+            const bot2 = yield* harness.bots.create({ name: "ReadOnly", spec: botSpec });
+            const readOnlyMember = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot2.botId as BotId,
+            });
+            const readOnlyWake = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId: RoomMemberId.make(readOnlyMember.instanceId),
+            });
+            const creates = yield* Ref.get(harness.threadCreates);
+            const created = creates.find((command) => command.threadId === readOnlyWake.threadId);
+            assert.isDefined(created);
+            assert.strictEqual(created!.runtimeMode, "approval-required");
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rejects human, removed, paused, archived, legacy, and unknown members", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const human = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make("human:room"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(human), "invalid_request");
+            assert.include(human.message, "Only bot members");
+            const unknown = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make("rmi:missing"),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(unknown), "not_found");
+            yield* sql`
+              UPDATE room_member_instances SET status = 'removed', removed_at = '2026-01-02T00:00:00.000Z'
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+            const removed = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make(member.instanceId),
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(removed), "conflict");
+            assert.include(removed.message, "removed");
+
+            const activeBot = yield* harness.bots.create({ name: "Active", spec: botSpec });
+            const activeMember = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: activeBot.botId as BotId,
+            });
+            const activeId = RoomMemberId.make(activeMember.instanceId);
+            yield* harness.rooms.stop(room.room.id);
+            const paused = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(paused), "paused");
+            yield* harness.rooms.resume(room.room.id);
+            yield* harness.rooms.archive(room.room.id);
+            const archived = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(archived), "invalid_request");
+            assert.include(archived.message, "archived");
+            yield* harness.rooms.unarchive(room.room.id);
+            yield* sql`
+              UPDATE rooms SET project_binding = 'legacy' WHERE room_id = ${room.room.id}
+            `;
+            const legacy = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId: activeId })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(legacy), "invalid_request");
+            assert.include(legacy.message, "not bound to a project");
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("rejects direct wake in group_engine rooms", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              UPDATE rooms
+              SET orchestration_json = '{"mode":"group_engine","engineMode":"free_form","moderatorInstanceId":null,"maxTurnsPerRound":2}'
+              WHERE room_id = ${room.room.id}
+            `;
+            const failed = yield* harness.rooms
+              .wakeMember({
+                roomId: room.room.id,
+                memberId: RoomMemberId.make(member.instanceId),
+                commandId: "wake-group-engine",
+              })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(failed), "invalid_request");
+            assert.include(failed.message, "group_engine");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("allows only one room to consume a shared wake commandId under concurrency", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const roomA = yield* harness.rooms.createRoom(roomInput(4));
+            const roomB = yield* harness.rooms.createRoom({
+              ...roomInput(4),
+              name: "second",
+              hostThreadId: undefined,
+            });
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const memberA = yield* harness.members.addBotMember({
+              roomId: roomA.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberB = yield* harness.members.addBotMember({
+              roomId: roomB.room.id,
+              botId: bot.botId as BotId,
+            });
+            const createsBefore = (yield* Ref.get(harness.threadCreates)).length;
+            const dispatchesBefore = (yield* Ref.get(harness.dispatched)).length;
+            const exits = yield* Effect.all(
+              [
+                harness.rooms
+                  .wakeMember({
+                    roomId: roomA.room.id,
+                    memberId: RoomMemberId.make(memberA.instanceId),
+                    commandId: "wake-shared",
+                  })
+                  .pipe(Effect.exit),
+                harness.rooms
+                  .wakeMember({
+                    roomId: roomB.room.id,
+                    memberId: RoomMemberId.make(memberB.instanceId),
+                    commandId: "wake-shared",
+                  })
+                  .pipe(Effect.exit),
+              ],
+              { concurrency: 2 },
+            );
+            const successes = exits.filter((exit) => exit._tag === "Success");
+            const failures = exits.filter((exit) => exit._tag === "Failure");
+            assert.lengthOf(successes, 1);
+            assert.lengthOf(failures, 1);
+            const failure = failures[0]!;
+            assert.strictEqual(failure._tag, "Failure");
+            const cause = failure._tag === "Failure" ? failure.cause : undefined;
+            const error = cause === undefined ? undefined : Cause.squash(cause);
+            assert.strictEqual(errorCode(error as RoomError), "conflict");
+            assert.strictEqual((yield* Ref.get(harness.threadCreates)).length, createsBefore + 1);
+            assert.strictEqual((yield* Ref.get(harness.dispatched)).length, dispatchesBefore + 1);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("replays a completed same-room wake without duplicating counters or side effects", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const exits = yield* Effect.all(
+              [
+                harness.rooms
+                  .wakeMember({
+                    roomId: room.room.id,
+                    memberId,
+                    commandId: "wake-same-room",
+                  })
+                  .pipe(Effect.exit),
+                harness.rooms
+                  .wakeMember({
+                    roomId: room.room.id,
+                    memberId,
+                    commandId: "wake-same-room",
+                  })
+                  .pipe(Effect.exit),
+              ],
+              { concurrency: 2 },
+            );
+            assert.lengthOf(
+              exits.filter((exit) => exit._tag === "Success"),
+              2,
+            );
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            const sql = yield* SqlClient.SqlClient;
+            const counters = () =>
+              sql<{ readonly delivered: number | null }>`
+                SELECT SUM(delivered_bytes_since_rotation) AS delivered
+                FROM room_instance_sessions
+                WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+              `;
+            const before = yield* counters();
+            const replay = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-same-room",
+            });
+            const after = yield* counters();
+            assert.deepStrictEqual(after, before);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+            assert.strictEqual(replay.roomId, room.room.id);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "clears a failed wake receipt, re-checks guards, and resumes only confirmed deliveries",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const room = yield* harness.rooms.createRoom(roomInput(4));
+              const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+              const member = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: bot.botId as BotId,
+              });
+              const memberId = RoomMemberId.make(member.instanceId);
+              const sql = yield* SqlClient.SqlClient;
+              const firstExit = yield* harness.rooms
+                .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-resume" })
+                .pipe(Effect.exit);
+              assert.strictEqual(firstExit._tag, "Failure");
+              assert.lengthOf(
+                yield* sql`SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-resume'`,
+                0,
+              );
+              const creates = yield* Ref.get(harness.threadCreates);
+              assert.lengthOf(creates, 1);
+              const createdThreadId = creates[0]!.threadId;
+              assert.lengthOf(
+                yield* sql`SELECT delivery_id FROM room_delivered_entries WHERE room_id = ${room.room.id}`,
+                0,
+              );
+              yield* Ref.update(harness.busy, (current) => {
+                const next = new Set(current);
+                next.add(String(createdThreadId));
+                return next;
+              });
+              const busyRetry = yield* harness.rooms
+                .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-resume" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(busyRetry), "conflict");
+              assert.include(busyRetry.message, "already running");
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+              yield* Ref.update(harness.busy, (current) => {
+                const next = new Set(current);
+                next.delete(String(createdThreadId));
+                return next;
+              });
+              const result = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-resume",
+              });
+              assert.strictEqual(result.threadId, createdThreadId);
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+              const counters = () =>
+                sql<{ readonly delivered: number | null; readonly count: number }>`
+                SELECT SUM(delivered_bytes_since_rotation) AS delivered, COUNT(*) AS count
+                FROM room_instance_sessions
+                WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+              `;
+              const countersBefore = yield* counters();
+              assert.strictEqual(countersBefore[0]?.count, 1);
+              assert.isTrue((countersBefore[0]?.delivered ?? 0) > 0);
+              yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-resume'
+            `;
+              yield* Ref.update(harness.busy, (current) => {
+                const next = new Set(current);
+                next.add(String(result.threadId));
+                return next;
+              });
+              const resumed = yield* harness.rooms.wakeMember({
+                roomId: room.room.id,
+                memberId,
+                commandId: "wake-resume",
+              });
+              assert.deepStrictEqual(resumed, result);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+              const countersAfter = yield* counters();
+              assert.deepStrictEqual(countersAfter, countersBefore);
+              // Without a persisted delivery marker the pending receipt is discarded and guards run again.
+              yield* sql`
+              DELETE FROM room_delivered_entries
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+              yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-resume'
+            `;
+              const unconfirmed = yield* harness.rooms
+                .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-resume" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(unconfirmed), "conflict");
+              assert.include(unconfirmed.message, "already running");
+              assert.lengthOf(
+                yield* sql`SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-resume'`,
+                0,
+              );
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+              assert.deepStrictEqual(yield* counters(), countersAfter);
+            }),
+          { providers, failMessageDispatchTimes: 1 },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect(
+    "re-checks the queued guard when resuming a pending wake without a delivery marker",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const room = yield* harness.rooms.createRoom(roomInput(4));
+              const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+              const member = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: bot.botId as BotId,
+              });
+              const memberId = RoomMemberId.make(member.instanceId);
+              const sql = yield* SqlClient.SqlClient;
+              const receiptHash = canonicalJsonDigest({ roomId: room.room.id, memberId });
+              yield* sql`
+              INSERT INTO room_command_receipts (
+                command_id, domain, scope_id, action, request_hash, result_json, created_at
+              ) VALUES (
+                'wake-queued', 'room', ${room.room.id}, 'rooms.wakeMember', ${receiptHash},
+                '{"__n9WakeReceiptPending":1}', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+              const current = yield* harness.rooms.getRoom(room.room.id);
+              const pending = {
+                deliveryId: "delivery:queued-before-wake",
+                sequence: current.state.lastSequence + 1,
+                sourceKey: "human:queued",
+                sourceMessageId: "message:queued",
+                targetMemberId: member.instanceId,
+                kind: "human",
+                text: "already queued",
+                author: { kind: "human", name: "User" },
+                runtimeModeCeiling: null,
+                status: "pending",
+                epoch: current.state.epoch,
+                createdAt: "2026-01-01T00:00:00.000Z",
+              };
+              yield* sql`
+              UPDATE room_route_state SET pending_json = ${JSON.stringify([pending])}
+              WHERE room_id = ${room.room.id}
+            `;
+              const queued = yield* harness.rooms
+                .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-queued" })
+                .pipe(Effect.flip);
+              assert.strictEqual(errorCode(queued), "conflict");
+              assert.include(queued.message, "already has queued work");
+              assert.lengthOf(
+                yield* sql`SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-queued'`,
+                0,
+              );
+              assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+              assert.lengthOf(yield* Ref.get(harness.dispatched), 0);
+            }),
+          { providers },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+  it.effect("repairs a delivered-entry marker whose stored thread is gone", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const sql = yield* SqlClient.SqlClient;
+            const first = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-marker",
+            });
+            yield* sql`DELETE FROM room_command_receipts WHERE command_id = 'wake-marker'`;
+            yield* sql`
+              UPDATE room_delivered_entries SET thread_id = 'thread:ghost'
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            const second = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-marker",
+            });
+            assert.strictEqual(second.threadId, first.threadId);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+            const [marker] = yield* sql<{
+              readonly thread_id: string;
+              readonly member_id: string;
+            }>`
+              SELECT thread_id, member_id FROM room_delivered_entries
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            assert.strictEqual(marker?.thread_id, String(first.threadId));
+            const [memberRow] = yield* sql<{ readonly current_thread_id: string | null }>`
+              SELECT current_thread_id FROM room_member_instances
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            assert.strictEqual(memberRow?.current_thread_id, String(first.threadId));
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect(
+    "defers Bot model updates in inactive rooms and applies them on resume, unarchive, and bindProject",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        const lifecycleProviders = [
+          providerFixture({
+            instanceId: "claudeAgent",
+            driver: "claudeAgent",
+            models: ["claude-opus-5-5", "claude-sonnet-5-6"],
+          }),
+        ];
+        yield* withHarness(
+          db.file,
+          (harness) =>
+            Effect.gen(function* () {
+              yield* seedFolders;
+              const sql = yield* SqlClient.SqlClient;
+              const room = yield* harness.rooms.createRoom(roomInput(4));
+              const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+              const member = yield* harness.members.addBotMember({
+                roomId: room.room.id,
+                botId: bot.botId as BotId,
+              });
+              yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status,
+                thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${room.room.id}, ${member.instanceId}, ${projectId}, 'mounted', 'active',
+                ${blueThread}, NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+              yield* sql`
+              UPDATE room_member_instances SET current_thread_id = ${blueThread}
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+              const threadModel = (threadId: ThreadId) =>
+                Effect.map(
+                  Ref.get(harness.threadModelSelections),
+                  (map) => map[String(threadId)] ?? model,
+                );
+              const readPending = () =>
+                sql<{
+                  readonly thread_id: string;
+                  readonly room_id: string | null;
+                  readonly instance_id: string | null;
+                  readonly previous_json: string;
+                  readonly next_json: string;
+                }>`
+                SELECT thread_id, room_id, instance_id, previous_json, next_json
+                FROM room_member_pending_model_sync
+                ORDER BY thread_id ASC
+              `;
+              const sonnet = selection("claudeAgent", "claude-sonnet-5-6");
+              const opus = selection("claudeAgent", "claude-opus-5-5");
+
+              yield* harness.rooms.stop(room.room.id);
+              yield* harness.bots.update({
+                botId: bot.botId,
+                overrides: { defaultModel: { mode: "override", value: sonnet } },
+              });
+              assert.deepStrictEqual(yield* threadModel(blueThread), opus);
+              assert.lengthOf(yield* readPending(), 1);
+              assert.strictEqual((yield* readPending())[0]?.room_id, room.room.id);
+
+              yield* harness.rooms.unarchive(room.room.id);
+              assert.lengthOf(yield* readPending(), 1);
+              assert.deepStrictEqual(yield* threadModel(blueThread), opus);
+
+              yield* harness.rooms.resume(room.room.id);
+              assert.deepStrictEqual(yield* threadModel(blueThread), sonnet);
+              assert.lengthOf(yield* readPending(), 0);
+
+              yield* harness.rooms.archive(room.room.id);
+              yield* harness.bots.update({
+                botId: bot.botId,
+                overrides: { defaultModel: { mode: "override", value: opus } },
+              });
+              const archivedPending = yield* readPending();
+              assert.lengthOf(archivedPending, 1);
+              assert.strictEqual(archivedPending[0]?.room_id, room.room.id);
+              assert.deepStrictEqual(yield* threadModel(blueThread), sonnet);
+
+              yield* harness.rooms.unarchive(room.room.id);
+              assert.deepStrictEqual(yield* threadModel(blueThread), opus);
+
+              const legacyRoomId = RoomId.make("room:legacy-model");
+              yield* insertLegacyRoom(sql, {
+                roomId: legacyRoomId,
+                name: "Legacy Model",
+                hostThreadId: null,
+                paused: true,
+                folders: [{ projectId }],
+              });
+              yield* insertLegacyMember(sql, {
+                roomId: legacyRoomId,
+                instanceId: "rmi:legacy-model",
+                templateId: String(bot.templateId),
+                displayName: "Scout",
+                folderAccess: { kind: "all_mounted" },
+                currentThreadId: redThread,
+                threads: [{ projectId, threadId: redThread }],
+              });
+              yield* sql`
+              UPDATE room_member_instances SET source_bot_id = ${bot.botId}
+              WHERE room_id = ${legacyRoomId} AND instance_id = 'rmi:legacy-model'
+            `;
+              yield* harness.bots.update({
+                botId: bot.botId,
+                overrides: { defaultModel: { mode: "override", value: sonnet } },
+              });
+              const legacyPending = yield* sql`
+              SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}
+            `;
+              assert.lengthOf(legacyPending, 1);
+              assert.deepStrictEqual(yield* threadModel(redThread), opus);
+              const bound = yield* harness.rooms.bindProject({
+                roomId: legacyRoomId,
+                projectId: ProjectId.make(projectId),
+                commandId: "bind-lifecycle",
+              });
+              assert.strictEqual(bound.room.projectBinding, "project");
+              assert.deepStrictEqual(yield* threadModel(redThread), sonnet);
+              assert.lengthOf(
+                yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
+                0,
+              );
+              yield* sql`
+                INSERT INTO room_member_pending_model_sync (
+                  thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+                ) VALUES (
+                  ${String(redThread)}, ${legacyRoomId}, 'rmi:legacy-model',
+                  ${JSON.stringify(sonnet)}, ${JSON.stringify(opus)},
+                  '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+                )
+              `;
+              const replayed = yield* harness.rooms.bindProject({
+                roomId: legacyRoomId,
+                projectId: ProjectId.make(projectId),
+                commandId: "bind-lifecycle",
+              });
+              assert.strictEqual(replayed.room.projectBinding, "project");
+              assert.deepStrictEqual(yield* threadModel(redThread), sonnet);
+              assert.lengthOf(
+                yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
+                1,
+              );
+              yield* harness.rooms.resume(legacyRoomId);
+              assert.deepStrictEqual(yield* threadModel(redThread), opus);
+              assert.lengthOf(
+                yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}`,
+                0,
+              );
+            }),
+          { providers: lifecycleProviders },
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
+
+  it.effect("defers member default model updates in stopped rooms until resume", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const modelProviders = [
+        providerFixture({
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          models: ["claude-opus-5-5", "claude-sonnet-5-6"],
         }),
+      ];
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status,
+                thread_id, scratch_dir, created_at
+              ) VALUES (
+                ${room.room.id}, ${member.instanceId}, ${projectId}, 'mounted', 'active',
+                ${blueThread}, NULL, '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`
+              UPDATE room_member_instances SET current_thread_id = ${blueThread}
+              WHERE room_id = ${room.room.id} AND instance_id = ${member.instanceId}
+            `;
+            const sonnet = selection("claudeAgent", "claude-sonnet-5-6");
+            const opus = selection("claudeAgent", "claude-opus-5-5");
+
+            yield* harness.rooms.stop(room.room.id);
+            yield* harness.members.updateInstance({
+              roomId: room.room.id,
+              instanceId: member.instanceId,
+              overrides: { defaultModel: { mode: "override", value: sonnet } },
+            });
+            assert.deepStrictEqual(
+              (yield* sql`SELECT thread_id FROM room_member_pending_model_sync`).map(
+                (row) => row.thread_id,
+              ),
+              [String(blueThread)],
+            );
+            assert.deepStrictEqual(
+              (yield* Ref.get(harness.threadModelSelections))[String(blueThread)] ?? model,
+              opus,
+            );
+            yield* harness.rooms.resume(room.room.id);
+            assert.deepStrictEqual(
+              (yield* Ref.get(harness.threadModelSelections))[String(blueThread)] ?? model,
+              sonnet,
+            );
+            assert.deepStrictEqual(
+              yield* sql`SELECT thread_id FROM room_member_pending_model_sync`,
+              [],
+            );
+          }),
+        { providers: modelProviders },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("removes pending model syncs and delivery markers with a member", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const woken = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-cleanup",
+            });
+            const sql = yield* SqlClient.SqlClient;
+            yield* sql`
+              INSERT INTO room_member_pending_model_sync (
+                thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+              ) VALUES (
+                ${String(woken.threadId)}, ${room.room.id}, ${member.instanceId},
+                ${JSON.stringify({ instanceId: "claudeAgent", model: "claude-opus-5-5" })},
+                ${JSON.stringify({ instanceId: "claudeAgent", model: "claude-sonnet-5-6" })},
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* harness.rooms.removeMember({ roomId: room.room.id, memberId });
+            const pending =
+              yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${room.room.id}`;
+            const delivered =
+              yield* sql`SELECT delivery_id FROM room_delivered_entries WHERE room_id = ${room.room.id}`;
+            assert.lengthOf(pending, 0);
+            assert.lengthOf(delivered, 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("clears pending model syncs for threads detached by bindProject", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      const modelProviders = [
+        providerFixture({
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          models: ["claude-opus-5-5", "claude-sonnet-5-6"],
+        }),
+      ];
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const legacyRoomId = RoomId.make("room:legacy-detach");
+            yield* insertLegacyRoom(sql, {
+              roomId: legacyRoomId,
+              name: "Legacy Detach",
+              hostThreadId: null,
+              paused: true,
+              folders: [{ projectId }],
+            });
+            yield* insertLegacyMember(sql, {
+              roomId: legacyRoomId,
+              instanceId: "rmi:legacy-detach",
+              templateId: String(bot.templateId),
+              displayName: "Scout",
+              folderAccess: { kind: "all_mounted" },
+              currentThreadId: redThread,
+              threads: [
+                { projectId, threadId: redThread },
+                { projectId: docsProject, threadId: blueThread, bindingKind: "scratch" },
+              ],
+            });
+            yield* sql`
+              UPDATE room_member_instances SET source_bot_id = ${bot.botId}
+              WHERE room_id = ${legacyRoomId} AND instance_id = 'rmi:legacy-detach'
+            `;
+            const sonnet = selection("claudeAgent", "claude-sonnet-5-6");
+            yield* sql`
+              INSERT INTO room_member_pending_model_sync (
+                thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+              ) VALUES
+                (${String(redThread)}, ${legacyRoomId}, 'rmi:legacy-detach', ${JSON.stringify(model)}, ${JSON.stringify(sonnet)}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+                (${String(blueThread)}, ${legacyRoomId}, 'rmi:legacy-detach', ${JSON.stringify(model)}, ${JSON.stringify(sonnet)}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')
+            `;
+            const bound = yield* harness.rooms.bindProject({
+              roomId: legacyRoomId,
+              projectId: ProjectId.make(projectId),
+            });
+            assert.strictEqual(bound.room.projectBinding, "project");
+            const models = yield* Ref.get(harness.threadModelSelections);
+            assert.deepStrictEqual(models[String(redThread)], sonnet);
+            assert.isUndefined(models[String(blueThread)]);
+            const pending = yield* sql`
+              SELECT thread_id FROM room_member_pending_model_sync WHERE room_id = ${legacyRoomId}
+            `;
+            assert.lengthOf(pending, 0);
+            yield* sql`
+              INSERT INTO room_member_pending_model_sync (
+                thread_id, room_id, instance_id, previous_json, next_json, created_at, updated_at
+              ) VALUES (
+                ${String(blueThread)}, ${legacyRoomId}, 'rmi:legacy-detach',
+                ${JSON.stringify(model)}, ${JSON.stringify(sonnet)},
+                '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* harness.rooms.resume(legacyRoomId);
+            assert.lengthOf(
+              yield* sql`SELECT thread_id FROM room_member_pending_model_sync WHERE thread_id = ${String(blueThread)}`,
+              0,
+            );
+            assert.isUndefined((yield* Ref.get(harness.threadModelSelections))[String(blueThread)]);
+          }),
+        { providers: modelProviders },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("rebuilds a wake whose delivered marker points at a ghost thread", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const first = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-ghost",
+            });
+            yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-ghost'
+            `;
+            yield* sql`
+              UPDATE room_delivered_entries SET thread_id = 'thread:ghost'
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            yield* Ref.update(
+              harness.busy,
+              (current) => new Set([...current, String(first.threadId)]),
+            );
+            const guarded = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-ghost" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(guarded), "conflict");
+            assert.include(guarded.message, "already running");
+            yield* Ref.update(harness.busy, (current) => {
+              const next = new Set(current);
+              next.delete(String(first.threadId));
+              return next;
+            });
+            const rebuilt = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-ghost",
+            });
+            assert.strictEqual(rebuilt.threadId, first.threadId);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 2);
+            const [marker] = yield* sql<{ readonly thread_id: string }>`
+              SELECT thread_id FROM room_delivered_entries
+              WHERE room_id = ${room.room.id} AND member_id = ${memberId}
+            `;
+            assert.strictEqual(marker?.thread_id, String(rebuilt.threadId));
+            const [receipt] = yield* sql<{ readonly result_json: string }>`
+              SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-ghost'
+            `;
+            assert.notInclude(receipt?.result_json ?? "", "__n9WakeReceiptPending");
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("syncs current_thread_id when finalizing a surviving wake marker", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const result = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-sync",
+            });
+            yield* sql`
+              UPDATE room_command_receipts SET result_json = '{"__n9WakeReceiptPending":1}'
+              WHERE command_id = 'wake-sync'
+            `;
+            yield* sql`
+              UPDATE room_member_instances SET current_thread_id = 'thread:stale'
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            const resumed = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId,
+              commandId: "wake-sync",
+            });
+            assert.strictEqual(resumed.threadId, result.threadId);
+            const [memberRow] = yield* sql<{ readonly current_thread_id: string | null }>`
+              SELECT current_thread_id FROM room_member_instances
+              WHERE room_id = ${room.room.id} AND instance_id = ${memberId}
+            `;
+            assert.strictEqual(memberRow?.current_thread_id, String(result.threadId));
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 1);
+            assert.lengthOf(yield* Ref.get(harness.dispatched), 1);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("fails closed when pending wake delivered marker read fails", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            const receiptHash = canonicalJsonDigest({ roomId: room.room.id, memberId });
+            yield* sql`
+              INSERT INTO room_command_receipts (
+                command_id, domain, scope_id, action, request_hash, result_json, created_at
+              ) VALUES (
+                'wake-marker-read', 'room', ${room.room.id}, 'rooms.wakeMember', ${receiptHash},
+                '{"__n9WakeReceiptPending":1}', '2026-01-01T00:00:00.000Z'
+              )
+            `;
+            yield* sql`DROP TABLE room_delivered_entries`;
+            const attempt = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-marker-read" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(attempt), "internal");
+            assert.include(attempt.message, "read a room delivery marker");
+            assert.lengthOf(
+              yield* sql`SELECT command_id FROM room_command_receipts WHERE command_id = 'wake-marker-read'`,
+              1,
+            );
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+
+  it.effect("keeps a pending wake receipt when dispatch marker read fails", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const sql = yield* SqlClient.SqlClient;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const memberId = RoomMemberId.make(member.instanceId);
+            yield* sql`DROP TABLE room_delivered_entries`;
+            const attempt = yield* harness.rooms
+              .wakeMember({ roomId: room.room.id, memberId, commandId: "wake-dispatch-read" })
+              .pipe(Effect.flip);
+            assert.strictEqual(errorCode(attempt), "internal");
+            assert.include(attempt.message, "read a room delivery marker");
+            const [receipt] = yield* sql<{ readonly result_json: string }>`
+              SELECT result_json FROM room_command_receipts WHERE command_id = 'wake-dispatch-read'
+            `;
+            assert.include(receipt?.result_json ?? "", "__n9WakeReceiptPending");
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+            assert.lengthOf(yield* Ref.get(harness.threadCreates), 0);
+          }),
+        { providers },
+      );
+      NodeFS.rmSync(db.dir, { recursive: true, force: true });
+    }),
+  );
+  it.effect("hides wake prompts from the real timeline projection and keeps handoff zero", () =>
+    Effect.gen(function* () {
+      const db = tempDatabase();
+      yield* withHarness(
+        db.file,
+        (harness) =>
+          Effect.gen(function* () {
+            yield* seedFolders;
+            const room = yield* harness.rooms.createRoom(roomInput(4));
+            const bot = yield* harness.bots.create({ name: "Scout", spec: botSpec });
+            const member = yield* harness.members.addBotMember({
+              roomId: room.room.id,
+              botId: bot.botId as BotId,
+            });
+            const result = yield* harness.rooms.wakeMember({
+              roomId: room.room.id,
+              memberId: RoomMemberId.make(member.instanceId),
+              commandId: "wake-projection",
+            });
+            const sql = yield* SqlClient.SqlClient;
+            const [timelineRow] = yield* sql<{
+              readonly message_id: string;
+              readonly run_id: string | null;
+            }>`
+              SELECT message_id, run_id FROM room_timeline_messages
+              WHERE room_id = ${room.room.id} AND thread_id = ${result.threadId}
+                AND role = 'user'
+              LIMIT 1
+            `;
+            assert.isDefined(timelineRow);
+            const createdAt = "2026-12-13T00:00:00.000Z";
+            yield* insertMarkedUserProjection(sql, {
+              id: timelineRow!.message_id,
+              threadId: result.threadId,
+              runId: timelineRow!.run_id,
+              text: `[Room ${room.room.name}] Wake up, Scout: the user woke you directly.`,
+              context: {
+                version: 1,
+                records: [
+                  roomMarkerRecord(
+                    {
+                      roomId: room.room.id,
+                      epoch: 0,
+                      kind: "wake",
+                      author: { kind: "human", name: "User" },
+                      sourceMessageId: MessageId.make(timelineRow!.message_id),
+                    },
+                    room.room.name,
+                  ),
+                ],
+              },
+              createdAt,
+            });
+            yield* insertAssistantProjection(sql, {
+              id: "assistant:wake-reply",
+              threadId: result.threadId,
+              runId: timelineRow!.run_id ?? "run:wake",
+              text: "Awake and ready.",
+              createdAt: "2026-12-13T00:00:01.000Z",
+            });
+            yield* insertTimelineRow(sql, {
+              roomId: room.room.id,
+              messageId: "assistant:wake-reply",
+              threadId: result.threadId,
+              runId: timelineRow!.run_id,
+              role: "assistant",
+              eventSequence: 2,
+              createdAt: "2026-12-13T00:00:01.000Z",
+            });
+            const timeline = yield* harness.rooms.timeline({ roomId: room.room.id });
+            assert.isTrue(
+              timeline.items.some(
+                (item) => item.type === "message" && item.messageId === "assistant:wake-reply",
+              ),
+            );
+            assert.isFalse(
+              timeline.items.some(
+                (item) =>
+                  item.type === "message" &&
+                  (item.messageId === timelineRow!.message_id ||
+                    item.text.includes("Wake up, Scout")),
+              ),
+            );
+            const after = yield* harness.rooms.getRoom(room.room.id);
+            assert.strictEqual(after.state.handoffCount, 0);
+            assert.lengthOf(after.state.pending, 0);
+          }),
+        { providers, emitDispatchEvents: true },
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),

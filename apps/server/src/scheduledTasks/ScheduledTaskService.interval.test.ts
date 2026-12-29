@@ -298,7 +298,9 @@ it.effect.each([
 it.effect("posts a room task through the room and skips while the room cannot take it", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
-    const room = yield* Ref.make<"running" | "stopped" | "archived" | "deleted">("running");
+    const room = yield* Ref.make<"running" | "stopped" | "archived" | "deleted" | "legacy">(
+      "running",
+    );
     const posts = yield* Queue.unbounded<RoomPostMessageInput>();
     const stoppedDuringPost = yield* Ref.make(false);
     const roomLayer = ScheduledTaskService.layer.pipe(
@@ -315,13 +317,13 @@ it.effect("posts a room task through the room and skips while the room cannot ta
                         room: {
                           id: roomId,
                           projectId: "project-room-home",
+                          projectBinding: state === "legacy" ? "legacy" : "project",
                           paused: state !== "running",
                           archivedAt: state === "archived" ? "2026-11-01T08:00:00.000Z" : null,
                         },
                       } as never),
                 ),
               ),
-            pausedRecipientsReason: () => Effect.succeed(null),
             // A room stopped between the check and the post refuses inside its own lock.
             postHumanMessage: (post) =>
               Ref.get(stoppedDuringPost).pipe(
@@ -387,12 +389,117 @@ it.effect("posts a room task through the room and skips while the room cannot ta
       for (const [state, reason] of [
         ["archived", "The room is archived."],
         ["deleted", "The room no longer exists."],
+        ["legacy", "The room is not bound to a project yet. Bind it to a project first."],
       ] as const) {
         yield* Ref.set(room, state);
         const result = yield* service.runNow({ id: task.id });
         expect(result.task).toMatchObject({ lastRunStatus: "skipped", lastRunError: reason });
       }
       expect(yield* Queue.size(posts)).toBe(0);
+
+      yield* Ref.set(room, "legacy");
+      const rejected = yield* service
+        .upsert(
+          yield* decodeInput({
+            ...input,
+            commandId: "legacy-room-target",
+            title: "Legacy room target",
+            roomId: "room-standup",
+            schedule: { type: "interval", everyMs: 60_000 },
+          }),
+        )
+        .pipe(Effect.flip);
+      expect(rejected.message).toContain("not bound to a project yet");
+    }).pipe(Effect.provide(roomLayer));
+  }).pipe(
+    Effect.provide(
+      Layer.effectDiscard(F013_ScheduledTaskRoomTarget).pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
+);
+
+it.effect("saving a zero-folder legacy room task keeps its project without creating scratch", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
+    const binding = yield* Ref.make<"project" | "legacy">("project");
+    const ensureCalls = yield* Ref.make(0);
+    const roomLayer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          NodeCrypto.layer,
+          Scheduler.layer,
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: () => Effect.die("synthetic dispatch failure"),
+            isNonGitProject: () => Effect.succeed(false),
+          }),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+            ensureScratchProject: Ref.updateAndGet(ensureCalls, (count) => count + 1).pipe(
+              Effect.as({ projectId: "project:scratch" as never }),
+            ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RoomService.RoomService)({
+            getRoom: (roomId) =>
+              Ref.get(binding).pipe(
+                Effect.map(
+                  (value) =>
+                    ({
+                      room: {
+                        id: roomId,
+                        projectId: "__chat__",
+                        isZeroFolder: true,
+                        projectBinding: value,
+                        paused: false,
+                        archivedAt: null,
+                      },
+                    }) as never,
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          commandId: "zero-project-task",
+          title: "Zero project",
+          projectId: "project:explicit",
+          roomId: "room-zero",
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      expect(created.task).toMatchObject({
+        roomId: "room-zero",
+        projectId: "project:explicit",
+      });
+      yield* Ref.set(binding, "legacy");
+      const updated = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          id: created.task.id,
+          requireExisting: true,
+          commandId: "zero-legacy-task-edit",
+          title: "Zero project edited",
+          projectId: "__chat__",
+          schedule: { type: "interval", everyMs: 60_000 },
+        }),
+      );
+      expect(updated.task).toMatchObject({
+        id: created.task.id,
+        title: "Zero project edited",
+        roomId: "room-zero",
+        projectId: "project:explicit",
+      });
+      expect(yield* Ref.get(ensureCalls)).toBe(0);
     }).pipe(Effect.provide(roomLayer));
   }).pipe(
     Effect.provide(
@@ -416,9 +523,14 @@ it.effect("a server stop during a room post records the run instead of posting i
           Layer.mock(RoomService.RoomService)({
             getRoom: (id) =>
               Effect.succeed({
-                room: { id, projectId: "project-room-home", paused: false, archivedAt: null },
+                room: {
+                  id,
+                  projectId: "project-room-home",
+                  projectBinding: "project",
+                  paused: false,
+                  archivedAt: null,
+                },
               } as never),
-            pausedRecipientsReason: () => Effect.succeed(null),
             postHumanMessage: () =>
               Ref.update(posts, (count) => count + 1).pipe(
                 Effect.andThen(Deferred.succeed(posting, undefined)),
@@ -460,73 +572,6 @@ it.effect("a server stop during a room post records the run instead of posting i
       ),
     ),
   ),
-);
-
-it.effect("a task bound to a bot's thread waits out a busy bot and skips a paused one", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(Date.parse("2026-11-01T08:00:00.000Z"));
-    const refusal = yield* Ref.make<RoomError | null>(
-      new RoomError({ code: "conflict", message: "red is busy." }),
-    );
-    const refused = yield* Queue.unbounded<void>();
-    const sends = yield* Queue.unbounded<string>();
-    const botLayer = ScheduledTaskService.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          dependencies,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: () =>
-              Effect.succeed({
-                projectId: input.projectId,
-                deletedAt: null,
-                archivedAt: null,
-              } as never),
-            getThreadRecords: () => Effect.succeed({ runs: [], messages: [] } as never),
-            getProjectThreadRecords: () => Effect.succeed({ runs: [] } as never),
-            sendToThread: ({ text }) => Queue.offer(sends, text).pipe(Effect.as({} as never)),
-          }),
-          Layer.mock(RoomService.RoomService)({
-            startInMemberThread: <A, E, R>({ send }: { readonly send: Effect.Effect<A, E, R> }) =>
-              Ref.get(refusal).pipe(
-                Effect.flatMap((error): Effect.Effect<A, E | RoomError, R> =>
-                  error === null
-                    ? send
-                    : Queue.offer(refused, undefined).pipe(Effect.andThen(Effect.fail(error))),
-                ),
-              ),
-          }),
-        ),
-      ),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      const { task } = yield* service.upsert(
-        yield* decodeInput({
-          ...input,
-          threadId: "thread-bot",
-          schedule: { type: "once", runAt: "2026-11-01T08:01:00.000Z" },
-        }),
-      );
-      yield* TestClock.adjust("66 seconds");
-      // The check before the run and the start itself both saw the busy bot.
-      yield* Queue.take(refused);
-      yield* Queue.take(refused);
-      expect(yield* Queue.size(sends)).toBe(0);
-      yield* Ref.set(refusal, null);
-      yield* TestClock.adjust("5 seconds");
-      expect(yield* Queue.take(sends)).toBe(input.prompt);
-      expect(yield* Queue.size(sends)).toBe(0);
-
-      yield* Ref.set(refusal, new RoomError({ code: "paused", message: "red is paused." }));
-      yield* service.findSettled(task.id);
-      const skipped = yield* service.runNow({ id: task.id });
-      expect(skipped.task).toMatchObject({
-        lastRunStatus: "skipped",
-        lastRunError: "red is paused.",
-      });
-      expect(yield* Queue.size(sends)).toBe(0);
-    }).pipe(Effect.provide(botLayer));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 // The server starts while the machine's clock is hours ahead, and is corrected before a restart.

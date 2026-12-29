@@ -8,7 +8,6 @@ import { T, useGT } from "gt-react";
 import { BugIcon, ExternalLinkIcon, MessagesSquareIcon, PlusIcon } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 
-import { reportGithubIssueWithPreview } from "../../githubReportPreview";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
@@ -20,8 +19,9 @@ import {
   installRecentRuntimeErrorCapture,
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
-import { CreateBotDialog } from "../rooms/CreateBotDialog";
-import { roomEnvironment } from "../rooms/roomAtoms";
+import { reportGithubIssueWithPreview } from "../../githubReportPreview";
+import { openBotCreateDialog } from "../rooms/botCreateDialogStore";
+import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
 import { useSidebarMobile } from "../ui/sidebar";
@@ -184,12 +184,11 @@ function ConnectedSidebarFunctionCard(props: {
   const { environmentId } = props;
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const [creatingBot, setCreatingBot] = useState(false);
   const labsEnabled = useRoomsLabsEnabled();
-  const canCreateBot = useAtomValue(roomEnvironment.createBot.permissionAtom(environmentId));
+  const canCreateBot = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
   const canCreateRoom = useAtomValue(roomEnvironment.create.permissionAtom(environmentId));
   const botsQuery = useEnvironmentQuery(
-    labsEnabled ? roomEnvironment.bots({ environmentId, input: {} }) : null,
+    labsEnabled ? botEnvironment.list({ environmentId, input: {} }) : null,
   );
   const listQuery = useEnvironmentQuery(
     labsEnabled ? roomEnvironment.list({ environmentId, input: {} }) : null,
@@ -203,32 +202,27 @@ function ConnectedSidebarFunctionCard(props: {
     serverPlatform: props.serverPlatform,
   };
   return (
-    <>
-      <SidebarFunctionCardView
-        onBackdrop={props.onBackdrop}
-        onAddBot={
-          labsEnabled && canCreateBot
-            ? () => {
-                if (isMobile) setOpenMobile(false);
-                setCreatingBot(true);
-              }
-            : null
-        }
-        onNewRoom={
-          labsEnabled && canCreateRoom
-            ? () => {
-                if (isMobile) setOpenMobile(false);
-                void navigate({ to: "/rooms", search: { env: environmentId, new: "1" } });
-              }
-            : null
-        }
-        buildReportUrl={() => buildGithubDiagnosticsIssueUrl(report)}
-        onUploadReport={() => reportGithubIssueWithPreview(report)}
-      />
-      {creatingBot ? (
-        <CreateBotDialog environmentId={environmentId} onClose={() => setCreatingBot(false)} />
-      ) : null}
-    </>
+    <SidebarFunctionCardView
+      onBackdrop={props.onBackdrop}
+      onAddBot={
+        labsEnabled && canCreateBot
+          ? () => {
+              if (isMobile) setOpenMobile(false);
+              openBotCreateDialog(environmentId);
+            }
+          : null
+      }
+      onNewRoom={
+        labsEnabled && canCreateRoom
+          ? () => {
+              if (isMobile) setOpenMobile(false);
+              void navigate({ to: "/rooms", search: { env: environmentId, new: "1" } });
+            }
+          : null
+      }
+      buildReportUrl={() => buildGithubDiagnosticsIssueUrl(report)}
+      onUploadReport={() => reportGithubIssueWithPreview(report)}
+    />
   );
 }
 

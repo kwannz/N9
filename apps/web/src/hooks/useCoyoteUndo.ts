@@ -13,10 +13,15 @@ import { useOwnerWindow } from "../lib/ownerWindow";
 
 export const COYOTE_UNDO_GRACE_MS = 4_000;
 
+export interface CoyoteUndoArmOptions {
+  /** Commit any currently armed action atomically before arming the new one. */
+  readonly flushPrevious?: boolean;
+}
+
 export interface CoyoteUndoControls<Action> {
   readonly state: CoyoteUndoState<Action>;
   /** Start the grace period; the action commits when it runs out. */
-  readonly arm: (action: Action) => void;
+  readonly arm: (action: Action, options?: CoyoteUndoArmOptions) => void;
   /** Take the action back; returns it so the caller can restore its optimistic preview. */
   readonly undo: () => Action | null;
   /** Arms an action `undo` took back again, unless another action is already waiting. */
@@ -53,21 +58,30 @@ export function useCoyoteUndo<Action>(
     return outcome.undone;
   };
 
-  const arm = (action: Action) => {
+  const arm = (action: Action, options?: CoyoteUndoArmOptions) => {
     clearTimer();
-    const outcome = advanceCoyoteUndo(stateRef.current, { kind: "arm", action, graceMs });
+    let current = stateRef.current;
+    let flushedCommit: Action | null = null;
+    if (options?.flushPrevious === true && current.status === "armed" && current.action !== null) {
+      const flushed = advanceCoyoteUndo(current, {
+        kind: "elapse",
+        elapsedMs: current.remainingMs,
+      });
+      current = flushed.state;
+      flushedCommit = flushed.commit;
+    }
+    const outcome = advanceCoyoteUndo(current, { kind: "arm", action, graceMs });
     stateRef.current = outcome.state;
     setState(outcome.state);
-    if (outcome.commit !== null) {
-      commitRef.current(outcome.commit);
-      return;
+    if (outcome.commit === null && outcome.state.status === "armed") {
+      // One shot per arm: the state machine refuses a second elapse after the first commit.
+      timerRef.current = view.setTimeout(() => {
+        timerRef.current = null;
+        apply({ kind: "elapse", elapsedMs: graceMs });
+      }, graceMs);
     }
-    if (outcome.state.status !== "armed") return;
-    // One shot per arm: the state machine refuses a second elapse after the first commit.
-    timerRef.current = view.setTimeout(() => {
-      timerRef.current = null;
-      apply({ kind: "elapse", elapsedMs: graceMs });
-    }, graceMs);
+    if (flushedCommit !== null) commitRef.current(flushedCommit);
+    if (outcome.commit !== null) commitRef.current(outcome.commit);
   };
 
   const undo = (): Action | null => apply({ kind: "undo" });

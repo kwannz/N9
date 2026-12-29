@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { readCustomModelEntries } from "@n9tools/shared/model";
+import { isImageOnlyModelSlug } from "@n9tools/shared/model";
 import * as HostProcess from "@n9tools/shared/HostProcess";
 import { createProviderVersionAdvisory } from "./maintenanceResolver.ts";
 import { collectUint8StreamText } from "./collectStreamText.ts";
@@ -232,6 +233,11 @@ export function providerModelsFromSettings(
       name: entry.name,
       isCustom: true,
       capabilities: entry.capabilities ?? customModelCapabilities,
+      ...(entry.supportsTextGeneration === false || isImageOnlyModelSlug(entry.slug)
+        ? { supportsTextGeneration: false }
+        : entry.supportsTextGeneration === undefined
+          ? {}
+          : { supportsTextGeneration: entry.supportsTextGeneration }),
     });
   }
 

@@ -71,6 +71,8 @@ import { correctionPrompt } from "../dynamicWorkflows/agentPort.ts";
 import { workflowPermissionReminder } from "../dynamicWorkflows/permissionReminder.ts";
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
+import { ContextHubService } from "../contextHub/ContextHubService.ts";
+import { DispatchService } from "../dispatch/DispatchService.ts";
 import { CanvasBridge } from "../mcp/CanvasBridge.ts";
 import { renderRoomContextBlock, type RoomContextBlockInput } from "../rooms/roomContextBlock.ts";
 import { buildRoomSummary } from "../rooms/roomSummary.ts";
@@ -280,6 +282,8 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(WorkspaceFolders)({}),
   Layer.mock(IssueService)({}),
   Layer.mock(RoomService)({}),
+  Layer.mock(ContextHubService)({}),
+  Layer.mock(DispatchService)({}),
   Layer.mock(CanvasBridge)({ isOpen: () => false, offersTools: () => false }),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
   Layer.mock(McpProviderSessions)({}),
@@ -423,6 +427,7 @@ const mcpToolListJsonText = (mcp: McpServerInstance, includeDynamicWorkflow = fa
         return (
           enabledWhen !== McpInvocationContext.hiddenFromThreads &&
           enabledWhen !== McpInvocationContext.linkedCallersOnly &&
+          enabledWhen !== McpInvocationContext.hiddenUnlessRoomMember &&
           enabledWhen !== McpInvocationContext.hiddenUnlessCanvasOffered &&
           (includeDynamicWorkflow || enabledWhen !== dynamicWorkflowToolVisible)
         );

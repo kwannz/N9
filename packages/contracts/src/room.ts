@@ -14,10 +14,23 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ThreadToolOverrides } from "./agentTools.ts";
+import { BotTemplateId, BotTemplateVersionNumber } from "./botTemplate.ts";
 import type { OrchestrationMessageContext } from "./composerContext.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
+import {
+  MemberFolderAccess,
+  RoomFolderAccessMode,
+  RoomFolderMount,
+  RoomMemberCapability,
+  RoomMemberInstanceId,
+  RoomMemberOverrides,
+  RoomMemberStatus,
+  RoomOrchestrationPolicy,
+  RoomReplyPolicy,
+} from "./roomAccess.ts";
+
+export { RoomReplyPolicy };
 
 const entityId = <Brand extends string>(brand: Parameters<typeof Schema.brand<Brand>>[0]) =>
   TrimmedNonEmptyString.pipe(Schema.brand<Brand>(brand));
@@ -33,14 +46,20 @@ export type RoomMemberId = typeof RoomMemberId.Type;
 export const ROOM_DEFAULT_HANDOFF_LIMIT = 8;
 
 /** `mentions`: only bots named with @answer; `all`: every bot member answers each human utterance. */
-export const RoomReplyPolicy = Schema.Literals(["mentions", "all"]);
-export type RoomReplyPolicy = typeof RoomReplyPolicy.Type;
-
 export const RoomMemberKind = Schema.Literals(["human", "bot"]);
 export type RoomMemberKind = typeof RoomMemberKind.Type;
 
 export const RoomMessageAuthor = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("human"), name: TrimmedNonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("bot"),
+    instanceId: RoomMemberInstanceId,
+    templateId: BotTemplateId,
+    name: TrimmedNonEmptyString,
+    legacyBotId: Schema.optional(BotId),
+    /** Retained optional during pre-cutover so legacy readers accessing `author.botId` stay type-safe. */
+    botId: Schema.optional(BotId),
+  }),
   Schema.Struct({ kind: Schema.Literal("bot"), botId: BotId, name: TrimmedNonEmptyString }),
 ]);
 export type RoomMessageAuthor = typeof RoomMessageAuthor.Type;
@@ -58,10 +77,6 @@ export const RoomBot = Schema.Struct({
    * folders of the room it acts in. Set by a person only, never by bot.json.
    */
   admin: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** A paused bot starts no new turn; work queued for it waits. Set by a person only. */
-  paused: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** MCP server and skill switches its member threads take over. Set by a person only. */
-  toolOverrides: ThreadToolOverrides.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   /** Folder slug under the N9 bots root, when this bot is backed by files on disk. */
@@ -73,6 +88,10 @@ export const RoomBot = Schema.Struct({
 });
 export type RoomBot = typeof RoomBot.Type;
 
+/** Whether a room is bound to one project or is legacy data from the 0/1/N-folder era. */
+export const RoomProjectBinding = Schema.Literals(["project", "legacy"]);
+export type RoomProjectBinding = typeof RoomProjectBinding.Type;
+
 export const Room = Schema.Struct({
   id: RoomId,
   name: TrimmedNonEmptyString,
@@ -83,7 +102,10 @@ export const Room = Schema.Struct({
    * Older servers omit it; read it through `roomFolderIds`.
    */
   folders: Schema.Array(ProjectId).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
-  /** The human thread the room speaks through, kept as its canonical human member. */
+  /**
+   * The human thread the room speaks through, kept as its canonical human member.
+   * Zero-folder rooms synthesize `room-host:<roomId>` here instead of a real thread.
+   */
   hostThreadId: ThreadId,
   replyPolicy: RoomReplyPolicy,
   handoffLimit: NonNegativeInt,
@@ -92,10 +114,62 @@ export const Room = Schema.Struct({
   paused: Schema.Boolean,
   /** Set while the room is archived: stopped, out of the default list, restorable. */
   archivedAt: Schema.NullOr(IsoDateTime).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  /** Phase 2 mounted folders with explicit read-only / read-write access. */
+  mountedFolders: Schema.optional(Schema.Array(RoomFolderMount)),
+  /** Mandatory room-wide runtime mode ceiling; new rooms default to `full-access`, while older rows fall back to `approval-required`. */
+  runtimeModeCeiling: Schema.optional(RuntimeMode),
+  /** Current runtime mode of the room's host thread when the server can resolve it. */
+  hostThreadRuntimeMode: Schema.optional(RuntimeMode),
+  /** Room orchestration mode (router or group_engine). */
+  orchestration: Schema.optional(RoomOrchestrationPolicy),
+  /** Bumped on structural membership/folder/epoch/orchestration changes, never on rename. */
+  routeGeneration: Schema.optional(NonNegativeInt),
+  /** Bumped on rename and UI metadata updates without disturbing routeGeneration. */
+  metadataVersion: Schema.optional(NonNegativeInt),
+  /** True when the room has zero mounted project folders (chat-only room). */
+  isZeroFolder: Schema.optional(Schema.Boolean),
+  /** True when the host thread is backed by a real thread; zero-folder rooms have none. */
+  hasHostThread: Schema.optional(Schema.Boolean),
+  /**
+   * Explicit storage state: `project` rooms have one mounted project and a real host thread;
+   * `legacy` rooms predate project binding and are read-only until bound. Older servers omit it.
+   */
+  projectBinding: Schema.optional(RoomProjectBinding),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type Room = typeof Room.Type;
+
+const SYNTHETIC_HOST_THREAD_PREFIX = "room-host:";
+
+/** Whether a thread id is the synthetic placeholder older servers use for zero-folder rooms. */
+export function isSyntheticRoomHostThreadId(threadId: string | null | undefined): boolean {
+  return typeof threadId === "string" && threadId.startsWith(SYNTHETIC_HOST_THREAD_PREFIX);
+}
+
+/** Whether the room's host thread is real and can be opened in a thread view. */
+export function roomHasRealHostThread(room: {
+  readonly hostThreadId?: string | null | undefined;
+  readonly hasHostThread?: boolean | null | undefined;
+}): boolean {
+  if (room.hasHostThread === false || room.hostThreadId == null) return false;
+  return !isSyntheticRoomHostThreadId(room.hostThreadId);
+}
+
+/** The room's binding state, deriving it from the old shape when an older server omits it. */
+export function roomProjectBinding(room: {
+  readonly projectBinding?: "project" | "legacy" | undefined;
+  readonly folders?: ReadonlyArray<string> | undefined;
+  readonly hostThreadId?: string | null | undefined;
+  readonly hasHostThread?: boolean | null | undefined;
+  readonly isZeroFolder?: boolean | null | undefined;
+}): "project" | "legacy" {
+  if (room.projectBinding === "project" || room.projectBinding === "legacy") {
+    return room.projectBinding;
+  }
+  if (room.isZeroFolder === true) return "legacy";
+  return roomHasRealHostThread(room) && (room.folders?.length ?? 0) === 1 ? "project" : "legacy";
+}
 
 /** The room's folders, home first, tolerating servers that predate multi-folder rooms. */
 export function roomFolderIds(room: Pick<Room, "projectId" | "folders">): ReadonlyArray<ProjectId> {
@@ -166,11 +240,28 @@ export const RoomMember = Schema.Struct({
   name: TrimmedNonEmptyString,
   joinedAt: IsoDateTime,
   heartbeat: Schema.optional(RoomMemberHeartbeat),
-  /** Timeline reads only, like health: the next slot the heartbeat would fire in. */
+  /** Derived per read; room lists and timelines include it, mutation results omit it. */
   nextHeartbeatAt: Schema.optional(IsoDateTime),
-  /** Timeline reads only; room lists and mutation results omit it. */
+  /** Derived per read, on room lists and timelines; mutation results omit it. */
   health: Schema.optional(RoomMemberHealth),
   lastActivityAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Phase 2 isolated member instance metadata (optional during pre-UI cutover). */
+  instanceId: Schema.optional(RoomMemberInstanceId),
+  templateId: Schema.optional(BotTemplateId),
+  pinnedVersion: Schema.optional(BotTemplateVersionNumber),
+  status: Schema.optional(RoomMemberStatus),
+  folderAccess: Schema.optional(MemberFolderAccess),
+  capabilities: Schema.optional(Schema.Array(RoomMemberCapability)),
+  overrides: Schema.optional(RoomMemberOverrides),
+  /** Effective default model resolved from the pinned baseline and member overrides. */
+  defaultModel: Schema.optional(ModelSelection),
+  /** Pinned baseline default model, independent of member overrides. */
+  baselineDefaultModel: Schema.optional(ModelSelection),
+  /** Pinned baseline runtime mode limit, independent of member overrides. */
+  baselineRuntimeModeLimit: Schema.optional(RuntimeMode),
+  /** `template_member` rows carry null; `bot_member` rows reference a Bot entity. */
+  origin: Schema.optional(Schema.Literals(["template_member", "bot_member"])),
+  sourceBotId: Schema.optional(Schema.NullOr(BotId)),
 });
 export type RoomMember = typeof RoomMember.Type;
 
@@ -178,7 +269,7 @@ export const RoomStopReason = Schema.Literals(["user", "handoff_limit"]);
 export type RoomStopReason = typeof RoomStopReason.Type;
 
 /**
- * `heartbeat`, `nudge` and `ask_expired` are server-authored: they never count as handoffs and
+ * `heartbeat`, `nudge`, `ask_expired` and `wake` are server-authored: they never count as handoffs and
  * carry no other bot's words.
  */
 export const RoomDeliveryKind = Schema.Literals([
@@ -189,6 +280,7 @@ export const RoomDeliveryKind = Schema.Literals([
   "heartbeat",
   "nudge",
   "ask_expired",
+  "wake",
 ]);
 export type RoomDeliveryKind = typeof RoomDeliveryKind.Type;
 
@@ -343,6 +435,8 @@ export const RoomHumanUtterance = Schema.Struct({
   text: Schema.String,
   /** The orchestration event sequence current when the utterance was accepted. */
   eventSequence: NonNegativeInt,
+  /** The host thread current when the utterance was accepted; absent means the room's host thread. */
+  threadId: Schema.optional(ThreadId),
   createdAt: IsoDateTime,
 });
 export type RoomHumanUtterance = typeof RoomHumanUtterance.Type;
@@ -386,6 +480,8 @@ const RoomTimelineMessage = Schema.Struct({
   text: Schema.String,
   createdAt: IsoDateTime,
   utteranceNumber: Schema.optional(NonNegativeInt),
+  /** False when the message's thread is synthetic (no real host thread to open). */
+  openable: Schema.optional(Schema.Boolean),
 });
 
 const RoomTimelineNotice = Schema.Struct({
@@ -599,29 +695,60 @@ export type RoomListBotsResult = typeof RoomListBotsResult.Type;
 
 export const RoomCreateInput = Schema.Struct({
   name: TrimmedNonEmptyString,
-  /** The home folder. */
-  projectId: ProjectId,
-  /** More folders the room manages besides its home; duplicates and the home are ignored. */
-  folders: Schema.optional(Schema.Array(ProjectId)),
   /**
-   * The human thread the room speaks through; it is the room's canonical human member and must
-   * live in `projectId`. Omit it for a standalone room: the server creates the host thread.
+   * The project this room belongs to. Required by current servers; kept optional on the wire so
+   * older clients still decode and get a clear validation error instead.
+   */
+  projectId: Schema.optional(ProjectId),
+  /** Deprecated single-folder compatibility form; must be absent, empty, or just `projectId`. */
+  folders: Schema.optional(Schema.Array(ProjectId)),
+  /** Explicit single mount; must be absent, empty, or the one project named by `projectId`. */
+  mountedFolders: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        projectId: ProjectId,
+        access: RoomFolderAccessMode,
+      }),
+    ),
+  ),
+  /**
+   * The human thread the room speaks through; it is the room's canonical human member.
+   * Must live in `projectId`; omit to create a fresh host thread in that project.
    */
   hostThreadId: Schema.optional(ThreadId),
   replyPolicy: RoomReplyPolicy,
   handoffLimit: NonNegativeInt,
+  /** Room-wide runtime mode ceiling; defaults to `full-access` when creating a room. */
+  runtimeModeCeiling: Schema.optional(RuntimeMode),
+  /** Room orchestration policy; defaults to router mode using replyPolicy and handoffLimit. */
+  orchestration: Schema.optional(RoomOrchestrationPolicy),
   /** Human display name in the room; defaults to the host thread's title. */
   hostName: Schema.optional(TrimmedNonEmptyString),
+  /**
+   * Model for the host thread created in `projectId`. Falls back to the project/global
+   * default model settings.
+   */
+  modelSelection: Schema.optional(ModelSelection),
+  /** Idempotency key for room creation. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomCreateInput = typeof RoomCreateInput.Type;
 
-/** The one direct chat a bot has in a project; the rooms primary key keeps it unique. */
-export const directRoomId = (projectId: ProjectId, botId: BotId): RoomId =>
-  RoomId.make(`room:direct:${projectId}:${botId}`);
+/** Converts a legacy room (0/1/N folders) into a room bound to one project. */
+export const RoomBindProjectInput = Schema.Struct({
+  roomId: RoomId,
+  projectId: ProjectId,
+  /** Access mode for the bound project; defaults to the existing mount's access or read-write. */
+  access: Schema.optional(RoomFolderAccessMode),
+  /** Model for the host thread created when the legacy room has no reusable host. */
+  modelSelection: Schema.optional(ModelSelection),
+  /** Idempotency key for binding. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomBindProjectInput = typeof RoomBindProjectInput.Type;
 
-/** Opens the bot's direct chat in this project, making it on first use. */
-export const RoomOpenDirectChatInput = Schema.Struct({ projectId: ProjectId, botId: BotId });
-export type RoomOpenDirectChatInput = typeof RoomOpenDirectChatInput.Type;
+export const RoomBindProjectResult = RoomSummary;
+export type RoomBindProjectResult = typeof RoomBindProjectResult.Type;
 
 export const RoomAddMemberInput = Schema.Struct({
   roomId: RoomId,
@@ -632,9 +759,14 @@ export const RoomAddMemberInput = Schema.Struct({
 });
 export type RoomAddMemberInput = typeof RoomAddMemberInput.Type;
 
+/** Mounting a folder never creates or changes a host thread, so it needs no default model. */
 export const RoomFolderInput = Schema.Struct({
   roomId: RoomId,
   projectId: ProjectId,
+  /** Folder access mode when adding a mount; defaults to `read-write`. */
+  access: Schema.optional(RoomFolderAccessMode),
+  /** Idempotency key for folder mount/unmount. */
+  commandId: Schema.optional(TrimmedNonEmptyString),
 });
 export type RoomFolderInput = typeof RoomFolderInput.Type;
 
@@ -663,6 +795,21 @@ export const RoomRunHeartbeatNowInput = Schema.Struct({
   memberId: RoomMemberId,
 });
 export type RoomRunHeartbeatNowInput = typeof RoomRunHeartbeatNowInput.Type;
+
+/** Starts one wake turn for a bot member, ensuring its thread exists first. */
+export const RoomWakeMemberInput = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
+export type RoomWakeMemberInput = typeof RoomWakeMemberInput.Type;
+
+export const RoomWakeMemberResult = Schema.Struct({
+  roomId: RoomId,
+  memberId: RoomMemberId,
+  threadId: ThreadId,
+});
+export type RoomWakeMemberResult = typeof RoomWakeMemberResult.Type;
 
 export const RoomRemoveMemberInput = Schema.Struct({
   roomId: RoomId,
@@ -705,8 +852,11 @@ export type RoomResumeInput = typeof RoomResumeInput.Type;
 export const RoomArchiveInput = Schema.Struct({ roomId: RoomId });
 export type RoomArchiveInput = typeof RoomArchiveInput.Type;
 
-/** Deletes the room and its routing state; member and host threads stay as ordinary threads. */
-export const RoomDeleteInput = Schema.Struct({ roomId: RoomId });
+/** Deletes the room and its routing state; member threads remain as read-only tombstoned records. */
+export const RoomDeleteInput = Schema.Struct({
+  roomId: RoomId,
+  commandId: Schema.optional(TrimmedNonEmptyString),
+});
 export type RoomDeleteInput = typeof RoomDeleteInput.Type;
 
 export const RoomDeleteResult = Schema.Struct({ roomId: RoomId });
@@ -780,6 +930,7 @@ export const RoomErrorCode = Schema.Literals([
   "not_found",
   "unknown_target",
   "conflict",
+  "forbidden",
   "invalid_request",
   "paused",
   "stale",
@@ -787,6 +938,16 @@ export const RoomErrorCode = Schema.Literals([
   "mode_ceiling",
   /** The bot named a folder it may not work in; the message lists the folders it may use. */
   "folder_not_allowed",
+  /** The room's host thread model needs a provider disabled for its project. */
+  "provider_disabled",
+  /** The room's host thread model names a provider that is missing or cannot run. */
+  "provider_unavailable",
+  /** The room's host thread model is not advertised by its provider. */
+  "model_unavailable",
+  /** The room's host thread model options were rejected by its provider descriptor. */
+  "invalid_model_options",
+  /** No explicit or configured default model exists for a room with mounted folders. */
+  "default_model_missing",
   "internal",
 ]);
 export type RoomErrorCode = typeof RoomErrorCode.Type;

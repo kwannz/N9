@@ -193,7 +193,6 @@
     ]
   ],
   "0302492a8e7eef53": "Insert new line",
-  "03027d58fe8e299a": "Bots",
   "030538df41d600c2": [
     "Reopen this ",
     [
@@ -838,6 +837,7 @@
   "11758500a6495dbb": "Double tap to show the prompt.",
   "1181fa7e29e65192": "Unknown reviewer",
   "1198db7616284396": "Maximize page",
+  "11aa8237d8c97493": "Round robin",
   "11bb30071c8d00e4": "The link works once and expires in 24 hours.",
   "11bcecdb3aa5806e": "No matching authors",
   "11c0cd6577972f59": [
@@ -1056,6 +1056,7 @@
   "17aa68259c0c3649": ["Assignee: ", ["name"], "…"],
   "17b09eb2eeb5b554": "Could not store the DPoP proof key.",
   "17b6d4a362afabc4": "Refresh files",
+  "17b7b8647d3576fa": "Orchestration",
   "17b7e8669bf1e460": ["Update N9 on ", ["host"], " manually; it cannot update itself."],
   "17b859921fce5ab1": "Newest created",
   "17b875b68b15c9d7": "Scroll to end",
@@ -1859,6 +1860,7 @@
   ],
   "24b2406e0c651daa": "merged",
   "24b652dda26e8062": "That credit was already redeemed.",
+  "24b65b88b2773e3b": "Only @-mentioned bots",
   "24c14f913d529100": "used",
   "24c1aec317862a40": ["Occurrence ", ["index"], " of ", ["count"]],
   "24c9086f53cbbcf3": "Issue tracker",
@@ -2357,6 +2359,7 @@
   "2c11d08fee52b9e3": "Could not read the sign-in state.",
   "2c12a2c23d8a9c52": "Clear all client caches?",
   "2c1b72057929c0eb": ["Remove ", ["item"]],
+  "2c3aca0ca561ddba": "Every bot member",
   "2c4482a559531ded": "Could not remove the API key.",
   "2c48d0c6ee3cc9ec": "now",
   "2c4a1f91841daf05": "One thread, same conversation",
@@ -2386,6 +2389,7 @@
   "2d10c9b81f008e9c": ["Save a file from ", ["server"], "?"],
   "2d1a5f9429b12bf0": "Hide drafts",
   "2d1af586539c9b77": "Hidden",
+  "2d1f4bf493ba7537": "Read-write",
   "2d2774cfb87d6171": [
     [
       "count",
@@ -2596,7 +2600,6 @@
   "3148c2a3439bb27b": "Could not reach that environment through N9 Connect with this account.",
   "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
   "314c0ce228e82d6e": "Clone destination",
-  "31508bb572ccc651": "Home folder",
   "31534e5a9b2104e4": "No transcript yet.",
   "3156e97be5954f86": "Current worktree",
   "3166aac59e03e6b1": "Commit changes",
@@ -3350,7 +3353,6 @@
   ],
   "3e329da54aafd2e2": "customize",
   "3e3a40cbf9002768": "Could not clone",
-  "3e3aa5542bce3590": "Home",
   "3e4009e52983e6cb": ["Copy ", ["command"]],
   "3e54b96ccd99a3d1": [
     [
@@ -4529,6 +4531,7 @@
   "544ce45e6b104f54": "No environments are cached.",
   "545c33818b9ffb85": "Load earlier",
   "545e67cafc32dc6b": "This connection cannot submit answers.",
+  "54618e7a269deb0c": ["Moderator: ", ["name"]],
   "546215171deda60b": "text to speech",
   "54621b78c1154894": [
     [
@@ -4922,6 +4925,7 @@
   "5d0073f8f89c6872": "Launch a project thread",
   "5d012fd36123ffc3": "Showing what was read before.",
   "5d10a3131a8d5949": "Automation",
+  "5d13c2f6cc099cc6": "Group engine",
   "5d32a2f2dc3fa825": "Use default",
   "5d330bbc9723eef1": "Environment",
   "5d3da5cb08b16c80": ["Couldn't load output: ", ["error"]],
@@ -5943,7 +5947,6 @@
     ]
   ],
   "6e5333e2ae0c75fd": "Appearance",
-  "6e5a9f37b20607ca": "Folders",
   "6e6e267dc35129a3": "Wait a minute. N9 retries on its own.",
   "6e7f53f8debf9323": "URL",
   "6e8122bde65de7f1": "Search commands, projects, and threads…",
@@ -6247,6 +6250,7 @@
   "7437bb452487e077": [["branch"], " · from origin"],
   "744985ab3a0d1e4e": "Cancel",
   "744a9a7c84032115": "Cancel a queued run",
+  "7459921e5c5ba00b": "Moderated",
   "7464b878a45eda77": "Startup crash records are only kept in store and TestFlight builds.",
   "74676ac4a7cd9524": "Branch prefix",
   "7483448e11e2217a": "Select a workflow run",
@@ -6514,6 +6518,7 @@
   "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
   "78f24f0bffc911e5": [["organization"], " limits threads to Supervised."],
   "78f92f77b25e0470": "Could not load PDF",
+  "7907bcfcf572c8d3": "Bot templates",
   "790f22fda326432d": "The link works once and expires in 24 hours.",
   "792ceb7d959184e5": "Rename",
   "79439ef13d052933": "Queue paused",
@@ -6802,6 +6807,7 @@
   "7ce5c72d71db3d27": "Error",
   "7d0b5223ec4c79e0": "Reconnect to delete this branch.",
   "7d35634b7d263808": "This thread has no ready turn diffs and the worktree diff is empty.",
+  "7d4593286ecf3e9f": "Router",
   "7d57a302bcf7ca5d": "Switching…",
   "7d58eea9b7b3617b": "Could not synchronize environment data.",
   "7d74a624fd65f8a2": "Long press to copy.",
@@ -7417,6 +7423,7 @@
   "87ccd096596c6b9f": "Excerpts are hidden until the guide is rewritten for the current head.",
   "87d593f7d18f1d57": "This is not a readable ZIP archive.",
   "87db335d17f1a59a": "Discovering sign-in methods…",
+  "87fa47bacd3b83a5": "Free form",
   "8802e6b9ae8df7b9": [
     [
       "count",
@@ -7621,7 +7628,6 @@
     }
   ],
   "8b4f05c25f96a235": "Stop now",
-  "8b5bbdb65a618ede": "Add folder",
   "8b6b79702f5776bd": "Rename thread",
   "8b792eeab644546b": "Dialog response",
   "8b883c038d6b98a6": "Could not reject machine",
@@ -9040,6 +9046,7 @@
     ]
   ],
   "9ee0c5645942e818": "Selection",
+  "9ee14c02e0ffdb08": "No moderator",
   "9ee59ea32d0005e8": "Working",
   "9ee8326c8132871d": "auto-settle",
   "9ef3a733ac26bb62": "Tool calls in chat",
@@ -10386,7 +10393,6 @@
   "b8bb7c3bbe8631d1": "Navigation tabs",
   "b8cf226928423636": "This is everything that leaves your machine. Nothing is sent unless you tap Send.",
   "b8dae4406353cbc0": "Source excerpts",
-  "b8e65c5c5f2f4c05": "Admin",
   "b8e877bba55ea3a9": "Cost",
   "b8e9427dcf37abec": "Remove some context from the draft and try again.",
   "b8edb943bfbbf168": [["share"], " of cost"],
@@ -10483,6 +10489,7 @@
   "bbb06b41a032f146": "Running subagents",
   "bbb46141e6b2842e": "ID or link",
   "bbb646ab4aec078f": "Select text",
+  "bbbceadfa33b8dc3": ["Max turns per round: ", ["count"]],
   "bbc2ccfdd524131e": ["Next run ", ["date"], " at ", ["time"]],
   "bbc3826324ee9807": "A queued message cannot be left empty.",
   "bbd1f0ff713dfe01": "Unlock",
@@ -14351,6 +14358,27 @@
     ["environment"],
     ". Agents can't use apps there until someone allows both again at that computer."
   ],
+  "a1e943c01fdfb217": "Use project default",
+  "e9877c44338aee68": "Choose a default model in Settings before creating a room in this folder.",
+  "6a8eb002d70c2a5f": "Default model",
+  "96ae6672e460e753": "No model available",
+  "4d6e99a8f2d89906": "Open provider settings",
+  "55800370906519db": "No member was mentioned. Add @member or @everyone to wake a bot.",
+  "bfe26ebd9eb97d4f": "Default",
+  "60b87e401c498e23": "The selected provider is disabled for this project. Choose another model or update its project settings.",
+  "a1904d4f4d8fea2a": "The selected provider is unavailable. Choose another model or check provider settings.",
+  "bc8d4b4522223c98": "The selected model is not available for its provider. Choose another model or update the provider.",
+  "533173fcc72c928d": "The selected model options are not supported. Choose another model or reset its options.",
+  "8fbdec1002420210": "No active projects. Create one to host this room.",
+  "ad4de444e26b9760": "New project name",
+  "fce8201c05e0f572": "Use existing project",
+  "333ff48022f76bf7": "Used by the room's host thread in the selected project.",
+  "1d69d587157dc09b": "The bound project is unavailable.",
+  "fa429e5a9020f726": "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+  "a3ca24a173ea6e1c": "No folders mounted on this legacy room.",
+  "fe18a0686d106b06": "Project access",
+  "e0c1bb14dd2d4ded": "Read by Codex in every project on this machine.",
+  "46b305c567c66432": "Read by Claude Code in every project on this machine.",
   "3b51692bbcf23048": [["environment"], " is not connected"],
   "3f5220624f5539ef": "The environment for this thread was removed. Choose another one.",
   "bd948c634a4858ae": [
@@ -14358,8 +14386,6 @@
     " is turned off. Turn it on in Settings or choose another environment."
   ],
   "ae2c1e09f2e9ee3a": "Choose environment",
-  "e0c1bb14dd2d4ded": "Read by Codex in every project on this machine.",
-  "46b305c567c66432": "Read by Claude Code in every project on this machine.",
   "5722555e9e3b5aea": [
     [
       "count",

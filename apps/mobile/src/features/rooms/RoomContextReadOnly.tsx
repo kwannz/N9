@@ -3,7 +3,8 @@
  * 边界：只渲染 rooms.context 读模型与传入的时间线；写入口只有受 canEdit 门控的删置顶。
  * 核心不变量：被移除成员的条目与失效指针不显示；无法解析出处的条目不给跳转；待删除的置顶先本地隐藏。
  */
-import type { RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
+import { roomOrchestration } from "@n9tools/client-runtime/state/rooms";
+import type { Room, RoomContextOverview, RoomMember, RoomTimelineItem } from "@n9tools/contracts";
 import { msg, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
@@ -12,6 +13,7 @@ import {
   filterSummaryUnits,
   groupWorkLedger,
   parseRoomSummary,
+  summaryTargetOpenable,
   summaryUnitTarget,
   type SummarySection,
   type SummaryUnit,
@@ -24,6 +26,15 @@ const SECTION_ORDER: ReadonlyArray<SummarySection> = [
   "members",
 ];
 
+function engineModeText(
+  mode: "free_form" | "moderated" | "round_robin",
+  resolve: ReturnType<typeof useMessages>,
+): string {
+  if (mode === "moderated") return resolve(msg("Moderated"));
+  if (mode === "round_robin") return resolve(msg("Round robin"));
+  return resolve(msg("Free form"));
+}
+
 export function RoomContextReadOnly(props: {
   readonly overview: RoomContextOverview | null;
   readonly members: ReadonlyArray<RoomMember>;
@@ -34,7 +45,12 @@ export function RoomContextReadOnly(props: {
   readonly onRemovePin?: (pinId: string) => void;
   /** Pins hidden while their 4s undo bar is open. */
   readonly pendingRemovedPinIds?: ReadonlySet<string>;
+  readonly room?: Pick<Room, "orchestration" | "replyPolicy" | "handoffLimit"> & {
+    readonly hostThreadId?: string | null | undefined;
+    readonly hasHostThread?: boolean | null | undefined;
+  };
 }) {
+  const orchestration = props.room === undefined ? null : roomOrchestration(props.room);
   const m = useMessages();
   const parsed = parseRoomSummary(props.overview?.summary?.text ?? "");
   // The stored summary is rebuilt lazily; drop work units the live ledger says are gone.
@@ -50,17 +66,50 @@ export function RoomContextReadOnly(props: {
   const pins = (props.overview?.pins.pins ?? []).filter(
     (pin) => props.pendingRemovedPinIds?.has(pin.pinId) !== true,
   );
-  const reachable = (unit: SummaryUnit) =>
-    summaryUnitTarget(unit, { members: props.members, items: props.items }) !== null;
-  const openSource = (unit: SummaryUnit) => {
+  const reachableTarget = (unit: SummaryUnit) => {
     const target = summaryUnitTarget(unit, { members: props.members, items: props.items });
-    if (target === null) return;
-    props.onOpenThread(target.threadId);
+    return summaryTargetOpenable(target, props.room ?? {}) ? target : null;
+  };
+  const reachable = (unit: SummaryUnit) => reachableTarget(unit) !== null;
+  const openSource = (unit: SummaryUnit) => {
+    const target = reachableTarget(unit);
+    if (target !== null) props.onOpenThread(target.threadId);
   };
 
   return (
     <View className="gap-2 rounded-2xl border border-border-subtle bg-subtle/40 p-3">
       <Text className="font-n9-medium text-sm text-foreground">{m(msg("Room context"))}</Text>
+      {orchestration === null ? null : (
+        <View className="gap-0.5">
+          <Text className="text-xs text-foreground-muted">{m(msg("Orchestration"))}</Text>
+          {orchestration.mode === "router" ? (
+            <>
+              <Text className="text-xs text-foreground-muted">{m(msg("Router"))}</Text>
+              <Text className="text-xs text-foreground-muted">
+                {orchestration.replyPolicy === "mentions"
+                  ? m(msg("Only @-mentioned bots"))
+                  : m(msg("Every bot member"))}
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text className="text-xs text-foreground-muted">
+                {`${m(msg("Group engine"))} · ${engineModeText(orchestration.engineMode, m)}`}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                {orchestration.moderatorInstanceId === null
+                  ? m(msg("No moderator"))
+                  : m(
+                      msg`Moderator: ${{ name: props.members.find((member) => member.instanceId === orchestration.moderatorInstanceId)?.name ?? orchestration.moderatorInstanceId }}`,
+                    )}
+              </Text>
+              <Text className="text-xs text-foreground-muted">
+                {m(msg`Max turns per round: ${{ count: orchestration.maxTurnsPerRound }}`)}
+              </Text>
+            </>
+          )}
+        </View>
+      )}
       {props.overview === null ? (
         <Text className="text-xs text-foreground-muted">{m(msg("Loading context…"))}</Text>
       ) : (

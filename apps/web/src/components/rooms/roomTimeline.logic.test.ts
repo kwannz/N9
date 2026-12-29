@@ -6,6 +6,7 @@ import {
   MessageId,
   RoomId,
   RoomMemberId,
+  RoomMemberInstanceId,
   ThreadId,
   type RoomMember,
   type RoomPendingDelivery,
@@ -437,6 +438,17 @@ describe("completeMention", () => {
     const completed = completeMention("ping @re", token!, "red");
     expect(completed).toEqual({ text: "ping @red ", caret: 10 });
   });
+
+  it("inserts a full member name with spaces, CJK and full-width punctuation", () => {
+    const token = mentionTokenAt("@01", 3);
+    expect(token).not.toBeNull();
+    const completed = completeMention("@01", token!, "01 Lead（负责人）");
+    expect(completed).toEqual({
+      text: "@01 Lead（负责人） ",
+      caret: "@01 Lead（负责人） ".length,
+    });
+    expect(`${completed.text}测试点名`).toBe("@01 Lead（负责人） 测试点名");
+  });
 });
 
 const otherRoomId = RoomId.make("room:test-other");
@@ -634,6 +646,7 @@ describe("roomCoyoteTarget", () => {
         fc.record({
           kind: fc.constantFrom("stop" as const, "removeMember" as const),
           memberId: fc.uuid(),
+          instanceId: fc.uuid(),
           name: fc.string({ minLength: 1, maxLength: 24 }),
         }),
         (actionRoomId, currentRoomId, payload) => {
@@ -644,6 +657,7 @@ describe("roomCoyoteTarget", () => {
                   kind: "removeMember",
                   roomId: actionRoomId,
                   memberId: RoomMemberId.make(payload.memberId),
+                  instanceId: RoomMemberInstanceId.make(`rmi:${payload.instanceId}`),
                   name: payload.name,
                 };
           const target = roomCoyoteTarget(action);
@@ -652,6 +666,7 @@ describe("roomCoyoteTarget", () => {
           expect(target.roomId === currentRoomId).toBe(actionRoomId === currentRoomId);
           if (target.kind === "removeMember" && action.kind === "removeMember") {
             expect(target.memberId).toBe(action.memberId);
+            expect(target.instanceId).toBe(action.instanceId);
           }
         },
       ),

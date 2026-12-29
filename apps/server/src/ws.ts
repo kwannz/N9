@@ -147,9 +147,11 @@ import {
   ChatAttachmentId,
   PersistChatAttachmentsError,
   RpcClientId,
+  BotTemplateError,
   EnvironmentAuthorizationError,
   OrchestrationV2ThreadContextError,
   ProjectId,
+  RoomError,
   RoomId,
   ThreadId,
   type TerminalMetadataStreamEvent,
@@ -359,8 +361,15 @@ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
-import * as OpenClawBotService from "./openclaw/OpenClawBotService.ts";
+import * as BotTemplateService from "./bots/BotTemplateService.ts";
+import * as BotService from "./bots/BotService.ts";
+import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
+import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
+import * as DispatchService from "./dispatch/DispatchService.ts";
+import { DispatchError } from "@n9tools/contracts";
+import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
+import * as IsolatedTurnSessionPort from "./rooms/round/IsolatedTurnSessionPort.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -1276,12 +1285,20 @@ type SplitWsRpc = Extract<
   ServerWsRpc,
   { readonly _tag: `${(typeof SPLIT_WS_RPC_PREFIXES)[number]}.${string}` }
 >;
+const ROOMS_WS_RPC_PREFIXES = ["rooms", "botTemplates", "bots"] as const;
+type RoomsWsRpc = Extract<
+  ServerWsRpc,
+  { readonly _tag: `${(typeof ROOMS_WS_RPC_PREFIXES)[number]}.${string}` }
+>;
+const isRoomsWsRpc = (rpc: ServerWsRpc): rpc is RoomsWsRpc =>
+  ROOMS_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
-const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
-  !isSplitWsRpc(rpc);
+const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc | RoomsWsRpc> =>
+  !isSplitWsRpc(rpc) && !isRoomsWsRpc(rpc);
 const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
+const RoomsWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isRoomsWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
   change: Exclude<
@@ -2313,7 +2330,82 @@ export const layerWsRpc = (
       const issues = yield* IssueService.IssueService;
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const rooms = yield* RoomService.RoomService;
-      const openClawBots = yield* OpenClawBotService.OpenClawBotService;
+      const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
+      const dispatchServiceOption = yield* Effect.serviceOption(DispatchService.DispatchService);
+      const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
+      const botsOption = yield* Effect.serviceOption(BotService.BotService);
+      const wsCaller = {
+        kind: "ws_session" as const,
+        sessionId: currentSession.sessionId,
+        scopes: currentSession.scopes,
+      };
+      const withBotTemplates = <A>(
+        run: (
+          service: BotTemplateService.BotTemplateServiceShape,
+        ) => Effect.Effect<A, BotTemplateError>,
+      ): Effect.Effect<A, BotTemplateError> =>
+        Option.isNone(botTemplatesOption)
+          ? Effect.fail(
+              new BotTemplateError({
+                code: "internal",
+                message: "BotTemplateService is not available on this server.",
+              }),
+            )
+          : run(botTemplatesOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
+      const withBots = <A>(
+        run: (service: BotService.BotServiceShape) => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        Option.isNone(botsOption)
+          ? Effect.fail(
+              new RoomError({
+                code: "internal",
+                message: "BotService is not available on this server.",
+              }),
+            )
+          : run(botsOption.value).pipe(Effect.provideService(CurrentCaller, wsCaller));
+      const withRoomAction = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: () => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        authorizeRoomAction(action).pipe(
+          Effect.mapError((err) => new RoomError({ code: "forbidden", message: err.message })),
+          Effect.andThen(run()),
+          Effect.provideService(CurrentCaller, wsCaller),
+        );
+      const withRoomMembers = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: (service: RoomMemberService.RoomMemberServiceShape) => Effect.Effect<A, RoomError>,
+      ): Effect.Effect<A, RoomError> =>
+        withRoomAction(action, () =>
+          Option.isNone(roomMembersOption)
+            ? Effect.fail(
+                new RoomError({
+                  code: "internal",
+                  message: "RoomMemberService is not available on this server.",
+                }),
+              )
+            : run(roomMembersOption.value),
+        );
+      const withDispatchAction = <A>(
+        action: import("@n9tools/contracts").RoomActionName,
+        run: (
+          service: DispatchService.DispatchService["Service"],
+        ) => Effect.Effect<A, DispatchError>,
+      ): Effect.Effect<A, DispatchError> =>
+        authorizeRoomAction(action).pipe(
+          Effect.mapError((err) => new DispatchError({ code: "forbidden", message: err.message })),
+          Effect.andThen(
+            Option.isNone(dispatchServiceOption)
+              ? Effect.fail(
+                  new DispatchError({
+                    code: "internal",
+                    message: "DispatchService is not available on this server.",
+                  }),
+                )
+              : run(dispatchServiceOption.value),
+          ),
+          Effect.provideService(CurrentCaller, wsCaller),
+        );
       const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
@@ -2682,8 +2774,8 @@ export const layerWsRpc = (
             isScratchProject: yield* Effect.suspend(() =>
               managedFolders.isScratchProject(shellProjectId),
             ).pipe(
-              Effect.orElseSucceed(() => false),
-              Effect.catchDefect(() => Effect.succeed(false)),
+              Effect.orElseSucceed(() => true),
+              Effect.catchDefect(() => Effect.succeed(true)),
             ),
             workspaceState: yield* detectWorkspaceState(shellProjectId),
           };
@@ -3288,73 +3380,193 @@ export const layerWsRpc = (
         [WS_METHODS.issuesUpdate]: (input) => issues.update(input),
         [WS_METHODS.issuesSetState]: (input) => issues.setState(input),
         [WS_METHODS.issuesReact]: (input) => issues.react(input),
-        [WS_METHODS.roomsListBots]: () => rooms.listBots(),
-        [WS_METHODS.roomsCreateBot]: (input) => rooms.createBot(input),
-        [WS_METHODS.roomsUpdateBot]: (input) => rooms.updateBot(input),
+        [WS_METHODS.botTemplatesList]: (input) =>
+          withBotTemplates((service) => service.list(input)),
+        [WS_METHODS.botTemplatesGet]: (input) => withBotTemplates((service) => service.get(input)),
+        [WS_METHODS.botTemplatesGetVersion]: (input) =>
+          withBotTemplates((service) => service.getVersion(input)),
+        [WS_METHODS.botTemplatesListVersions]: (input) =>
+          withBotTemplates((service) => service.listVersions(input)),
+        [WS_METHODS.botTemplatesCreate]: (input) =>
+          withBotTemplates((service) => service.create(input)),
+        [WS_METHODS.botTemplatesUpdate]: (input) =>
+          withBotTemplates((service) => service.update(input)),
+        [WS_METHODS.botTemplatesClone]: (input) =>
+          withBotTemplates((service) => service.clone(input)),
+        [WS_METHODS.botTemplatesRemove]: (input) =>
+          withBotTemplates((service) => service.remove(input)),
+        [WS_METHODS.botTemplatesRestore]: (input) =>
+          withBotTemplates((service) => service.restore(input)),
+        [WS_METHODS.botTemplatesImportDirectory]: (input) =>
+          withBotTemplates((service) => service.importDirectory(input)),
+        [WS_METHODS.botTemplatesExportDirectory]: (input) =>
+          withBotTemplates((service) => service.exportDirectory(input)),
+        [WS_METHODS.botsList]: (input) => withBots((service) => service.list(input)),
+        [WS_METHODS.botsGet]: (input) => withBots((service) => service.get(input)),
+        [WS_METHODS.botsCreate]: (input) => withBots((service) => service.create(input)),
+        [WS_METHODS.botsUpdate]: (input) => withBots((service) => service.update(input)),
+        [WS_METHODS.botsRemove]: (input) => withBots((service) => service.remove(input)),
+        [WS_METHODS.botsRestore]: (input) => withBots((service) => service.restore(input)),
+        [WS_METHODS.botsPreviewUpgrade]: (input) =>
+          withBots((service) => service.previewUpgrade(input)),
+        [WS_METHODS.botsUpgrade]: (input) => withBots((service) => service.upgrade(input)),
+        [WS_METHODS.botsListNotes]: (input) => withBots((service) => service.listNotes(input)),
+        [WS_METHODS.botsAddNote]: (input) => withBots((service) => service.addNote(input)),
+        [WS_METHODS.botsUpdateNote]: (input) => withBots((service) => service.updateNote(input)),
+        [WS_METHODS.botsRemoveNote]: (input) => withBots((service) => service.removeNote(input)),
+        [WS_METHODS.botsSendMessage]: (input) => withBots((service) => service.sendMessage(input)),
+        [WS_METHODS.botsRotateSession]: (input) =>
+          withBots((service) => service.rotateSession(input)),
+        [WS_METHODS.roomsListBots]: () => withRoomAction("rooms.listBots", () => rooms.listBots()),
+        [WS_METHODS.roomsCreateBot]: (input) =>
+          withRoomAction("rooms.createBot", () => rooms.createBot(input)),
+        [WS_METHODS.roomsUpdateBot]: (input) =>
+          withRoomAction("rooms.updateBot", () => rooms.updateBot(input)),
         [WS_METHODS.roomsList]: () =>
-          rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
-        [WS_METHODS.roomsGet]: (input) => rooms.getRoom(input.roomId),
-        [WS_METHODS.roomsCreate]: (input) => rooms.createRoom(input),
-        [WS_METHODS.roomsOpenDirectChat]: (input) => rooms.openDirectChat(input),
-        [WS_METHODS.roomsAddMember]: (input) => rooms.addMember(input),
-        [WS_METHODS.roomsRemoveMember]: (input) => rooms.removeMember(input),
-        [WS_METHODS.roomsAddFolder]: (input) => rooms.addFolder(input),
-        [WS_METHODS.roomsRemoveFolder]: (input) => rooms.removeFolder(input),
-        [WS_METHODS.roomsSummon]: (input) => rooms.summon(input),
-        [WS_METHODS.roomsPostMessage]: (input) => rooms.postHumanMessage(input),
-        [WS_METHODS.roomsStop]: (input) => rooms.stop(input.roomId),
-        [WS_METHODS.roomsArchive]: (input) => rooms.archive(input.roomId),
-        [WS_METHODS.roomsUnarchive]: (input) => rooms.unarchive(input.roomId),
-        // RoomService disables the room's tasks in SQL; ScheduledTaskService depends on RoomService so the handler notifies it.
+          withRoomAction("rooms.list", () =>
+            rooms.listRooms().pipe(Effect.map((entries) => ({ rooms: entries }))),
+          ),
+        [WS_METHODS.roomsGet]: (input) =>
+          withRoomAction("rooms.get", () => rooms.getRoom(input.roomId)),
+        [WS_METHODS.roomsCreate]: (input) =>
+          withRoomAction("rooms.create", () => rooms.createRoom(input)),
+        [WS_METHODS.roomsAddMember]: (input) =>
+          withRoomAction("rooms.addMember", () => rooms.addMember(input)),
+        [WS_METHODS.roomsRemoveMember]: (input) =>
+          withRoomAction("rooms.removeMember", () => rooms.removeMember(input)),
+        [WS_METHODS.roomsAddBotMember]: (input) =>
+          withRoomMembers("rooms.addBotMember", (service) => service.addBotMember(input)),
+        [WS_METHODS.roomsInstantiateMember]: (input) =>
+          withRoomMembers("rooms.instantiateMember", (service) => service.instantiate(input)),
+        [WS_METHODS.roomsUpdateMemberInstance]: (input) =>
+          withRoomMembers("rooms.updateMemberInstance", (service) => service.updateInstance(input)),
+        [WS_METHODS.roomsPreviewMemberUpgrade]: (input) =>
+          withRoomMembers("rooms.previewMemberUpgrade", (service) => service.previewUpgrade(input)),
+        [WS_METHODS.roomsUpgradeMemberInstance]: (input) =>
+          withRoomMembers("rooms.upgradeMemberInstance", (service) => service.applyUpgrade(input)),
+        [WS_METHODS.roomsRemoveMemberInstance]: (input) =>
+          withRoomMembers("rooms.removeMemberInstance", (service) =>
+            service.removeInstance(input).pipe(Effect.andThen(rooms.getRoom(input.roomId))),
+          ),
+        [WS_METHODS.roomsBindProject]: (input) =>
+          withRoomAction("rooms.bindProject", () => rooms.bindProject(input)),
+        [WS_METHODS.roomsAddFolder]: (input) =>
+          withRoomAction("rooms.addFolder", () => rooms.addFolder(input)),
+        [WS_METHODS.roomsRemoveFolder]: (input) =>
+          withRoomAction("rooms.removeFolder", () => rooms.removeFolder(input)),
+        [WS_METHODS.roomsSetFolderAccess]: (input) =>
+          withRoomAction("rooms.setFolderAccess", () => rooms.setFolderAccess(input)),
+        [WS_METHODS.roomsUpdateOrchestration]: (input) =>
+          withRoomAction("rooms.updateOrchestration", () => rooms.updateOrchestration(input)),
+        [WS_METHODS.roomsListMemberNotes]: (input) =>
+          withRoomMembers("rooms.listMemberNotes", (service) => service.listNotes(input)),
+        [WS_METHODS.roomsAddMemberNote]: (input) =>
+          withRoomMembers("rooms.addMemberNote", (service) => service.addNote(input)),
+        [WS_METHODS.roomsUpdateMemberNote]: (input) =>
+          withRoomMembers("rooms.updateMemberNote", (service) => service.updateNote(input)),
+        [WS_METHODS.roomsRemoveMemberNote]: (input) =>
+          withRoomMembers("rooms.removeMemberNote", (service) => service.removeNote(input)),
+        [WS_METHODS.roomsSummon]: (input) =>
+          withRoomAction("rooms.summon", () => rooms.summon(input)),
+        [WS_METHODS.roomsPostMessage]: (input) =>
+          withRoomAction("rooms.postMessage", () => rooms.postHumanMessage(input)),
+        [WS_METHODS.roomsStop]: (input) =>
+          withRoomAction("rooms.stop", () => rooms.stop(input.roomId)),
+        [WS_METHODS.roomsArchive]: (input) =>
+          withRoomAction("rooms.archive", () => rooms.archive(input.roomId)),
+        [WS_METHODS.roomsUnarchive]: (input) =>
+          withRoomAction("rooms.unarchive", () => rooms.unarchive(input.roomId)),
         [WS_METHODS.roomsDelete]: (input) =>
-          rooms.deleteRoom(input.roomId).pipe(Effect.tap(() => scheduledTasks.notifyChanged)),
-        [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
-        [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
-        [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
-        [WS_METHODS.roomsContext]: (input) => rooms.context(input.roomId),
+          withRoomAction("rooms.delete", () =>
+            rooms.deleteRoom(input).pipe(Effect.tap(() => scheduledTasks.notifyChanged)),
+          ),
+        [WS_METHODS.roomsResume]: (input) =>
+          withRoomAction("rooms.resume", () => rooms.resume(input.roomId)),
+        [WS_METHODS.roomsAcceptPending]: (input) =>
+          withRoomAction("rooms.acceptPending", () => rooms.acceptPending(input)),
+        [WS_METHODS.roomsTimeline]: (input) =>
+          withRoomAction("rooms.timeline", () => rooms.timeline(input)),
+        [WS_METHODS.roomsContext]: (input) =>
+          withRoomAction("rooms.context", () => rooms.context(input.roomId)),
         [WS_METHODS.roomsRebuildSummary]: (input) =>
-          rooms.rebuildSummary(input.roomId).pipe(
-            Effect.map((stored) =>
-              stored === null
-                ? null
-                : {
-                    roomId: RoomId.make(stored.roomId),
-                    text: stored.text,
-                    bytes: stored.bytes,
-                    coveredMessageBytes: stored.coveredMessageBytes,
-                    watermark: stored.watermark,
-                    pointers: stored.pointers,
-                    generatedAt: stored.generatedAt,
-                  },
+          withRoomAction("rooms.rebuildSummary", () =>
+            rooms.rebuildSummary(input.roomId).pipe(
+              Effect.map((stored) =>
+                stored === null
+                  ? null
+                  : {
+                      roomId: RoomId.make(stored.roomId),
+                      text: stored.text,
+                      bytes: stored.bytes,
+                      coveredMessageBytes: stored.coveredMessageBytes,
+                      watermark: stored.watermark,
+                      pointers: stored.pointers,
+                      generatedAt: stored.generatedAt,
+                    },
+              ),
             ),
           ),
         [WS_METHODS.roomsRotateMemberSession]: (input) =>
-          rooms.rotateMemberSession({ roomId: input.roomId, memberId: input.memberId }).pipe(
-            Effect.map((rotated) => ({
-              memberId: input.memberId,
-              ...rotated,
-            })),
+          withRoomAction("rooms.rotateMemberSession", () =>
+            rooms.rotateMemberSession({ roomId: input.roomId, memberId: input.memberId }).pipe(
+              Effect.map((rotated) => ({
+                memberId: input.memberId,
+                ...rotated,
+              })),
+            ),
           ),
         [WS_METHODS.roomsBotNotes]: (input) =>
-          rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
-        [WS_METHODS.roomsAddPin]: (input) => rooms.addPin(input),
-        [WS_METHODS.roomsRemovePin]: (input) => rooms.removePin(input),
+          withRoomAction("rooms.botNotes", () =>
+            rooms.listBotNotes(input.botId).pipe(Effect.map((notes) => ({ notes }))),
+          ),
+        [WS_METHODS.roomsAddPin]: (input) =>
+          withRoomAction("rooms.addPin", () => rooms.addPin(input)),
+        [WS_METHODS.roomsRemovePin]: (input) =>
+          withRoomAction("rooms.removePin", () => rooms.removePin(input)),
         [WS_METHODS.roomsAddBotNote]: (input) =>
-          rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
-        [WS_METHODS.roomsUpdateBotNote]: (input) => rooms.updateBotNote(input),
-        [WS_METHODS.roomsRemoveBotNote]: (input) => rooms.removeBotNote(input),
-        [WS_METHODS.roomsUpdateMemberHeartbeat]: (input) => rooms.updateMemberHeartbeat(input),
-        [WS_METHODS.roomsRunHeartbeatNow]: (input) => rooms.runHeartbeatNow(input),
-        [WS_METHODS.openClawListBots]: () => openClawBots.listBots(),
-        [WS_METHODS.openClawCreateBot]: (input) => openClawBots.createBot(input),
-        [WS_METHODS.openClawUpdateBotIdentity]: (input) => openClawBots.updateBotIdentity(input),
-        [WS_METHODS.openClawSetBotPaused]: (input) => openClawBots.setBotPaused(input),
-        [WS_METHODS.openClawReadBotMemory]: (input) => openClawBots.readBotMemory(input),
-        [WS_METHODS.openClawWriteBotMemory]: (input) => openClawBots.writeBotMemory(input),
-        [WS_METHODS.openClawListBotSchedules]: (input) => openClawBots.listBotSchedules(input),
-        [WS_METHODS.openClawUpsertBotSchedule]: (input) => openClawBots.upsertBotSchedule(input),
-        [WS_METHODS.openClawListBotPlugins]: (input) => openClawBots.listBotPlugins(input),
-        [WS_METHODS.openClawBindMcpChannel]: (input) => openClawBots.bindMcpChannel(input),
+          withRoomAction("rooms.addBotNote", () =>
+            rooms.addBotNote({ botId: input.botId, text: input.text, source: "person" }),
+          ),
+        [WS_METHODS.roomsUpdateBotNote]: (input) =>
+          withRoomAction("rooms.updateBotNote", () => rooms.updateBotNote(input)),
+        [WS_METHODS.roomsRemoveBotNote]: (input) =>
+          withRoomAction("rooms.removeBotNote", () => rooms.removeBotNote(input)),
+        [WS_METHODS.roomsUpdateMemberHeartbeat]: (input) =>
+          withRoomAction("rooms.updateMemberHeartbeat", () => rooms.updateMemberHeartbeat(input)),
+        [WS_METHODS.roomsRunHeartbeatNow]: (input) =>
+          withRoomAction("rooms.runHeartbeatNow", () => rooms.runHeartbeatNow(input)),
+        [WS_METHODS.roomsWakeMember]: (input) =>
+          withRoomAction("rooms.wakeMember", () => rooms.wakeMember(input)),
+        [WS_METHODS.dispatchBind]: (input) =>
+          withDispatchAction("dispatch.bind", (service) => service.bind(input)),
+        [WS_METHODS.dispatchLaunch]: (input) =>
+          withDispatchAction("dispatch.launch", (service) => service.launch(input)),
+        [WS_METHODS.dispatchFollowUp]: (input) =>
+          withDispatchAction("dispatch.followUp", (service) => service.followUp(input)),
+        [WS_METHODS.dispatchShow]: (input) =>
+          withDispatchAction("dispatch.show", (service) => service.show(input)),
+        [WS_METHODS.dispatchCancel]: (input) =>
+          withDispatchAction("dispatch.cancel", (service) => service.cancel(input)),
+        [WS_METHODS.dispatchAnswer]: (input) =>
+          withDispatchAction("dispatch.answer", (service) => service.answer(input)),
+        [WS_METHODS.dispatchAccept]: (input) =>
+          withDispatchAction("dispatch.accept", (service) => service.accept(input)),
+        [WS_METHODS.dispatchMerge]: (input) =>
+          withDispatchAction("dispatch.merge", (service) => service.merge(input)),
+        [WS_METHODS.dispatchClose]: (input) =>
+          withDispatchAction("dispatch.close", (service) => service.close(input)),
+        [WS_METHODS.dispatchStop]: (input) =>
+          withDispatchAction("dispatch.stop", (service) => service.stop(input)),
+        [WS_METHODS.dispatchInputs]: (input) =>
+          withDispatchAction("dispatch.inputs", (service) => service.inputs(input)),
+        [WS_METHODS.dispatchInputAdmin]: (input) =>
+          withDispatchAction("dispatch.inputAdmin", (service) => service.inputAdmin(input)),
+        [WS_METHODS.dispatchReceipts]: (input) =>
+          withDispatchAction("dispatch.receipts", (service) => service.receipts(input)),
+        [WS_METHODS.dispatchWait]: (input) =>
+          withDispatchAction("dispatch.wait", (service) => service.wait(input)),
+        [WS_METHODS.dispatchSignal]: (input) =>
+          withDispatchAction("dispatch.signal", (service) => service.signal(input)),
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
@@ -3797,8 +4009,8 @@ export const layerWsRpc = (
                         const isScratch = yield* Effect.suspend(() =>
                           managedFolders.isScratchProject(input.projectId),
                         ).pipe(
-                          Effect.orElseSucceed(() => false),
-                          Effect.catchDefect(() => Effect.succeed(false)),
+                          Effect.orElseSucceed(() => true),
+                          Effect.catchDefect(() => Effect.succeed(true)),
                         );
                         const explicit = parseProcessCommand(initialMessage.text);
                         const shouldRoute =
@@ -5766,10 +5978,16 @@ export const layerWsRpc = (
           ),
       });
       const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
-      const otherHandlers: Pick<typeof handlers, Exclude<ServerWsRpc, SplitWsRpc>["_tag"]> =
-        handlers;
+      const roomsHandlers: Pick<typeof handlers, RoomsWsRpc["_tag"]> = handlers;
+      const otherHandlers: Pick<
+        typeof handlers,
+        Exclude<ServerWsRpc, SplitWsRpc | RoomsWsRpc>["_tag"]
+      > = handlers;
       return Context.merge(
-        yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+        Context.merge(
+          yield* SplitWsRpcGroup.toHandlers(splitHandlers),
+          yield* RoomsWsRpcGroup.toHandlers(roomsHandlers),
+        ),
         yield* OtherWsRpcGroup.toHandlers(otherHandlers),
       );
     }),
@@ -5791,7 +6009,14 @@ export const layer = Layer.unwrap(
     const issues = yield* IssueService.IssueService;
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const rooms = yield* RoomService.RoomService;
-    const openClawBots = yield* OpenClawBotService.OpenClawBotService;
+    const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
+    const roomWriteLockOption = yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock);
+    const isolatedTurnSessionsOption = yield* Effect.serviceOption(
+      IsolatedTurnSessionPort.IsolatedTurnSessionPort,
+    );
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
+    const botsOption = yield* Effect.serviceOption(BotService.BotService);
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
     const peerLinks = yield* PeerLinks.PeerLinks;
@@ -5800,6 +6025,29 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const sql = yield* SqlClient.SqlClient;
+    const sharedRoomWriteLock = Option.getOrElse(roomWriteLockOption, () =>
+      RoomWriteLock.makeRoomWriteLock(),
+    );
+    const roomMembersBaseDeps = Layer.mergeAll(
+      Layer.succeed(SqlClient.SqlClient, sql),
+      Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+      Layer.succeed(RoomWriteLock.RoomWriteLock, sharedRoomWriteLock),
+    );
+    const roomMembersLayer = Option.isSome(roomMembersOption)
+      ? Layer.succeed(RoomMemberService.RoomMemberService, roomMembersOption.value)
+      : RoomMemberService.layer.pipe(
+          Layer.provide(
+            Option.isSome(isolatedTurnSessionsOption)
+              ? Layer.merge(
+                  roomMembersBaseDeps,
+                  Layer.succeed(
+                    IsolatedTurnSessionPort.IsolatedTurnSessionPort,
+                    isolatedTurnSessionsOption.value,
+                  ),
+                )
+              : roomMembersBaseDeps,
+          ),
+        );
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -5855,6 +6103,11 @@ export const layer = Layer.unwrap(
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
             Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow })),
+            Effect.provideService(CurrentCaller, {
+              kind: "ws_session",
+              sessionId: session.sessionId,
+              scopes: session.scopes,
+            }),
             Effect.provide(
               Layer.merge(
                 RpcAuthorization.layer(
@@ -5915,8 +6168,21 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
-              Layer.provide(Layer.succeed(RoomService.RoomService, rooms)),
-              Layer.provide(Layer.succeed(OpenClawBotService.OpenClawBotService, openClawBots)),
+              Layer.provide(
+                Layer.merge(Layer.succeed(RoomService.RoomService, rooms), roomMembersLayer),
+              ),
+              Layer.provide(
+                Layer.merge(
+                  Option.isSome(botTemplatesOption)
+                    ? Layer.succeed(BotTemplateService.BotTemplateService, botTemplatesOption.value)
+                    : BotTemplateService.layer.pipe(
+                        Layer.provide(Layer.succeed(SqlClient.SqlClient, sql)),
+                      ),
+                  Option.isSome(botsOption)
+                    ? Layer.succeed(BotService.BotService, botsOption.value)
+                    : BotService.layer.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
+                ),
+              ),
               Layer.provide(
                 Layer.succeed(IssueTrackerConnections.IssueTrackerConnections, issueTrackers),
               ),

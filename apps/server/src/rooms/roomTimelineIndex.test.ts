@@ -27,16 +27,79 @@ import {
 
 const now = "2026-12-13T00:00:00.000Z";
 
-const insertRoom = (sql: SqlClient.SqlClient, roomId: string, hostThreadId: string) =>
-  sql`
-    INSERT INTO rooms (
-      room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
-      epoch, paused, created_at, updated_at
-    ) VALUES (
-      ${roomId}, 'daily', 'project:rooms', ${hostThreadId}, 'all', 10,
-      0, 0, ${now}, ${now}
+const rollbackToPreF017 = Effect.fn("roomTimelineIndexTest.rollbackToPreF017")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const hasLegacySchema = yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('rooms') WHERE name = 'project_id'
+  `;
+  if (hasLegacySchema.length > 0) return;
+  yield* sql`DROP TRIGGER IF EXISTS room_timeline_message_updated`;
+  yield* sql`DROP TABLE IF EXISTS room_human_utterances`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_sessions`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_notes`;
+  yield* sql`DROP TABLE IF EXISTS room_instance_threads`;
+  yield* sql`DROP TABLE IF EXISTS room_member_instances`;
+  yield* sql`DROP TABLE IF EXISTS room_folders`;
+  yield* sql`DROP TABLE IF EXISTS rooms`;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      host_thread_id TEXT NOT NULL,
+      reply_policy TEXT NOT NULL CHECK (reply_policy IN ('mentions', 'all')),
+      handoff_limit INTEGER NOT NULL CHECK (handoff_limit >= 0),
+      epoch INTEGER NOT NULL DEFAULT 0 CHECK (epoch >= 0),
+      paused INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      folders_json TEXT NOT NULL DEFAULT '[]',
+      archived_at TEXT
     )
   `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('human', 'bot')),
+      bot_id TEXT,
+      thread_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      joined_at TEXT NOT NULL,
+      heartbeat_json TEXT,
+      PRIMARY KEY (room_id, member_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS room_member_threads (
+      room_id TEXT NOT NULL,
+      member_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (room_id, member_id, project_id),
+      UNIQUE (room_id, thread_id)
+    )
+  `;
+  yield* F008_RoomTimelineIndex;
+});
+
+const insertRoom = (sql: SqlClient.SqlClient, roomId: string, hostThreadId: string) =>
+  rollbackToPreF017(sql).pipe(
+    Effect.andThen(
+      sql`
+        INSERT INTO rooms (
+          room_id, name, project_id, host_thread_id, reply_policy, handoff_limit,
+          epoch, paused, created_at, updated_at
+        ) VALUES (
+          ${roomId}, 'daily', 'project:rooms', ${hostThreadId}, 'all', 10,
+          0, 0, ${now}, ${now}
+        )
+      `,
+    ),
+  );
 
 const insertMember = (
   sql: SqlClient.SqlClient,

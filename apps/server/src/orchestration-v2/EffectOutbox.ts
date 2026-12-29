@@ -5,17 +5,22 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  DispatchAttemptId,
+  DispatchBindingId,
+  DispatchTaskId,
   MessageId,
   ModelSelection,
   NodeId,
   NonNegativeInt,
   OrchestrationV2ProviderThread,
+  ProjectId,
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
   ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
+  RoomId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -153,6 +158,61 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
   }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.place"),
+    bindingId: DispatchBindingId,
+    taskId: DispatchTaskId,
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.forward"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    question: Schema.String,
+    answer: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.publish"),
+    factEvent: Schema.String,
+    target: Schema.Literals(["timeline", "hub"]),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.notice"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    subject: Schema.Literals(["question", "report", "deadline"]),
+    ref: Schema.String,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("dispatch.cleanup"),
+    dispatchId: DispatchAttemptId,
+    epoch: Schema.Int.check(Schema.isGreaterThan(0)),
+    reason: Schema.String,
+    placement: Schema.optional(
+      Schema.Struct({
+        projectId: ProjectId,
+        threadId: Schema.optional(ThreadId),
+        worktreePath: Schema.optional(Schema.String),
+        baseRef: Schema.optional(Schema.String),
+      }),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.stop"),
+    runId: Schema.optional(RunId),
+    executedRunId: Schema.optional(RunId),
+    providerTurnId: Schema.optional(ProviderTurnId),
+    providerSessionId: Schema.optional(ProviderSessionId),
+    queuedRunIds: Schema.optional(Schema.Array(RunId)),
+    captureUnknown: Schema.optional(Schema.Boolean),
+    roomId: Schema.optional(RoomId),
+    epoch: Schema.optional(NonNegativeInt),
+    routeGeneration: Schema.optional(NonNegativeInt),
+    stopDelegatedTasks: Schema.optional(Schema.Boolean),
+    reason: Schema.optional(Schema.String),
+    forceAfterMs: Schema.optional(NonNegativeInt),
+  }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
@@ -168,6 +228,11 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "thread-content.purge",
   "thread-title.generate",
   "delegated-tasks.stop",
+  "thread.stop",
+  "dispatch.forward",
+  "dispatch.publish",
+  "dispatch.notice",
+  "dispatch.cleanup",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -178,6 +243,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",
+  "dispatch.place",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const OrchestrationEffectStatusV2 = Schema.Literals([
@@ -329,6 +395,9 @@ type EffectRow = {
 };
 
 const encodeRequest = Schema.encodeSync(Schema.fromJsonString(OrchestrationEffectRequestV2));
+
+export const encodeOrchestrationEffectRequestV2 = (request: OrchestrationEffectRequestV2): string =>
+  encodeRequest(request);
 const decodeRequest = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationEffectRequestV2),
 );

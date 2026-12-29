@@ -2,11 +2,14 @@ import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import type { AtomCommandResult } from "@n9tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@n9tools/client-runtime/state/shell";
 import {
+  CommandId,
   EnvironmentId,
+  OrchestrationV2DispatchCommandError,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type RuntimeMode,
   type ServerProvider,
 } from "@n9tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@n9tools/contracts/settings";
@@ -18,6 +21,12 @@ import { page } from "vite-plus/test/browser";
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
+  fetchRooms: null as (() => Promise<AtomCommandResult<unknown, unknown>>) | null,
+}));
+
+vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useAtomCommand: (() => () => mocks.fetchRooms?.()) as never,
 }));
 
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
@@ -82,8 +91,10 @@ function Picker(props: {
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
+  runtimeMode?: RuntimeMode;
+  setThreadError?: (threadId: ThreadId, error: string | null) => void;
 }) {
-  const { onProviderModelSelectStable } = useComposerSelection({
+  const { onProviderModelSelectStable, handleRuntimeModeChangeStable } = useComposerSelection({
     environmentId,
     composerDraftTarget: props.draftTarget ?? scopeThreadRef(environmentId, props.thread.id),
     draftThread: null,
@@ -95,27 +106,32 @@ function Picker(props: {
     lockedProvider: null,
     supportsProviderSwitchingViaHandoff: true,
     multipleModelSelections: null,
-    runtimeMode: "full-access",
+    runtimeMode: props.runtimeMode ?? "full-access",
     isLocalDraftThread: false,
     canOverrideServerThreadEnvMode: false,
     setPendingServerThreadEnvModeEntry: () => {},
     setPendingServerThreadStartFromOriginByThreadId: () => {},
     scheduleComposerFocus: () => {},
     capabilities: undefined,
-    setThreadError: () => {},
+    setThreadError: props.setThreadError ?? (() => {}),
   });
   return (
-    <button
-      type="button"
-      onClick={() =>
-        onProviderModelSelectStable(
-          props.thread.modelSelection.instanceId,
-          props.model ?? stored.model,
-        )
-      }
-    >
-      Pick the model
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          onProviderModelSelectStable(
+            props.thread.modelSelection.instanceId,
+            props.model ?? stored.model,
+          )
+        }
+      >
+        Pick the model
+      </button>
+      <button type="button" onClick={() => handleRuntimeModeChangeStable("approval-required")}>
+        Ask for approval
+      </button>
+    </>
   );
 }
 
@@ -208,4 +224,100 @@ it("keeps a started thread's hidden model when its checked row is picked again",
   for (const [call] of setModelSelection.mock.calls) {
     expect(call).not.toMatchObject({ input: { modelSelection: { model: "gpt-6-astra" } } });
   }
+});
+
+it("saves a lower permission mode at once only on the thread that hosts a room", async () => {
+  const { setModelSelection } = setup();
+  setModelSelection.mockResolvedValue(AsyncResult.success(undefined));
+  const fetchRooms = vi.fn(async () =>
+    AsyncResult.success({
+      rooms: [
+        { room: { hostThreadId: "thread-host", archivedAt: null, projectBinding: "project" } },
+      ],
+    }),
+  );
+  mocks.fetchRooms = fetchRooms;
+  const idle = (id: string) =>
+    ({ ...cursorThread(id), runtimeMode: "full-access" }) as EnvironmentThreadShell;
+  const pick = page.getByRole("button", { name: "Ask for approval" });
+  const pickedMode = (id: string) =>
+    useComposerDraftStore
+      .getState()
+      .getComposerDraft(scopeThreadRef(environmentId, ThreadId.make(id)))?.runtimeMode;
+
+  {
+    await using _screen = await render(
+      <AppAtomRegistryProvider>
+        <Picker thread={idle("thread-plain")} runtime={null} />
+      </AppAtomRegistryProvider>,
+    );
+    await pick.click();
+    await vi.waitFor(() => expect(fetchRooms).toHaveBeenCalledTimes(1));
+    expect(pickedMode("thread-plain")).toBe("approval-required");
+  }
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Picker thread={idle("thread-host")} runtime={null} />
+    </AppAtomRegistryProvider>,
+  );
+  await pick.click();
+  await vi.waitFor(() => expect(setModelSelection).toHaveBeenCalledTimes(1));
+  expect(setModelSelection).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({
+        threadId: "thread-host",
+        runtimeMode: "approval-required",
+      }),
+    }),
+  );
+  expect(pickedMode("thread-host")).toBe("approval-required");
+});
+
+it("retries a refused lower mode when the person picks it again after stopping the turn", async () => {
+  const { setModelSelection } = setup();
+  mocks.fetchRooms = async () =>
+    AsyncResult.success({
+      rooms: [
+        { room: { hostThreadId: "thread-retry", archivedAt: null, projectBinding: "project" } },
+      ],
+    });
+  setModelSelection
+    .mockResolvedValueOnce(
+      AsyncResult.failure(
+        Cause.fail(
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("command"),
+            commandType: "thread.runtime-mode.set",
+            message: "Stop the current turn to change the permission mode.",
+            blockedByActiveTurn: true,
+          }),
+        ),
+      ),
+    )
+    .mockResolvedValue(AsyncResult.success(undefined));
+  const errors: Array<string | null> = [];
+  const thread = { ...cursorThread("thread-retry"), runtimeMode: "full-access" } as const;
+  const shown = (runtimeMode: RuntimeMode, saved: RuntimeMode) => (
+    <AppAtomRegistryProvider>
+      <Picker
+        thread={{ ...thread, runtimeMode: saved } as EnvironmentThreadShell}
+        runtime={null}
+        runtimeMode={runtimeMode}
+        setThreadError={(_threadId, error) => errors.push(error)}
+      />
+    </AppAtomRegistryProvider>
+  );
+  await using screen = await render(shown("full-access", "full-access"));
+  const pick = page.getByRole("button", { name: "Ask for approval" });
+  await pick.click();
+  await vi.waitFor(() => expect(errors.at(-1)).toMatch("Stop the current turn"));
+
+  await screen.rerender(shown("approval-required", "full-access"));
+  await pick.click();
+  await vi.waitFor(() => expect(setModelSelection).toHaveBeenCalledTimes(2));
+  expect(errors.at(-1)).toBeNull();
+
+  await screen.rerender(shown("approval-required", "approval-required"));
+  await pick.click();
+  expect(setModelSelection).toHaveBeenCalledTimes(2);
 });
