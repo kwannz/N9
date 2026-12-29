@@ -1,11 +1,18 @@
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@n9tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 import { mFallback, type Msg } from "gt-react";
 
 import { getRequirementsRoutingUnsupportedReason } from "./processModelRouting.logic";
 import {
+  environmentMayShareUsageData,
   filterAvailableSettingsSearchItems,
+  getProductAnalyticsSearchAvailability,
   getSettingsSearchTargetScope,
   isSettingsSearchScopeAvailable,
   searchSettings,
@@ -366,5 +373,92 @@ describe("getRequirementsRoutingUnsupportedReason", () => {
         },
       ),
     );
+  });
+});
+
+describe("productAnalytics settings visibility", () => {
+  it("keeps Share usage data visible for older servers and hides it only on explicit false", () => {
+    const withoutTelemetry = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasProductAnalyticsEnvironment: false,
+    });
+    const withTelemetry = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: false,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+      hasProductAnalyticsEnvironment: true,
+    });
+    expect(withoutTelemetry.some((item) => item.id === "share-usage-data")).toBe(false);
+    expect(withTelemetry.some((item) => item.id === "share-usage-data")).toBe(true);
+
+    const envWithTelemetry = EnvironmentId.make("env-telemetry");
+    const envWithoutTelemetry = EnvironmentId.make("env-plain");
+    const olderServer = { serverConfig: { environment: { capabilities: {} } } };
+    expect(environmentMayShareUsageData(olderServer)).toBe(true);
+    expect(
+      getProductAnalyticsSearchAvailability(
+        [
+          {
+            ...olderServer,
+            environmentId: envWithTelemetry,
+            connection: { phase: "connected" as const },
+          },
+        ],
+        { kind: "environment", environmentIds: [envWithTelemetry] },
+      ),
+    ).toEqual({ eligibleEnvironmentIds: [envWithTelemetry], isTargetAvailable: true });
+    expect(environmentMayShareUsageData({ serverConfig: null })).toBe(false);
+    expect(getSettingsSearchTargetScope("share-usage-data")).toMatchObject({
+      scope: "environment-defaults",
+      productAnalyticsOnly: true,
+    });
+
+    const mixedEnvs = [
+      {
+        environmentId: envWithTelemetry,
+        connection: { phase: "connected" as const },
+        serverConfig: { environment: { capabilities: { productAnalytics: true } } },
+      },
+      {
+        environmentId: envWithoutTelemetry,
+        connection: { phase: "connected" as const },
+        serverConfig: { environment: { capabilities: { productAnalytics: false } } },
+      },
+    ];
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "environment",
+        environmentIds: [envWithoutTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: false,
+    });
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "environment",
+        environmentIds: [envWithTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: true,
+    });
+    expect(
+      getProductAnalyticsSearchAvailability(mixedEnvs, {
+        kind: "all",
+        environmentIds: [envWithTelemetry, envWithoutTelemetry],
+      }),
+    ).toEqual({
+      eligibleEnvironmentIds: [envWithTelemetry],
+      isTargetAvailable: true,
+    });
   });
 });

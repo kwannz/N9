@@ -173,6 +173,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }),
   );
   it.effect.each([
+    { label: "allowed by default", env: {}, advertised: true },
+    {
+      label: "disabled by env",
+      env: { N9CODE_TELEMETRY_ENABLED: "false" },
+      advertised: false,
+    },
+    {
+      label: "disabled by DO_NOT_TRACK",
+      env: { DO_NOT_TRACK: "1" },
+      advertised: false,
+    },
+    {
+      label: "disabled in CI",
+      env: { CI: "true" },
+      advertised: false,
+    },
+    {
+      label: "deferred during desktop shell discovery",
+      env: { N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" },
+      advertised: false,
+    },
+    {
+      label: "explicitly enabled in CI",
+      env: { CI: "true", N9CODE_TELEMETRY_ENABLED: "true" },
+      advertised: true,
+    },
+  ])(
+    "reports explicitly whether product analytics can send when telemetry is $label",
+    ({ env, advertised }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const config = yield* makeServerConfig(baseDir);
+        yield* fs.makeDirectory(config.stateDir, { recursive: true });
+        const descriptor = yield* Effect.gen(function* () {
+          const environment = yield* ServerEnvironment.ServerEnvironment;
+          return yield* environment.getDescriptor;
+        }).pipe(
+          Effect.provide(
+            ServerEnvironment.layer.pipe(
+              Layer.provide(layerEmptySecretStore),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(ServerConfig.layer(config)),
+            ),
+          ),
+          Effect.provideService(HostProcess.Environment, env),
+        );
+        expect(descriptor.capabilities.productAnalytics).toBe(advertised);
+      }),
+  );
+  it.effect.each([
     { platform: "darwin", architecture: "arm64", supported: true },
     { platform: "linux", architecture: "x64", libc: "musl", supported: false },
     { platform: "win32", architecture: "arm64", supported: false },

@@ -160,6 +160,26 @@ function normalizeCustomModelEntries(
   return normalizedModels;
 }
 
+/**
+ * Custom models the server found in the agent's own configuration, such as the model a local CLI
+ * sends to another API. Settings do not list them, so only the snapshot can offer them.
+ */
+function discoveredCustomModels(
+  seen: Set<string>,
+  snapshotModels: ReadonlyArray<ServerProvider["models"][number]>,
+  driverKind: ProviderDriverKind,
+): AppModelOption[] {
+  const discovered: AppModelOption[] = [];
+  for (const model of snapshotModels) {
+    if (!model.isCustom || seen.has(model.slug)) {
+      continue;
+    }
+    seen.add(model.slug);
+    discovered.push(toAppModelOption(model, driverKind));
+  }
+  return discovered;
+}
+
 function getAppModelOptions(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
@@ -195,6 +215,7 @@ function getAppModelOptions(
     });
   }
 
+  options.push(...discoveredCustomModels(seen, rawModels, provider));
   const preferences = readInstanceModelPreferences(settings, defaultInstanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(options, preferences),
@@ -238,6 +259,7 @@ export function getAppModelOptionsForInstance(
     });
   }
 
+  options.push(...discoveredCustomModels(seen, entry.models, entry.driverKind));
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
     applyInstanceModelPreferences(

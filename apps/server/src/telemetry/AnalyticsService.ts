@@ -41,6 +41,13 @@ export const environmentAllowsTelemetry = (env: Readonly<Record<string, string |
   env.N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING !== "1" &&
   isRelayTracingEnabled(env);
 
+/** Whether the environment allows product analytics to be offered and sent. */
+export function isProductAnalyticsConfigured(
+  env: Readonly<Record<string, string | undefined>>,
+): boolean {
+  return environmentAllowsTelemetry(env);
+}
+
 const consented = (settings: ServerSettings) =>
   settings.productAnalyticsEnabled && settings.telemetryNoticeSeen >= TELEMETRY_NOTICE_VERSION;
 
