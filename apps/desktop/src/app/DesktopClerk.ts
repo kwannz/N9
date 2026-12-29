@@ -20,6 +20,7 @@ import { clerkFrontendApiHostnameFromPublishableKey } from "@n9tools/shared/rela
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopWebLinks from "./DesktopWebLinks.ts";
@@ -170,6 +171,7 @@ export const make = Effect.gen(function* () {
       const electronApp = yield* ElectronApp.ElectronApp;
       const electronWindow = yield* ElectronWindow.ElectronWindow;
       const webLinks = yield* DesktopWebLinks.DesktopWebLinks;
+      const desktopWindow = yield* Effect.serviceOption(DesktopWindow.DesktopWindow);
       const context = yield* Effect.context<ElectronWindow.ElectronWindow>();
       const runPromise = Effect.runPromiseWith(context);
 
@@ -200,16 +202,35 @@ export const make = Effect.gen(function* () {
         );
         return true;
       };
+      const providerAuthOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+      const isReadyForProviderAuth = (window: Electron.BrowserWindow): boolean => {
+        const contents = (window as Partial<Electron.BrowserWindow>).webContents;
+        if (contents === undefined) return true;
+        if (contents.isDestroyed?.() === true) return false;
+        if (contents.isLoadingMainFrame?.() === true) return false;
+        if (typeof contents.getURL === "function") {
+          try {
+            const loaded = new URL(contents.getURL());
+            const expected = new URL(providerAuthOrigin);
+            return loaded.protocol === expected.protocol && loaded.host === expected.host;
+          } catch {
+            return false;
+          }
+        }
+        return true;
+      };
       const resumeProviderAuth = (value: string | undefined) => {
         const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
-        if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
+        if (!destination?.startsWith(`${providerAuthOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
             const mainWindow = yield* electronWindow.currentMainOrFirst;
-            if (Option.isNone(mainWindow)) return;
-            yield* Effect.promise(() => mainWindow.value.loadURL(destination));
-            yield* electronWindow.reveal(mainWindow.value);
+            if (Option.isSome(mainWindow) && isReadyForProviderAuth(mainWindow.value)) {
+              yield* Effect.promise(() => mainWindow.value.loadURL(destination));
+              yield* electronWindow.reveal(mainWindow.value);
+              return;
+            }
+            yield* webLinks.receive(destination, "main-window");
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not return to provider setup", cause),
@@ -225,7 +246,10 @@ export const make = Effect.gen(function* () {
         return true;
       };
       const args = (yield* HostProcess.Arguments).map(ElectronProtocol.canonicalizeDesktopAppLink);
-      args.some((value) => startProviderAuthHandoff(value) || openAppLink(value));
+      args.some(
+        (value) =>
+          startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
+      );
       const openWebLink = (url: string) => {
         if (!DesktopWebLinks.isWebLink(url)) return false;
         void runPromise(webLinks.receive(url));
@@ -250,20 +274,36 @@ export const make = Effect.gen(function* () {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.
         if (argv?.includes(DEV_SUPERVISED_LAUNCH_FLAG)) return;
-        if (
+        const handled =
           argv
             ?.map(ElectronProtocol.canonicalizeDesktopAppLink)
             .some(
               (value) =>
                 startProviderAuthHandoff(value) || resumeProviderAuth(value) || openAppLink(value),
-            )
-        )
-          return;
+            ) ?? false;
+        if (handled && Option.isNone(desktopWindow) && webLinks.activateMain === undefined) return;
         void runPromise(
           Effect.gen(function* () {
-            const mainWindow = yield* electronWindow.currentMainOrFirst;
-            if (Option.isSome(mainWindow)) yield* electronWindow.reveal(mainWindow.value);
-          }),
+            const currentMainOrFirst = (
+              electronWindow as Partial<ElectronWindow.ElectronWindow["Service"]>
+            ).currentMainOrFirst;
+            if (currentMainOrFirst !== undefined) {
+              const mainWindow = yield* currentMainOrFirst;
+              if (Option.isSome(mainWindow)) {
+                if (!handled) yield* electronWindow.reveal(mainWindow.value);
+                return;
+              }
+            }
+            if (Option.isSome(desktopWindow)) {
+              yield* desktopWindow.value.activate;
+            } else if (webLinks.activateMain !== undefined) {
+              yield* webLinks.activateMain;
+            }
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not reopen the main window", cause),
+            ),
+          ),
         );
       };
       for (const argv of pendingSecondInstances.splice(0)) handleSecondInstance(argv);
