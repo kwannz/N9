@@ -13,21 +13,28 @@ import {
   PanelRightIcon,
   SettingsIcon,
   Trash2Icon,
+  UserIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
 import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { BotMemoryEditor } from "./BotMemoryEditor";
+import { RoomFilePreviewPane, type RoomFilePreviewTarget } from "./RoomFilePreviewPane";
 import { botEnvironment, roomEnvironment } from "./roomAtoms";
+import { memberAvatarInitial, memberAvatarTone } from "./roomBubble.logic";
 import { roomCommandFailure } from "./roomCommandResult";
+import { formatQuotedFileSnippet, type RoomFileQuoteSelection } from "./roomFilePath.logic";
 
 const ALWAYS_ALLOWED = Atom.make(true);
 
@@ -49,11 +56,14 @@ export function BotConversationView(props: {
   const ownerWindow = useOwnerWindow();
   const [rootRef, compactLayout] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
   const [notesOpen, setNotesOpen] = useState(false);
+  const [filePreviewTarget, setFilePreviewTarget] = useState<RoomFilePreviewTarget | null>(null);
+  const filePreviewRequestIdRef = useRef(0);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const notesDrawerId = useId();
   const notesToggleRef = useRef<HTMLButtonElement | null>(null);
   const notesPanelRef = useRef<HTMLElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -175,6 +185,34 @@ export function BotConversationView(props: {
   }
 
   const isDeleted = bot.status === "deleted";
+  const standaloneThreadProjectId = Option.getOrNull(threadState.data)?.thread?.projectId ?? null;
+  const botWorkspaceRoot =
+    standaloneThreadProjectId === null
+      ? undefined
+      : snapshot?.projects.find((project) => project.id === standaloneThreadProjectId)
+          ?.workspaceRoot;
+  const openFileInBotDrawer =
+    botWorkspaceRoot === undefined
+      ? undefined
+      : (target: {
+          readonly path: string;
+          readonly line?: number | undefined;
+          readonly endLine?: number | undefined;
+        }) => {
+          filePreviewRequestIdRef.current += 1;
+          setFilePreviewTarget({
+            path: target.path,
+            ...(target.line === undefined ? {} : { line: target.line }),
+            ...(target.endLine === undefined ? {} : { endLine: target.endLine }),
+            requestId: filePreviewRequestIdRef.current,
+          });
+          setNotesOpen(true);
+        };
+  const quoteIntoBotDraft = (quote: RoomFileQuoteSelection) => {
+    const snippet = formatQuotedFileSnippet(quote);
+    const separator = local.draft.trim().length > 0 ? "\n\n" : "";
+    update({ draft: `${local.draft.trimEnd()}${separator}${snippet}\n` });
+  };
   const activeRoomCount = (roomsQuery?.data?.rooms ?? []).filter(
     (summary) =>
       summary.room.archivedAt === null &&
@@ -407,23 +445,79 @@ export function BotConversationView(props: {
             </div>
           </div>
         ) : null}
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           {visibleMessages.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               <T>No messages yet.</T>
             </p>
           ) : (
-            visibleMessages.map((message) => (
-              <div
-                key={message.id}
-                className="rounded-md border border-border/60 bg-muted/20 px-3 py-2"
-              >
-                <span className="font-medium text-xs">
-                  {message.role === "user" ? m(msg("You")) : bot.name}
-                </span>
-                <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>
-              </div>
-            ))
+            visibleMessages.map((message) => {
+              const isUser = message.role === "user";
+              return (
+                <div
+                  key={message.id}
+                  data-message-side={isUser ? "right" : "left"}
+                  className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}
+                >
+                  <div
+                    className={cn(
+                      "flex min-w-0 items-start gap-2.5",
+                      isUser
+                        ? "max-w-[min(78%,42rem)] flex-row-reverse"
+                        : "max-w-[min(85%,48rem)] flex-row",
+                    )}
+                  >
+                    {isUser ? (
+                      <span
+                        aria-hidden
+                        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
+                      >
+                        <UserIcon className="size-4" />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full font-semibold text-xs",
+                          memberAvatarTone(bot.botId),
+                        )}
+                      >
+                        {memberAvatarInitial(bot.name)}
+                      </span>
+                    )}
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col gap-1",
+                        isUser ? "items-end" : "items-start",
+                      )}
+                    >
+                      <span className="font-medium text-muted-foreground text-xs">
+                        {isUser ? m(msg("You")) : bot.name}
+                      </span>
+                      <div
+                        className={cn(
+                          "min-w-0 max-w-full border px-3.5 py-2 text-foreground",
+                          isUser
+                            ? "rounded-2xl rounded-tr-sm border-primary/20 bg-primary/10"
+                            : "rounded-2xl rounded-tl-sm border-border/70 bg-card shadow-2xs",
+                        )}
+                      >
+                        <ChatMarkdown
+                          text={message.text}
+                          cwd={botWorkspaceRoot}
+                          environmentId={props.environmentId}
+                          isStreaming={message.streaming === true}
+                          streamingId={message.id}
+                          mentionNames={[bot.name]}
+                          onOpenFileInPanel={openFileInBotDrawer}
+                          className="text-foreground"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
         <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
@@ -466,31 +560,85 @@ export function BotConversationView(props: {
         notesOpen ? (
           <div
             className="absolute inset-0 z-20 flex justify-end bg-background/40"
-            onClick={() => setNotesOpen(false)}
+            onClick={() => {
+              setNotesOpen(false);
+              setFilePreviewTarget(null);
+            }}
           >
             <aside
               ref={notesPanelRef}
               id={notesDrawerId}
               role="dialog"
               aria-modal="true"
-              aria-label={m(msg("Bot notes"))}
+              aria-label={filePreviewTarget !== null ? m(msg("File preview")) : m(msg("Bot notes"))}
               tabIndex={-1}
-              className="flex h-full w-80 max-w-[92%] flex-col overflow-y-auto border-s border-border/60 bg-background p-3 shadow-2xl outline-none"
+              className="flex h-full w-[min(36rem,92%)] max-w-full flex-col overflow-hidden border-s border-border/60 bg-background shadow-2xl outline-none"
               onClick={(event) => event.stopPropagation()}
             >
-              <div className="flex justify-end">
-                <Button size="compact" variant="ghost" onClick={() => setNotesOpen(false)}>
-                  <T>Close</T>
-                </Button>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+                <span className="font-medium text-xs">
+                  {filePreviewTarget !== null ? <T>File preview</T> : <T>Notes</T>}
+                </span>
+                <div className="flex items-center gap-1">
+                  {filePreviewTarget !== null ? (
+                    <Button
+                      size="compact"
+                      variant="ghost"
+                      onClick={() => setFilePreviewTarget(null)}
+                    >
+                      <T>Notes</T>
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => {
+                      setNotesOpen(false);
+                      setFilePreviewTarget(null);
+                    }}
+                  >
+                    <T>Close</T>
+                  </Button>
+                </div>
               </div>
-              <BotMemoryEditor
-                environmentId={props.environmentId}
-                botId={props.botId}
-                readOnly={isDeleted}
-              />
+              {filePreviewTarget !== null ? (
+                <RoomFilePreviewPane
+                  environmentId={props.environmentId}
+                  cwd={botWorkspaceRoot}
+                  target={filePreviewTarget}
+                  onQuoteSelection={!isDeleted && canSend ? quoteIntoBotDraft : undefined}
+                  onOpenFileInPanel={openFileInBotDrawer}
+                />
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <BotMemoryEditor
+                    environmentId={props.environmentId}
+                    botId={props.botId}
+                    readOnly={isDeleted}
+                  />
+                </div>
+              )}
             </aside>
           </div>
         ) : null
+      ) : filePreviewTarget !== null ? (
+        <aside className="flex w-[min(36rem,46vw)] min-w-80 shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+            <span className="font-medium text-xs">
+              <T>File preview</T>
+            </span>
+            <Button size="compact" variant="ghost" onClick={() => setFilePreviewTarget(null)}>
+              <T>Back to notes</T>
+            </Button>
+          </div>
+          <RoomFilePreviewPane
+            environmentId={props.environmentId}
+            cwd={botWorkspaceRoot}
+            target={filePreviewTarget}
+            onQuoteSelection={!isDeleted && canSend ? quoteIntoBotDraft : undefined}
+            onOpenFileInPanel={openFileInBotDrawer}
+          />
+        </aside>
       ) : (
         <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-border/60 p-3">
           <BotMemoryEditor

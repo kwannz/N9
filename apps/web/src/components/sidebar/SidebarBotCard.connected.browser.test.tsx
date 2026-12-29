@@ -70,7 +70,9 @@ vi.mock(import("../rooms/roomAtoms"), async () => {
     },
     roomEnvironment: {
       list: () => ({ __key: "rooms-list" }),
+      create: { permissionAtom: () => Atom.make(true) },
       archive: { label: "rooms.archive", permissionAtom: () => Atom.make(true) },
+      unarchive: { label: "rooms.unarchive", permissionAtom: () => Atom.make(true) },
       delete: { label: "rooms.delete", permissionAtom: () => Atom.make(true) },
     },
   } as never;
@@ -114,12 +116,12 @@ function makeBot(index: number): Bot {
 }
 
 describe("SidebarBotCard navigation", () => {
-  it("routes a Bot card click and All bots to the standalone Bots page", async () => {
+  it("shows all active Bots without truncation and routes clicks to standalone Bots pages", async () => {
     state.navigations = [];
     state.bots = [makeBot(1), makeBot(2), makeBot(3), makeBot(4)];
     await using screen = await render(<SidebarBotCard />);
     const cards = screen.container.querySelectorAll<HTMLButtonElement>("button[data-bot-status]");
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(4);
     await userEvent.click(cards[0]!);
     expect(state.navigations).toContainEqual({
       to: "/bots/$botId",
@@ -128,9 +130,7 @@ describe("SidebarBotCard navigation", () => {
     });
 
     state.navigations = [];
-    const all = [...screen.container.querySelectorAll<HTMLButtonElement>("button")].find((button) =>
-      button.textContent?.includes("All bots"),
-    );
+    const all = screen.container.querySelector<HTMLButtonElement>('button[aria-label="All bots"]');
     expect(all instanceof HTMLButtonElement).toBe(true);
     await userEvent.click(all!);
     expect(state.navigations).toEqual([

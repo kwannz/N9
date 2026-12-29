@@ -204,16 +204,17 @@ export interface SidebarRoomRowModel {
   readonly name: string;
   readonly status: SidebarBotStatus;
   readonly paused: boolean;
+  readonly archived: boolean;
 }
+
+type SidebarRoomSummaryInput = Pick<RoomSummary, "members"> & {
+  readonly room: Pick<RoomSummary["room"], "id" | "name" | "archivedAt">;
+  readonly state: Pick<RoomSummary["state"], "paused">;
+};
 
 /** The open rooms for the sidebar: those that need the person first, then working, then the rest. */
 export function sidebarRoomRows(input: {
-  readonly rooms: ReadonlyArray<
-    Pick<RoomSummary, "members"> & {
-      readonly room: Pick<RoomSummary["room"], "id" | "name" | "archivedAt">;
-      readonly state: Pick<RoomSummary["state"], "paused">;
-    }
-  >;
+  readonly rooms: ReadonlyArray<SidebarRoomSummaryInput>;
   readonly live: ReadonlyMap<string, LiveThreadState>;
 }): ReadonlyArray<SidebarRoomRowModel> {
   return input.rooms
@@ -230,20 +231,28 @@ export function sidebarRoomRows(input: {
         name: summary.room.name,
         status,
         paused: summary.state.paused,
+        archived: false,
       };
     })
     .toSorted((left, right) => STATUS_RANK[left.status] - STATUS_RANK[right.status]);
 }
 
-/** The first `limit` rows, with the open one swapped in for the last when it falls outside them. */
-export function rowsWithActive<Row>(
-  rows: ReadonlyArray<Row>,
-  limit: number,
-  isActive: (row: Row) => boolean,
-): ReadonlyArray<Row> {
-  const shown = rows.slice(0, limit);
-  const active = rows.slice(limit).find(isActive);
-  return active === undefined ? shown : [...shown.slice(0, limit - 1), active];
+/** Archived rooms for the collapsible Archived subsection, newest archived first. */
+export function sidebarArchivedRoomRows(
+  rooms: ReadonlyArray<SidebarRoomSummaryInput>,
+): ReadonlyArray<SidebarRoomRowModel> {
+  return rooms
+    .filter((summary) => summary.room.archivedAt !== null)
+    .toSorted((left, right) =>
+      (right.room.archivedAt ?? "").localeCompare(left.room.archivedAt ?? ""),
+    )
+    .map((summary) => ({
+      roomId: summary.room.id,
+      name: summary.room.name,
+      status: "idle" as const,
+      paused: summary.state.paused,
+      archived: true,
+    }));
 }
 
 /** Decodes a URL path segment without throwing when a deep link carries malformed percent escapes. */
