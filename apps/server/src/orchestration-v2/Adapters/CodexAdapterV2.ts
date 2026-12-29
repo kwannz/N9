@@ -1781,7 +1781,7 @@ const isCanvasOpen = (session: McpProviderSession.McpProviderSessionConfig | und
   session?.canvasOpen ?? Effect.succeed(false);
 
 // Launch-enforced overrides for isolated read-only Codex sessions: disable plugins/apps/connectors
-// (which auto-mount MCP servers), hooks, shell_tool, and web_search.
+// (which auto-mount MCP servers), hooks, shell_tool, subagents (multi_agent/agents), and web_search.
 const CODEX_ISOLATED_DISABLED_FEATURES_CONFIG = {
   "features.connectors": false,
   "features.plugins": false,
@@ -1789,6 +1789,9 @@ const CODEX_ISOLATED_DISABLED_FEATURES_CONFIG = {
   "features.hooks": false,
   "features.codex_hooks": false,
   "features.shell_tool": false,
+  "features.multi_agent": false,
+  "features.multi_agent_v2": false,
+  "agents.enabled": false,
   web_search: "disabled",
 } as const;
 
@@ -1805,6 +1808,12 @@ const CODEX_ISOLATED_LAUNCH_ARGS = [
   "features.codex_hooks=false",
   "--config",
   "features.shell_tool=false",
+  "--config",
+  "features.multi_agent=false",
+  "--config",
+  "features.multi_agent_v2=false",
+  "--config",
+  "agents.enabled=false",
   "--config",
   'web_search="disabled"',
 ].join(" ");
@@ -2483,10 +2492,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
         const baseSettings = resolvedRuntime?.config ?? adapterOptions.settings;
         const baseEnvironment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        // Preserve trusted managed-runtime auth/token-broker launchArgs while still dropping
+        // user-supplied adapterOptions.settings.launchArgs and N9CODE_CODEX_LAUNCH_ARGS.
+        const isolatedLaunchArgs =
+          resolvedRuntime !== undefined && resolvedRuntime.config.launchArgs.trim().length > 0
+            ? `${resolvedRuntime.config.launchArgs} ${CODEX_ISOLATED_LAUNCH_ARGS}`
+            : CODEX_ISOLATED_LAUNCH_ARGS;
         const effectiveSettings =
           isolatedReadOnly === undefined
             ? baseSettings
-            : { ...baseSettings, launchArgs: CODEX_ISOLATED_LAUNCH_ARGS };
+            : { ...baseSettings, launchArgs: isolatedLaunchArgs };
         const effectiveEnvironment =
           isolatedReadOnly === undefined
             ? baseEnvironment

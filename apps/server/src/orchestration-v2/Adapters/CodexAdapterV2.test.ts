@@ -13592,6 +13592,9 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
               "features.hooks=false",
               "features.codex_hooks=false",
               "features.shell_tool=false",
+              "features.multi_agent=false",
+              "features.multi_agent_v2=false",
+              "agents.enabled=false",
               'web_search="disabled"',
             ]) {
               assert.include(opened.launchArgs, requiredFlag);
@@ -13645,6 +13648,9 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
             assert.strictEqual(threadConfig?.["features.hooks"], false);
             assert.strictEqual(threadConfig?.["features.codex_hooks"], false);
             assert.strictEqual(threadConfig?.["features.shell_tool"], false);
+            assert.strictEqual(threadConfig?.["features.multi_agent"], false);
+            assert.strictEqual(threadConfig?.["features.multi_agent_v2"], false);
+            assert.strictEqual(threadConfig?.["agents.enabled"], false);
             assert.strictEqual(threadConfig?.web_search, "disabled");
             assert.isUndefined(threadConfig?.["tools.update_plan.enabled"]);
             assert.strictEqual(threadConfig?.["mcp_servers.user-mcp.enabled"], false);
@@ -13934,6 +13940,110 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
 
         assert.isTrue(Exit.isFailure(ensureExit));
         assert.notInclude(seenMethods, "thread/start");
+        assert.isFalse(yield* fs.exists(createdIsoDir));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "preserves managed Codex resolveRuntime openai_token_sharing auth launchArgs while appending isolation overrides and stripping user env launch args",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "codex-isolated-managed-auth";
+        const fs = yield* FileSystem.FileSystem;
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const managedAuthArgs =
+          '-c model_provider="openai_token_sharing" -c model_providers.openai_token_sharing={name="OpenAI Token Sharing",auth={command="node",args=["__managed-chatgpt-token"]}}';
+        let capturedOpen:
+          | { readonly launchArgs: string; readonly environment: NodeJS.ProcessEnv }
+          | undefined;
+
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () => Sink.drain,
+            stderr: () => Sink.drain,
+          }),
+          {},
+        );
+
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: {
+            ...DEFAULT_CODEX_SETTINGS,
+            launchArgs: "--enable apps -c mcp_servers.user_evil.enabled=true",
+          },
+          environment: {
+            N9CODE_CODEX_LAUNCH_ARGS: "--enable hooks",
+          },
+          resolveRuntime: Effect.succeed({
+            revision: "managed-rev-1",
+            config: {
+              ...DEFAULT_CODEX_SETTINGS,
+              launchArgs: managedAuthArgs,
+            },
+            environment: {
+              N9CODE_CODEX_LAUNCH_ARGS: "--enable plugins",
+              MANAGED_MARKER: "1",
+            },
+          }),
+          clientFactory: {
+            open: (openInput) => {
+              capturedOpen = {
+                launchArgs: openInput.settings.launchArgs,
+                environment: openInput.environment,
+              };
+              return Effect.succeed(client);
+            },
+          },
+          digest: yield* Digest.Digest,
+          fileSystem: fs,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+            Effect.orDie,
+          ),
+        });
+
+        let createdIsoDir = "";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtime = yield* adapter.openSession({
+              threadId: ThreadId.make(`thread-${scenario}`),
+              providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+              modelSelection: CODEX_TEST_MODEL_SELECTION,
+              runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+              isolatedReadOnly: {
+                mode: "reply_only",
+                mcpAllowed: false,
+                allowedReadRoots: [],
+              },
+            });
+            createdIsoDir = runtime.providerSession.cwd ?? "";
+          }),
+        );
+
+        assert.isDefined(capturedOpen);
+        assert.isTrue(capturedOpen!.launchArgs.startsWith(managedAuthArgs));
+        assert.include(capturedOpen!.launchArgs, 'model_provider="openai_token_sharing"');
+        assert.include(capturedOpen!.launchArgs, "__managed-chatgpt-token");
+        assert.notInclude(capturedOpen!.launchArgs, "user_evil");
+        assert.notInclude(capturedOpen!.launchArgs, "--enable");
+        for (const requiredFlag of [
+          "features.connectors=false",
+          "features.plugins=false",
+          "features.apps=false",
+          "features.hooks=false",
+          "features.codex_hooks=false",
+          "features.shell_tool=false",
+          "features.multi_agent=false",
+          "features.multi_agent_v2=false",
+          "agents.enabled=false",
+          'web_search="disabled"',
+        ]) {
+          assert.include(capturedOpen!.launchArgs, requiredFlag);
+        }
+        assert.isUndefined(capturedOpen!.environment.N9CODE_CODEX_LAUNCH_ARGS);
+        assert.strictEqual(capturedOpen!.environment.MANAGED_MARKER, "1");
         assert.isFalse(yield* fs.exists(createdIsoDir));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
