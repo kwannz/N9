@@ -56,6 +56,9 @@ const DEFAULT_IDLE_EXECUTION_LIMIT_MS = 10_000;
  * 返回/抛出的值因此改由 prelude 里的单遍迭代序列化处理：读一次属性、同步量深度与环。
  */
 const MAX_SERIALIZED_DEPTH = 1000;
+const CANCELLATION_GRACE_MS = 50;
+// Clamp wall-clock delays to Node's 32-bit signed setTimeout ceiling and re-arm on wake.
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 /** 中断一旦锁存就不再复位：访客用 .catch 接住中断也无法让运行时重新开始泵微任务。 */
 const INTERRUPTED_ERROR: DynamicWorkflowError = { name: "InternalError", message: "interrupted" };
@@ -476,6 +479,7 @@ class AgentScheduler {
   private readonly ownerWaiters: Array<{ readonly owner: number; readonly resolve: () => void }> =
     [];
   private stopped = false;
+  private cancelTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(concurrency: number, isPaused: () => boolean, isStopped: () => boolean) {
     this.concurrency = concurrency;
@@ -528,6 +532,7 @@ class AgentScheduler {
         .finally(() => {
           this.active.delete(job);
           this.owners.delete(job);
+          if (this.active.size === 0) this.clearCancelTimer();
           this.checkIdle();
           this.checkOwnedIdle();
           this.pump();
@@ -536,16 +541,44 @@ class AgentScheduler {
     this.checkIdle();
   }
 
-  stop(): void {
+  private clearCancelTimer(): void {
+    if (this.cancelTimer === undefined) return;
+    clearTimeout(this.cancelTimer);
+    this.cancelTimer = undefined;
+  }
+
+  stop(reason = "workflow run stopped"): void {
+    if (this.stopped) return;
     this.stopped = true;
     const queued = this.queue.splice(0);
     for (const job of queued) {
       this.owners.delete(job);
-      job.cancel("workflow run stopped before the agent started");
+      job.cancel(`${reason} before the agent started`);
     }
     this.checkOwnedIdle();
-    for (const job of Array.from(this.active))
-      job.cancel("workflow run stopped while the agent was running");
+    for (const job of Array.from(this.active)) job.cancel(`${reason} while the agent was running`);
+    if (this.active.size > 0 && this.cancelTimer === undefined) {
+      this.cancelTimer = setTimeout(() => {
+        this.cancelTimer = undefined;
+        for (const job of Array.from(this.active)) {
+          this.active.delete(job);
+          this.owners.delete(job);
+        }
+        this.checkIdle();
+        this.checkOwnedIdle();
+      }, CANCELLATION_GRACE_MS);
+    }
+    this.checkIdle();
+  }
+
+  dispose(): void {
+    this.clearCancelTimer();
+    this.stopped = true;
+    this.queue.length = 0;
+    this.active.clear();
+    this.owners.clear();
+    this.checkIdle();
+    this.checkOwnedIdle();
   }
 
   async drain(): Promise<void> {
@@ -579,6 +612,8 @@ interface CancelableTask {
 class HostTaskRegistry {
   private readonly cancelables = new Set<CancelableTask>();
   private readonly inFlight = new Set<Promise<unknown>>();
+  private readonly drainWaiters: Array<() => void> = [];
+  private graceTimer: ReturnType<typeof setTimeout> | undefined;
 
   get size(): number {
     return this.inFlight.size;
@@ -596,16 +631,45 @@ class HostTaskRegistry {
     this.inFlight.add(promise);
     void promise.finally(() => {
       this.inFlight.delete(promise);
+      if (this.inFlight.size === 0) {
+        this.clearGrace();
+        this.releaseDrainWaiters();
+      }
     });
   }
 
   cancelAll(reason: string): void {
     for (const task of Array.from(this.cancelables)) task.cancel(reason);
+    if (this.inFlight.size === 0 || this.graceTimer !== undefined) return;
+    this.graceTimer = setTimeout(() => {
+      this.graceTimer = undefined;
+      this.inFlight.clear();
+      this.releaseDrainWaiters();
+    }, CANCELLATION_GRACE_MS);
+  }
+
+  dispose(): void {
+    this.clearGrace();
+    this.cancelables.clear();
+    this.inFlight.clear();
+    this.releaseDrainWaiters();
+  }
+
+  private clearGrace(): void {
+    if (this.graceTimer === undefined) return;
+    clearTimeout(this.graceTimer);
+    this.graceTimer = undefined;
+  }
+
+  private releaseDrainWaiters(): void {
+    for (const resolve of this.drainWaiters.splice(0)) resolve();
   }
 
   async drain(): Promise<void> {
     while (this.inFlight.size > 0) {
-      await Promise.allSettled(this.inFlight);
+      await new Promise<void>((resolve) => {
+        this.drainWaiters.push(resolve);
+      });
     }
   }
 }
@@ -637,6 +701,9 @@ interface SharedRun {
   readonly unhandled: string[];
   /** 墙钟截止时刻（绝对时间）；undefined 表示调用方没给 deadlineMs。模块加载后写入。 */
   deadlineAt: number | undefined;
+  deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  activeContexts: number;
+  readonly contextWaiters: Array<() => void>;
   /** 最近一次宿主回调真正落地（或宿主让出事件循环）的时刻，供失控循环看门狗使用。 */
   readonly progress: {
     lastHostSettleAt: number;
@@ -654,6 +721,61 @@ interface GuestOutcome {
 
 function isRunStopped(shared: SharedRun): boolean {
   return shared.lifecycle.state === "stopped";
+}
+
+function abortRun(shared: SharedRun): void {
+  if (!shared.abort.signal.aborted) shared.abort.abort();
+}
+
+// Runs inside QuickJS's interrupt hook: latch and abort only, defer host cancellation until yield.
+function latchRunInterrupt(shared: SharedRun): void {
+  shared.progress.interrupted = true;
+  abortRun(shared);
+}
+
+function cancelOutstandingWork(shared: SharedRun, reason: string): void {
+  shared.scheduler.stop(reason);
+  shared.hostTasks.cancelAll(reason);
+  shared.notifier.notify();
+}
+
+function interruptRun(shared: SharedRun, reason: string): void {
+  shared.progress.interrupted = true;
+  abortRun(shared);
+  cancelOutstandingWork(shared, reason);
+}
+
+function clearDeadlineTimer(shared: SharedRun): void {
+  if (shared.deadlineTimer === undefined) return;
+  clearTimeout(shared.deadlineTimer);
+  shared.deadlineTimer = undefined;
+}
+
+function armDeadlineTimer(shared: SharedRun): void {
+  clearDeadlineTimer(shared);
+  if (shared.deadlineAt === undefined || shared.lifecycle.terminal) return;
+  const remaining = shared.deadlineAt - monotonicNow();
+  if (!Number.isFinite(remaining)) return;
+  const delay = Math.max(1, Math.min(remaining, MAX_TIMEOUT_MS));
+  shared.deadlineTimer = setTimeout(() => {
+    shared.deadlineTimer = undefined;
+    if (shared.lifecycle.terminal) return;
+    const left = shared.deadlineAt === undefined ? -1 : shared.deadlineAt - monotonicNow();
+    if (left > 0) {
+      armDeadlineTimer(shared);
+      return;
+    }
+    if (shared.lifecycle.state === "paused") return;
+    interruptRun(shared, "workflow run interrupted: deadline exceeded");
+  }, delay);
+}
+
+async function waitForGuestContexts(shared: SharedRun): Promise<void> {
+  while (shared.activeContexts > 0) {
+    await new Promise<void>((resolve) => {
+      shared.contextWaiters.push(resolve);
+    });
+  }
 }
 
 function replayEnvelope(entry: JournalEntry): string {
@@ -764,7 +886,7 @@ class GuestSession {
       idleLimitMs: shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS,
       deadline: shared.deadlineAt,
     });
-    if (tripped) shared.progress.interrupted = true;
+    if (tripped) interruptRun(shared, "workflow run interrupted");
     return tripped;
   }
 
@@ -942,7 +1064,6 @@ class GuestSession {
         }
         // 访客改写 Promise 时宿主可能永远等不到 settle；没有待宿主任务就按看门狗中断。
         if (this.shouldInterruptHost()) {
-          this.shared.progress.interrupted = true;
           jobError = INTERRUPTED_ERROR;
           break;
         }
@@ -1024,21 +1145,26 @@ class GuestSession {
     return this.shared.scheduler.size > 0 || this.shared.hostTasks.size > 0;
   }
 
-  /** 没有待宿主任务时，按空闲/墙钟截止时间安排一次唤醒，用来发现永远不会 settle 的宿主等待。 */
+  /** Enforce wall-clock deadlines even while host work is pending; apply idle timeout only when idle. */
   private hostWaitTimeoutMs(now: number): number | undefined {
-    if (this.shared.lifecycle.state === "paused" || this.hostWorkPending()) return undefined;
-    const idleLimit = this.shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
-    const idleIn = this.shared.progress.lastHostSettleAt + idleLimit - now;
-    const deadlineIn =
+    if (this.shared.lifecycle.state === "paused") return undefined;
+    let wait =
       this.shared.deadlineAt === undefined
         ? Number.POSITIVE_INFINITY
         : this.shared.deadlineAt - now;
-    const wait = Math.min(idleIn, deadlineIn);
+    if (!this.hostWorkPending()) {
+      const idleLimit = this.shared.options.idleExecutionLimitMs ?? DEFAULT_IDLE_EXECUTION_LIMIT_MS;
+      const idleIn = this.shared.progress.lastHostSettleAt + idleLimit - now;
+      wait = Math.min(wait, idleIn);
+    }
     return Number.isFinite(wait) ? Math.max(1, wait) : undefined;
   }
 
   private shouldInterruptHost(): boolean {
-    if (this.shared.lifecycle.state === "paused" || this.hostWorkPending()) return false;
+    const shared = this.shared;
+    if (shared.lifecycle.state === "paused") return false;
+    const deadlinePassed = shared.deadlineAt !== undefined && monotonicNow() >= shared.deadlineAt;
+    if (!deadlinePassed && this.hostWorkPending()) return false;
     return this.latchingInterrupt();
   }
 
@@ -1899,21 +2025,33 @@ async function executeGuestScript(
 ): Promise<GuestOutcome> {
   // 会话开始不再重置看门狗：嵌套 workflow() 从微任务里同步启动时，主线程仍被同一波持续占用。
   const context = runtime.newContext();
+  shared.activeContexts += 1;
   let session: GuestSession | undefined;
   try {
     session = GuestSession.create(context, runtime, shared, depth, nestedSeq);
     let outcome = await session.run(body, args);
+    if (shared.progress.interrupted) {
+      cancelOutstandingWork(
+        shared,
+        isRunStopped(shared) ? "workflow run stopped" : "workflow run interrupted",
+      );
+    }
     if (!finalize && nestedSeq !== null) {
       // 嵌套脚本返回时，它启动的未 await 代理可能仍在飞。等它们结算（暂停时等 Resume，
       // 停止时由调度器取消），再把 rejection 传播出来——与顶层 finalize 的语义一致。
       while (!shared.lifecycle.terminal && shared.scheduler.ownedCount(nestedSeq) > 0) {
+        if (shared.progress.interrupted) {
+          if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
+          outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+          break;
+        }
         if (shared.lifecycle.state === "paused") {
           await waitForLifecycleChange(shared.lifecycle);
           continue;
         }
         await shared.scheduler.drainOwned(nestedSeq);
       }
-      if ((await session.drainJobs()) === "interrupted") {
+      if ((await session.drainJobs()) === "interrupted" && !isRunStopped(shared)) {
         outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
       }
       const unhandled = session.collectUnhandled();
@@ -1930,6 +2068,11 @@ async function executeGuestScript(
       // A pause landing here must not strand launched work: wait for a resume or stop instead of
       // completing with pending host tasks, which would make the run terminal but undrainable.
       while (!shared.lifecycle.terminal) {
+        if (shared.progress.interrupted) {
+          if (!isRunStopped(shared)) cancelOutstandingWork(shared, "workflow run interrupted");
+          outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
+          break;
+        }
         if (shared.hostTasks.size === 0 && shared.scheduler.size === 0) break;
         if (shared.lifecycle.state === "paused") {
           await waitForLifecycleChange(shared.lifecycle);
@@ -1938,7 +2081,7 @@ async function executeGuestScript(
         await shared.hostTasks.drain();
         await shared.scheduler.drain();
       }
-      if ((await session.drainJobs()) === "interrupted") {
+      if ((await session.drainJobs()) === "interrupted" && !isRunStopped(shared)) {
         outcome = { error: INTERRUPTED_ERROR, unhandled: [] };
       }
       outcome = {
@@ -1950,8 +2093,15 @@ async function executeGuestScript(
   } catch (error) {
     return { error: { name: "Error", message: errorMessage(error) }, unhandled: [] };
   } finally {
-    if (session === undefined) context.dispose();
-    else session.dispose();
+    try {
+      if (session === undefined) context.dispose();
+      else session.dispose();
+    } finally {
+      shared.activeContexts -= 1;
+      if (shared.activeContexts === 0) {
+        for (const resolve of shared.contextWaiters.splice(0)) resolve();
+      }
+    }
   }
 }
 
@@ -1993,10 +2143,12 @@ async function executeRun(
     runtime = module.newRuntime();
     runtime.setMemoryLimit(shared.options.memoryLimitBytes ?? DEFAULT_MEMORY_LIMIT_BYTES);
     // 截止时间从解释器就绪开始算，WASM 模块首次加载不计入调用方的 deadlineMs。
-    shared.deadlineAt =
-      shared.options.deadlineMs === undefined
+    const deadlineAt =
+      shared.options.deadlineMs === undefined || !Number.isFinite(shared.options.deadlineMs)
         ? undefined
         : monotonicNow() + shared.options.deadlineMs;
+    shared.deadlineAt =
+      deadlineAt !== undefined && Number.isFinite(deadlineAt) ? deadlineAt : undefined;
     // 模块加载属于宿主时间，不计入访客的连续占用：这里才是本轮唯一的看门狗起点。
     shared.progress.lastHostSettleAt = monotonicNow();
     // A runaway guest loop never yields, so only the VM's own interrupt hook can stop it.
@@ -2012,9 +2164,10 @@ async function executeRun(
         idleLimitMs: idleLimit,
         deadline: shared.deadlineAt,
       });
-      if (tripped) shared.progress.interrupted = true;
+      if (tripped) latchRunInterrupt(shared);
       return tripped;
     });
+    if (shared.deadlineAt !== undefined) armDeadlineTimer(shared);
     const outcome = await executeGuestScript(
       shared,
       runtime,
@@ -2055,12 +2208,18 @@ async function executeRun(
     );
   } catch (error) {
     lifecycle.fail();
+    abortRun(shared);
+    cancelOutstandingWork(shared, "workflow run failed");
     return buildResult(runId, prepared.meta, shared, "failed", {
       error: { name: "Error", message: errorMessage(error) },
     });
   } finally {
+    clearDeadlineTimer(shared);
     if (runtime !== undefined) {
       await shared.hostTasks.drain();
+      await waitForGuestContexts(shared);
+      shared.scheduler.dispose();
+      shared.hostTasks.dispose();
       try {
         runtime.dispose();
       } catch {
@@ -2108,6 +2267,9 @@ function createSharedRun(options: DynamicWorkflowRunOptions, concurrency: number
     concurrency,
     unhandled: [],
     deadlineAt: undefined,
+    deadlineTimer: undefined,
+    activeContexts: 0,
+    contextWaiters: [],
     progress: { lastHostSettleAt: monotonicNow(), interrupted: false },
   };
 }
@@ -2126,15 +2288,30 @@ export function startWorkflow(options: DynamicWorkflowRunOptions): DynamicWorkfl
       return shared.lifecycle.state;
     },
     pause() {
-      if (shared.lifecycle.pause()) shared.scheduler.pump();
+      if (!shared.lifecycle.pause()) return;
+      shared.scheduler.pump();
+      shared.notifier.notify();
     },
     resume() {
-      if (shared.lifecycle.resume()) shared.scheduler.pump();
+      if (!shared.lifecycle.resume()) return;
+      if (shared.deadlineAt !== undefined) {
+        if (monotonicNow() >= shared.deadlineAt) {
+          clearDeadlineTimer(shared);
+          interruptRun(shared, "workflow run interrupted: deadline exceeded");
+        } else {
+          armDeadlineTimer(shared);
+        }
+      }
+      // Do not count paused time against the guest idle watchdog window.
+      shared.progress.lastHostSettleAt = monotonicNow();
+      shared.scheduler.pump();
+      shared.notifier.notify();
     },
     stop() {
       if (!shared.lifecycle.stop()) return;
-      shared.abort.abort();
-      shared.scheduler.stop();
+      shared.progress.interrupted = true;
+      abortRun(shared);
+      shared.scheduler.stop("workflow run stopped");
       shared.hostTasks.cancelAll("workflow run stopped");
       shared.notifier.notify();
     },
