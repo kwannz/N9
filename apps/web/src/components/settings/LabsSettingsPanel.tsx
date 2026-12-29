@@ -17,7 +17,6 @@ import { T, useGT, useMessages } from "gt-react";
 import { useRef } from "react";
 
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
-import { useRoomsLabsEnabled, useSetRoomsLabsEnabled } from "../rooms/roomLabs";
 import { useN9ConnectAuthPrompt } from "../clerk/useN9ConnectAuthPrompt";
 import { Button } from "../ui/button";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
@@ -80,7 +79,6 @@ export function LabsSettingsPanel() {
         <DynamicWorkflowKeywordRow />
         <DynamicWorkflowScaleRow />
         <WorkflowSkippedRunsRow />
-        <RoomsRow />
         <BackgroundCompactionRow />
         <McpGatewayRow />
         <SimlockHostsRow />
@@ -138,7 +136,6 @@ function ThreadPopoutWindowsRow() {
 
 /** Signed out of N9 Connect, the row offers to sign in instead of its switch. */
 function GuestLinksRowWithSignIn() {
-  const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const { isSignedIn } = useAuth();
   const { openAuthPrompt } = useN9ConnectAuthPrompt();
@@ -146,7 +143,8 @@ function GuestLinksRowWithSignIn() {
   if (isSignedIn !== false) return <GuestLinksRow />;
   return (
     <SettingsRow
-      {...searchableSetting("guest-links")}
+      id="guest-links"
+      title={gt`Guest links`}
       description={gt`Share a thread with a guest who watches it live in a browser and sends messages you approve. Sign in to N9 Connect to use guest links.`}
       control={
         <Button size="sm" variant="outline" onClick={openAuthPrompt}>
@@ -158,7 +156,6 @@ function GuestLinksRowWithSignIn() {
 }
 
 function GuestLinksRow() {
-  const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
@@ -175,7 +172,8 @@ function GuestLinksRow() {
   return (
     <SettingsRow
       serverScoped
-      {...searchableSetting("guest-links")}
+      id="guest-links"
+      title={gt`Guest links`}
       settingKeys={["guestSharingEnabled"]}
       // Turning guest links off still works without N9 Connect.
       managed={settings.guestSharingEnabled ? undefined : connectDenial}
@@ -552,28 +550,6 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt`Workflows`}
-        />
-      }
-    />
-  );
-}
-
-/** 房间是本设备的 Labs 入口：开关只影响这个浏览器里的入口，不动服务端能力。 */
-function RoomsRow() {
-  const gt = useGT();
-  const enabled = useRoomsLabsEnabled();
-  const setEnabled = useSetRoomsLabsEnabled();
-  return (
-    <SettingsRow
-      id="rooms-labs"
-      title={gt`Rooms`}
-      devicePreference
-      description={gt`Gather several bot threads onto one room timeline, address members with @ to collaborate, and review and accept cross-member request proposals in the room. Open rooms from the command palette while this is on.`}
-      control={
-        <Switch
-          checked={enabled}
-          onCheckedChange={(checked) => setEnabled(Boolean(checked))}
-          aria-label={gt`Rooms`}
         />
       }
     />

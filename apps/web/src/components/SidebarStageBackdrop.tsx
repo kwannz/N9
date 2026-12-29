@@ -51,6 +51,11 @@ export function useSidebarStageBackdropVariant(
   return resolveSidebarStageBackdropVariant(useEnvironmentStageLabel(), mode);
 }
 
+/** Whether the sidebar's top has artwork behind it, so its controls need light-on-dark styling. */
+export function useSidebarHasBackdrop(mode: EnvironmentIdentificationMode): boolean {
+  return useSidebarStageBackdropVariant(mode) !== null || mode === "artwork";
+}
+
 export function SidebarStageBackdrop({
   variant,
 }: {
@@ -59,7 +64,7 @@ export function SidebarStageBackdrop({
   return (
     <div
       aria-hidden
-      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-48 select-none overflow-hidden"
+      className="sidebar-stage-backdrop pointer-events-none absolute inset-x-0 top-0 z-0 h-40 select-none overflow-hidden"
     >
       {variant === "cycle" ? (
         <div className="n9-sidebar-sky">

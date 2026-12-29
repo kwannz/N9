@@ -475,4 +475,31 @@ describe("EnvironmentProviderSettings instance removal", () => {
       )
       .toBe(concurrentCheckedAt);
   });
+
+  it("titles the account row Grok Build, like the rest of the card, for CURSOR_API_KEY and omits duplicate health check interval", async () => {
+    await setup();
+    const cursorId = ProviderInstanceId.make("cursor");
+    const cursorProvider: ServerProvider = {
+      ...provider(),
+      instanceId: cursorId,
+      driver: ProviderDriverKind.make("cursor"),
+      displayName: "Cursor",
+      setup: {
+        canInstall: false,
+        canAuthenticate: false,
+      },
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [cursorId]: { driver: ProviderDriverKind.make("cursor"), enabled: true },
+      },
+    };
+    await setProviders([cursorProvider]);
+
+    await using _screen = await render(panel({ targetInstanceId: cursorId }));
+    await expect.element(page.getByRole("heading", { name: "Grok Build account" })).toBeVisible();
+    await expect.element(page.getByText("Cursor account")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Health check interval")).not.toBeInTheDocument();
+  });
 });

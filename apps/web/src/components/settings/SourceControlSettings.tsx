@@ -81,6 +81,12 @@ function isVcsNotReady(item: VcsDiscoveryItem | SourceControlProviderDiscoveryIt
   return !isProviderDiscoveryItem(item) && !item.implemented;
 }
 
+export function filterReadyVersionControlSystems(
+  items: ReadonlyArray<VcsDiscoveryItem>,
+): ReadonlyArray<VcsDiscoveryItem> {
+  return items.filter((item) => !isVcsNotReady(item));
+}
+
 function authPresentation(
   auth: SourceControlProviderAuth,
   resolve: MessageResolver = m,
@@ -473,7 +479,10 @@ export function SourceControlSettingsPanel() {
     useMessages(),
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
-  const hasVersionControlSystems = result.versionControlSystems.length > 0;
+  const visibleVersionControlSystems = filterReadyVersionControlSystems(
+    result.versionControlSystems,
+  );
+  const hasVersionControlSystems = visibleVersionControlSystems.length > 0;
   const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;
   const isInitialScanPending = discovery.isPending && discovery.data === null;
   const handleScan = () => {
@@ -603,7 +612,7 @@ export function SourceControlSettingsPanel() {
               title={`${gt`Version Control`}${environmentSuffix}`}
               headerAction={scanButton}
             >
-              {result.versionControlSystems.map((item) => (
+              {visibleVersionControlSystems.map((item) => (
                 <DiscoveryItemRow key={`vcs:${item.kind}`} item={item} />
               ))}
             </SettingsSection>

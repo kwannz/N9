@@ -1,18 +1,25 @@
 import type {
   BackgroundActivityProfile,
   BackgroundActivitySettings,
+  ClientSettings,
+  ClientSettingsPatch,
   ProviderInstanceConfig,
   PreviewViewportSetting,
   ProviderInstanceId,
   ServerSettings,
+  ServerSettingsPatch,
   SidebarProjectGroupingMode,
+  SnoozePresetSetting,
   UnifiedSettings,
 } from "@n9tools/contracts";
 import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_UNIFIED_SETTINGS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
 } from "@n9tools/contracts/settings";
+import { snoozePresetId } from "@n9tools/client-runtime/state/thread-settled";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -23,7 +30,16 @@ import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import { msg } from "gt-react";
 
+import { DEFAULT_RESIZE_IMAGE_ATTACHMENTS } from "../../hooks/useResizeImageAttachments";
 import { m, type MessageResolver } from "../../i18n/messages";
+import {
+  isDefaultThreadDetailsOrder,
+  isDefaultThreadDetailsVisibility,
+  RESET_THREAD_DETAILS_ITEMS,
+  resolveThreadDetailsOrder,
+  resolveThreadDetailsVisibility,
+} from "../chat/threadDetailsItems";
+import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 
 export function isProjectGroupingEnabled(mode: SidebarProjectGroupingMode): boolean {
   return mode !== "separate";
@@ -56,7 +72,7 @@ export function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingM
   } catch {}
 }
 
-export function hasChangedBackgroundActivitySettings(
+function hasChangedBackgroundActivitySettings(
   settings: Pick<
     UnifiedSettings,
     | "backgroundActivity"
@@ -92,7 +108,7 @@ type TypographySettings = Pick<
   | "fontSmoothing"
 >;
 
-export function getChangedTypographySettingLabels(
+function getChangedTypographySettingLabels(
   settings: TypographySettings,
   resolve: MessageResolver = m,
 ): string[] {
@@ -119,7 +135,7 @@ export function getChangedTypographySettingLabels(
   ];
 }
 
-export type BrowserDefaultSettings = Pick<
+type BrowserDefaultSettings = Pick<
   UnifiedSettings,
   | "browserDefaultViewport"
   | "browserDefaultZoomFactor"
@@ -146,7 +162,7 @@ function isSamePreviewViewport(
     : true;
 }
 
-export function getChangedBrowserSettingLabels(
+function getChangedBrowserSettingLabels(
   settings: BrowserDefaultSettings,
   resolve: MessageResolver = m,
 ): string[] {
@@ -181,6 +197,325 @@ export function getChangedBrowserSettingLabels(
       : []),
     ...(settings.pullRequestLinksOpenInApp !== DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp
       ? [resolve(msg("Open pull requests in N9"))]
+      : []),
+  ];
+}
+
+function sameSnoozePresetIds(
+  left: ReadonlyArray<SnoozePresetSetting>,
+  right: ReadonlyArray<SnoozePresetSetting>,
+): boolean {
+  const ids = (presets: ReadonlyArray<SnoozePresetSetting>) =>
+    presets.map(snoozePresetId).toSorted();
+  return Equal.equals(ids(left), ids(right));
+}
+
+/** Local device defaults only; never includes server-scoped environment settings. */
+export const DEVICE_DEFAULT_SETTINGS_PATCH: ClientSettingsPatch = {
+  appearanceContrast: DEFAULT_CLIENT_SETTINGS.appearanceContrast,
+  diffColorScheme: DEFAULT_CLIENT_SETTINGS.diffColorScheme,
+  chatWidth: DEFAULT_CLIENT_SETTINGS.chatWidth,
+  htmlPreviewWidth: DEFAULT_CLIENT_SETTINGS.htmlPreviewWidth,
+  effortDisplay: DEFAULT_CLIENT_SETTINGS.effortDisplay,
+  mathRenderingEnabled: DEFAULT_CLIENT_SETTINGS.mathRenderingEnabled,
+  language: DEFAULT_CLIENT_SETTINGS.language,
+  usageLimitsShowUsed: DEFAULT_CLIENT_SETTINGS.usageLimitsShowUsed,
+  timestampFormat: DEFAULT_CLIENT_SETTINGS.timestampFormat,
+  notificationMode: DEFAULT_CLIENT_SETTINGS.notificationMode,
+  inAppNotificationsEnabled: DEFAULT_CLIENT_SETTINGS.inAppNotificationsEnabled,
+  wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
+  persistComposerContextStrip: DEFAULT_CLIENT_SETTINGS.persistComposerContextStrip,
+  diffFilesCollapsed: DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed,
+  diffIgnoreWhitespace: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
+  diffLayout: DEFAULT_CLIENT_SETTINGS.diffLayout,
+  proactivePanelsEnabled: DEFAULT_CLIENT_SETTINGS.proactivePanelsEnabled,
+  showSkillsInSlashMenu: DEFAULT_CLIENT_SETTINGS.showSkillsInSlashMenu,
+  composerRichTextEnabled: DEFAULT_CLIENT_SETTINGS.composerRichTextEnabled,
+  sendShortcut: DEFAULT_CLIENT_SETTINGS.sendShortcut,
+  followUpBehavior: DEFAULT_CLIENT_SETTINGS.followUpBehavior,
+  sideThreadOpenTarget: DEFAULT_CLIENT_SETTINGS.sideThreadOpenTarget,
+  toolCallVisibility: DEFAULT_CLIENT_SETTINGS.toolCallVisibility,
+  screenReaderAnnouncements: DEFAULT_CLIENT_SETTINGS.screenReaderAnnouncements,
+  screenReaderWindowTitle: DEFAULT_CLIENT_SETTINGS.screenReaderWindowTitle,
+  environmentIdentificationMode: DEFAULT_CLIENT_SETTINGS.environmentIdentificationMode,
+  glassOpacity: DEFAULT_CLIENT_SETTINGS.glassOpacity,
+  panelAnimationDurationMs: DEFAULT_CLIENT_SETTINGS.panelAnimationDurationMs,
+  sidebarProjectGroupingMode: DEFAULT_CLIENT_SETTINGS.sidebarProjectGroupingMode,
+  sidebarProjectSortOrder: DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder,
+  sidebarWorkingShelfEnabled: DEFAULT_CLIENT_SETTINGS.sidebarWorkingShelfEnabled,
+  sidebarGroupByProject: DEFAULT_CLIENT_SETTINGS.sidebarGroupByProject,
+  boringSidebarMultilineRows: DEFAULT_CLIENT_SETTINGS.boringSidebarMultilineRows,
+  sidebarShowEmptyProjects: DEFAULT_CLIENT_SETTINGS.sidebarShowEmptyProjects,
+  confirmThreadArchive: DEFAULT_CLIENT_SETTINGS.confirmThreadArchive,
+  confirmTerminalClose: DEFAULT_CLIENT_SETTINGS.confirmTerminalClose,
+  confirmThreadDelete: DEFAULT_CLIENT_SETTINGS.confirmThreadDelete,
+  confirmThreadUnpin: DEFAULT_CLIENT_SETTINGS.confirmThreadUnpin,
+  confirmQuit: DEFAULT_CLIENT_SETTINGS.confirmQuit,
+  sidebarRowLayout: DEFAULT_CLIENT_SETTINGS.sidebarRowLayout,
+  ...RESET_THREAD_DETAILS_ITEMS,
+  fontFamilySans: DEFAULT_CLIENT_SETTINGS.fontFamilySans,
+  fontFamilyComposer: DEFAULT_CLIENT_SETTINGS.fontFamilyComposer,
+  fontFamilyCode: DEFAULT_CLIENT_SETTINGS.fontFamilyCode,
+  fontFamilyTerminal: DEFAULT_CLIENT_SETTINGS.fontFamilyTerminal,
+  fontSizeInterface: DEFAULT_CLIENT_SETTINGS.fontSizeInterface,
+  fontSizePrompt: DEFAULT_CLIENT_SETTINGS.fontSizePrompt,
+  fontSizeCode: DEFAULT_CLIENT_SETTINGS.fontSizeCode,
+  fontSizeTerminal: DEFAULT_CLIENT_SETTINGS.fontSizeTerminal,
+  fontSmoothing: DEFAULT_CLIENT_SETTINGS.fontSmoothing,
+  browserDefaultViewport: DEFAULT_CLIENT_SETTINGS.browserDefaultViewport,
+  browserDefaultZoomFactor: DEFAULT_CLIENT_SETTINGS.browserDefaultZoomFactor,
+  browserDefaultAppearance: DEFAULT_CLIENT_SETTINGS.browserDefaultAppearance,
+  browserRecordingFrameRate: DEFAULT_CLIENT_SETTINGS.browserRecordingFrameRate,
+  browserRecordingShowKeyPresses: DEFAULT_CLIENT_SETTINGS.browserRecordingShowKeyPresses,
+  browserRecordingShowMousePresses: DEFAULT_CLIENT_SETTINGS.browserRecordingShowMousePresses,
+  browserLinkTarget: DEFAULT_CLIENT_SETTINGS.browserLinkTarget,
+  browserSearchEngine: DEFAULT_CLIENT_SETTINGS.browserSearchEngine,
+  browserCustomSearchUrl: DEFAULT_CLIENT_SETTINGS.browserCustomSearchUrl,
+  browserAutoShowFloatingPreview: DEFAULT_CLIENT_SETTINGS.browserAutoShowFloatingPreview,
+  pullRequestLinksOpenInApp: DEFAULT_CLIENT_SETTINGS.pullRequestLinksOpenInApp,
+};
+
+/** Server-scoped defaults reset by Maintenance's per-environment reset action. */
+export const SERVER_ENVIRONMENT_DEFAULT_SETTINGS_PATCH: ServerSettingsPatch = {
+  sidebarAutoSettleAfterDays: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays,
+  sidebarAutoSettleKeepPullRequests: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleKeepPullRequests,
+  sidebarAutoSettleOnMerge: DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge,
+  autoResumeLimitedThreads: DEFAULT_SERVER_SETTINGS.autoResumeLimitedThreads,
+  snoozeLimitedThreads: DEFAULT_SERVER_SETTINGS.snoozeLimitedThreads,
+  snoozePresets: DEFAULT_SERVER_SETTINGS.snoozePresets,
+  responseStreamingMode: DEFAULT_SERVER_SETTINGS.responseStreamingMode,
+  enableProviderUpdateChecks: DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks,
+  automaticProviderUpdates: DEFAULT_SERVER_SETTINGS.automaticProviderUpdates,
+  continueThreadsAfterServerUpdate: DEFAULT_SERVER_SETTINGS.continueThreadsAfterServerUpdate,
+  backgroundActivity: DEFAULT_SERVER_SETTINGS.backgroundActivity,
+  keepAwakeWhileAgentsWork: DEFAULT_SERVER_SETTINGS.keepAwakeWhileAgentsWork,
+  backgroundActivityProfile: DEFAULT_SERVER_SETTINGS.backgroundActivityProfile,
+  automaticGitFetchInterval: DEFAULT_SERVER_SETTINGS.automaticGitFetchInterval,
+  providerHealthRefreshInterval: DEFAULT_SERVER_SETTINGS.providerHealthRefreshInterval,
+  defaultThreadEnvMode: DEFAULT_SERVER_SETTINGS.defaultThreadEnvMode,
+  newWorktreesStartFromOrigin: DEFAULT_SERVER_SETTINGS.newWorktreesStartFromOrigin,
+  addProjectBaseDirectory: DEFAULT_SERVER_SETTINGS.addProjectBaseDirectory,
+  ghqCloneLayout: DEFAULT_SERVER_SETTINGS.ghqCloneLayout,
+  textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+  threadTitleInstructions: DEFAULT_SERVER_SETTINGS.threadTitleInstructions,
+  enableAgentBrowserAccess: DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess,
+  enableAgentComputerUse: DEFAULT_SERVER_SETTINGS.enableAgentComputerUse,
+};
+
+export function getChangedDeviceSettingLabels(
+  input: {
+    readonly settings: ClientSettings;
+    readonly hiddenNavigationEntries: ReadonlyArray<string>;
+    readonly resizeImageAttachments: boolean;
+    readonly roomsEnabled: boolean;
+    readonly theme: string;
+    readonly followSystem: boolean;
+    readonly themeHalves: unknown;
+  },
+  resolve: MessageResolver = m,
+): string[] {
+  const { settings } = input;
+  return [
+    ...(input.hiddenNavigationEntries.length > 0 ? [resolve(msg("Navigation entries"))] : []),
+    ...(!input.roomsEnabled ? [resolve(msg("Rooms"))] : []),
+    ...(input.theme !== "system" ? [resolve(msg("Theme"))] : []),
+    ...(!input.followSystem ? [resolve(msg("Follow system"))] : []),
+    ...(input.themeHalves !== null ? [resolve(msg("Theme mix"))] : []),
+    ...(settings.appearanceContrast !== DEFAULT_CLIENT_SETTINGS.appearanceContrast
+      ? [resolve(msg("Contrast"))]
+      : []),
+    ...(settings.glassOpacity !== DEFAULT_CLIENT_SETTINGS.glassOpacity
+      ? [resolve(msg("Glass opacity"))]
+      : []),
+    ...(settings.diffColorScheme !== DEFAULT_CLIENT_SETTINGS.diffColorScheme
+      ? [resolve(msg("Diff colors"))]
+      : []),
+    ...(settings.chatWidth !== DEFAULT_CLIENT_SETTINGS.chatWidth
+      ? [resolve(msg("Chat width"))]
+      : []),
+    ...(settings.htmlPreviewWidth !== DEFAULT_CLIENT_SETTINGS.htmlPreviewWidth
+      ? [resolve(msg("HTML preview width"))]
+      : []),
+    ...(settings.effortDisplay !== DEFAULT_CLIENT_SETTINGS.effortDisplay
+      ? [resolve(msg("Effort display"))]
+      : []),
+    ...(settings.mathRenderingEnabled !== DEFAULT_CLIENT_SETTINGS.mathRenderingEnabled
+      ? [resolve(msg("Render math"))]
+      : []),
+    ...(settings.panelAnimationDurationMs !== DEFAULT_CLIENT_SETTINGS.panelAnimationDurationMs
+      ? [resolve(msg("Panel animations"))]
+      : []),
+    ...(settings.environmentIdentificationMode !==
+    DEFAULT_CLIENT_SETTINGS.environmentIdentificationMode
+      ? [resolve(msg("Environment identification"))]
+      : []),
+    ...(settings.language !== DEFAULT_CLIENT_SETTINGS.language ? [resolve(msg("Language"))] : []),
+    ...(settings.usageLimitsShowUsed ? [resolve(msg("Show usage consumed"))] : []),
+    ...(settings.timestampFormat !== DEFAULT_CLIENT_SETTINGS.timestampFormat
+      ? [resolve(msg("Time format"))]
+      : []),
+    ...(settings.notificationMode !== DEFAULT_CLIENT_SETTINGS.notificationMode
+      ? [resolve(msg("Thread notifications"))]
+      : []),
+    ...(settings.inAppNotificationsEnabled !== DEFAULT_CLIENT_SETTINGS.inAppNotificationsEnabled
+      ? [resolve(msg("In-app notifications"))]
+      : []),
+    ...(settings.sidebarProjectGroupingMode !== DEFAULT_CLIENT_SETTINGS.sidebarProjectGroupingMode
+      ? [resolve(msg("Project grouping"))]
+      : []),
+    ...(settings.sidebarProjectSortOrder !== DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder
+      ? [resolve(msg("Project order"))]
+      : []),
+    ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_CLIENT_SETTINGS.sidebarWorkingShelfEnabled
+      ? [resolve(msg("Working section"))]
+      : []),
+    ...(settings.sidebarGroupByProject !== DEFAULT_CLIENT_SETTINGS.sidebarGroupByProject
+      ? [resolve(msg("Group by project"))]
+      : []),
+    ...(settings.boringSidebarMultilineRows !== DEFAULT_CLIENT_SETTINGS.boringSidebarMultilineRows
+      ? [resolve(msg("Two-line folder rows"))]
+      : []),
+    ...(settings.sidebarShowEmptyProjects !== DEFAULT_CLIENT_SETTINGS.sidebarShowEmptyProjects
+      ? [resolve(msg("Show empty projects"))]
+      : []),
+    ...(settings.wordWrap !== DEFAULT_CLIENT_SETTINGS.wordWrap ? [resolve(msg("Word wrap"))] : []),
+    ...(settings.persistComposerContextStrip !== DEFAULT_CLIENT_SETTINGS.persistComposerContextStrip
+      ? [resolve(msg("Composer context"))]
+      : []),
+    ...getChangedTypographySettingLabels(settings, resolve),
+    ...(!isDefaultSidebarRowLayout(resolveSidebarRowLayout(settings.sidebarRowLayout))
+      ? [resolve(msg("Sidebar thread rows"))]
+      : []),
+    ...(!isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(settings)) ||
+    !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(settings))
+      ? [resolve(msg("Thread details"))]
+      : []),
+    ...(settings.diffFilesCollapsed !== DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed
+      ? [resolve(msg("Default diff file state"))]
+      : []),
+    ...(settings.diffIgnoreWhitespace !== DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace
+      ? [resolve(msg("Diff whitespace changes"))]
+      : []),
+    ...(settings.diffLayout !== DEFAULT_CLIENT_SETTINGS.diffLayout
+      ? [resolve(msg("Diff layout"))]
+      : []),
+    ...(settings.proactivePanelsEnabled !== DEFAULT_CLIENT_SETTINGS.proactivePanelsEnabled
+      ? [resolve(msg("Open subagents, pull requests, and changes panels proactively"))]
+      : []),
+    ...(settings.showSkillsInSlashMenu !== DEFAULT_CLIENT_SETTINGS.showSkillsInSlashMenu
+      ? [resolve(msg("Show skills in slash menu"))]
+      : []),
+    ...(settings.composerRichTextEnabled !== DEFAULT_CLIENT_SETTINGS.composerRichTextEnabled
+      ? [resolve(msg("Rich text composer"))]
+      : []),
+    ...(settings.sendShortcut !== DEFAULT_CLIENT_SETTINGS.sendShortcut
+      ? [resolve(msg("Send shortcut"))]
+      : []),
+    ...(input.resizeImageAttachments !== DEFAULT_RESIZE_IMAGE_ATTACHMENTS
+      ? [resolve(msg("Resize image attachments"))]
+      : []),
+    ...(settings.followUpBehavior !== DEFAULT_CLIENT_SETTINGS.followUpBehavior
+      ? [resolve(msg("Follow-up behavior"))]
+      : []),
+    ...(settings.sideThreadOpenTarget !== DEFAULT_CLIENT_SETTINGS.sideThreadOpenTarget
+      ? [resolve(msg("Open subagents and side chats in"))]
+      : []),
+    ...(settings.toolCallVisibility !== DEFAULT_CLIENT_SETTINGS.toolCallVisibility
+      ? [resolve(msg("Tool calls in chat"))]
+      : []),
+    ...(settings.screenReaderAnnouncements !== DEFAULT_CLIENT_SETTINGS.screenReaderAnnouncements
+      ? [resolve(msg("Screen reader announcements"))]
+      : []),
+    ...(settings.screenReaderWindowTitle !== DEFAULT_CLIENT_SETTINGS.screenReaderWindowTitle
+      ? [resolve(msg("Screen reader window title"))]
+      : []),
+    ...(settings.confirmThreadUnpin !== DEFAULT_CLIENT_SETTINGS.confirmThreadUnpin
+      ? [resolve(msg("Unpin confirmation"))]
+      : []),
+    ...(settings.confirmThreadArchive !== DEFAULT_CLIENT_SETTINGS.confirmThreadArchive
+      ? [resolve(msg("Archive confirmation"))]
+      : []),
+    ...(settings.confirmTerminalClose !== DEFAULT_CLIENT_SETTINGS.confirmTerminalClose
+      ? [resolve(msg("Terminal close confirmation"))]
+      : []),
+    ...(settings.confirmThreadDelete !== DEFAULT_CLIENT_SETTINGS.confirmThreadDelete
+      ? [resolve(msg("Delete confirmation"))]
+      : []),
+    ...(settings.confirmQuit !== DEFAULT_CLIENT_SETTINGS.confirmQuit
+      ? [resolve(msg("Quit shortcut"))]
+      : []),
+    ...getChangedBrowserSettingLabels(settings, resolve),
+  ];
+}
+
+export function getChangedServerEnvironmentSettingLabels(
+  settings: ServerSettings,
+  resolve: MessageResolver = m,
+): string[] {
+  const isTextGenerationModelDirty = !Equal.equals(
+    settings.textGenerationModelSelection ?? null,
+    DEFAULT_SERVER_SETTINGS.textGenerationModelSelection ?? null,
+  );
+  const isBackgroundActivityDirty = hasChangedBackgroundActivitySettings(settings);
+
+  return [
+    ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays
+      ? [resolve(msg("Auto-settle inactive threads"))]
+      : []),
+    ...(settings.sidebarAutoSettleKeepPullRequests !==
+    DEFAULT_SERVER_SETTINGS.sidebarAutoSettleKeepPullRequests
+      ? [resolve(msg("Keep threads with a PR"))]
+      : []),
+    ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_SERVER_SETTINGS.sidebarAutoSettleOnMerge
+      ? [resolve(msg("Auto-settle merged threads"))]
+      : []),
+    ...(settings.autoResumeLimitedThreads !== DEFAULT_SERVER_SETTINGS.autoResumeLimitedThreads
+      ? [resolve(msg("Resume after usage limits"))]
+      : []),
+    ...(settings.snoozeLimitedThreads !== DEFAULT_SERVER_SETTINGS.snoozeLimitedThreads
+      ? [resolve(msg("Snooze until limits reset"))]
+      : []),
+    ...(!sameSnoozePresetIds(settings.snoozePresets, DEFAULT_SERVER_SETTINGS.snoozePresets)
+      ? [resolve(msg("Snooze options"))]
+      : []),
+    ...(settings.responseStreamingMode !== DEFAULT_SERVER_SETTINGS.responseStreamingMode
+      ? [resolve(msg("Response streaming"))]
+      : []),
+    ...(settings.enableProviderUpdateChecks !== DEFAULT_SERVER_SETTINGS.enableProviderUpdateChecks
+      ? [resolve(msg("Provider update checks"))]
+      : []),
+    ...(settings.automaticProviderUpdates !== DEFAULT_SERVER_SETTINGS.automaticProviderUpdates
+      ? [resolve(msg("Update providers automatically"))]
+      : []),
+    ...(settings.continueThreadsAfterServerUpdate !==
+    DEFAULT_SERVER_SETTINGS.continueThreadsAfterServerUpdate
+      ? [resolve(msg("Continue threads after restarts"))]
+      : []),
+    ...(isBackgroundActivityDirty ? [resolve(msg("Background activity"))] : []),
+    ...(settings.keepAwakeWhileAgentsWork !== DEFAULT_SERVER_SETTINGS.keepAwakeWhileAgentsWork
+      ? [resolve(msg("Keep awake while agents work"))]
+      : []),
+    ...(settings.defaultThreadEnvMode !== DEFAULT_SERVER_SETTINGS.defaultThreadEnvMode
+      ? [resolve(msg("New thread mode"))]
+      : []),
+    ...(settings.newWorktreesStartFromOrigin !== DEFAULT_SERVER_SETTINGS.newWorktreesStartFromOrigin
+      ? [resolve(msg("New worktrees start from remote"))]
+      : []),
+    ...(settings.addProjectBaseDirectory !== DEFAULT_SERVER_SETTINGS.addProjectBaseDirectory
+      ? [resolve(msg("Add project base directory"))]
+      : []),
+    ...(settings.ghqCloneLayout !== DEFAULT_SERVER_SETTINGS.ghqCloneLayout
+      ? [resolve(msg("Clone into host folders"))]
+      : []),
+    ...(isTextGenerationModelDirty ? [resolve(msg("Text generation model"))] : []),
+    ...(settings.threadTitleInstructions !== DEFAULT_SERVER_SETTINGS.threadTitleInstructions
+      ? [resolve(msg("Thread title instructions"))]
+      : []),
+    ...(settings.enableAgentBrowserAccess !== DEFAULT_SERVER_SETTINGS.enableAgentBrowserAccess
+      ? [resolve(msg("Agent browser access"))]
+      : []),
+    ...(settings.enableAgentComputerUse !== DEFAULT_SERVER_SETTINGS.enableAgentComputerUse
+      ? [resolve(msg("Agent computer use"))]
       : []),
   ];
 }
