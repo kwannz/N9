@@ -1844,3 +1844,114 @@ it("fails the call when an optional property has an invalid pattern", async () =
   expect(result.error?.message).toContain("pattern is not a valid regular expression");
   expect(result.journal[0]).toMatchObject({ status: "failed", usage });
 });
+
+it("enforces deadline while waiting on a hung agent and aborts its signal", async () => {
+  let signal: AbortSignal | undefined;
+  const run = startWorkflow({
+    script: script(`return await agent("stuck")`),
+    deadlineMs: 50,
+    agentPort: {
+      agent(request) {
+        signal = request.signal;
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  const outcome = await Promise.race([run.result, sleep(500).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error?.message).toMatch(/interrupt/);
+  expect(signal?.aborted).toBe(true);
+});
+
+it("cancels in-flight agents when deadline trips during finalize", async () => {
+  let signal: AbortSignal | undefined;
+  const started = deferred<void>();
+  const run = startWorkflow({
+    script: script(`void agent("stuck"); throw new Error("boom")`),
+    deadlineMs: 50,
+    agentPort: {
+      agent(request) {
+        signal = request.signal;
+        started.resolve();
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  await started.promise;
+  const outcome = await Promise.race([run.result, sleep(500).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error).toBeDefined();
+  expect(signal?.aborted).toBe(true);
+});
+
+it("wakes paused waits on resume and re-arms idle watchdog and deadline", async () => {
+  for (const timing of [{ idleExecutionLimitMs: 50 }, { deadlineMs: 50 }] as const) {
+    const run = startWorkflow({
+      script: script(`await new Promise(() => {})`),
+      agentPort: textPort().port,
+      ...timing,
+    });
+    run.pause();
+    expect(run.state, JSON.stringify(timing)).toBe("paused");
+    await sleep(80);
+    expect(run.state, JSON.stringify(timing)).toBe("paused");
+    run.resume();
+    const outcome = await Promise.race([run.result, sleep(300).then(() => "pending" as const)]);
+    expect(outcome, JSON.stringify(timing)).not.toBe("pending");
+    if (outcome === "pending") continue;
+    expect(outcome.status, JSON.stringify(timing)).toBe("failed");
+    expect(outcome.error?.message, JSON.stringify(timing)).toMatch(/interrupt/);
+  }
+});
+
+it("re-arms the deadline timer when resumed before the deadline", async () => {
+  const run = startWorkflow({
+    script: script(`await new Promise(() => {})`),
+    deadlineMs: 120,
+    agentPort: textPort().port,
+  });
+  run.pause();
+  await sleep(20);
+  run.resume();
+  const outcome = await Promise.race([run.result, sleep(400).then(() => "pending" as const)]);
+  expect(outcome).not.toBe("pending");
+  if (outcome === "pending") return;
+  expect(outcome.status).toBe("failed");
+  expect(outcome.error?.message).toMatch(/interrupt/);
+});
+
+it("clamps deadlines beyond the 32-bit timer limit and clears timers on settlement", async () => {
+  const timeoutCount = () =>
+    process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+  const baseline = timeoutCount();
+
+  const longRun = startWorkflow({
+    script: script(`await new Promise(() => {})`),
+    deadlineMs: 2_147_483_647 + 60_000,
+    agentPort: textPort().port,
+  });
+  const longOutcome = await Promise.race([
+    longRun.result.then(() => "done" as const),
+    sleep(80).then(() => "pending" as const),
+  ]);
+  expect(longOutcome).toBe("pending");
+  longRun.stop();
+  expect((await longRun.result).status).toBe("stopped");
+  expect(timeoutCount()).toBe(baseline);
+
+  const hungRun = startWorkflow({
+    script: script(`void agent("stuck"); while (true) {}`),
+    deadlineMs: 30,
+    agentPort: {
+      agent() {
+        return new Promise<AgentOutcome>(() => {});
+      },
+    },
+  });
+  expect((await hungRun.result).status).toBe("failed");
+  expect(timeoutCount()).toBe(baseline);
+});
