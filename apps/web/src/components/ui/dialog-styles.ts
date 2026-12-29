@@ -2,9 +2,10 @@
 // 边界：只输出纯类名常量，不绑定组件逻辑或运行时状态。
 // 不变量：标准弹窗容器及其直系 <form> 保持 flex min-h-0 flex-col 以防止 ScrollArea 撑出页脚；媒体弹窗不受表单列约束影响。
 const DIALOG_BACKDROP_BASE_CLASS =
-  "fixed inset-0 z-50 transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0";
+  "fixed inset-0 z-50 transition-opacity duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0";
 
 const DIALOG_BACKDROP_CLASS = `dialog-backdrop ${DIALOG_BACKDROP_BASE_CLASS}`;
+const DIALOG_SCRIM_BACKDROP_CLASS = `${DIALOG_BACKDROP_BASE_CLASS} bg-background/72 backdrop-blur-none dark:bg-background/76`;
 const DIALOG_MEDIA_BACKDROP_CLASS = `${DIALOG_BACKDROP_BASE_CLASS} bg-black/75 backdrop-blur-none`;
 
 const DIALOG_POPUP_BASE_CLASS =
@@ -18,6 +19,7 @@ const DIALOG_MOBILE_SHEET_CLASS =
 
 export {
   DIALOG_BACKDROP_CLASS,
+  DIALOG_SCRIM_BACKDROP_CLASS,
   DIALOG_MEDIA_BACKDROP_CLASS,
   DIALOG_MOBILE_SHEET_CLASS,
   DIALOG_POPUP_CLASS,
