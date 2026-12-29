@@ -2,11 +2,14 @@
 // 边界：只测展示组件 SidebarBotCardView，数据与导航由 props 注入，不挂 RPC 或路由。
 // 不变量：折叠态（data-collapsible=icon）名称不可见但头像按钮仍可点击并带可读标签。
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+import { toastManager } from "../ui/toast";
 import { SidebarBotCardView } from "./SidebarBotCard";
 import type { SidebarBotCardModel } from "./sidebarBotCards.logic";
+import { SidebarFunctionCardView } from "./SidebarFunctionCard";
 
 const card = (overrides: Partial<SidebarBotCardModel>): SidebarBotCardModel => ({
   botId: "bot-1",
@@ -129,5 +132,66 @@ describe("SidebarBotCardView", () => {
     );
     const name = screen.container.querySelector<HTMLElement>("[data-testid=sidebar-bot-name]")!;
     expect(name.offsetParent).not.toBeNull();
+  });
+});
+
+const functionCardDefaults = {
+  onBackdrop: true,
+  onAddBot: () => {},
+  onNewRoom: () => {},
+  buildReportUrl: () => "https://example.invalid",
+  onUploadReport: () => Promise.reject(new Error("unused")),
+};
+
+describe("SidebarFunctionCardView", () => {
+  it("runs its actions and leaves out the ones the person may not use", async () => {
+    const onAddBot = vi.fn();
+    const onNewRoom = vi.fn();
+    await using screen = await render(
+      <SidebarFunctionCardView
+        {...functionCardDefaults}
+        onAddBot={onAddBot}
+        onNewRoom={onNewRoom}
+      />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Add bot" }));
+    expect(onAddBot).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "New room" }));
+    expect(onNewRoom).toHaveBeenCalledOnce();
+    await screen.rerender(
+      <SidebarFunctionCardView {...functionCardDefaults} onAddBot={null} onNewRoom={null} />,
+    );
+    expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
+    await expect
+      .element(page.getByRole("button", { name: "Report error to GitHub" }))
+      .toBeVisible();
+  });
+
+  it("returns quietly without opening fallback URL or warning toast when preview upload is cancelled", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    const toastSpy = vi.spyOn(toastManager, "add");
+    try {
+      const onUploadReport = vi.fn().mockResolvedValue({
+        uploaded: false,
+        reason: "cancelled" as const,
+        fallbackUrl: "https://github.com/example/fallback",
+        collectedServerFailures: 0,
+      });
+      await using _screen = await render(
+        <SidebarFunctionCardView {...functionCardDefaults} onUploadReport={onUploadReport} />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Report error to GitHub" }));
+      await vi.waitFor(() => {
+        expect(onUploadReport).toHaveBeenCalledOnce();
+      });
+      await expect
+        .element(page.getByRole("button", { name: "Report error to GitHub" }))
+        .toBeEnabled();
+      expect(openSpy).not.toHaveBeenCalled();
+      expect(toastSpy).not.toHaveBeenCalled();
+    } finally {
+      openSpy.mockRestore();
+      toastSpy.mockRestore();
+    }
   });
 });

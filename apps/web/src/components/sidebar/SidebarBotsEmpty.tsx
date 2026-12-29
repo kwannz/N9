@@ -20,6 +20,7 @@ export function SidebarBotsEmpty(props: {
   readonly onNewBot: (() => void) | undefined;
   readonly buildReportUrl?: (() => string) | undefined;
   readonly onUploadReport?: (() => Promise<GithubIssueUploadResponse>) | undefined;
+  readonly hideReportAction?: boolean | undefined;
   readonly loadError?: string | null | undefined;
   readonly onBackdrop: boolean;
 }) {
@@ -99,7 +100,10 @@ export function SidebarBotsEmpty(props: {
   return (
     <div
       data-testid="sidebar-bot-card-empty"
-      className="flex h-16 flex-col justify-center gap-1 px-1.5 group-data-[collapsible=icon]:hidden"
+      className={cn(
+        "flex flex-col justify-center gap-1 px-1.5 group-data-[collapsible=icon]:hidden",
+        props.hideReportAction ? "h-10" : "h-16",
+      )}
     >
       <div className="flex items-center gap-2">
         <span
@@ -133,7 +137,7 @@ export function SidebarBotsEmpty(props: {
           </Button>
         )}
       </div>
-      {onBackdrop ? (
+      {props.hideReportAction ? null : onBackdrop ? (
         <button
           type="button"
           disabled={isReporting}

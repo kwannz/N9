@@ -221,6 +221,60 @@ describe("sidebar numbered jumps", () => {
   });
 });
 
+describe("sidebar Chats and Projects sections", () => {
+  it("lists Chats above Projects and numbers the jumps in that order", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const web = project("web");
+    const scratch: Project = { ...project("scratch"), isScratch: true };
+    vi.mocked(useProjects).mockReturnValue([web, scratch]);
+    const inProject = threadShell(web.id, 0);
+    const chat = threadShell(scratch.id, 1);
+    vi.mocked(useQuietThreadShells).mockReturnValue([inProject, chat]);
+    const threadRef = scopeThreadRef(inProject.environmentId, inProject.id);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: null,
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn(),
+      routeDraftId: null,
+      routeThreadRef: threadRef,
+    });
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const chats = screen.getByTestId("sidebar-section-chats");
+    const chatRow = screen.getByText("Thread 1").first();
+    const projects = screen.getByTestId("sidebar-section-projects");
+    const projectRow = screen.getByText("Thread 0").first();
+    await expect.element(chatRow).toBeVisible();
+    await expect.element(projectRow).toBeVisible();
+    const tops = [chats, chatRow, projects, projectRow].map(
+      (locator) => locator.element().getBoundingClientRect().top,
+    );
+    expect(tops).toEqual(tops.toSorted((left, right) => left - right));
+
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe(`/${chat.environmentId}/${chat.id}`),
+    );
+    await userEvent.keyboard("{Control>}2{/Control}");
+    await vi.waitFor(() =>
+      expect(screen.router!.state.location.pathname).toBe(
+        `/${inProject.environmentId}/${inProject.id}`,
+      ),
+    );
+  });
+});
+
 function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShell {
   return makeThreadFixture({
     environmentId: EnvironmentId.make("local"),

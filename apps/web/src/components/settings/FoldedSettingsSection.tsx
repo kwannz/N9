@@ -8,6 +8,7 @@ import { useSettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLa
 
 export function FoldedSettingsSection({
   id,
+  targetIds,
   title,
   summary,
   control,
@@ -16,6 +17,7 @@ export function FoldedSettingsSection({
   children,
 }: {
   readonly id: string;
+  readonly targetIds?: ReadonlyArray<string>;
   readonly title: ReactNode;
   readonly summary?: string | null;
   readonly control?: ReactNode;
@@ -31,7 +33,13 @@ export function FoldedSettingsSection({
   const [seenSearchTargetId, setSeenSearchTargetId] = useState<string | null>(null);
   if (seenSearchTargetId !== searchTargetId) {
     setSeenSearchTargetId(searchTargetId);
-    if (searchTargetId === id && !open) setOpen(true);
+    if (
+      searchTargetId !== null &&
+      (searchTargetId === id || targetIds?.includes(searchTargetId) === true) &&
+      !open
+    ) {
+      setOpen(true);
+    }
   }
 
   if (headerPlacement === "outside") {
