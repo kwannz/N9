@@ -368,7 +368,7 @@ it("normalizes bound-room member folder grants and hides excluding options", asy
   await expect.element(page.getByRole("option", { name: "Selected folders" })).toBeVisible();
   expect(page.getByRole("option", { name: "No folders" }).elements()).toHaveLength(0);
   await userEvent.click(page.getByRole("option", { name: "Selected folders" }));
-  const checkbox = page.getByRole("checkbox");
+  const checkbox = page.getByRole("checkbox", { name: /Unavailable folder/i });
   await expect.element(checkbox).toBeDisabled();
   await expect.element(checkbox).toBeChecked();
   await userEvent.click(page.getByRole("combobox", { name: "Folder access: Unavailable folder" }));
