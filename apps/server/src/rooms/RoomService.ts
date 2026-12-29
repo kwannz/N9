@@ -3875,9 +3875,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         yield* loadRoom(roomId);
+        const now = yield* nowIso;
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
+              yield* sql`
+                UPDATE scheduled_tasks
+                SET enabled = 0, next_run_at = NULL, updated_at = ${now}
+                WHERE room_id = ${roomId} AND enabled = 1
+              `;
               for (const table of [
                 "room_timeline_run_owners",
                 "room_timeline_messages",

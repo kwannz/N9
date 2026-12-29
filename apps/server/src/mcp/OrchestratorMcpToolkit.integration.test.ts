@@ -195,6 +195,7 @@ const layerUnusedScheduledTaskStub = Layer.succeed(
     find: () => Effect.succeed(null),
     findSettled: () => Effect.succeed(null),
     subscribeList: () => Stream.succeed({ tasks: [] }),
+    notifyChanged: Effect.void,
     upsert: () => Effect.die("ScheduledTaskService.upsert is unused in this test"),
     setEnabled: () => Effect.die("ScheduledTaskService.setEnabled is unused in this test"),
     delete: () => Effect.die("ScheduledTaskService.delete is unused in this test"),

@@ -3305,7 +3305,9 @@ export const layerWsRpc = (
         [WS_METHODS.roomsStop]: (input) => rooms.stop(input.roomId),
         [WS_METHODS.roomsArchive]: (input) => rooms.archive(input.roomId),
         [WS_METHODS.roomsUnarchive]: (input) => rooms.unarchive(input.roomId),
-        [WS_METHODS.roomsDelete]: (input) => rooms.deleteRoom(input.roomId),
+        // RoomService disables the room's tasks in SQL; ScheduledTaskService depends on RoomService so the handler notifies it.
+        [WS_METHODS.roomsDelete]: (input) =>
+          rooms.deleteRoom(input.roomId).pipe(Effect.tap(() => scheduledTasks.notifyChanged)),
         [WS_METHODS.roomsResume]: (input) => rooms.resume(input.roomId),
         [WS_METHODS.roomsAcceptPending]: (input) => rooms.acceptPending(input),
         [WS_METHODS.roomsTimeline]: (input) => rooms.timeline(input),
