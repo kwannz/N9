@@ -38,6 +38,12 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as EffectAcpErrors from "effect-acp/errors";
 import { lock } from "proper-lockfile";
+import {
+  acquireManagedRuntimeLease,
+  hasActiveManagedRuntimeLease,
+  hasActiveManagedRuntimeLeaseWithin,
+  readActiveManagedRuntimeLeases,
+} from "./ManagedRuntimeLeases.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -249,6 +255,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     `${platform}-${arch}`,
   );
   const versionsDirectory = path.join(managedDirectory, "versions");
+  const leasesDirectory = path.join(managedDirectory, "leases");
   const activePath = path.join(managedDirectory, "active.json");
   const manifestVersion = yield* SubscriptionRef.make<string | null>(releaseAsset?.version ?? null);
   // Keep the probe cache outside managedDirectory so PATH-only installs leave canRemove false.
@@ -814,6 +821,25 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return yield* withManagedLock("resolve", resolveManagedUnlocked());
   });
 
+  const resolveExternalOverride = Effect.fn("AntigravityInstallation.resolveExternalOverride")(
+    function* (override: string, processEnvironment: NodeJS.ProcessEnv) {
+      for (const candidate of yield* commandCandidates(override, processEnvironment)) {
+        if (!(yield* executableFile(candidate))) continue;
+        const realExecutablePath = yield* fs.realPath(candidate).pipe(Effect.option);
+        if (Option.isNone(realExecutablePath)) continue;
+        if (yield* isManagedVersionCandidate(realExecutablePath.value)) break;
+        if (!isAntigravityCli(candidate, realExecutablePath.value)) continue;
+        return {
+          executablePath: candidate,
+          source: "override" as const,
+          version: null,
+          managedVersionDirectory: null,
+        } satisfies AntigravityExecutable;
+      }
+      return null;
+    },
+  );
+
   const resolveOverrideUnlocked = Effect.fn("AntigravityInstallation.resolveOverrideUnlocked")(
     function* (override: string, processEnvironment: NodeJS.ProcessEnv) {
       for (const candidate of yield* commandCandidates(override, processEnvironment)) {
@@ -846,19 +872,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   ) {
     // Resolve an external CLI outside versions/ without taking the managed lock so a read-only
     // managed parent never blocks unrelated overrides.
-    for (const candidate of yield* commandCandidates(override, processEnvironment)) {
-      if (!(yield* executableFile(candidate))) continue;
-      const realExecutablePath = yield* fs.realPath(candidate).pipe(Effect.option);
-      if (Option.isNone(realExecutablePath)) continue;
-      if (yield* isManagedVersionCandidate(realExecutablePath.value)) break;
-      if (!isAntigravityCli(candidate, realExecutablePath.value)) continue;
-      return {
-        executablePath: candidate,
-        source: "override" as const,
-        version: null,
-        managedVersionDirectory: null,
-      } satisfies AntigravityExecutable;
-    }
+    const external = yield* resolveExternalOverride(override, processEnvironment);
+    if (external !== null) return external;
     // Wait on the managed lock before concluding an override into versions/ is missing,
     // because a concurrent repair temporarily displaces the release directory.
     if (yield* fs.exists(managedDirectory)) {
@@ -953,27 +968,92 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.mapError(wrapFailure("resolve", "Could not check the Antigravity CLI on PATH.")),
   );
 
-  const acquire = (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) =>
-    Effect.acquireRelease(
+  const acquire: AntigravityInstallationService["acquire"] = Effect.fn(
+    "AntigravityInstallation.acquire",
+  )(function* (binaryPath?: string, processEnvironment?: NodeJS.ProcessEnv) {
+    const env = processEnvironment ?? environment;
+    const leaseExecutable = Effect.fn("AntigravityInstallation.leaseExecutable")(function* (
+      executable: AntigravityExecutable,
+    ) {
+      const directory = executable.managedVersionDirectory;
+      if (directory === null) return { executable, directory, runtimeLease: undefined } as const;
+      const runtimeLease = yield* acquireManagedRuntimeLease({
+        leasesDirectory,
+        directory,
+      }).pipe(
+        Effect.mapError(
+          wrapFailure("resolve", "Could not lease the managed Antigravity runtime. Try again."),
+        ),
+      );
+      return { executable, directory, runtimeLease } as const;
+    });
+    const resolveForAcquire = Effect.gen(function* () {
+      const override = expandHomePath(binaryPath?.trim() ?? "", yield* HostProcess.HomeDirectory);
+      if (override) {
+        const external = yield* resolveExternalOverride(override, env);
+        if (external !== null) return yield* leaseExecutable(external);
+        if (yield* fs.exists(managedDirectory)) {
+          return yield* withManagedLock(
+            "resolve",
+            Effect.gen(function* () {
+              const installed = yield* resolveOverrideUnlocked(override, env);
+              return yield* leaseExecutable(installed);
+            }),
+          );
+        }
+        return yield* leaseExecutable(yield* resolveOverrideUnlocked(override, env));
+      }
+      const fromPath = yield* resolvePath(env);
+      if (fromPath?._tag === "compatible") return yield* leaseExecutable(fromPath.executable);
+      const managed = (yield* fs.exists(managedDirectory))
+        ? yield* withManagedLock(
+            "resolve",
+            Effect.gen(function* () {
+              const installed = yield* resolveManagedUnlocked();
+              return installed === null ? null : yield* leaseExecutable(installed);
+            }),
+          )
+        : null;
+      if (managed !== null) return managed;
+      if (fromPath !== null) return yield* leaseExecutable(fromPath.executable);
+      return yield* installationError(
+        "resolve",
+        supported
+          ? "Antigravity ACP runtime is not installed. Install it in this environment's provider settings or set a custom ACP executable path. The Antigravity app, IDE, and CLI are separate installations."
+          : `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported environment or a custom executable.`,
+      );
+    }).pipe(
+      Effect.mapError(
+        wrapFailure(
+          "resolve",
+          "Could not read the Antigravity installation. Reinstall it or set a custom executable path.",
+        ),
+      ),
+    );
+    const resource = yield* Effect.acquireRelease(
       gate.withPermit(
         Effect.gen(function* () {
-          const executable = yield* resolve(binaryPath, processEnvironment);
-          const directory = executable.managedVersionDirectory;
-          if (directory) leases.set(directory, (leases.get(directory) ?? 0) + 1);
-          return executable;
+          const acquired = yield* resolveForAcquire;
+          if (acquired.directory !== null) {
+            leases.set(acquired.directory, (leases.get(acquired.directory) ?? 0) + 1);
+          }
+          return acquired;
         }),
       ),
-      (executable) =>
+      ({ directory, runtimeLease }) =>
         gate.withPermit(
-          Effect.sync(() => {
-            const directory = executable.managedVersionDirectory;
-            if (!directory) return;
-            const remaining = (leases.get(directory) ?? 1) - 1;
-            if (remaining > 0) leases.set(directory, remaining);
-            else leases.delete(directory);
+          Effect.gen(function* () {
+            if (runtimeLease !== undefined) yield* runtimeLease.release;
+            if (directory !== null) {
+              const remaining = (leases.get(directory) ?? 1) - 1;
+              if (remaining > 0) leases.set(directory, remaining);
+              else leases.delete(directory);
+            }
           }),
         ),
     );
+    return resource.executable;
+  });
 
   const withValidationTimeout = Effect.timeoutOrElse({
     duration: VALIDATION_TIMEOUT,
@@ -1071,10 +1151,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   const pruneInactiveReleasesBody = Effect.gen(function* () {
     if ((yield* isSymlink(managedDirectory)) || (yield* isSymlink(versionsDirectory))) return;
     const active = yield* readRecord(activePath, ActiveRelease);
+    const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
     for (const entry of yield* fs.readDirectory(versionsDirectory)) {
       if (entry === active.releaseId || !/^[a-f0-9]{64}$/u.test(entry)) continue;
       const directory = path.join(versionsDirectory, entry);
-      if (leases.has(directory)) continue;
+      if (leases.has(directory) || hasActiveManagedRuntimeLease(activeLeases, directory)) continue;
       yield* removeReleaseDirectory(directory).pipe(Effect.ignore);
     }
   });
@@ -1642,6 +1723,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                     message: null,
                   })),
                 ),
+                Effect.andThen(
+                  withManagedLock("activate", pruneInactiveReleasesBody).pipe(Effect.ignore),
+                ),
               )
         ).pipe(
           Effect.mapError(
@@ -1719,6 +1803,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
               "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
             );
           }
+          const activeLeases = yield* readActiveManagedRuntimeLeases({ leasesDirectory });
+          if (hasActiveManagedRuntimeLeaseWithin(activeLeases, managedDirectory)) {
+            return yield* installationError(
+              "remove",
+              "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
+            );
+          }
           if ((yield* fs.exists(managedDirectory)) || (yield* isSymlink(managedDirectory))) {
             const homeDirectory = yield* HostProcess.HomeDirectory;
             yield* withManagedLock(
@@ -1755,6 +1846,15 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   if (!(yield* isSymlink(versionsDirectory))) {
                     yield* unlockDirectoryTree(versionsDirectory);
                   }
+                }
+                const lockedActiveLeases = yield* readActiveManagedRuntimeLeases({
+                  leasesDirectory,
+                });
+                if (hasActiveManagedRuntimeLeaseWithin(lockedActiveLeases, managedDirectory)) {
+                  return yield* installationError(
+                    "remove",
+                    "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
+                  );
                 }
                 yield* fs
                   .remove(managedDirectory, { recursive: true, force: true })

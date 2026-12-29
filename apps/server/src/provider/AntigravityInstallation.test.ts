@@ -21,9 +21,15 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { lock } from "proper-lockfile";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { acquireManagedRuntimeLease } from "./ManagedRuntimeLeases.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
+
+class ExternalLockError extends Schema.TaggedError<ExternalLockError>()("ExternalLockError", {
+  cause: Schema.Defect(),
+}) {}
 
 const serverContents = "antigravity runtime\n";
 const previousReleaseId = "1".repeat(64);
@@ -1433,4 +1439,172 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         expect(yield* fs.exists(restarted.installation.managedDirectory)).toBe(false);
       }),
   );
+
+  it.effect(
+    "keeps cross-process managed runtime leases through prune and cleans stale leases",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-agy-lease-" });
+        const archive = Buffer.from(serverContents);
+        const owner = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+          previous: true,
+        });
+        const leaseScope = yield* Scope.make();
+        const oldExecutable = yield* owner.installation.acquire().pipe(Scope.provide(leaseScope));
+        const oldDirectory = oldExecutable.managedVersionDirectory!;
+        const leasesDirectory = path.join(owner.installation.managedDirectory, "leases");
+
+        const other = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+        });
+        yield* other.installation.start;
+        expect((yield* terminalState(other.installation)).phase).toBe("succeeded");
+        expect(yield* fs.exists(oldDirectory)).toBe(true);
+        expect((yield* Effect.flip(other.installation.remove())).operation).toBe("remove");
+        expect(yield* fs.exists(leasesDirectory)).toBe(true);
+        expect((yield* fs.readDirectory(leasesDirectory)).length).toBeGreaterThan(0);
+
+        yield* Scope.close(leaseScope, Exit.void);
+        const staleLeases = [
+          {
+            name: "stale-dead.json",
+            record: {
+              version: 1,
+              pid: 2_147_483_647,
+              directory: oldDirectory,
+              createdAt: 1,
+              updatedAt: 1,
+              expiresAt: 4_102_444_800_000,
+            },
+          },
+          {
+            name: "stale-expired.json",
+            record: {
+              version: 1,
+              pid: process.pid,
+              directory: oldDirectory,
+              createdAt: 1,
+              updatedAt: 1,
+              expiresAt: 0,
+            },
+          },
+        ];
+        yield* fs.makeDirectory(leasesDirectory, { recursive: true });
+        for (const stale of staleLeases) {
+          yield* fs.writeFileString(
+            path.join(leasesDirectory, stale.name),
+            JSON.stringify(stale.record),
+          );
+        }
+        const cleanup = yield* makeHarness({
+          baseDir,
+          native: true,
+          platform: "win32",
+          archive,
+        });
+        expect(yield* fs.exists(oldDirectory)).toBe(false);
+        for (const stale of staleLeases) {
+          expect(yield* fs.exists(path.join(leasesDirectory, stale.name))).toBe(false);
+        }
+        yield* cleanup.installation.remove();
+      }),
+  );
 });
+
+it.live("acquires the runtime lease inside the managed resolution lock", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { installation } = yield* makeHarness({
+      native: true,
+      platform: "win32",
+      archive: Buffer.from(serverContents),
+      previous: true,
+    });
+    const lockScope = yield* Scope.make();
+    yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () =>
+          lock(installation.managedDirectory, {
+            realpath: false,
+            retries: 0,
+            stale: 30_000,
+          }),
+        catch: (cause) => new ExternalLockError({ cause }),
+      }),
+      (release) => Effect.promise(() => release().catch(() => undefined)),
+    ).pipe(Scope.provide(lockScope));
+    const leaseScope = yield* Scope.make();
+    const acquiring = yield* installation
+      .acquire()
+      .pipe(Scope.provide(leaseScope), Effect.forkChild({ startImmediately: true }));
+    // oxlint-disable-next-line n9code/no-real-time-wait-in-tests -- lets the acquire fiber meet the held proper-lockfile lock before release.
+    yield* Effect.sleep("40 millis");
+    expect(acquiring.pollUnsafe()).toBeUndefined();
+    yield* Scope.close(lockScope, Exit.void);
+    const executable = yield* Fiber.join(acquiring);
+    const leasesDirectory = path.join(installation.managedDirectory, "leases");
+    expect(executable.managedVersionDirectory).toBe(
+      path.join(installation.managedDirectory, "versions", previousReleaseId),
+    );
+    expect(yield* fs.readDirectory(leasesDirectory)).toHaveLength(1);
+    yield* Scope.close(leaseScope, Exit.void);
+    expect(yield* fs.readDirectory(leasesDirectory)).toEqual([]);
+    yield* installation.remove();
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("serializes heartbeat writes so release leaves no lease file behind", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "n9-lease-release-" });
+    const target = path.join(root, "version");
+    yield* fs.makeDirectory(target);
+    const leasesDirectory = path.join(root, "leases");
+    for (let index = 0; index < 30; index += 1) {
+      const lease = yield* acquireManagedRuntimeLease({
+        leasesDirectory,
+        directory: target,
+        ttlMs: 50,
+        heartbeatIntervalMs: 1,
+      });
+      // oxlint-disable-next-line n9code/no-real-time-wait-in-tests -- real Node timer is required to race an in-flight heartbeat write.
+      yield* Effect.sleep(`${1 + (index % 3)} millis`);
+      yield* lease.release;
+      // oxlint-disable-next-line n9code/no-real-time-wait-in-tests -- real Node timer is required to verify release waits for rename.
+      yield* Effect.sleep("5 millis");
+      expect(yield* fs.readDirectory(leasesDirectory).pipe(Effect.orElseSucceed(() => []))).toEqual(
+        [],
+      );
+    }
+    yield* Effect.forEach(
+      Array.from({ length: 12 }),
+      () =>
+        Effect.gen(function* () {
+          const lease = yield* acquireManagedRuntimeLease({
+            leasesDirectory,
+            directory: target,
+            ttlMs: 50,
+            heartbeatIntervalMs: 1,
+          });
+          // oxlint-disable-next-line n9code/no-real-time-wait-in-tests -- real Node timer is required to race an in-flight heartbeat write.
+          yield* Effect.sleep("2 millis");
+          yield* lease.release;
+        }),
+      { concurrency: "unbounded" },
+    );
+    expect(yield* fs.readDirectory(leasesDirectory).pipe(Effect.orElseSucceed(() => []))).toEqual(
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
