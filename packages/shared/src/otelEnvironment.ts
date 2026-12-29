@@ -303,7 +303,7 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
       warnings.push(
         n9.value
           ? "N9CODE_OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it"
-          : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set N9_OTEL_SDK_DISABLED=false to export anyway",
+          : "OTEL_SDK_DISABLED is set, so no telemetry is exported, whatever configured it; set N9CODE_OTEL_SDK_DISABLED=false to export anyway",
       );
     }
     return {
