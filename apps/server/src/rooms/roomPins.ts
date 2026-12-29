@@ -1,12 +1,17 @@
 // 职责：房间置顶记事 room_pins 的服务端存取：正文规范化、条数与字节上限校验、按房间读取。
 // 边界：只碰 room_pins 表；作者由调用方给出（人直接写，bot 通过移交单的 pin 字段写），不解析模型输出。
 // 不变量：超过条数或总字节上限的追加不改表；每条置顶正文非空且带作者；读取顺序按写入时间稳定。
-import { BotId, RoomId, type RoomMessageAuthor, type RoomPin } from "@n9tools/contracts";
+import { BotId, RoomId, RoomMessageAuthor, type RoomPin } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
 import { utf8Bytes } from "./roomContextBlock.ts";
+
+const decodeAuthorJson = Schema.decodeUnknownOption(Schema.fromJsonString(RoomMessageAuthor));
+const encodeAuthorJson = Schema.encodeSync(Schema.fromJsonString(RoomMessageAuthor));
 
 /** 置顶是一本小本子：条数、单条字节与整本字节都设上限，超出即拒绝，不静默截断。 */
 export const ROOM_PIN_MAX_COUNT = 20;
@@ -43,13 +48,19 @@ interface PinRow {
   readonly author_kind: "human" | "bot";
   readonly author_name: string;
   readonly author_bot_id: string | null;
+  readonly author_json: string | null;
   readonly created_at: string;
 }
 
-const authorOfRow = (row: PinRow): RoomMessageAuthor =>
-  row.author_kind === "bot" && row.author_bot_id !== null
+const authorOfRow = (row: PinRow): RoomMessageAuthor => {
+  if (row.author_json !== null) {
+    const decoded = decodeAuthorJson(row.author_json);
+    if (Option.isSome(decoded)) return decoded.value;
+  }
+  return row.author_kind === "bot" && row.author_bot_id !== null
     ? { kind: "bot", botId: BotId.make(row.author_bot_id), name: row.author_name }
     : { kind: "human", name: row.author_name };
+};
 
 const pinOfRow = (row: PinRow): RoomPin => ({
   pinId: row.pin_id,
@@ -64,7 +75,7 @@ export const readRoomPins = Effect.fn("roomPins.read")(function* (input: {
 }): Effect.fn.Return<ReadonlyArray<RoomPin>, SqlError.SqlError, SqlClient.SqlClient> {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<PinRow>`
-    SELECT pin_id, room_id, text, author_kind, author_name, author_bot_id, created_at
+    SELECT pin_id, room_id, text, author_kind, author_name, author_bot_id, author_json, created_at
     FROM room_pins WHERE room_id = ${input.roomId}
     ORDER BY created_at, pin_id
   `;
@@ -95,13 +106,20 @@ export const appendRoomPin = Effect.fn("roomPins.append")(function* (input: {
         author: input.author,
         createdAt: input.createdAt,
       };
+      const legacyBotId =
+        pin.author.kind === "bot"
+          ? "legacyBotId" in pin.author && pin.author.legacyBotId !== undefined
+            ? pin.author.legacyBotId
+            : (pin.author.botId ?? null)
+          : null;
+      const authorJson = encodeAuthorJson(pin.author);
       yield* sql`
         INSERT INTO room_pins (
-          pin_id, room_id, text, author_kind, author_name, author_bot_id, created_at
+          pin_id, room_id, text, author_kind, author_name, author_bot_id, author_json, created_at
         ) VALUES (
           ${pin.pinId}, ${input.roomId}, ${pin.text},
           ${pin.author.kind}, ${pin.author.name},
-          ${pin.author.kind === "bot" ? pin.author.botId : null}, ${pin.createdAt}
+          ${legacyBotId}, ${authorJson}, ${pin.createdAt}
         )
       `;
       return { ok: true as const, pin };

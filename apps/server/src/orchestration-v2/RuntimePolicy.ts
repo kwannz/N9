@@ -16,6 +16,14 @@ import * as Schema from "effect/Schema";
 
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@n9tools/provider-core/server/ProviderAdapter";
+import { minRuntimeMode } from "../rooms/memberUpgrade.ts";
+import {
+  READ_ONLY_SANDBOX_POLICY,
+  evaluateRoomThreadAccessPolicy,
+  isRealPathWithinRoot,
+  resolveThreadAccessOrUnmanaged,
+  type ThreadAccessResolution,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as FolderTrust from "../workspace/FolderTrust.ts";
 import { FOLDER_TRUST_DRIVERS } from "../workspace/projectAgentFiles.ts";
@@ -92,23 +100,101 @@ export function providerRuntimeMode(
     : "approval-required";
 }
 
-const refuseAboveCeiling = (
-  managedPolicy: ServerSettings.ServerSettingsService["Service"]["managedPolicy"],
-  thread: OrchestrationV2AppThread,
-) => {
-  const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
-  return managedPolicy !== undefined &&
-    maxRuntimeMode !== undefined &&
-    isRuntimeModeAbove(thread.runtimeMode, maxRuntimeMode)
-    ? Effect.fail(
-        new RuntimePolicyAboveCeilingError({
-          threadId: thread.id,
-          runtimeMode: thread.runtimeMode,
-          maxRuntimeMode,
-          organization: managedPolicy.organization,
+const resolveAllowedProjectRoots = Effect.fn("RuntimePolicyV2.resolveAllowedProjectRoots")(
+  function* (
+    projects: ProjectStore.ProjectStoreV2["Service"],
+    access: Extract<ThreadAccessResolution, { readonly kind: "active_room_member" }>,
+  ) {
+    const allowedReadPaths = new Set<string>();
+    const allowedWritePaths = new Set<string>();
+    for (const [allowedProjectId, mode] of access.allowedFolders) {
+      const allowedProject = yield* projects
+        .get(allowedProjectId)
+        .pipe(Effect.orElseSucceed(() => Option.none()));
+      if (Option.isSome(allowedProject)) {
+        allowedReadPaths.add(allowedProject.value.workspaceRoot);
+        if (mode === "read-write") {
+          allowedWritePaths.add(allowedProject.value.workspaceRoot);
+        }
+      }
+    }
+    return { allowedReadPaths, allowedWritePaths };
+  },
+);
+
+const filterWorkspaceForRoomMember = (input: {
+  readonly access: ThreadAccessResolution;
+  readonly isReadOnlyOrZeroFolder: boolean;
+  readonly rawWorkspace: ProviderAdapter.ProviderAdapterV2RuntimeWorkspace | undefined;
+  readonly allowedReadPaths: ReadonlySet<string>;
+  readonly allowedWritePaths: ReadonlySet<string>;
+}): ProviderAdapter.ProviderAdapterV2RuntimeWorkspace | undefined => {
+  const { access, isReadOnlyOrZeroFolder, rawWorkspace, allowedReadPaths, allowedWritePaths } =
+    input;
+  if (access.kind !== "active_room_member" || rawWorkspace === undefined) {
+    return rawWorkspace;
+  }
+  if (isReadOnlyOrZeroFolder || access.allowedFolders.size === 0) {
+    return undefined;
+  }
+  const readRoots = Array.from(allowedReadPaths);
+  const writeRoots = Array.from(allowedWritePaths);
+  const filteredFolders = rawWorkspace.folders.filter((folder) =>
+    readRoots.some((root) => isRealPathWithinRoot(folder.path, root)),
+  );
+  const filteredExtraRoots = rawWorkspace.extraRoots.filter((extra) =>
+    writeRoots.some((root) => isRealPathWithinRoot(extra, root)),
+  );
+  return filteredFolders.length === 0 && filteredExtraRoots.length === 0
+    ? undefined
+    : { folders: filteredFolders, extraRoots: filteredExtraRoots };
+};
+
+const assertWorktreeContainedForRoomMember = (input: {
+  readonly access: ThreadAccessResolution;
+  readonly thread: OrchestrationV2AppThread;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly authorizedRoot: string | undefined;
+}): Effect.Effect<string | undefined, RuntimePolicyResolveError> => {
+  const { access, thread, providerInstanceId, authorizedRoot } = input;
+  if (access.kind !== "active_room_member") {
+    return Effect.undefined;
+  }
+  if (access.isScratchZeroFolder) {
+    const scratchDir = access.scratchDir?.trim();
+    if (scratchDir === undefined || scratchDir.length === 0) {
+      return Effect.fail(
+        new RuntimePolicyResolveError({
+          projectId: thread.projectId,
+          providerInstanceId,
+          cause: `Thread ${thread.id} is a 0-folder room member without an isolated scratchDir.`,
         }),
-      )
-    : Effect.void;
+      );
+    }
+    if (thread.worktreePath !== null && !isRealPathWithinRoot(thread.worktreePath, scratchDir)) {
+      return Effect.fail(
+        new RuntimePolicyResolveError({
+          projectId: thread.projectId,
+          providerInstanceId,
+          cause: `Thread ${thread.id} worktreePath '${thread.worktreePath}' escapes authorized room root.`,
+        }),
+      );
+    }
+    return Effect.succeed(thread.worktreePath ?? scratchDir);
+  }
+  if (thread.worktreePath === null) {
+    return Effect.undefined;
+  }
+  if (authorizedRoot === undefined || !isRealPathWithinRoot(thread.worktreePath, authorizedRoot)) {
+    return Effect.fail(
+      new RuntimePolicyResolveError({
+        projectId: thread.projectId,
+        providerInstanceId,
+        cause: `Thread ${thread.id} worktreePath '${thread.worktreePath}' escapes authorized room root.`,
+      }),
+    );
+  }
+  return Effect.undefined;
 };
 
 /** Lays the policy's ceiling over another runtime policy, as `layerFromProjectStore` does. */
@@ -121,10 +207,96 @@ export const layerEnforcingCeiling: Layer.Layer<
   Effect.gen(function* () {
     const base = yield* RuntimePolicyV2;
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const maybeProjects = yield* Effect.serviceOption(ProjectStore.ProjectStoreV2);
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolveWithinCeiling")(function* (input) {
-        yield* refuseAboveCeiling(managedPolicy, input.thread);
-        return yield* base.resolve(input);
+        const access = yield* resolveThreadAccessOrUnmanaged(input.thread.id);
+        const evaluated = evaluateRoomThreadAccessPolicy({
+          access,
+          threadId: input.thread.id,
+          projectId: input.thread.projectId,
+          managedMaxRuntimeMode: managedPolicy?.limits?.maxRuntimeMode,
+          managedOrganization: managedPolicy?.organization,
+        });
+        if (evaluated.kind === "denied") {
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: evaluated.message,
+          });
+        }
+        if (
+          evaluated.maxRuntimeMode !== undefined &&
+          evaluated.organization !== undefined &&
+          isRuntimeModeAbove(input.thread.runtimeMode, evaluated.maxRuntimeMode)
+        ) {
+          return yield* new RuntimePolicyAboveCeilingError({
+            threadId: input.thread.id,
+            runtimeMode: input.thread.runtimeMode,
+            maxRuntimeMode: evaluated.maxRuntimeMode,
+            organization: evaluated.organization,
+          });
+        }
+
+        let authorizedProjectRoot: string | undefined;
+        let allowedReadPaths: ReadonlySet<string> = new Set();
+        let allowedWritePaths: ReadonlySet<string> = new Set();
+        if (access.kind === "active_room_member" && Option.isSome(maybeProjects)) {
+          const projects = maybeProjects.value;
+          if (!access.isScratchZeroFolder) {
+            const project = yield* projects
+              .get(input.thread.projectId)
+              .pipe(Effect.orElseSucceed(() => Option.none()));
+            authorizedProjectRoot = Option.isSome(project)
+              ? project.value.workspaceRoot
+              : undefined;
+          }
+          const roots = yield* resolveAllowedProjectRoots(projects, access);
+          allowedReadPaths = roots.allowedReadPaths;
+          allowedWritePaths = roots.allowedWritePaths;
+        }
+
+        const lockedScratchCwd = yield* assertWorktreeContainedForRoomMember({
+          access,
+          thread: input.thread,
+          providerInstanceId: input.modelSelection.instanceId,
+          authorizedRoot: authorizedProjectRoot,
+        });
+
+        const resolved = yield* base.resolve(input);
+        if (evaluated.kind !== "allowed") return resolved;
+
+        const filteredWorkspace = filterWorkspaceForRoomMember({
+          access,
+          isReadOnlyOrZeroFolder: evaluated.isReadOnlyOrZeroFolder,
+          rawWorkspace: resolved.workspace,
+          allowedReadPaths,
+          allowedWritePaths,
+        });
+        const clampedRuntimeMode = minRuntimeMode(resolved.runtimeMode, evaluated.maxRuntimeMode);
+        const clampedMaxRuntimeMode = minRuntimeMode(
+          evaluated.maxRuntimeMode,
+          resolved.maxRuntimeMode,
+        );
+        const {
+          workspace: _omittedWorkspace,
+          approvalPolicy: _omittedApprovalPolicy,
+          ...restResolved
+        } = resolved;
+        return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          ...restResolved,
+          ...(lockedScratchCwd === undefined ? {} : { cwd: lockedScratchCwd }),
+          runtimeMode: clampedRuntimeMode,
+          maxRuntimeMode: clampedMaxRuntimeMode,
+          ...(evaluated.isReadOnlyOrZeroFolder
+            ? { sandboxPolicy: READ_ONLY_SANDBOX_POLICY }
+            : _omittedApprovalPolicy === undefined
+              ? {}
+              : { approvalPolicy: _omittedApprovalPolicy }),
+          ...(filteredWorkspace === undefined || filteredWorkspace.folders.length === 0
+            ? {}
+            : { workspace: filteredWorkspace }),
+        });
       }),
     });
   }),
@@ -172,18 +344,49 @@ export const layerFromProjectStore: Layer.Layer<
     });
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
-    const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
-        yield* refuseAboveCeiling(managedPolicy, input.thread);
+        const access = yield* resolveThreadAccessOrUnmanaged(input.thread.id);
+        const evaluated = evaluateRoomThreadAccessPolicy({
+          access,
+          threadId: input.thread.id,
+          projectId: input.thread.projectId,
+          managedMaxRuntimeMode: managedPolicy?.limits?.maxRuntimeMode,
+          managedOrganization: managedPolicy?.organization,
+        });
+        if (evaluated.kind === "denied") {
+          return yield* new RuntimePolicyResolveError({
+            projectId: input.thread.projectId,
+            providerInstanceId: input.modelSelection.instanceId,
+            cause: evaluated.message,
+          });
+        }
+        if (
+          evaluated.maxRuntimeMode !== undefined &&
+          evaluated.organization !== undefined &&
+          isRuntimeModeAbove(input.thread.runtimeMode, evaluated.maxRuntimeMode)
+        ) {
+          return yield* new RuntimePolicyAboveCeilingError({
+            threadId: input.thread.id,
+            runtimeMode: input.thread.runtimeMode,
+            maxRuntimeMode: evaluated.maxRuntimeMode,
+            organization: evaluated.organization,
+          });
+        }
+
+        const maxRuntimeMode = evaluated.maxRuntimeMode;
+        const isReadOnlyOrZeroFolder =
+          evaluated.kind === "allowed" && evaluated.isReadOnlyOrZeroFolder;
+
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
         const supportedRuntimeModes =
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const cwd =
-          input.thread.worktreePath ??
-          (yield* projects.get(input.thread.projectId).pipe(
+
+        let projectRoot: string | undefined;
+        if (!(access.kind === "active_room_member" && access.isScratchZeroFolder)) {
+          const resolvedProject = yield* projects.get(input.thread.projectId).pipe(
             Effect.mapError(
               (cause) =>
                 new RuntimePolicyResolveError({
@@ -192,22 +395,31 @@ export const layerFromProjectStore: Layer.Layer<
                   cause,
                 }),
             ),
-            Effect.flatMap(
-              Option.match({
-                onNone: () =>
-                  Effect.fail(
-                    new RuntimePolicyResolveError({
-                      projectId: input.thread.projectId,
-                      providerInstanceId: input.modelSelection.instanceId,
-                      cause: "Project not found.",
-                    }),
-                  ),
-                onSome: (project) => Effect.succeed(project.workspaceRoot),
-              }),
-            ),
-          ));
+          );
+          if (Option.isNone(resolvedProject)) {
+            if (input.thread.worktreePath === null || access.kind === "active_room_member") {
+              return yield* new RuntimePolicyResolveError({
+                projectId: input.thread.projectId,
+                providerInstanceId: input.modelSelection.instanceId,
+                cause: "Project not found.",
+              });
+            }
+          } else {
+            projectRoot = resolvedProject.value.workspaceRoot;
+          }
+        }
+
+        const lockedScratchCwd = yield* assertWorktreeContainedForRoomMember({
+          access,
+          thread: input.thread,
+          providerInstanceId: input.modelSelection.instanceId,
+          authorizedRoot: projectRoot,
+        });
+
+        const cwd = lockedScratchCwd ?? input.thread.worktreePath ?? projectRoot!;
+
         // The turn can still run in its own cwd, as a single-folder thread does.
-        const workspace = yield* workspaceFolders
+        const rawWorkspace = yield* workspaceFolders
           .forThread({
             projectId: input.thread.projectId,
             worktreePath: input.thread.worktreePath,
@@ -219,16 +431,38 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        let workspace: ProviderAdapter.ProviderAdapterV2RuntimeWorkspace | undefined = rawWorkspace;
+        if (access.kind === "active_room_member" && rawWorkspace !== undefined) {
+          const { allowedReadPaths, allowedWritePaths } = yield* resolveAllowedProjectRoots(
+            projects,
+            access,
+          );
+          workspace = filterWorkspaceForRoomMember({
+            access,
+            isReadOnlyOrZeroFolder,
+            rawWorkspace,
+            allowedReadPaths,
+            allowedWritePaths,
+          });
+        }
+
+        const resolvedRuntimeMode = providerRuntimeMode(
+          maxRuntimeMode === undefined
+            ? input.thread.runtimeMode
+            : minRuntimeMode(input.thread.runtimeMode, maxRuntimeMode),
+          supportedRuntimeModes,
+        );
         const untrustedFolder = yield* readUntrustedFolder({
           driver: instance?.driverKind,
           cwd,
           extraRoots: workspace?.extraRoots ?? [],
         });
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode: resolvedRuntimeMode,
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(isReadOnlyOrZeroFolder ? { sandboxPolicy: READ_ONLY_SANDBOX_POLICY } : {}),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...(untrustedFolder === undefined ? {} : { untrustedFolder }),
         });

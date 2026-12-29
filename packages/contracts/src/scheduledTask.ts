@@ -206,10 +206,6 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
 
 const BOT_PAUSED_SKIP = "Bot paused: ";
 
-/** The `lastRunError` of a run skipped because the bots it would wake are paused. */
-export const botPausedSkipReason = (names: ReadonlyArray<string>) =>
-  `${BOT_PAUSED_SKIP}${names.join(", ")}`;
-
 /** The paused bots that made the last run a skip, or null when it has another status or reason. */
 export const pausedBotsOfSkippedRun = (
   task: Pick<ScheduledTask, "lastRunStatus" | "lastRunError">,

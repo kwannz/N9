@@ -3,23 +3,37 @@
 // 不变量：每个房间同一时刻只有一个写者；投递使用确定性 id 与命令回执保证至多重放；暂停或纪元过期后不再唤醒任何成员；摘要或置顶失败不改路由状态；编辑记事只改正文，不新增同文条目。
 import {
   BotId,
+  BotTemplateId,
+  BotTemplateSpec,
+  BotTemplateVersionNumber,
   CommandId,
+  MemberFolderAccess,
   MessageId,
   RoomError,
+  RoomFolderAccessMode,
+  RoomFolderMount,
   RoomId,
+  RoomMemberCapability,
   RoomMemberId,
+  RoomMemberInstanceId,
+  RoomMemberOverrides,
+  RoomMemberStatus,
+  RoomOrchestrationPolicy,
   ThreadId,
+  canonicalJsonDigest,
+  effectiveInstanceFolders,
+  effectiveInstanceFoldersForBoundProject,
+  isSyntheticRoomHostThreadId,
   type RoomAddMemberInput,
   type RoomAskInput,
+  type RoomBindProjectInput,
   type RoomBot,
   type RoomContextOverview,
   type RoomCreateBotInput,
   type RoomCreateInput,
+  type RoomDeleteInput,
   type RoomFolderInput,
-  botPausedSkipReason,
   type RoomListBotsResult,
-  type RoomOpenDirectChatInput,
-  directRoomId,
   type RoomMember,
   RoomMessageAuthor,
   type RoomPendingDelivery,
@@ -28,27 +42,35 @@ import {
   type RoomPostMessageInput,
   type RoomPostMessageResult,
   type RoomRunHeartbeatNowInput,
+  type RoomSetFolderAccessInput,
   type RoomSummary,
   type RoomTellInput,
   type RoomTimeline,
   type RoomToolResult,
   type RoomUpdateBotInput,
   type RoomUpdateMemberHeartbeatInput,
+  type RoomUpdateOrchestrationInput,
   type RoomSummonInput,
   type RoomSummonResult,
+  type RoomWakeMemberInput,
+  RoomWakeMemberResult,
   ModelSelection,
   ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ROOM_DEFAULT_HANDOFF_LIMIT,
   RoomMemberThread,
-  type RuntimeMode,
-  botMayUseFolder,
+  RuntimeMode,
   isRuntimeModeAbove,
   roomFolderIds,
 } from "@n9tools/contracts";
+import { withWorkspaceProviderModels } from "@n9tools/shared/model";
 import { resolveProjectSettings } from "@n9tools/shared/projectSettings";
-import { threadToolOverridesEqual } from "@n9tools/shared/agentTools";
-import { resolveProjectDefaultProviderModelSelection } from "@n9tools/shared/providerSelection";
-import { resolveNewThreadModelSelection } from "@n9tools/shared/usageLimits";
+import {
+  ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+  resolveRoomDefaultModelSelectionResult,
+  validateRoomModelSelection,
+} from "@n9tools/shared/roomModelDefaults";
 import {
   OrchestrationV2ConversationMessage,
   RoomOpenAsk,
@@ -79,13 +101,37 @@ import type * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as KeyedLock from "@n9tools/shared/KeyedLock";
-import type { OrchestrationMessageContext, ThreadToolOverrides } from "@n9tools/contracts";
-import * as ServerConfig from "../config.ts";
+import type { OrchestrationMessageContext } from "@n9tools/contracts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run the real git binary in the project worktree and resolve the fallback bots path.
+// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git.
 import * as NodeChildProcess from "node:child_process";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import {
+  captureThreadStopFence,
+  executeThreadStop,
+  persistThreadStopIntent,
+  roomStopEffectId,
+  ROOM_STOP_WAIT_TIMEOUT_MS,
+  type RoomStopReceipt,
+  type StopReceiptCarrier,
+  type ThreadStopFence,
+  type ThreadStopRecords,
+  withStopReceipt,
+} from "./RoomStop.ts";
+import {
+  DEFAULT_MEMBER_CAPABILITIES,
+  decodePersistedStopFences,
+  executeWithRoomReceipt,
+  executeWithRoomReceiptDetailed,
+  shouldReplayStopIsolatedSessions,
+} from "./RoomMemberService.ts";
+import { authorizeRoomAction } from "./access/RoomManagementGuard.ts";
 import {
   acceptProposal,
   applyAnswer,
@@ -105,7 +151,6 @@ import {
   resolveMemberByName,
   resumeRoom,
   roomDeliveryId,
-  roomDeliveryScope,
   stopRoom,
   type RoomRouteMember,
   type RoomRouteState,
@@ -127,47 +172,53 @@ import {
   isNoReply,
   nextHeartbeatAt,
   ROOM_ASK_DEFAULT_DEADLINE_MS,
+  wakeText,
 } from "./roomHeartbeat.ts";
 import {
-  decodeBotToolOverrides,
-  ensureBotControlTables,
-  mergeBotToolOverrides,
-  readSyncedToolOverrides,
-  saveBotPaused,
-  saveBotToolOverrides,
-  saveSyncedToolOverrides,
-} from "./botControls.ts";
-import { botIdsAboveThread } from "./botRuntimePolicy.ts";
-import { QUEUE_RELEASE_COMMAND, readRestartHeldThreads } from "./restartHeldQueue.ts";
-import {
   appendBotNote,
-  BOT_NOTE_MAX_CHARS,
-  BOT_NOTES_MAX_TOTAL_BYTES,
   deleteBotNote,
   readBotNotes,
+  readInstanceNotePartitions,
 } from "./botNotes.ts";
 import {
-  atomicWriteBotFile,
-  botsDirIn,
-  createN9BotFilesOnDisk,
-  createN9BotFileSyncState,
-  N9_BOT_WORKSPACE_FILE_MAX_BYTES,
-  type N9BotWorkspaceFile,
-  normalizeN9BotNoteText,
-  readN9BotWorkspaceFile,
-  reconcileBotMemoryNotes,
-  resolveDefaultN9BotsRootDir,
-  syncN9BotsFromDisk,
-  updateN9BotFilesOnDisk,
-  withN9BotMetadata,
-  writeN9BotMemoryFile,
-} from "./n9BotFiles.ts";
+  applyMemberOverridesToBaseline,
+  memberThreadRuntimeCeiling,
+  minRuntimeMode,
+  resolveEffectiveMemberConfig,
+  threadAllowsElevatedRuntimeMode,
+  threadRuntimeModeTransition,
+} from "./memberUpgrade.ts";
+import { applyPendingThreadModelSelections } from "./modelPropagation.ts";
+import { makeRoomThreadModeRaise } from "./RoomThreadModeRaise.ts";
+import { RoomWriteLock, makeRoomWriteLock } from "./RoomWriteLock.ts";
+import {
+  collectAndTombstoneRoomDispatchThreads,
+  listActiveRoomDispatchThreads,
+  roomDispatchTombstoneInstanceId,
+} from "./roomDispatchThreads.ts";
+import {
+  IsolatedSessionUnsupportedDriverError,
+  IsolatedTurnSessionPort,
+  type IsolatedTurnSessionPortShape,
+  makeIsolatedTurnSessionPort,
+} from "./round/IsolatedTurnSessionPort.ts";
+import {
+  type RoundActiveMember,
+  type RoundContextMessage,
+  RoomRoundError,
+  makeRoomRoundEngine,
+} from "./round/RoomRoundEngine.ts";
+import { type RoomRoundSnapshot, cancelRoomRoundsInTransaction } from "./round/roomRoundStore.ts";
+import { normalizeN9BotNoteText } from "./n9BotFiles.ts";
+import { QUEUE_RELEASE_COMMAND, readRestartHeldThreads } from "./restartHeldQueue.ts";
 import {
   readMemberSessionCounters,
+  readPendingFreshContext,
   recordDelivery,
   recordRotation,
   rotationDecision,
   saveMemberSessionCounters,
+  setPendingFreshContext,
   type RoomMemberSessionCounters,
 } from "./sessionRotation.ts";
 import {
@@ -210,6 +261,25 @@ import {
 
 const modelSelectionDecode = Schema.decodeUnknownOption(ModelSelection);
 const handoffDecode = Schema.decodeUnknownOption(RoomTellHandoff);
+const templateSpecDecode = Schema.decodeUnknownOption(BotTemplateSpec);
+const overridesDecode = Schema.decodeUnknownOption(RoomMemberOverrides);
+const folderAccessDecode = Schema.decodeUnknownOption(MemberFolderAccess);
+const capabilitiesDecode = Schema.decodeUnknownOption(Schema.Array(RoomMemberCapability));
+const orchestrationDecode = Schema.decodeUnknownOption(RoomOrchestrationPolicy);
+const runtimeModeDecode = Schema.decodeUnknownOption(RuntimeMode);
+const wakeMemberResultDecode = Schema.decodeUnknownOption(RoomWakeMemberResult);
+const WAKE_RECEIPT_PENDING_JSON = JSON.stringify({ __n9WakeReceiptPending: 1 });
+const isPendingWakeReceipt = (raw: string): boolean => {
+  const parsed = parseJson(raw);
+  return (
+    typeof parsed === "object" &&
+    parsed !== null &&
+    (parsed as { readonly __n9WakeReceiptPending?: unknown }).__n9WakeReceiptPending === 1
+  );
+};
+const wakeCommandLock = makeRoomWriteLock();
+
+const ZERO_FOLDER_COMPAT_PROJECT_ID = ProjectId.make("__chat__");
 
 const BOT_NAME = /^[\p{L}\p{N}_-]{1,40}$/u;
 /** `@everyone` addresses the room; a bot with this name could never be addressed individually. */
@@ -218,16 +288,12 @@ const DEFAULT_TIMELINE_LIMIT = 200;
 const RECOVERY_LOOKBACK_MESSAGES = 20;
 
 interface BotRow {
-  readonly bot_id: string;
+  readonly template_id: string;
   readonly name: string;
   readonly name_key: string;
-  readonly persona: string;
-  readonly default_model_json: string;
-  readonly runtime_mode_limit: string;
-  readonly admin: number;
-  /** From bot_controls; null when the bot has no row there. */
-  readonly paused: number | null;
-  readonly tool_overrides_json: string | null;
+  readonly status: string;
+  readonly head_version: number;
+  readonly spec_json: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
@@ -235,31 +301,48 @@ interface BotRow {
 interface RoomRow {
   readonly room_id: string;
   readonly name: string;
-  readonly project_id: string;
-  readonly host_thread_id: string;
-  readonly folders_json: string;
+  readonly host_thread_id: string | null;
+  readonly host_runtime_mode?: string | null;
+  readonly human_name: string;
   readonly reply_policy: string;
   readonly handoff_limit: number;
+  readonly runtime_mode_ceiling: string;
+  readonly orchestration_json: string;
   readonly epoch: number;
+  readonly route_generation: number;
+  readonly metadata_version: number;
   readonly paused: number;
   readonly archived_at: string | null;
+  readonly project_binding: string;
   readonly created_at: string;
   readonly updated_at: string;
 }
 
-interface MemberRow {
+interface RoomFolderRow {
   readonly room_id: string;
-  readonly member_id: string;
-  readonly kind: string;
-  readonly bot_id: string | null;
-  readonly thread_id: string;
-  readonly threads_json: string | null;
-  readonly name: string;
-  readonly bot_name: string | null;
+  readonly project_id: string;
+  readonly access: string;
+  readonly mounted_at: string;
+  readonly sort_order: number;
+}
+
+interface MemberRow {
+  readonly instance_id: string;
+  readonly room_id: string;
+  readonly template_id: string;
+  readonly pinned_version: number;
+  readonly status: string;
+  readonly display_name: string;
+  readonly baseline_json: string;
+  readonly overrides_json: string;
+  readonly folder_access_json: string;
+  readonly capabilities_json: string;
+  readonly current_thread_id: string | null;
+  readonly heartbeat_json: string | null;
   readonly joined_at: string;
   readonly thread_runtime_mode: string | null;
-  /** Absent until F014 adds the column. */
-  readonly heartbeat_json?: string | null;
+  readonly threads_json: string | null;
+  readonly source_bot_id: string | null;
 }
 
 interface SummaryMetaRow {
@@ -270,6 +353,7 @@ interface SummaryMetaRow {
   readonly event_sequence: number;
   readonly created_at: string;
   readonly streaming: number;
+  readonly author_json: string | null;
   readonly packed: string | null;
 }
 
@@ -286,14 +370,6 @@ interface SummaryProjectedMeta {
   readonly author: RoomSummaryMessage["author"];
   readonly handoff?: RoomTellHandoff;
   readonly hasHandoff: boolean;
-}
-
-interface BotNoteRow {
-  readonly note_id: string;
-  readonly bot_id: string;
-  readonly text: string;
-  readonly source: "person" | "bot";
-  readonly created_at: string;
 }
 
 interface RotationRow {
@@ -354,7 +430,9 @@ type DeliveryPlacement =
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
       readonly runtimeMode: RuntimeMode;
-      /** Missing from room_member_threads (new thread, or a row older than per-folder threads). */
+      readonly bindingKind: "mounted" | "scratch";
+      readonly scratchDir: string | null;
+      /** Missing from room_instance_threads (new thread, or a row older than per-folder threads). */
       readonly record: boolean;
       readonly create: {
         readonly title: string;
@@ -423,19 +501,9 @@ function json(value: unknown): string {
   return JSON.stringify(value);
 }
 
-const projectIdArray = Schema.decodeUnknownOption(Schema.Array(ProjectId)) as UnknownDecoder<
-  ReadonlyArray<ProjectId>
->;
 const memberThreadArray = Schema.decodeUnknownOption(
   Schema.Array(RoomMemberThread),
 ) as UnknownDecoder<ReadonlyArray<RoomMemberThread>>;
-
-/** The home folder always leads, even if a hand-edited row dropped it. */
-function decodeFolders(raw: string, home: string): ReadonlyArray<ProjectId> {
-  const homeId = ProjectId.make(home);
-  const stored = Option.getOrElse(projectIdArray(parseJson(raw)), () => []);
-  return [homeId, ...stored.filter((folder) => folder !== homeId)];
-}
 
 function decodeMemberThreads(raw: string | null): ReadonlyArray<RoomMemberThread> {
   if (raw === null) return [];
@@ -466,6 +534,9 @@ function decodeRecord(
 
 const heartbeatDecode = Schema.decodeUnknownOption(RoomMemberHeartbeat);
 const messageAuthorDecode = Schema.decodeUnknownOption(RoomMessageAuthor);
+const baselineSpecJsonDecode = Schema.decodeOption(Schema.fromJsonString(BotTemplateSpec));
+const memberOverridesJsonDecode = Schema.decodeOption(Schema.fromJsonString(RoomMemberOverrides));
+const memberFolderAccessJsonDecode = Schema.decodeOption(Schema.fromJsonString(MemberFolderAccess));
 
 /** A status post is a short note, about as long as a bot note. */
 const ROOM_POST_MAX_LENGTH = 2_000;
@@ -480,13 +551,6 @@ const isoAfter = (iso: string, ms: number): string =>
 
 /** Heartbeat slots follow the server's own wall clock. */
 const serverLocal = (now: DateTime.DateTime) => DateTime.setZone(now, DateTime.zoneMakeLocal());
-
-function decodeModelSelection(raw: string): ModelSelection {
-  const parsed = parseJson(raw);
-  const decoded = parsed === undefined ? Option.none() : modelSelectionDecode(parsed);
-  if (Option.isNone(decoded)) throw new Error("Stored bot model selection is unreadable.");
-  return decoded.value;
-}
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 
@@ -511,60 +575,44 @@ export interface RoomRunTerminalObservation {
   readonly type: "run_terminal";
   readonly threadId: ThreadId;
   readonly runId?: string | null;
+  readonly status?: string;
 }
 
 export interface RoomServiceShape {
   readonly listBots: () => Effect.Effect<RoomListBotsResult, RoomError>;
   readonly createBot: (input: RoomCreateBotInput) => Effect.Effect<RoomBot, RoomError>;
   readonly updateBot: (input: RoomUpdateBotInput) => Effect.Effect<RoomBot, RoomError>;
-  readonly setBotPaused: (input: {
-    readonly botId: BotId;
-    readonly paused: boolean;
-  }) => Effect.Effect<RoomBot, RoomError>;
-  readonly setBotToolOverrides: (input: {
-    readonly botId: BotId;
-    readonly toolOverrides: ThreadToolOverrides;
-  }) => Effect.Effect<RoomBot, RoomError>;
-  /**
-   * Runs `send`, which starts a run in this thread outside a room. A bot member's thread refuses
-   * with `paused` while the bot is paused and, unless `joinRunning`, with `conflict` while it is
-   * busy: a run queued there would start later without the pause check. Any other thread just sends.
-   */
-  readonly startInMemberThread: <A, E, R>(input: {
-    readonly threadId: ThreadId;
-    /** For a message that may steer the bot's running turn. */
-    readonly joinRunning?: boolean;
-    readonly send: Effect.Effect<A, E, R>;
-  }) => Effect.Effect<A, E | RoomError, R>;
-  /** Why a timed post would only pile up: every bot it would wake is paused. Null when one is not. */
-  readonly pausedRecipientsReason: (input: {
-    readonly roomId: RoomId;
-    readonly text: string;
-  }) => Effect.Effect<string | null, RoomError>;
   readonly createRoom: (input: RoomCreateInput) => Effect.Effect<RoomSummary, RoomError>;
-  /** One room per project and bot, whatever calls at once: made, restored or refilled as needed. */
-  readonly openDirectChat: (
-    input: RoomOpenDirectChatInput,
-  ) => Effect.Effect<RoomSummary, RoomError>;
   readonly listRooms: () => Effect.Effect<ReadonlyArray<RoomSummary>, RoomError>;
   readonly getRoom: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
   readonly addMember: (input: RoomAddMemberInput) => Effect.Effect<RoomSummary, RoomError>;
-  /** Lets the room's non-admin bots work in one more project folder. */
+  /** Converts a legacy 0/1/N-folder room into a single-project bound room. */
+  readonly bindProject: (input: RoomBindProjectInput) => Effect.Effect<RoomSummary, RoomError>;
+  /** Always refused: a room belongs to one project; legacy rooms use bindProject instead. */
   readonly addFolder: (input: RoomFolderInput) => Effect.Effect<RoomSummary, RoomError>;
-  /** The home folder stays; a folder with queued work is refused until the room drains. */
+  /** Always refused for the same reason as addFolder. */
   readonly removeFolder: (input: RoomFolderInput) => Effect.Effect<RoomSummary, RoomError>;
+  readonly setFolderAccess: (
+    input: RoomSetFolderAccessInput,
+  ) => Effect.Effect<RoomSummary, RoomError>;
+  readonly updateOrchestration: (
+    input: RoomUpdateOrchestrationInput,
+  ) => Effect.Effect<RoomSummary, RoomError>;
   readonly summon: (input: RoomSummonInput) => Effect.Effect<RoomSummonResult, RoomError>;
   readonly removeMember: (
     input: import("@n9tools/contracts").RoomRemoveMemberInput,
-  ) => Effect.Effect<RoomSummary, RoomError>;
+  ) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
   readonly postHumanMessage: (
     input: RoomPostMessageInput,
   ) => Effect.Effect<RoomPostMessageResult, RoomError>;
-  readonly stop: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly stop: (roomId: RoomId) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
+  readonly stopWithReceipt: (roomId: RoomId) => Effect.Effect<RoomStopReceipt, RoomError>;
   readonly resume: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
-  readonly archive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
+  readonly archive: (roomId: RoomId) => Effect.Effect<StopReceiptCarrier<RoomSummary>, RoomError>;
   readonly unarchive: (roomId: RoomId) => Effect.Effect<RoomSummary, RoomError>;
-  readonly deleteRoom: (roomId: RoomId) => Effect.Effect<{ readonly roomId: RoomId }, RoomError>;
+  readonly deleteRoom: (
+    input: RoomId | RoomDeleteInput,
+  ) => Effect.Effect<StopReceiptCarrier<{ readonly roomId: RoomId }>, RoomError>;
   readonly acceptPending: (
     input: import("@n9tools/contracts").RoomAcceptPendingInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
@@ -619,25 +667,6 @@ export interface RoomServiceShape {
     readonly botId: BotId;
     readonly noteId: string;
   }) => Effect.Effect<boolean, RoomError>;
-  readonly replaceBotNotes: (input: {
-    readonly botId: BotId;
-    readonly texts: ReadonlyArray<string>;
-  }) => Effect.Effect<ReadonlyArray<RoomBotNote>, RoomError>;
-  /** A file in the bot's own folder, or null when it is missing or not a plain text file. */
-  readonly readBotFile: (input: {
-    readonly botId: BotId;
-    readonly fileName: N9BotWorkspaceFile;
-  }) => Effect.Effect<string | null, RoomError>;
-  readonly writeBotFile: (input: {
-    readonly botId: BotId;
-    readonly fileName: N9BotWorkspaceFile;
-    readonly content: string;
-  }) => Effect.Effect<void, RoomError>;
-  /** Every bot member of an open room with its live status. */
-  readonly listBotMembers: () => Effect.Effect<
-    ReadonlyArray<{ readonly summary: RoomSummary; readonly member: RoomMember }>,
-    RoomError
-  >;
   readonly observeMemberMessage: (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) => Effect.Effect<void, RoomError>;
@@ -649,12 +678,23 @@ export interface RoomServiceShape {
   readonly runHeartbeatNow: (
     input: RoomRunHeartbeatNowInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
+  /** Starts one wake turn in the member's thread, creating that thread when it has none yet. */
+  readonly wakeMember: (
+    input: RoomWakeMemberInput,
+  ) => Effect.Effect<RoomWakeMemberResult, RoomError>;
   /** A bot's status update on the timeline. It wakes nobody and is allowed while stopped. */
   readonly post: (input: {
     readonly room: string;
     readonly text: string;
     readonly threadId: ThreadId;
   }) => Effect.Effect<{ readonly roomId: RoomId; readonly messageId: MessageId }, RoomError>;
+  /** Read-only Wave 1 group-engine active/needs_user round snapshot for this room. */
+  readonly getActiveRound: (roomId: RoomId) => Effect.Effect<RoomRoundSnapshot | null, RoomError>;
+  /** Read-only Wave 1 group-engine round history for this room. */
+  readonly listRounds: (
+    roomId: RoomId,
+    limit?: number,
+  ) => Effect.Effect<ReadonlyArray<RoomRoundSnapshot>, RoomError>;
   /** Due heartbeats and ask deadlines in running rooms; a shared scheduler calls it every tick. */
   readonly runDueWork: () => Effect.Effect<void, RoomError>;
   readonly start: () => Effect.Effect<void, RoomError, Scope.Scope>;
@@ -668,9 +708,71 @@ const fail = (code: RoomErrorCode, message: string) =>
   Effect.fail(new RoomError({ code, message }));
 
 const isRoomError = Schema.is(RoomError);
+const DELIVERY_MARKER_READ_FAILURE_MESSAGE =
+  "The room store could not read a room delivery marker.";
+const isDeliveryMarkerReadFailure = (cause: Cause.Cause<unknown>): boolean => {
+  const failure = Cause.findErrorOption(cause);
+  if (Option.isNone(failure)) return false;
+  const value = failure.value;
+  return isRoomError(value) && value.message === DELIVERY_MARKER_READ_FAILURE_MESSAGE;
+};
 
 const toRoomError = (operation: string) => (_cause: unknown) =>
   new RoomError({ code: "internal", message: `The room store could not ${operation}.` });
+
+const errorTag = (cause: unknown): string | undefined =>
+  typeof cause === "object" && cause !== null && "_tag" in cause
+    ? String((cause as { readonly _tag?: unknown })._tag)
+    : undefined;
+
+const causeMessage = (cause: unknown): string => {
+  if (cause instanceof Error) return cause.message;
+  if (typeof cause === "string") return cause;
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    const message = (cause as { readonly message?: unknown }).message;
+    if (typeof message === "string") return message;
+  }
+  return String(cause);
+};
+
+const nestedCause = (cause: unknown): unknown => {
+  if (typeof cause !== "object" || cause === null || !("cause" in cause)) return undefined;
+  const nested = (cause as { readonly cause?: unknown }).cause;
+  return nested === cause ? undefined : nested;
+};
+
+const findThreadNotFound = (cause: unknown, depth = 0): string | null => {
+  if (depth > 8) return null;
+  if (errorTag(cause) === "ProjectionStoreThreadNotFoundError") {
+    return causeMessage(cause);
+  }
+  const nested = nestedCause(cause);
+  return nested === undefined ? null : findThreadNotFound(nested, depth + 1);
+};
+
+const formatCauseChain = (cause: unknown, depth = 0): string => {
+  if (depth > 8) return "";
+  const message = causeMessage(cause).trim();
+  const nested = nestedCause(cause);
+  const nestedText = nested === undefined ? "" : formatCauseChain(nested, depth + 1);
+  if (nestedText.length === 0) return message;
+  return message.length === 0 ? nestedText : `${message} (${nestedText})`;
+};
+
+const threadRecordCheckError = (threadId: ThreadId) => (cause: unknown) => {
+  const missingReason = findThreadNotFound(cause);
+  if (missingReason !== null) {
+    return new RoomError({
+      code: "invalid_request",
+      message: `The room references thread ${threadId}, which no longer exists (${missingReason}). Delete the room or repair the missing thread before binding this legacy room to a project.`,
+    });
+  }
+  const detail = formatCauseChain(cause);
+  return new RoomError({
+    code: "internal",
+    message: `The room store could not check active work on thread ${threadId}: ${detail.length > 0 ? detail : String(cause)}`,
+  });
+};
 
 /** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */
 const handoffText = (handoff: RoomTellHandoff): string =>
@@ -695,15 +797,579 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const maybeManagedFolders = yield* Effect.serviceOption(
+    ManagedProjectFolders.ManagedProjectFolders,
+  );
+  const maybeProviderSessions = yield* Effect.serviceOption(
+    ProviderSessionManager.ProviderSessionManagerV2,
+  );
+  const maybeMcpRegistry = yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry);
+  const maybeMcpGateway = yield* Effect.serviceOption(McpGateway.McpGateway);
+  const maybeIsolatedSessions = yield* Effect.serviceOption(IsolatedTurnSessionPort);
+  const maybeAdapterRegistry = yield* Effect.serviceOption(
+    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+  );
+  const isolatedSessions: IsolatedTurnSessionPortShape = Option.isSome(maybeIsolatedSessions)
+    ? maybeIsolatedSessions.value
+    : Option.isSome(maybeAdapterRegistry)
+      ? yield* makeIsolatedTurnSessionPort(maybeAdapterRegistry.value)
+      : {
+          runIsolatedTurn: (request) =>
+            Effect.fail(
+              new IsolatedSessionUnsupportedDriverError({
+                driver: ProviderDriverKind.make(request.modelSelection.instanceId),
+                instanceId: request.modelSelection.instanceId,
+                detail:
+                  "IsolatedTurnSessionPort is not configured with a certified provider adapter.",
+              }),
+            ),
+          stopSessionsForRoom: () => Effect.succeed([]),
+        };
+  const roomWriteLock = Option.getOrElse(yield* Effect.serviceOption(RoomWriteLock), () =>
+    makeRoomWriteLock(),
+  );
+  const threadModeRaise = yield* makeRoomThreadModeRaise(serverSettings);
   const random = yield* SecureRandom.SecureRandom;
   const locks = yield* KeyedLock.make<string>();
   const serviceScope = yield* Effect.scope;
-  const botsRootDir = options.botsRootDir;
-  const n9Files = createN9BotFileSyncState();
   // 不合格的移交单按（房间，线程）计纠正次数；进程内足够，条数有界。
   const tellCorrections = new Map<string, number>();
   const pendingSessionRotations = new Set<string>();
   const sessionKeyOf = (roomId: string, memberId: string): string => `${roomId}\u0000${memberId}`;
+
+  const isPendingSyntheticThreadId = (threadId: ThreadId | string): boolean =>
+    (threadId as string).startsWith("pending:");
+
+  const authorizeAction = (action: import("@n9tools/contracts").RoomActionName) =>
+    authorizeRoomAction(action).pipe(
+      Effect.mapError((err) => new RoomError({ code: "forbidden", message: err.message })),
+    );
+
+  const captureRoomThreadFences = Effect.fn("RoomService.captureRoomThreadFences")(function* (
+    roomId: RoomId,
+    epoch: number,
+    routeGeneration: number,
+    threadIds: ReadonlyArray<string>,
+  ) {
+    const fences: Array<ThreadStopFence> = [];
+    const seen = new Set<string>();
+    for (const rawId of threadIds) {
+      if (isPendingSyntheticThreadId(rawId) || seen.has(rawId)) continue;
+      seen.add(rawId);
+      const threadId = ThreadId.make(rawId);
+      const read = yield* threads
+        .getThreadRecords(threadId, ["runs", "providerThreads", "providerTurns"])
+        .pipe(
+          Effect.map((records) => ({ records, captureUnknown: false as const })),
+          Effect.catchCause(() => Effect.succeed({ records: null, captureUnknown: true as const })),
+        );
+      fences.push(
+        captureThreadStopFence({
+          threadId,
+          records: read.records as unknown as ThreadStopRecords,
+          captureUnknown: read.captureUnknown,
+          roomId,
+          epoch,
+          routeGeneration,
+        }),
+      );
+    }
+    return fences;
+  });
+
+  const persistRoomStopFences = Effect.fn("RoomService.persistRoomStopFences")(function* (
+    fences: ReadonlyArray<ThreadStopFence>,
+    nowIso: string,
+    reason: string | undefined,
+  ) {
+    for (const fence of fences) {
+      yield* persistThreadStopIntent(sql, fence, {
+        stopDelegatedTasks: true,
+        reason,
+        nowIso,
+        forceAfterMs: options.stopWaitTimeoutMs,
+      }).pipe(Effect.mapError((cause) => toRoomError("persist room stop intent")(cause)));
+    }
+  });
+
+  const executeRoomStopFences = Effect.fn("RoomService.executeRoomStopFences")(function* (
+    roomId: RoomId,
+    fences: ReadonlyArray<ThreadStopFence>,
+    reason: string | undefined,
+    optionsOverride?: { readonly stopIsolatedSessions?: boolean },
+  ) {
+    const providerSessions = Option.getOrUndefined(
+      Option.isSome(maybeProviderSessions)
+        ? maybeProviderSessions
+        : yield* Effect.serviceOption(ProviderSessionManager.ProviderSessionManagerV2),
+    );
+    const mcpRegistry = Option.getOrUndefined(
+      Option.isSome(maybeMcpRegistry)
+        ? maybeMcpRegistry
+        : yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+    );
+    const gateway = Option.getOrUndefined(
+      Option.isSome(maybeMcpGateway)
+        ? maybeMcpGateway
+        : yield* Effect.serviceOption(McpGateway.McpGateway),
+    );
+    const confirmedIsolatedSessions =
+      optionsOverride?.stopIsolatedSessions === true
+        ? yield* isolatedSessions.stopSessionsForRoom(roomId).pipe(Effect.orElseSucceed(() => []))
+        : [];
+    const confirmedThreads: Array<ThreadId> = [];
+    const unconfirmed: Array<ThreadId> = [];
+    for (const fence of fences) {
+      const outcome = yield* executeThreadStop({
+        fence,
+        effectId: roomStopEffectId(fence),
+        threads,
+        providerSessions,
+        mcpRegistry,
+        gateway,
+        stopDelegatedTasks: true,
+        reason,
+        waitTimeoutMs: options.stopWaitTimeoutMs,
+      }).pipe(
+        Effect.catchCause(() =>
+          Effect.succeed({ status: "unconfirmed" as const, forced: false } as const),
+        ),
+      );
+      if (
+        outcome.status === "terminal" ||
+        outcome.status === "stopped" ||
+        outcome.status === "forced"
+      ) {
+        confirmedThreads.push(fence.threadId);
+      } else {
+        unconfirmed.push(fence.threadId);
+      }
+    }
+    return {
+      roomId,
+      confirmedThreads,
+      confirmedIsolatedSessions,
+      unconfirmed,
+    } satisfies RoomStopReceipt;
+  });
+
+  const threadShell = (threadId: ThreadId) =>
+    threads.getThreadShell(threadId).pipe(
+      Effect.mapError(toRoomError("read a member thread")),
+      Effect.orElseSucceed(() => null),
+    );
+
+  const readHostThreadRuntimeMode = Effect.fn("RoomService.readHostThreadRuntimeMode")(function* (
+    roomId: RoomId,
+  ) {
+    const rows = yield* sql<{
+      readonly host_thread_id: string | null;
+      readonly host_runtime_mode: string | null;
+    }>`
+        SELECT r.host_thread_id, pt.runtime_mode AS host_runtime_mode
+        FROM rooms r
+        LEFT JOIN orchestration_v2_projection_threads pt
+          ON pt.thread_id = r.host_thread_id AND pt.deleted_at IS NULL
+        WHERE r.room_id = ${roomId}
+        LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    const row = rows[0];
+    const hostShell = row?.host_thread_id
+      ? yield* threadShell(ThreadId.make(row.host_thread_id))
+      : null;
+    if (hostShell !== null && hostShell.deletedAt === null) return hostShell.runtimeMode;
+    return Option.getOrElse(runtimeModeDecode(row?.host_runtime_mode ?? ""), () => {
+      return "approval-required" as const;
+    });
+  });
+
+  const readRoomRuntimeBounds = Effect.fn("RoomService.readRoomRuntimeBounds")(function* (
+    roomId: RoomId,
+  ) {
+    return {
+      hostThreadRuntimeMode: yield* readHostThreadRuntimeMode(roomId),
+      orgCeiling: serverSettings.managedPolicy?.limits?.maxRuntimeMode,
+    };
+  });
+
+  const clampRoomThreadsToCeiling = Effect.fn("RoomService.clampRoomThreadsToCeiling")(function* (
+    roomId: RoomId,
+    ceiling: RuntimeMode,
+    onlyProjectId?: ProjectId,
+  ) {
+    const activeThreads =
+      onlyProjectId === undefined
+        ? yield* sql<{ readonly thread_id: string }>`
+            SELECT rit.thread_id
+            FROM room_instance_threads rit
+            JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+            WHERE rit.room_id = ${roomId}
+              AND rit.binding_status = 'active'
+              AND rmi.status <> 'removed'
+          `.pipe(Effect.orElseSucceed(() => []))
+        : yield* sql<{ readonly thread_id: string }>`
+            SELECT rit.thread_id
+            FROM room_instance_threads rit
+            JOIN room_member_instances rmi ON rmi.instance_id = rit.instance_id
+            WHERE rit.room_id = ${roomId}
+              AND rit.project_id = ${onlyProjectId}
+              AND rit.binding_status = 'active'
+              AND rmi.status <> 'removed'
+          `.pipe(Effect.orElseSucceed(() => []));
+    const dispatchThreads = yield* (
+      onlyProjectId === undefined
+        ? sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_dispatch_attempts
+            WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+          `
+        : sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_dispatch_attempts
+            WHERE room_id = ${roomId}
+              AND project_id = ${onlyProjectId}
+              AND thread_id IS NOT NULL
+              AND live = 1
+          `
+    ).pipe(Effect.orElseSucceed(() => []));
+    const threadIds = [
+      ...new Set([
+        ...activeThreads.map((row) => ThreadId.make(row.thread_id)),
+        ...dispatchThreads.map((row) => ThreadId.make(row.thread_id)),
+      ]),
+    ];
+    for (const threadId of threadIds) {
+      const records = yield* threads.getThreadRecords(threadId, []).pipe(Effect.option);
+      if (Option.isNone(records)) continue;
+      const target = threadRuntimeModeTransition({
+        currentRuntimeMode: records.value.thread.runtimeMode,
+        previousCeiling: ceiling,
+        nextCeiling: ceiling,
+        elevated: true,
+      });
+      if (target === null) continue;
+      yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(`room-clamp:${threadId}:${target}:${yield* random.uuidV4()}`),
+          threadId,
+          runtimeMode: target,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Room thread runtime mode clamp failed.", {
+              threadId,
+              target,
+              cause,
+            }),
+          ),
+        );
+    }
+  });
+
+  const syncRoomThreadRuntimeModes = Effect.fn("RoomService.syncRoomThreadRuntimeModes")(function* (
+    roomId: RoomId,
+    previousRoomCeiling: RuntimeMode,
+    nextRoomCeiling: RuntimeMode,
+  ) {
+    const roomRows = yield* sql<{
+      readonly project_binding: string;
+      readonly archived_at: string | null;
+    }>`
+        SELECT project_binding, archived_at FROM rooms WHERE room_id = ${roomId} LIMIT 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    const roomRow = roomRows[0];
+    if (
+      roomRow === undefined ||
+      roomRow.project_binding !== "project" ||
+      roomRow.archived_at !== null
+    ) {
+      return;
+    }
+    const bounds = yield* readRoomRuntimeBounds(roomId);
+    const boundedPreviousRoomCeiling = memberThreadRuntimeCeiling(
+      previousRoomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
+    const boundedNextRoomCeiling = memberThreadRuntimeCeiling(
+      nextRoomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
+    const folderRows = yield* sql<{
+      readonly project_id: string;
+      readonly access: string;
+    }>`
+        SELECT project_id, access FROM room_folders
+        WHERE room_id = ${roomId}
+        ORDER BY sort_order ASC, project_id ASC
+      `.pipe(Effect.orElseSucceed(() => []));
+    const mounts = folderRows.map((row) => ({
+      projectId: ProjectId.make(row.project_id),
+      access: row.access === "read-only" ? ("read-only" as const) : ("read-write" as const),
+    }));
+    const boundProjectId = mounts[0]?.projectId ?? null;
+    const memberRows = yield* sql<{
+      readonly thread_id: string;
+      readonly project_id: string;
+      readonly binding_kind: string;
+      readonly baseline_json: string;
+      readonly overrides_json: string;
+      readonly folder_access_json: string;
+    }>`
+        SELECT rit.thread_id, rit.project_id, rit.binding_kind,
+               rmi.baseline_json, rmi.overrides_json, rmi.folder_access_json
+        FROM room_instance_threads rit
+        JOIN room_member_instances rmi
+          ON rmi.room_id = rit.room_id AND rmi.instance_id = rit.instance_id
+        WHERE rit.room_id = ${roomId}
+          AND rit.binding_status = 'active'
+          AND rmi.status = 'active'
+      `.pipe(Effect.orElseSucceed(() => []));
+    const planned = new Map<
+      string,
+      {
+        readonly threadId: ThreadId;
+        readonly previousCeiling: RuntimeMode;
+        readonly nextCeiling: RuntimeMode;
+        readonly elevated: boolean;
+      }
+    >();
+    for (const row of memberRows) {
+      if (row.thread_id.startsWith("pending:")) continue;
+      const baseline = baselineSpecJsonDecode(row.baseline_json);
+      const overrides = memberOverridesJsonDecode(row.overrides_json);
+      if (Option.isNone(baseline) || Option.isNone(overrides)) continue;
+      const folderAccess = Option.getOrElse(
+        memberFolderAccessJsonDecode(row.folder_access_json),
+        (): MemberFolderAccess => ({ kind: "none" }),
+      );
+      const effectiveFolders =
+        boundProjectId === null
+          ? effectiveInstanceFolders(mounts, folderAccess)
+          : effectiveInstanceFoldersForBoundProject(mounts, folderAccess, boundProjectId);
+      const allowedByProject = new Map(
+        effectiveFolders.map((entry) => [String(entry.projectId), entry.access]),
+      );
+      const elevated = threadAllowsElevatedRuntimeMode(
+        row.binding_kind,
+        allowedByProject.get(row.project_id),
+      );
+      const previousCeiling = resolveEffectiveMemberConfig(
+        baseline.value,
+        overrides.value,
+        boundedPreviousRoomCeiling,
+      ).effectiveRuntimeModeLimit;
+      const nextCeiling = resolveEffectiveMemberConfig(
+        baseline.value,
+        overrides.value,
+        boundedNextRoomCeiling,
+      ).effectiveRuntimeModeLimit;
+      planned.set(row.thread_id, {
+        threadId: ThreadId.make(row.thread_id),
+        previousCeiling,
+        nextCeiling,
+        elevated,
+      });
+    }
+    const dispatchRows = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM room_dispatch_attempts
+        WHERE room_id = ${roomId} AND thread_id IS NOT NULL AND live = 1
+      `.pipe(Effect.orElseSucceed(() => []));
+    for (const row of dispatchRows) {
+      if (planned.has(row.thread_id) || row.thread_id.startsWith("pending:")) continue;
+      planned.set(row.thread_id, {
+        threadId: ThreadId.make(row.thread_id),
+        previousCeiling: boundedNextRoomCeiling,
+        nextCeiling: boundedNextRoomCeiling,
+        elevated: true,
+      });
+    }
+    for (const plan of planned.values()) {
+      const records = yield* threads.getThreadRecords(plan.threadId, []).pipe(Effect.option);
+      if (Option.isNone(records)) continue;
+      const target = threadRuntimeModeTransition({
+        currentRuntimeMode: records.value.thread.runtimeMode,
+        previousCeiling: plan.previousCeiling,
+        nextCeiling: plan.nextCeiling,
+        elevated: plan.elevated,
+      });
+      if (target === null) continue;
+      yield* threads
+        .dispatch({
+          type: "thread.runtime-mode.set",
+          commandId: CommandId.make(
+            `room-clamp:${plan.threadId}:${target}:${yield* random.uuidV4()}`,
+          ),
+          threadId: plan.threadId,
+          runtimeMode: target,
+        })
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Room thread runtime mode clamp failed.", {
+              threadId: plan.threadId,
+              target,
+              cause,
+            }).pipe(
+              Effect.andThen(
+                threadModeRaise.refused({
+                  threadId: plan.threadId,
+                  mode: records.value.thread.runtimeMode,
+                  target,
+                }),
+              ),
+            ),
+          ),
+        );
+    }
+  });
+
+  /** Resolves pinned effective config from room_member_instances.(baseline_json, overrides_json) + room ceiling; never reads active template head. */
+  const loadInstanceEffectiveConfig = Effect.fn("RoomService.loadInstanceEffectiveConfig")(
+    function* (
+      roomId: RoomId,
+      instanceId: string,
+      roomCeiling: RuntimeMode,
+      bounds?: {
+        readonly hostThreadRuntimeMode?: RuntimeMode | undefined;
+        readonly orgCeiling?: RuntimeMode | undefined;
+      },
+    ) {
+      const rows = yield* sql<{
+        readonly baseline_json: string;
+        readonly overrides_json: string;
+        readonly folder_access_json: string;
+      }>`
+        SELECT baseline_json, overrides_json, folder_access_json
+        FROM room_member_instances
+        WHERE room_id = ${roomId} AND instance_id = ${instanceId}
+        LIMIT 1
+      `.pipe(Effect.mapError(toRoomError("read member instance config")));
+      const row = rows[0];
+      if (row === undefined) return null;
+      const parsedSpec = baselineSpecJsonDecode(row.baseline_json);
+      if (Option.isNone(parsedSpec)) return null;
+      const overrides = Option.getOrElse(
+        memberOverridesJsonDecode(row.overrides_json),
+        (): RoomMemberOverrides => ({}),
+      );
+      const folderAccess = Option.getOrElse(
+        memberFolderAccessJsonDecode(row.folder_access_json),
+        (): MemberFolderAccess => ({ kind: "none" }),
+      );
+      const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+        roomCeiling,
+        bounds?.hostThreadRuntimeMode,
+        bounds?.orgCeiling,
+      );
+      return {
+        effective: resolveEffectiveMemberConfig(parsedSpec.value, overrides, effectiveRoomCeiling),
+        folderAccess,
+      };
+    },
+  );
+
+  const validateRoomModelForProject = Effect.fn("RoomService.validateRoomModelForProject")(
+    function* (projectId: ProjectId, selection: ModelSelection | null) {
+      const rows = yield* sql<{ readonly workspace_root: string }>`
+        SELECT workspace_root FROM projection_projects
+        WHERE project_id = ${projectId} AND deleted_at IS NULL
+        LIMIT 1
+      `.pipe(Effect.mapError(toRoomError("read a project")));
+      const project = rows[0];
+      if (project === undefined) {
+        return yield* fail("not_found", "That project folder was not found.");
+      }
+      const settings = yield* serverSettings.getSettings.pipe(
+        Effect.mapError(toRoomError("read settings")),
+      );
+      const rawProviders = yield* providerRegistry.getProviders;
+      const providers = withWorkspaceProviderModels(rawProviders, project.workspace_root);
+      const check = validateRoomModelSelection({
+        selection,
+        settings,
+        providers,
+        projectId,
+        workspaceRoot: project.workspace_root,
+        allowProjectEnabled: true,
+      });
+      if (!check.ok || check.normalizedSelection === null) {
+        const issue = check.issue ?? {
+          code: "default_model_missing",
+          message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+        };
+        return yield* fail(issue.code, issue.message);
+      }
+      return check.normalizedSelection;
+    },
+  );
+
+  const validateGlobalRoomModel = Effect.fn("RoomService.validateGlobalRoomModel")(function* (
+    selection: ModelSelection | null,
+  ) {
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(toRoomError("read settings")),
+    );
+    const providers = yield* providerRegistry.getProviders;
+    const check = validateRoomModelSelection({
+      selection,
+      settings,
+      providers,
+      projectId: null,
+      allowProjectEnabled: true,
+    });
+    if (!check.ok || check.normalizedSelection === null) {
+      const issue = check.issue ?? {
+        code: "default_model_missing",
+        message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+      };
+      return yield* fail(issue.code, issue.message);
+    }
+    return check.normalizedSelection;
+  });
+
+  const allocateZeroFolderScratch = Effect.fn("RoomService.allocateZeroFolderScratch")(function* (
+    _roomId: RoomId,
+    threadId: ThreadId,
+    label: string,
+  ) {
+    if (Option.isNone(maybeManagedFolders)) {
+      return yield* fail(
+        "internal",
+        "ManagedProjectFolders is unavailable; cannot allocate an isolated zero-folder scratch directory.",
+      );
+    }
+    const ensured = yield* maybeManagedFolders.value.ensureScratchProject.pipe(
+      Effect.mapError(
+        (err) =>
+          new RoomError({
+            code: "internal",
+            message: `Failed to ensure zero-folder scratch project: ${err.message}`,
+          }),
+      ),
+    );
+    const scratchProjectId = ensured.projectId;
+    const folderOpt = yield* maybeManagedFolders.value
+      .folderForThread({ projectId: scratchProjectId, threadId, text: label })
+      .pipe(
+        Effect.mapError(
+          (err) =>
+            new RoomError({
+              code: "internal",
+              message: `Failed to allocate isolated scratch directory for thread ${threadId}: ${err.message}`,
+            }),
+        ),
+      );
+    if (Option.isNone(folderOpt) || folderOpt.value.trim().length === 0) {
+      return yield* fail(
+        "internal",
+        `Failed to allocate isolated scratch directory for thread ${threadId}.`,
+      );
+    }
+    return {
+      projectId: scratchProjectId,
+      scratchDir: folderOpt.value.trim(),
+    };
+  });
   const countTellCorrection = (key: string): number => {
     const corrections = (tellCorrections.get(key) ?? 0) + 1;
     tellCorrections.set(key, corrections);
@@ -761,98 +1427,135 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return outcome !== "missing";
   });
 
-  yield* ensureBotControlTables.pipe(Effect.mapError(toRoomError("prepare bot controls")));
-
   const archivedFailure = fail("invalid_request", "The room is archived. Restore it first.");
   const lockRoom = <A, E, R>(roomId: string, effect: Effect.Effect<A, E, R>) =>
-    locks.withLock(`room:${roomId}`, effect);
+    roomWriteLock.withRoomWrite(roomId, effect);
   const lockBots = <A, E, R>(effect: Effect.Effect<A, E, R>) => locks.withLock("bots", effect);
-  /**
-   * Covers a bot's pause, mode limit and switches from the check to the run's start, so a change
-   * that returned is seen by every later start. Taken last, after "bots" or a room, never before.
-   */
-  const lockBotRuns = <A, E, R>(botId: BotId, effect: Effect.Effect<A, E, R>) =>
-    locks.withLock(`bot-runs:${botId}`, effect);
   // Repositories in this folder declare SqlClient so they stay testable; the service supplies it.
   const provideSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
     effect.pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
-  const syncBotsFromDisk = Effect.fn("RoomService.syncN9BotsFromDisk")(function* () {
-    if (botsRootDir === null) return;
-    const now = yield* nowIso;
-    yield* provideSql(syncN9BotsFromDisk({ botsRootDir, state: n9Files, now })).pipe(
-      Effect.mapError(toRoomError("sync N9 bots from disk")),
-    );
-  });
-
-  const syncBotNotesToDisk = Effect.fn("RoomService.syncBotNotesToDisk")(function* (botId: BotId) {
-    if (botsRootDir === null) return;
-    const metadata = n9Files.metadata.get(botId);
-    if (metadata === undefined) return;
-    const notes = yield* provideSql(readBotNotes({ botId })).pipe(
-      Effect.mapError(toRoomError("read bot notes for disk sync")),
-    );
-    yield* writeN9BotMemoryFile({
-      botsRootDir,
-      state: n9Files,
-      sourceDir: metadata.sourceDir,
-      notesNewestFirst: notes.toReversed().map((note) => note.text),
-    });
-  });
-
-  const selectBots = sql`
-    SELECT b.*, c.paused, c.tool_overrides_json
-    FROM bots b LEFT JOIN bot_controls c ON c.bot_id = b.bot_id
-  `;
   const readBotRow = (botId: string) =>
-    sql<BotRow>`${selectBots} WHERE b.bot_id = ${botId}`.pipe(
-      Effect.mapError(toRoomError("read a bot")),
+    sql<BotRow>`
+      SELECT
+        t.template_id,
+        t.name,
+        t.name_key,
+        t.status,
+        t.head_version,
+        v.spec_json,
+        t.created_at,
+        t.updated_at
+      FROM bot_templates t
+      JOIN bot_template_versions v
+        ON v.template_id = t.template_id AND v.version = t.head_version
+      WHERE (t.template_id = ${botId} OR t.template_id = ${`tpl:legacy:${botId}`})
+        AND t.status = 'active'
+        AND CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
+      LIMIT 1
+    `.pipe(
+      Effect.mapError(toRoomError("read a bot template")),
       Effect.map((rows) => rows[0]),
     );
 
-  const botOfRow = (row: BotRow): RoomBot =>
-    withN9BotMetadata(
-      {
-        id: BotId.make(row.bot_id),
-        name: row.name,
-        persona: row.persona,
-        defaultModel: decodeModelSelection(row.default_model_json),
-        runtimeModeLimit: row.runtime_mode_limit as RuntimeMode,
-        admin: row.admin !== 0,
-        paused: (row.paused ?? 0) !== 0,
-        toolOverrides: decodeBotToolOverrides(row.tool_overrides_json),
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
+  const botOfRow = (row: BotRow): RoomBot => {
+    const spec = templateSpecDecode(parseJson(row.spec_json));
+    const parsedSpec = Option.isSome(spec) ? spec.value : null;
+    return {
+      id: BotId.make(row.template_id),
+      name: row.name,
+      persona: parsedSpec?.persona ?? "",
+      defaultModel: parsedSpec?.defaultModel ?? {
+        instanceId: ProviderInstanceId.make("unconfigured"),
+        model: "unavailable",
       },
-      n9Files,
-    );
-
-  const loadBot = Effect.fn("RoomService.loadBot")(function* (botId: BotId) {
-    const row = yield* readBotRow(botId);
-    if (row === undefined) return yield* fail("not_found", `Bot ${botId} was not found.`);
-    return botOfRow(row);
-  });
+      runtimeModeLimit: parsedSpec?.runtimeModeLimit ?? "approval-required",
+      admin: false,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      ...(parsedSpec?.avatar ? { avatar: parsedSpec.avatar } : {}),
+    };
+  };
 
   const readRoomRow = (roomId: string) =>
-    sql<RoomRow>`SELECT * FROM rooms WHERE room_id = ${roomId}`.pipe(
+    sql<RoomRow>`
+      SELECT rooms.*, host_pt.runtime_mode AS host_runtime_mode
+      FROM rooms
+      LEFT JOIN orchestration_v2_projection_threads host_pt
+        ON host_pt.thread_id = rooms.host_thread_id AND host_pt.deleted_at IS NULL
+      WHERE rooms.room_id = ${roomId}
+      LIMIT 1
+    `.pipe(
       Effect.mapError(toRoomError("read a room")),
       Effect.map((rows) => rows[0]),
     );
 
-  const roomOfRow = (row: RoomRow): RoomSummary["room"] => ({
-    id: RoomId.make(row.room_id),
-    name: row.name,
-    projectId: ProjectId.make(row.project_id),
-    folders: decodeFolders(row.folders_json, row.project_id),
-    hostThreadId: ThreadId.make(row.host_thread_id),
-    replyPolicy: row.reply_policy as RoomSummary["room"]["replyPolicy"],
-    handoffLimit: row.handoff_limit,
-    epoch: row.epoch,
-    paused: row.paused !== 0,
-    archivedAt: row.archived_at ?? null,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  });
+  const readRoomFolderRows = (roomId: string) =>
+    sql<RoomFolderRow>`
+      SELECT room_id, project_id, access, mounted_at, sort_order
+      FROM room_folders
+      WHERE room_id = ${roomId}
+      ORDER BY sort_order ASC, project_id ASC
+    `.pipe(Effect.mapError(toRoomError("read room folders")));
+
+  const roomOfRow = (
+    row: RoomRow,
+    folderRows: ReadonlyArray<RoomFolderRow>,
+  ): RoomSummary["room"] => {
+    const mountedFolders: Array<RoomFolderMount> = folderRows.map((f) => ({
+      projectId: ProjectId.make(f.project_id),
+      access: f.access === "read-only" ? "read-only" : "read-write",
+      mountedAt: f.mounted_at,
+      sortOrder: f.sort_order,
+    }));
+    const folders = mountedFolders.map((f) => f.projectId);
+    const isZeroFolder = mountedFolders.length === 0;
+    const compatProjectId = folders[0] ?? ZERO_FOLDER_COMPAT_PROJECT_ID;
+    const compatHostThreadId = row.host_thread_id
+      ? ThreadId.make(row.host_thread_id)
+      : ThreadId.make(`room-host:${row.room_id}`);
+    const replyPolicy = row.reply_policy as RoomSummary["room"]["replyPolicy"];
+    const runtimeModeCeiling = Option.getOrElse(
+      runtimeModeDecode(row.runtime_mode_ceiling),
+      () => "approval-required" as const,
+    );
+    const hostThreadRuntimeMode = Option.getOrElse(
+      runtimeModeDecode(row.host_runtime_mode ?? ""),
+      () => "approval-required" as const,
+    );
+    const orchestration = Option.getOrElse(
+      orchestrationDecode(parseJson(row.orchestration_json)),
+      () =>
+        ({
+          mode: "router",
+          replyPolicy,
+          handoffLimit: row.handoff_limit,
+        }) satisfies RoomOrchestrationPolicy,
+    );
+    return {
+      id: RoomId.make(row.room_id),
+      name: row.name,
+      projectId: compatProjectId,
+      folders,
+      hostThreadId: compatHostThreadId,
+      replyPolicy,
+      handoffLimit: row.handoff_limit,
+      epoch: row.epoch,
+      paused: row.paused !== 0,
+      archivedAt: row.archived_at ?? null,
+      mountedFolders,
+      runtimeModeCeiling,
+      hostThreadRuntimeMode,
+      orchestration,
+      routeGeneration: row.route_generation,
+      metadataVersion: row.metadata_version,
+      isZeroFolder,
+      hasHostThread: row.host_thread_id !== null,
+      projectBinding: row.project_binding === "project" ? "project" : "legacy",
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  };
 
   const routeRowOfListRow = (row: RoomListRow): RouteStateRow | undefined => {
     if (row.route_room_id === null) return undefined;
@@ -878,34 +1581,102 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   const readMembers = (roomId: string) =>
     sql<MemberRow>`
-      SELECT m.*, b.name AS bot_name,
-             json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode,
-             (
-               SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
-               FROM room_member_threads t
-               WHERE t.room_id = m.room_id AND t.member_id = m.member_id
-             ) AS threads_json
-      FROM room_members m
-      LEFT JOIN bots b ON b.bot_id = m.bot_id
-      LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = m.thread_id
-      WHERE m.room_id = ${roomId}
-      ORDER BY m.joined_at, m.member_id
+      SELECT
+        m.instance_id,
+        m.room_id,
+        m.template_id,
+        m.pinned_version,
+        m.status,
+        m.display_name,
+        m.baseline_json,
+        m.overrides_json,
+        m.folder_access_json,
+        m.capabilities_json,
+        m.current_thread_id,
+        m.heartbeat_json,
+        m.source_bot_id,
+        m.joined_at,
+        json_extract(pt.payload_json, '$.runtimeMode') AS thread_runtime_mode,
+        (
+          SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
+          FROM room_instance_threads t
+          WHERE t.room_id = m.room_id
+            AND t.instance_id = m.instance_id
+            AND t.binding_status = 'active'
+        ) AS threads_json
+      FROM room_member_instances m
+      LEFT JOIN orchestration_v2_projection_threads pt ON pt.thread_id = m.current_thread_id
+      WHERE m.room_id = ${roomId} AND m.status <> 'removed'
+      ORDER BY m.joined_at, m.instance_id
     `.pipe(Effect.mapError(toRoomError("read room members")));
 
   const memberOfRow = (row: MemberRow): RoomMember => {
-    const heartbeat = row.kind === "bot" ? decodeHeartbeat(row.heartbeat_json) : undefined;
+    const heartbeat = decodeHeartbeat(row.heartbeat_json);
+    const decodedThreads = decodeMemberThreads(row.threads_json);
+    const threadId = ThreadId.make(
+      row.current_thread_id ?? decodedThreads[0]?.threadId ?? `pending:${row.instance_id}`,
+    );
+    const overrides = Option.getOrElse(
+      overridesDecode(parseJson(row.overrides_json)),
+      () => ({}) as RoomMemberOverrides,
+    );
+    const folderAccess = Option.getOrElse(
+      folderAccessDecode(parseJson(row.folder_access_json)),
+      () => ({ kind: "all_mounted" }) as MemberFolderAccess,
+    );
+    const capabilities = Option.getOrElse(
+      capabilitiesDecode(parseJson(row.capabilities_json)),
+      () => [...DEFAULT_MEMBER_CAPABILITIES],
+    );
+    const status: RoomMemberStatus = row.status === "removed" ? "removed" : "active";
+    const sourceBotId = row.source_bot_id === null ? null : BotId.make(row.source_bot_id);
+    const baseline = baselineSpecJsonDecode(row.baseline_json);
+    const baselineDefaultModel = Option.isSome(baseline) ? baseline.value.defaultModel : undefined;
+    const baselineRuntimeModeLimit = Option.isSome(baseline)
+      ? baseline.value.runtimeModeLimit
+      : undefined;
+    const defaultModel =
+      overrides.defaultModel?.mode === "override"
+        ? overrides.defaultModel.value
+        : baselineDefaultModel;
     return {
       roomId: RoomId.make(row.room_id),
-      memberId: RoomMemberId.make(row.member_id),
-      kind: row.kind as RoomMember["kind"],
-      botId: row.bot_id === null ? null : BotId.make(row.bot_id),
-      threadId: ThreadId.make(row.thread_id),
-      threads: decodeMemberThreads(row.threads_json),
-      name: row.bot_name ?? row.name,
+      memberId: RoomMemberId.make(row.instance_id),
+      kind: "bot",
+      botId: sourceBotId ?? BotId.make(row.template_id),
+      threadId,
+      threads: decodedThreads,
+      name: row.display_name,
       joinedAt: row.joined_at,
       ...(heartbeat === undefined ? {} : { heartbeat }),
+      instanceId: RoomMemberInstanceId.make(row.instance_id),
+      templateId: BotTemplateId.make(row.template_id),
+      pinnedVersion: BotTemplateVersionNumber.make(row.pinned_version),
+      status,
+      folderAccess,
+      capabilities: [...capabilities],
+      overrides,
+      ...(defaultModel === undefined ? {} : { defaultModel }),
+      ...(baselineDefaultModel === undefined ? {} : { baselineDefaultModel }),
+      ...(baselineRuntimeModeLimit === undefined ? {} : { baselineRuntimeModeLimit }),
+      origin: sourceBotId === null ? "template_member" : "bot_member",
+      sourceBotId,
     };
   };
+
+  const humanMemberOfRoom = (roomRow: RoomRow, room: RoomSummary["room"]): RoomMember => ({
+    roomId: room.id,
+    memberId: RoomMemberId.make("human:room"),
+    kind: "human",
+    botId: null,
+    threadId: room.hostThreadId,
+    threads:
+      roomRow.host_thread_id !== null && room.folders.length > 0
+        ? [{ projectId: room.projectId, threadId: room.hostThreadId }]
+        : [],
+    name: roomRow.human_name,
+    joinedAt: roomRow.created_at,
+  });
 
   const readRouteRow = (roomId: string) =>
     sql<RouteStateRow>`SELECT * FROM room_route_state WHERE room_id = ${roomId}`.pipe(
@@ -949,45 +1720,102 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const saveRouteState = Effect.fn("RoomService.saveRouteState")(function* (
     state: RoomRouteState,
     updatedAt: string,
+    options?: { readonly bumpRouteGeneration?: boolean },
   ) {
     // 缺失的状态行按当前状态补建；只做 UPDATE 会让恢复出来的空状态永远落不了库。
     yield* sql
       .withTransaction(
-        Effect.andThen(
-          sql`
-          INSERT INTO room_route_state (
-            room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
-            paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
-            human_utterances_json, delivered_json, command_receipts_json, updated_at
-          ) VALUES (
-            ${state.roomId}, ${state.epoch}, ${state.lastSequence}, ${state.humanUtteranceCount},
-            ${state.handoffCount}, ${state.handoffLimit}, ${state.paused ? 1 : 0},
-            ${state.stopReason}, ${json(state.watermarks)}, ${json(state.pending)},
-            ${json(state.openAsks)}, ${json(state.openTells)}, ${json(state.humanUtterances)},
-            ${json(state.delivered)}, ${json(state.commandReceipts)}, ${updatedAt}
-          )
-          ON CONFLICT(room_id) DO UPDATE SET
-            epoch = excluded.epoch,
-            last_sequence = excluded.last_sequence,
-            human_utterance_count = excluded.human_utterance_count,
-            handoff_count = excluded.handoff_count,
-            handoff_limit = excluded.handoff_limit,
-            paused = excluded.paused,
-            stop_reason = excluded.stop_reason,
-            watermarks_json = excluded.watermarks_json,
-            pending_json = excluded.pending_json,
-            open_asks_json = excluded.open_asks_json,
-            open_tells_json = excluded.open_tells_json,
-            human_utterances_json = excluded.human_utterances_json,
-            delivered_json = excluded.delivered_json,
-            command_receipts_json = excluded.command_receipts_json,
-            updated_at = excluded.updated_at
-        `.pipe(Effect.mapError(toRoomError("save room routing state"))),
-          sql`
-          UPDATE rooms SET paused = ${state.paused ? 1 : 0}, epoch = ${state.epoch}, updated_at = ${updatedAt}
-          WHERE room_id = ${state.roomId}
-        `.pipe(Effect.mapError(toRoomError("sync a room's route state"))),
-        ),
+        Effect.gen(function* () {
+          const prevRows = yield* sql<{ readonly paused: number; readonly epoch: number }>`
+            SELECT paused, epoch FROM rooms WHERE room_id = ${state.roomId} LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("read room route generation state")));
+          const prev = prevRows[0];
+          const structuralChange =
+            options?.bumpRouteGeneration === true ||
+            (prev !== undefined &&
+              (prev.epoch !== state.epoch || (prev.paused !== 0) !== state.paused));
+
+          yield* sql`
+            INSERT INTO room_route_state (
+              room_id, epoch, last_sequence, human_utterance_count, handoff_count, handoff_limit,
+              paused, stop_reason, watermarks_json, pending_json, open_asks_json, open_tells_json,
+              human_utterances_json, delivered_json, command_receipts_json, route_state_version, updated_at
+            ) VALUES (
+              ${state.roomId}, ${state.epoch}, ${state.lastSequence}, ${state.humanUtteranceCount},
+              ${state.handoffCount}, ${state.handoffLimit}, ${state.paused ? 1 : 0},
+              ${state.stopReason}, ${json(state.watermarks)}, ${json(state.pending)},
+              ${json(state.openAsks)}, ${json(state.openTells)}, ${json(state.humanUtterances)},
+              ${json(state.delivered)}, ${json(state.commandReceipts)}, 2, ${updatedAt}
+            )
+            ON CONFLICT(room_id) DO UPDATE SET
+              epoch = excluded.epoch,
+              last_sequence = excluded.last_sequence,
+              human_utterance_count = excluded.human_utterance_count,
+              handoff_count = excluded.handoff_count,
+              handoff_limit = excluded.handoff_limit,
+              paused = excluded.paused,
+              stop_reason = excluded.stop_reason,
+              watermarks_json = excluded.watermarks_json,
+              pending_json = excluded.pending_json,
+              open_asks_json = excluded.open_asks_json,
+              open_tells_json = excluded.open_tells_json,
+              human_utterances_json = excluded.human_utterances_json,
+              delivered_json = excluded.delivered_json,
+              command_receipts_json = excluded.command_receipts_json,
+              route_state_version = 2,
+              updated_at = excluded.updated_at
+          `.pipe(Effect.mapError(toRoomError("save room routing state")));
+
+          for (const utterance of state.humanUtterances) {
+            yield* sql`
+              INSERT OR IGNORE INTO room_human_utterances (
+                room_id, utterance_number, message_id, author_name, text, event_sequence, created_at,
+                thread_id
+              ) VALUES (
+                ${state.roomId}, ${utterance.utteranceNumber}, ${utterance.messageId},
+                ${utterance.authorName}, ${utterance.text}, ${utterance.eventSequence},
+                ${utterance.createdAt}, ${utterance.threadId ?? null}
+              )
+            `.pipe(Effect.mapError(toRoomError("persist room human utterance")));
+          }
+
+          yield* sql`
+            UPDATE rooms
+            SET
+              paused = ${state.paused ? 1 : 0},
+              epoch = ${state.epoch},
+              route_generation = route_generation + ${structuralChange ? 1 : 0},
+              updated_at = ${updatedAt}
+            WHERE room_id = ${state.roomId}
+          `.pipe(Effect.mapError(toRoomError("sync a room's route state")));
+          if (structuralChange) {
+            const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+              roomId: state.roomId,
+              nowIso: updatedAt,
+            }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+            if (roomDispatchRows.length > 0) {
+              const roomStateRows = yield* sql<{
+                readonly epoch: number;
+                readonly route_generation: number;
+              }>`
+                SELECT epoch, route_generation FROM rooms
+                WHERE room_id = ${state.roomId}
+                LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read room route state")));
+              const fences = yield* captureRoomThreadFences(
+                RoomId.make(state.roomId),
+                roomStateRows[0]?.epoch ?? state.epoch,
+                roomStateRows[0]?.route_generation ?? 0,
+                roomDispatchRows.map((row) => row.thread_id),
+              );
+              yield* persistRoomStopFences(
+                fences,
+                updatedAt,
+                state.paused ? "Room stopped" : "Room resumed",
+              );
+            }
+          }
+        }),
       )
       .pipe(
         // BEGIN/COMMIT 的 SqlError 也要落回服务契约里的 RoomError。
@@ -1001,12 +1829,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ),
       );
   });
-
-  const threadShell = (threadId: ThreadId) =>
-    threads.getThreadShell(threadId).pipe(
-      Effect.mapError(toRoomError("read a member thread")),
-      Effect.orElseSucceed(() => null),
-    );
 
   /** Live (not deleted) projects; every id when `ids` is omitted. */
   const readProjects = (ids?: ReadonlyArray<string>) =>
@@ -1049,19 +1871,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   /**
-   * Resolves the folder a bot named for one request against the folders that bot may use: any
-   * live project for an admin bot, otherwise the room's folders. Errors list what it may use.
+   * Resolves the folder a bot named for one request against the room folders that member instance
+   * is authorized to access via `effectiveInstanceFolders`.
    */
   const resolveFolder = Effect.fn("RoomService.resolveFolder")(function* (
     loaded: LoadedRoom,
-    bot: RoomBot,
+    member: Pick<RoomMember, "memberId" | "name"> & {
+      readonly folderAccess?: MemberFolderAccess | undefined;
+    },
     raw: string,
   ) {
-    const roomFolders = yield* readRoomFolders(loaded.room);
-    const candidates = bot.admin ? yield* readProjects() : roomFolders;
-    const allowed = bot.admin
-      ? `${bot.name} is an admin bot and may use any folder. This room's folders: ${roomFolders.map(folderLabel).join(", ")}.`
-      : `Folders ${bot.name} may use: ${roomFolders.map(folderLabel).join(", ")}.`;
+    const roomFolderRows = yield* readRoomFolders(loaded.room);
+    const mounted = loaded.room.mountedFolders ?? [];
+    const memberAccess: MemberFolderAccess = member.folderAccess ?? { kind: "all_mounted" };
+    const effective =
+      loaded.room.projectBinding === "project"
+        ? effectiveInstanceFoldersForBoundProject(mounted, memberAccess, loaded.room.projectId)
+        : effectiveInstanceFolders(mounted, memberAccess);
+    const allowedIds = new Set(effective.map((entry) => entry.projectId as string));
+    const candidates = roomFolderRows.filter((row) => allowedIds.has(row.project_id));
+    const allowed = `Folders ${member.name} may use: ${candidates.map(folderLabel).join(", ") || "none"}.`;
     const matches = matchFolder(candidates, raw);
     if (matches.length === 1) return ProjectId.make(matches[0]!.project_id);
     if (matches.length > 1) {
@@ -1070,18 +1899,21 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         `Two folders are named ${raw}. Name the folder by id: ${matches.map(folderLabel).join(", ")}.`,
       );
     }
-    const elsewhere = bot.admin ? [] : matchFolder(yield* readProjects(), raw);
+    const elsewhere = matchFolder(yield* readProjects(), raw);
     if (elsewhere.length > 0) {
       return yield* fail(
         "folder_not_allowed",
-        `${bot.name} may not work in ${raw}: it is not one of this room's folders. ${allowed}`,
+        `${member.name} may not work in ${raw}: it is not one of this room's folders. ${allowed}`,
       );
     }
     return yield* fail("not_found", `No folder named ${raw} was found. ${allowed}`);
   });
 
-  const loadMembers = Effect.fn("RoomService.loadMembers")(function* (roomId: string) {
-    const rows = yield* readMembers(roomId);
+  const loadMembers = Effect.fn("RoomService.loadMembers")(function* (
+    roomRow: RoomRow,
+    room: RoomSummary["room"],
+  ) {
+    const rows = yield* readMembers(room.id);
     const resolved = yield* Effect.forEach(
       rows,
       (row) => {
@@ -1091,15 +1923,53 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             runtimeMode: row.thread_runtime_mode as RoomRouteMember["runtimeMode"],
           });
         }
-        // 测试替身或尚未投影的线程没有 runtime mode 列；退回线程壳保持既有语义。
-        return threadShell(ThreadId.make(row.thread_id)).pipe(
+        const effectiveThreadId = row.current_thread_id;
+        if (effectiveThreadId === null) {
+          const spec = templateSpecDecode(parseJson(row.baseline_json));
+          const overrides = Option.getOrElse(
+            overridesDecode(parseJson(row.overrides_json)),
+            (): RoomMemberOverrides => ({}),
+          );
+          // Close to the mode its first thread gets, so routing does not treat it as broader.
+          return Effect.succeed({
+            row,
+            runtimeMode: Option.isSome(spec)
+              ? resolveEffectiveMemberConfig(
+                  spec.value,
+                  overrides,
+                  memberThreadRuntimeCeiling(room.runtimeModeCeiling, room.hostThreadRuntimeMode),
+                ).effectiveRuntimeModeLimit
+              : ("approval-required" as const),
+          });
+        }
+        return threadShell(ThreadId.make(effectiveThreadId)).pipe(
           Effect.map((shell) => ({ row, runtimeMode: shell?.runtimeMode ?? null })),
         );
       },
       { concurrency: 8 },
     );
-    const members: Array<RoomMember> = [];
-    const routeMembers: Array<RoomRouteMember> = [];
+    const humanMember = humanMemberOfRoom(roomRow, room);
+    const hostShell =
+      roomRow.host_thread_id !== null
+        ? yield* threadShell(ThreadId.make(roomRow.host_thread_id))
+        : null;
+    const hostRuntimeMode =
+      (hostShell !== null && hostShell.deletedAt === null ? hostShell.runtimeMode : undefined) ??
+      Option.getOrElse(runtimeModeDecode(roomRow.host_runtime_mode ?? ""), () => {
+        return "approval-required" as const;
+      });
+
+    const members: Array<RoomMember> = [humanMember];
+    const routeMembers: Array<RoomRouteMember> = [
+      {
+        memberId: humanMember.memberId,
+        botId: null,
+        name: humanMember.name,
+        threadId: humanMember.threadId,
+        kind: "human",
+        runtimeMode: hostRuntimeMode,
+      },
+    ];
     for (const { row, runtimeMode } of resolved) {
       const member = memberOfRow(row);
       members.push(member);
@@ -1116,18 +1986,57 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return { members, routeMembers };
   });
 
+  const readCanonicalHumanUtterances = (roomId: RoomId) =>
+    sql<{
+      readonly utterance_number: number;
+      readonly message_id: string;
+      readonly author_name: string;
+      readonly text: string;
+      readonly event_sequence: number;
+      readonly created_at: string;
+      readonly thread_id: string | null;
+    }>`
+      SELECT utterance_number, message_id, author_name, text, event_sequence, created_at, thread_id
+      FROM room_human_utterances
+      WHERE room_id = ${roomId}
+      ORDER BY utterance_number ASC
+    `.pipe(
+      Effect.mapError(toRoomError("read room human utterances")),
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          utteranceNumber: row.utterance_number,
+          messageId: MessageId.make(row.message_id),
+          authorName: row.author_name,
+          text: row.text,
+          eventSequence: row.event_sequence,
+          createdAt: row.created_at,
+          ...(row.thread_id === null ? {} : { threadId: ThreadId.make(row.thread_id) }),
+        })),
+      ),
+    );
+
   const loadRoom = Effect.fn("RoomService.loadRoom")(function* (roomId: RoomId) {
     const roomRow = yield* readRoomRow(roomId);
     if (roomRow === undefined) return yield* fail("not_found", `Room ${roomId} was not found.`);
+    const folderRows = yield* readRoomFolderRows(roomId);
     const routeRow = yield* readRouteRow(roomId);
-    const room = roomOfRow(roomRow);
-    const { members, routeMembers } = yield* loadMembers(roomId);
-    const state =
+    const room = roomOfRow(roomRow, folderRows);
+    const { members, routeMembers } = yield* loadMembers(roomRow, room);
+    const hostThreadRuntimeMode = routeMembers.find(
+      (member) => member.kind === "human",
+    )?.runtimeMode;
+    const roomWithHostMode =
+      hostThreadRuntimeMode === undefined ? room : { ...room, hostThreadRuntimeMode };
+    const baseState =
       routeRow === undefined
         ? emptyRoomRouteState(roomId, room.handoffLimit)
         : routeStateOfRow(routeRow);
-    const scoped: RoomRouteState = { ...state, deliveryScope: roomDeliveryScope(room) };
-    return { room, members, routeMembers, state: scoped } satisfies LoadedRoom;
+    const canonicalUtterances = yield* readCanonicalHumanUtterances(roomId);
+    const state: RoomRouteState =
+      canonicalUtterances.length > baseState.humanUtterances.length
+        ? { ...baseState, humanUtterances: canonicalUtterances }
+        : baseState;
+    return { room: roomWithHostMode, members, routeMembers, state } satisfies LoadedRoom;
   });
 
   const summaryOf = (loaded: LoadedRoom): RoomSummary => ({
@@ -1150,19 +2059,16 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   /** A member works serially: any of its folder threads being busy keeps the whole member busy. */
-  const memberReady = (member: RoomMember) =>
-    threadsReady(memberThreadIds(member), member.threadId);
-
-  const threadsReady = Effect.fn("RoomService.threadsReady")(function* (
-    threadIds: ReadonlyArray<ThreadId>,
-    currentThreadId: ThreadId,
-  ) {
-    for (const threadId of threadIds) {
+  const memberReady = Effect.fn("RoomService.memberReady")(function* (member: RoomMember) {
+    const realThreads = memberThreadIds(member).filter((tid) => !isPendingSyntheticThreadId(tid));
+    // A newly instantiated member with no bound thread yet is ready to auto-create its thread on first delivery.
+    if (realThreads.length === 0) return true;
+    for (const threadId of realThreads) {
       const records = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"])
         .pipe(Effect.option);
       if (Option.isNone(records)) {
-        if (threadId === currentThreadId) return false;
+        if (threadId === member.threadId) return false;
         continue;
       }
       if (
@@ -1237,55 +2143,61 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       readonly limit?: number;
     } = {},
   ) {
-    const threadIds = loaded.members.flatMap(memberThreadIds);
     const afterSequence = options.afterSequence;
-    const rows =
-      threadIds.length === 0
-        ? []
-        : yield* (
-            afterSequence === undefined
-              ? sql<{
-                  readonly payload_json: string;
-                  readonly event_sequence: number;
-                }>`
-                  SELECT payload_json, event_sequence FROM (
-                    SELECT
-                      m.payload_json AS payload_json,
-                      i.event_sequence AS event_sequence,
-                      i.message_id AS message_id
-                    FROM room_timeline_messages i
-                    JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
-                    WHERE i.room_id = ${loaded.room.id}
-                      AND i.thread_id IN ${sql.in(threadIds)}
-                    ORDER BY i.event_sequence DESC, i.message_id DESC
-                    LIMIT ${options.limit ?? -1}
-                  )
-                  ORDER BY event_sequence, message_id
-                `
-              : sql<{
-                  readonly payload_json: string;
-                  readonly event_sequence: number;
-                }>`
-                  SELECT payload_json, event_sequence FROM (
-                    SELECT
-                      m.payload_json AS payload_json,
-                      i.event_sequence AS event_sequence,
-                      i.message_id AS message_id
-                    FROM room_timeline_messages i
-                    JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
-                    WHERE i.room_id = ${loaded.room.id}
-                      AND i.thread_id IN ${sql.in(threadIds)}
-                      AND i.event_sequence > ${afterSequence}
-                    ORDER BY i.event_sequence ASC, i.message_id ASC
-                    LIMIT ${options.limit ?? -1}
-                  )
-                  ORDER BY event_sequence, message_id
-                `
-          ).pipe(Effect.mapError(toRoomError("read room messages")));
+    const rows = yield* (
+      afterSequence === undefined
+        ? sql<{
+            readonly payload_json: string;
+            readonly event_sequence: number;
+            readonly author_json: string | null;
+          }>`
+            SELECT payload_json, event_sequence, author_json FROM (
+              SELECT
+                m.payload_json AS payload_json,
+                i.event_sequence AS event_sequence,
+                i.author_json AS author_json,
+                i.message_id AS message_id
+              FROM room_timeline_messages i
+              JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+              WHERE i.room_id = ${loaded.room.id}
+              ORDER BY i.event_sequence DESC, i.message_id DESC
+              LIMIT ${options.limit ?? -1}
+            )
+            ORDER BY event_sequence, message_id
+          `
+        : sql<{
+            readonly payload_json: string;
+            readonly event_sequence: number;
+            readonly author_json: string | null;
+          }>`
+            SELECT payload_json, event_sequence, author_json FROM (
+              SELECT
+                m.payload_json AS payload_json,
+                i.event_sequence AS event_sequence,
+                i.author_json AS author_json,
+                i.message_id AS message_id
+              FROM room_timeline_messages i
+              JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
+              WHERE i.room_id = ${loaded.room.id}
+                AND i.event_sequence > ${afterSequence}
+              ORDER BY i.event_sequence ASC, i.message_id ASC
+              LIMIT ${options.limit ?? -1}
+            )
+            ORDER BY event_sequence, message_id
+          `
+    ).pipe(Effect.mapError(toRoomError("read room messages")));
     const decoded = rows.flatMap((row): RoomTimelineRow[] => {
       const message = decodeProjectionMessage(row.payload_json);
       if (message === null) return [];
-      return [{ message, eventSequence: row.event_sequence }];
+      const storedAuthor =
+        row.author_json !== null ? messageAuthorDecode(parseJson(row.author_json)) : Option.none();
+      return [
+        {
+          message,
+          eventSequence: row.event_sequence,
+          ...(Option.isSome(storedAuthor) ? { storedAuthor: storedAuthor.value } : {}),
+        },
+      ];
     });
     const handoffs = new Map<string, RoomTellHandoff>();
     for (const { message } of decoded) {
@@ -1382,7 +2294,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const loadSummaryDigest = Effect.fn("RoomService.loadSummaryDigest")(function* (
     loaded: LoadedRoom,
   ): Effect.fn.Return<RoomSummaryDigest, RoomError> {
-    const threadIds = loaded.members.flatMap(memberThreadIds);
     const memberByThread = new Map(
       loaded.members.flatMap((member) =>
         memberThreadIds(member).map((threadId) => [threadId, member] as const),
@@ -1409,7 +2320,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
     const renderedHumanCopies = new Set<number>();
     const seenBotSources = new Set<string>();
-    if (threadIds.length > 0) {
+    {
       const rows = yield* sql<SummaryMetaRow>`
         SELECT
           i.message_id,
@@ -1419,6 +2330,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           i.event_sequence,
           i.created_at,
           m.streaming,
+          i.author_json,
           json_extract(
             m.payload_json,
             '$.id',
@@ -1431,7 +2343,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         FROM room_timeline_messages i
         JOIN orchestration_v2_projection_messages m ON m.message_id = i.message_id
         WHERE i.room_id = ${loaded.room.id}
-          AND i.thread_id IN ${sql.in(threadIds)}
         ORDER BY i.event_sequence, i.message_id
       `.pipe(Effect.mapError(toRoomError("read the room summary aggregate")));
       for (const row of rows) {
@@ -1447,10 +2358,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const rawText = stringOf(packed[4]) ?? "";
         const markerRecord = recordOf(packed[5]);
         const threadId = ThreadId.make(row.thread_id);
+        const storedAuthor =
+          row.author_json !== null
+            ? Option.getOrUndefined(messageAuthorDecode(parseJson(row.author_json)))
+            : undefined;
         if (payloadRole === "assistant") {
-          if (row.streaming !== 0 || payloadRunId === null || isNoReply(rawText)) continue;
+          if (row.streaming !== 0 || isNoReply(rawText)) continue;
+          if (storedAuthor === undefined && payloadRunId === null) continue;
           const member = memberByThread.get(threadId);
-          if (member === undefined) continue;
+          if (member === undefined && storedAuthor === undefined) continue;
+          const resolvedAuthor: RoomMessageAuthor =
+            storedAuthor ??
+            (member!.kind === "bot" && member!.botId !== null
+              ? { kind: "bot", botId: member!.botId, name: member!.name }
+              : { kind: "human", name: member!.name });
           projected.push({
             messageId,
             order: row.event_sequence,
@@ -1459,12 +2380,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             threadId,
             createdAt,
             utteranceNumber: null,
-            authorKind: member.kind,
+            authorKind: resolvedAuthor.kind,
             text: rawText,
-            author:
-              member.kind === "bot" && member.botId !== null
-                ? { kind: "bot", botId: member.botId, name: member.name }
-                : { kind: "human", name: member.name },
+            author: resolvedAuthor,
             hasHandoff: false,
           });
           continue;
@@ -1486,7 +2404,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           handoff = decoded.value;
         }
         const target = memberByThread.get(threadId);
-        if (target === undefined) continue;
         const deliveryKind = stringOf(markerPayload["kind"]);
         if (deliveryKind === "human") {
           const utteranceNumberRaw = markerPayload["utteranceNumber"];
@@ -1495,15 +2412,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           if (
             utteranceNumber === null ||
             markerAuthorKind !== "human" ||
+            target === undefined ||
             target.kind !== "bot" ||
             ringUtteranceNumbers.has(utteranceNumber) ||
             renderedHumanCopies.has(utteranceNumber) ||
             messageId !==
-              roomDeliveryId(
-                roomDeliveryScope(loaded.room),
-                `human:${utteranceNumber}`,
-                target.memberId,
-              )
+              roomDeliveryId(loaded.room.id, `human:${utteranceNumber}`, target.memberId)
           ) {
             continue;
           }
@@ -1525,23 +2439,34 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           });
           continue;
         }
-        if (markerAuthorKind !== "bot" || target.kind !== "bot") continue;
+        if (markerAuthorKind !== "bot") continue;
         if (deliveryKind !== "ask" && deliveryKind !== "tell" && deliveryKind !== "answer")
           continue;
-        const markerBotId = stringOf(markerAuthor["botId"]);
-        if (markerBotId === null) continue;
-        const author =
-          loaded.members.find(
-            (member) =>
-              member.kind === "bot" &&
-              member.botId !== null &&
-              markerBotId !== null &&
-              member.botId === markerBotId,
-          ) ??
-          loaded.members.find(
-            (member) => member.kind === "bot" && member.name === markerAuthorName,
-          );
-        if (author === undefined || author.memberId === target.memberId) continue;
+        let resolvedBotAuthor: RoomMessageAuthor | undefined;
+        if (storedAuthor !== undefined && storedAuthor.kind === "bot") {
+          resolvedBotAuthor = storedAuthor;
+        } else {
+          if (target === undefined || target.kind !== "bot") continue;
+          const markerBotId = stringOf(markerAuthor["botId"]);
+          if (markerBotId === null) continue;
+          const author =
+            loaded.members.find(
+              (member) =>
+                member.kind === "bot" &&
+                member.botId !== null &&
+                markerBotId !== null &&
+                member.botId === markerBotId,
+            ) ??
+            loaded.members.find(
+              (member) => member.kind === "bot" && member.name === markerAuthorName,
+            );
+          if (author === undefined || author.memberId === target.memberId) continue;
+          resolvedBotAuthor = {
+            kind: "bot",
+            botId: author.botId ?? BotId.make(author.memberId),
+            name: markerAuthorName,
+          };
+        }
         const sourceKey = stringOf(markerPayload["sourceMessageId"]) ?? messageId;
         if (seenBotSources.has(sourceKey)) continue;
         seenBotSources.add(sourceKey);
@@ -1555,11 +2480,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           utteranceNumber: null,
           authorKind: "bot",
           text: roomEnvelopePayload(rawText),
-          author: {
-            kind: "bot",
-            botId: author.botId ?? BotId.make(author.memberId),
-            name: author.name,
-          },
+          author: resolvedBotAuthor,
           ...(handoff === undefined ? {} : { handoff }),
           hasHandoff: handoff !== undefined,
         });
@@ -1776,8 +2697,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const preparedMetaHash = roomSummaryMetadataHash(matchInput);
       // Heavy digest/plan work happened outside the lock; hold it only for the final freshness
       // check plus write so a stale rebuild can never overwrite newer state (M1/async single-flight).
-      yield* locks.withLock(
-        `room:${roomId}`,
+      yield* lockRoom(
+        roomId,
         Effect.gen(function* () {
           const current = yield* loadRoom(roomId).pipe(Effect.option);
           if (Option.isNone(current)) return;
@@ -1869,15 +2790,27 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         current: row.project_id === currentFolder,
       }),
     );
-    const botResult =
-      member.botId === null ? null : yield* loadBot(member.botId).pipe(Effect.option);
-    const bot = botResult !== null && Option.isSome(botResult) ? botResult.value : null;
-    const notes =
-      member.botId === null
-        ? []
-        : yield* provideSql(readBotNotes({ botId: member.botId })).pipe(
-            Effect.mapError(toRoomError("read bot notes")),
-          );
+    const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+    const bounds = yield* readRoomRuntimeBounds(loaded.room.id);
+    const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+      roomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
+    const instanceConfig =
+      member.kind === "bot"
+        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling, bounds)
+        : null;
+    const notePartitions =
+      member.kind !== "bot"
+        ? { roomNotes: [], botNotes: [] }
+        : yield* provideSql(
+            readInstanceNotePartitions({
+              roomId: loaded.room.id,
+              instanceId: member.memberId,
+              ...(member.botId === null ? {} : { botId: member.botId }),
+            }),
+          ).pipe(Effect.mapError(toRoomError("read instance notes")));
     const ledger = deriveWorkLedger(loaded.state);
     const nameOf = (memberId: string) =>
       loaded.members.find((candidate) => candidate.memberId === memberId)?.name ?? memberId;
@@ -1916,10 +2849,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         handoffLimit: loaded.room.handoffLimit,
         epoch: loaded.state.epoch,
         paused: loaded.state.paused,
-        botId: bot === null ? member.memberId : bot.id,
+        botId: member.botId ?? member.memberId,
         botName: member.name,
-        persona: bot === null ? "" : bot.persona,
-        runtimeModeLimit: bot === null ? "full-access" : bot.runtimeModeLimit,
+        persona: instanceConfig?.effective.persona ?? "",
+        runtimeModeLimit:
+          instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling,
         memberId: member.memberId,
         members: loaded.members.map((candidate) => ({
           memberId: candidate.memberId,
@@ -1927,11 +2861,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           kind: candidate.kind,
         })),
         folders,
-        admin: bot?.admin === true,
+        admin: false,
       },
       ledger,
-      notes,
-      conclusions: [],
+      notes: notePartitions.roomNotes,
+      botMemoryNotes: notePartitions.botNotes,
       pointers,
       pins,
       summary: summary === null ? null : { text: summary.text, watermark: summary.watermark },
@@ -2026,6 +2960,22 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return { usage, observedCompaction };
   });
 
+  const isTombstonedThread = Effect.fn("RoomService.isTombstonedThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const tombstoned = yield* sql<{ readonly room_id: string }>`
+      SELECT room_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${threadId} LIMIT 1
+    `.pipe(Effect.mapError(toRoomError("check tombstoned thread")));
+    if (tombstoned.length > 0) return true;
+    const detached = yield* sql<{ readonly room_id: string }>`
+      SELECT room_id
+      FROM room_instance_threads
+      WHERE thread_id = ${threadId} AND binding_status = 'detached'
+      LIMIT 1
+    `.pipe(Effect.mapError(toRoomError("check detached thread")));
+    return detached.length > 0;
+  });
+
   /**
    * Decides which of the target's folder threads a delivery lands in. A folder the bot may no
    * longer use (admin revoked, folder removed or its project deleted while queued) falls back to
@@ -2036,70 +2986,223 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     member: RoomMember,
     entry: RoomPendingDelivery,
   ) {
-    const current = currentFolderOf(loaded.room, member);
-    const bot =
-      member.botId === null
-        ? null
-        : Option.getOrNull(yield* loadBot(member.botId).pipe(Effect.option));
-    let folder = entry.projectId ?? current;
-    const usable =
-      folder === loaded.room.projectId ||
-      ((bot === null || botMayUseFolder(bot, loaded.room, folder)) &&
-        (yield* readProjects([folder])).length > 0);
-    if (!usable) {
-      if (entry.projectId !== undefined) return { kind: "drop" } satisfies DeliveryPlacement;
-      folder = loaded.room.projectId;
-    }
-    if (folder === loaded.room.projectId && (yield* homeDeleted(loaded.room))) {
+    if (loaded.room.projectBinding !== "project") {
       return { kind: "drop" } satisfies DeliveryPlacement;
     }
-    const row = member.threads.find((thread) => thread.projectId === folder);
-    const knownThreadId = row?.threadId ?? (folder === current ? member.threadId : undefined);
-    if (knownThreadId !== undefined) {
-      const shell = yield* threadShell(knownThreadId);
-      // A shell that has not been projected yet is still the member's thread; only a deleted
-      // one is replaced.
-      if (shell === null || shell.deletedAt === null) {
-        const runtimeMode =
-          shell?.runtimeMode ??
-          loaded.routeMembers.find((candidate) => candidate.threadId === knownThreadId)
-            ?.runtimeMode;
-        if (runtimeMode !== undefined) {
+    const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+    const bounds = yield* readRoomRuntimeBounds(loaded.room.id);
+    const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+      roomCeiling,
+      bounds.hostThreadRuntimeMode,
+      bounds.orgCeiling,
+    );
+    const instanceConfig =
+      member.kind === "bot"
+        ? yield* loadInstanceEffectiveConfig(loaded.room.id, member.memberId, roomCeiling, bounds)
+        : null;
+    const mountedFolders = loaded.room.mountedFolders ?? [];
+    const memberFolderAccess: MemberFolderAccess = instanceConfig?.folderAccess ??
+      member.folderAccess ?? { kind: "all_mounted" };
+    const boundProject = loaded.room.projectBinding === "project" ? loaded.room.projectId : null;
+    const effectiveFolders =
+      boundProject !== null
+        ? effectiveInstanceFoldersForBoundProject(mountedFolders, memberFolderAccess, boundProject)
+        : effectiveInstanceFolders(mountedFolders, memberFolderAccess);
+    const isZeroOrNoFolder =
+      boundProject === null && (loaded.room.isZeroFolder === true || effectiveFolders.length === 0);
+    if (boundProject !== null && effectiveFolders.length === 0) {
+      return { kind: "drop" } satisfies DeliveryPlacement;
+    }
+
+    // Zero-folder room or member with folderAccess = none: use isolated per-thread scratch dir.
+    if (isZeroOrNoFolder) {
+      if (entry.projectId !== undefined) {
+        return { kind: "drop" } satisfies DeliveryPlacement;
+      }
+      const existingScratchRows = yield* sql<{
+        readonly project_id: string;
+        readonly thread_id: string;
+        readonly scratch_dir: string | null;
+      }>`
+        SELECT project_id, thread_id, scratch_dir
+        FROM room_instance_threads
+        WHERE room_id = ${loaded.room.id}
+          AND instance_id = ${member.memberId}
+          AND binding_kind = 'scratch'
+          AND binding_status = 'active'
+          AND scratch_dir IS NOT NULL
+          AND length(trim(scratch_dir)) > 0
+        ORDER BY created_at DESC, thread_id ASC
+      `.pipe(Effect.mapError(toRoomError("read active scratch thread")));
+      for (const existingScratch of existingScratchRows) {
+        if (isPendingSyntheticThreadId(existingScratch.thread_id)) continue;
+        const existingThreadId = ThreadId.make(existingScratch.thread_id);
+        if (yield* isTombstonedThread(existingThreadId)) continue;
+        const shell = yield* threadShell(existingThreadId);
+        if (shell !== null && shell.deletedAt === null) {
           return {
             kind: "thread",
-            projectId: folder,
-            threadId: knownThreadId,
-            runtimeMode,
-            record: row?.threadId !== knownThreadId,
+            projectId: ProjectId.make(existingScratch.project_id),
+            threadId: existingThreadId,
+            runtimeMode: "approval-required",
+            bindingKind: "scratch",
+            scratchDir: existingScratch.scratch_dir,
+            record: false,
             create: null,
           } satisfies DeliveryPlacement;
         }
       }
+      const effectiveSelection = instanceConfig?.effective.defaultModel;
+      if (effectiveSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+      const modelSelection = yield* validateRoomModelForProject(
+        loaded.room.projectId,
+        effectiveSelection,
+      );
+      const baseScratchThreadId = ThreadId.make(
+        `thread:room-member-${fnv1aHex(`${loaded.room.id}\u0000${member.memberId}\u0000scratch\u0000${entry.deliveryId}`)}`,
+      );
+      let threadId = baseScratchThreadId;
+      if (yield* isTombstonedThread(threadId)) {
+        threadId = ThreadId.make(
+          `thread:room-member-${fnv1aHex(`${loaded.room.id}\u0000${member.memberId}\u0000scratch\u0000${entry.deliveryId}\u0000gen:${loaded.room.routeGeneration ?? 0}`)}`,
+        );
+        if (yield* isTombstonedThread(threadId)) {
+          threadId = ThreadId.make(`thread:room-member-${yield* random.uuidV4()}`);
+        }
+      }
+      const allocated = yield* allocateZeroFolderScratch(
+        loaded.room.id,
+        threadId,
+        `${member.name}-${loaded.room.name}`,
+      );
+      yield* threadModeRaise.retry(threads, threadId);
+      const existing = yield* threadShell(threadId);
+      if (existing !== null && existing.deletedAt === null) {
+        return {
+          kind: "thread",
+          projectId: allocated.projectId,
+          threadId,
+          runtimeMode: "approval-required",
+          bindingKind: "scratch",
+          scratchDir: allocated.scratchDir,
+          record: true,
+          create: null,
+        } satisfies DeliveryPlacement;
+      }
+      return {
+        kind: "thread",
+        projectId: allocated.projectId,
+        threadId,
+        runtimeMode: "approval-required",
+        bindingKind: "scratch",
+        scratchDir: allocated.scratchDir,
+        record: true,
+        create: {
+          title: `${member.name} · ${loaded.room.name}`,
+          modelSelection,
+          branch: null,
+          worktreePath: allocated.scratchDir,
+        },
+      } satisfies DeliveryPlacement;
     }
-    // Keyed by the delivery, so a retried dispatch after a crash finds the thread it already made.
-    const threadId = ThreadId.make(
+
+    const allowedByProjectId = new Map(
+      effectiveFolders.map((item) => [item.projectId as string, item.access] as const),
+    );
+    const current = currentFolderOf(loaded.room, member);
+    const defaultFolder = allowedByProjectId.has(current as string)
+      ? current
+      : effectiveFolders[0]!.projectId;
+    let folder = entry.projectId ?? defaultFolder;
+    const folderMode = allowedByProjectId.get(folder as string);
+    const usable =
+      folderMode !== undefined &&
+      (folder === loaded.room.projectId || (yield* readProjects([folder])).length > 0);
+    if (!usable) {
+      if (entry.projectId !== undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+      folder = defaultFolder;
+    }
+    if (folder === loaded.room.projectId && (yield* homeDeleted(loaded.room))) {
+      return { kind: "drop" } satisfies DeliveryPlacement;
+    }
+    const effectiveFolderMode = allowedByProjectId.get(folder as string) ?? "read-only";
+    const row = member.threads.find(
+      (thread) => thread.projectId === folder && !isPendingSyntheticThreadId(thread.threadId),
+    );
+    const knownThreadId =
+      row?.threadId ??
+      (folder === current && !isPendingSyntheticThreadId(member.threadId)
+        ? member.threadId
+        : undefined);
+    if (knownThreadId !== undefined) {
+      yield* threadModeRaise.retry(threads, knownThreadId);
+      const shell = yield* threadShell(knownThreadId);
+      if (shell !== null && shell.deletedAt === null) {
+        const boundedLimit =
+          instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
+        const currentRuntimeMode =
+          shell?.runtimeMode ??
+          loaded.routeMembers.find((candidate) => candidate.threadId === knownThreadId)
+            ?.runtimeMode ??
+          boundedLimit;
+        return {
+          kind: "thread",
+          projectId: folder,
+          threadId: knownThreadId,
+          runtimeMode:
+            effectiveFolderMode === "read-only"
+              ? "approval-required"
+              : minRuntimeMode(currentRuntimeMode, boundedLimit, bounds.hostThreadRuntimeMode),
+          bindingKind: "mounted",
+          scratchDir: null,
+          record: row?.threadId !== knownThreadId,
+          create: null,
+        } satisfies DeliveryPlacement;
+      }
+    }
+    // Keyed by the delivery, so a retried dispatch after a crash finds the thread it already made,
+    // without ever resurrecting a detached/tombstoned thread after route changes.
+    const baseThreadId = ThreadId.make(
       `thread:room-member-${fnv1aHex(`${loaded.room.id}\u0000${member.memberId}\u0000${folder}\u0000${entry.deliveryId}`)}`,
     );
+    let threadId = baseThreadId;
+    if (yield* isTombstonedThread(threadId)) {
+      threadId = ThreadId.make(
+        `thread:room-member-${fnv1aHex(`${loaded.room.id}\u0000${member.memberId}\u0000${folder}\u0000${entry.deliveryId}\u0000gen:${loaded.room.routeGeneration ?? 0}`)}`,
+      );
+      if (yield* isTombstonedThread(threadId)) {
+        threadId = ThreadId.make(`thread:room-member-${yield* random.uuidV4()}`);
+      }
+    }
     const hostShell = yield* threadShell(loaded.room.hostThreadId);
-    const limit = bot?.runtimeModeLimit ?? hostShell?.runtimeMode ?? "approval-required";
-    const runtimeMode =
-      hostShell !== null && isRuntimeModeAbove(limit, hostShell.runtimeMode)
-        ? hostShell.runtimeMode
-        : limit;
+    const baseLimit = instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling;
+    let runtimeMode: RuntimeMode = baseLimit;
+    if (effectiveFolderMode === "read-only") {
+      runtimeMode = "approval-required";
+    }
+    yield* threadModeRaise.retry(threads, threadId);
     const existing = yield* threadShell(threadId);
     if (existing !== null && existing.deletedAt === null) {
       return {
         kind: "thread",
         projectId: folder,
         threadId,
-        runtimeMode: existing.runtimeMode,
+        runtimeMode:
+          effectiveFolderMode === "read-only"
+            ? "approval-required"
+            : minRuntimeMode(existing.runtimeMode, runtimeMode),
+        bindingKind: "mounted",
+        scratchDir: null,
         record: true,
         create: null,
       } satisfies DeliveryPlacement;
     }
-    const currentShell = yield* threadShell(member.threadId);
-    const modelSelection = currentShell?.modelSelection ?? bot?.defaultModel;
-    if (modelSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+    const effectiveSelection = instanceConfig?.effective.defaultModel;
+    if (effectiveSelection === undefined) return { kind: "drop" } satisfies DeliveryPlacement;
+    const modelSelection = yield* validateRoomModelForProject(
+      loaded.room.projectId,
+      effectiveSelection,
+    );
     const projectTitle = (yield* readProjects([folder]))[0]?.title ?? folder;
     const home = folder === loaded.room.projectId;
     return {
@@ -2107,6 +3210,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       projectId: folder,
       threadId,
       runtimeMode,
+      bindingKind: "mounted",
+      scratchDir: null,
       record: true,
       create: {
         title: `${member.name} · ${loaded.room.name} · ${projectTitle}`,
@@ -2117,74 +3222,223 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies DeliveryPlacement;
   });
 
-  const lowerThreadMode = Effect.fn("RoomService.lowerThreadMode")(function* (
-    threadId: ThreadId,
-    bot: RoomBot,
-  ) {
-    const shell = yield* threadShell(threadId);
-    if (shell !== null && isRuntimeModeAbove(shell.runtimeMode, bot.runtimeModeLimit)) {
-      yield* threads
-        .dispatch({
-          type: "thread.runtime-mode.set",
-          commandId: CommandId.make(`bot-mode-limit:${yield* random.uuidV4()}`),
-          threadId,
-          runtimeMode: bot.runtimeModeLimit,
-        })
-        .pipe(Effect.mapError(toRoomError("lower a member thread's mode")));
-    }
-    return shell;
-  });
-
-  /**
-   * Brings a member thread down to the bot's mode limit and hands it the switches that changed.
-   * Call it under `lockBotRuns`, right before a run starts there. It never raises a thread's mode.
-   */
-  const alignMemberThread = Effect.fn("RoomService.alignMemberThread")(function* (
-    threadId: ThreadId,
-    bot: RoomBot,
-  ) {
-    const shell = yield* lowerThreadMode(threadId, bot);
-    if (shell === null) return;
-    const synced = yield* provideSql(readSyncedToolOverrides(threadId)).pipe(
-      Effect.mapError(toRoomError("read a member thread's switches")),
-    );
-    if (threadToolOverridesEqual(synced, bot.toolOverrides)) return;
-    const toolOverrides = mergeBotToolOverrides({
-      thread: shell.toolOverrides,
-      synced,
-      bot: bot.toolOverrides,
-    });
-    if (!threadToolOverridesEqual(toolOverrides, shell.toolOverrides)) {
-      yield* threads
-        .dispatch({
-          type: "thread.tool-overrides.set",
-          commandId: CommandId.make(`bot-tools:${yield* random.uuidV4()}`),
-          threadId,
-          toolOverrides,
-        })
-        .pipe(Effect.mapError(toRoomError("update a member thread's switches")));
-    }
-    yield* provideSql(saveSyncedToolOverrides(threadId, bot.toolOverrides)).pipe(
-      Effect.mapError(toRoomError("record a member thread's switches")),
-    );
-  });
-
   /** Delivers one entry into its placed thread; returns the member with that thread as current. */
   const dispatchEntry = Effect.fn("RoomService.dispatchEntry")(function* (
     loaded: LoadedRoom,
     member: RoomMember,
     entry: RoomPendingDelivery,
     placement: Extract<DeliveryPlacement, { readonly kind: "thread" }>,
-    bot: RoomBot | null,
   ) {
     const targetThreadId = placement.threadId;
-    if (placement.create !== null) {
+    const deliveredRows = yield* sql<{
+      readonly delivery_id: string;
+      readonly thread_id: string;
+      readonly member_id: string;
+    }>`
+      SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
+      WHERE room_id = ${loaded.room.id} AND delivery_id = ${entry.deliveryId}
+      LIMIT 1
+    `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
+    const deliveredRow = deliveredRows[0];
+    const storedThreadId =
+      deliveredRow === undefined ? null : ThreadId.make(deliveredRow.thread_id);
+    if (storedThreadId !== null) {
+      const storedShell = yield* threadShell(storedThreadId);
+      if (storedShell !== null && storedShell.deletedAt === null) {
+        if (deliveredRow!.thread_id !== String(targetThreadId)) {
+          yield* Effect.logWarning("Room delivered entry thread mismatch; using stored thread", {
+            roomId: loaded.room.id,
+            deliveryId: entry.deliveryId,
+            storedThreadId: deliveredRow!.thread_id,
+            placementThreadId: String(targetThreadId),
+          });
+        }
+        if (member.threadId !== storedThreadId) {
+          yield* sql`
+            UPDATE room_member_instances SET current_thread_id = ${storedThreadId}
+            WHERE room_id = ${loaded.room.id} AND instance_id = ${member.memberId}
+          `.pipe(Effect.mapError(toRoomError("update member current thread")));
+        }
+        return {
+          ...member,
+          threadId: storedThreadId,
+          threads: [
+            ...member.threads.filter((thread) => thread.projectId !== placement.projectId),
+            { projectId: placement.projectId, threadId: storedThreadId },
+          ],
+        } satisfies RoomMember;
+      }
+      // Stored thread is gone: fall through to normal delivery so the new placement
+      // creates its thread before touching current_thread_id.
+    }
+    // Reserve the room_instance_threads binding BEFORE thread.create so ThreadAccessPolicyPort
+    // enforces room policy from the moment thread.create runs; never touch current_thread_id or
+    // tombstone the prior thread before thread.create succeeds, and restore any prior binding row
+    // cleanly on failure, defect, or fiber interruption.
+    interface SavedThreadBinding {
+      readonly binding_kind: string;
+      readonly binding_status: string;
+      readonly thread_id: string;
+      readonly scratch_dir: string | null;
+      readonly created_at: string;
+    }
+    if (placement.record) {
+      const reservedAt = yield* nowIso;
+      yield* Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          let createDispatched = false;
+          const previousBinding = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const existingRows = yield* sql<SavedThreadBinding>`
+                  SELECT binding_kind, binding_status, thread_id, scratch_dir, created_at
+                  FROM room_instance_threads
+                  WHERE room_id = ${loaded.room.id}
+                    AND instance_id = ${member.memberId}
+                    AND project_id = ${placement.projectId}
+                  LIMIT 1
+                `;
+                const prior = existingRows[0] ?? null;
+                if (prior === null) {
+                  yield* sql`
+                    INSERT INTO room_instance_threads (
+                      room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+                    )
+                    VALUES (
+                      ${loaded.room.id}, ${member.memberId}, ${placement.projectId}, ${placement.bindingKind},
+                      'active', ${targetThreadId}, ${placement.scratchDir}, ${reservedAt}
+                    )
+                  `;
+                } else {
+                  yield* sql`
+                    UPDATE room_instance_threads
+                    SET
+                      binding_kind = ${placement.bindingKind},
+                      binding_status = 'active',
+                      thread_id = ${targetThreadId},
+                      scratch_dir = ${placement.scratchDir},
+                      created_at = ${reservedAt}
+                    WHERE room_id = ${loaded.room.id}
+                      AND instance_id = ${member.memberId}
+                      AND project_id = ${placement.projectId}
+                  `;
+                }
+                return prior;
+              }),
+            )
+            .pipe(Effect.mapError(toRoomError("record a member's folder thread")));
+          const rollbackReservation = Effect.uninterruptible(
+            Effect.gen(function* () {
+              const tombstonedAt = yield* nowIso;
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    if (previousBinding === null) {
+                      yield* sql`
+                        DELETE FROM room_instance_threads
+                        WHERE room_id = ${loaded.room.id}
+                          AND instance_id = ${member.memberId}
+                          AND project_id = ${placement.projectId}
+                          AND thread_id = ${targetThreadId}
+                      `;
+                    } else {
+                      yield* sql`
+                        UPDATE room_instance_threads
+                        SET
+                          binding_kind = ${previousBinding.binding_kind},
+                          binding_status = ${previousBinding.binding_status},
+                          thread_id = ${previousBinding.thread_id},
+                          scratch_dir = ${previousBinding.scratch_dir},
+                          created_at = ${previousBinding.created_at}
+                        WHERE room_id = ${loaded.room.id}
+                          AND instance_id = ${member.memberId}
+                          AND project_id = ${placement.projectId}
+                          AND thread_id = ${targetThreadId}
+                      `;
+                    }
+                    if (createDispatched && previousBinding?.thread_id !== targetThreadId) {
+                      yield* sql`
+                        INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                          thread_id, room_id, instance_id, deleted_at
+                        ) VALUES (
+                          ${targetThreadId}, ${loaded.room.id}, ${member.memberId}, ${tombstonedAt}
+                        )
+                      `;
+                    }
+                  }),
+                )
+                .pipe(Effect.ignore);
+              if (createDispatched && previousBinding?.thread_id !== targetThreadId) {
+                yield* threads
+                  .dispatch({
+                    type: "thread.delete",
+                    commandId: CommandId.make(
+                      `room-member-thread-cleanup:${yield* random.uuidV4()}`,
+                    ),
+                    threadId: targetThreadId,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }),
+          );
+          yield* Effect.gen(function* () {
+            if (placement.create !== null) {
+              createDispatched = true;
+              yield* restore(
+                threads.dispatch({
+                  type: "thread.create",
+                  createdBy: "user",
+                  creationSource: "server",
+                  commandId: CommandId.make(
+                    `room-member-thread:${entry.deliveryId}:${targetThreadId}`,
+                  ),
+                  threadId: targetThreadId,
+                  projectId: placement.projectId,
+                  title: placement.create.title,
+                  titleRenamed: true,
+                  modelSelection: placement.create.modelSelection,
+                  runtimeMode: placement.runtimeMode,
+                  interactionMode: "default",
+                  branch: placement.create.branch,
+                  worktreePath: placement.create.worktreePath,
+                }),
+              ).pipe(Effect.mapError(toRoomError("create a member's folder thread")));
+            }
+            const committedAt = yield* nowIso;
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  yield* sql`
+                    UPDATE room_member_instances
+                    SET current_thread_id = ${targetThreadId}
+                    WHERE room_id = ${loaded.room.id} AND instance_id = ${member.memberId}
+                  `;
+                  if (
+                    previousBinding !== null &&
+                    previousBinding.thread_id !== targetThreadId &&
+                    !isPendingSyntheticThreadId(previousBinding.thread_id)
+                  ) {
+                    yield* sql`
+                      INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                        thread_id, room_id, instance_id, deleted_at
+                      ) VALUES (
+                        ${previousBinding.thread_id}, ${loaded.room.id}, ${member.memberId}, ${committedAt}
+                      )
+                    `;
+                  }
+                }),
+              )
+              .pipe(Effect.mapError(toRoomError("update member current thread")));
+          }).pipe(Effect.onError(() => rollbackReservation));
+        }),
+      );
+    } else if (placement.create !== null) {
       yield* threads
         .dispatch({
           type: "thread.create",
           createdBy: "user",
           creationSource: "server",
-          commandId: CommandId.make(`room-member-thread:${entry.deliveryId}`),
+          commandId: CommandId.make(`room-member-thread:${entry.deliveryId}:${targetThreadId}`),
           threadId: targetThreadId,
           projectId: placement.projectId,
           title: placement.create.title,
@@ -2197,14 +3451,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         })
         .pipe(Effect.mapError(toRoomError("create a member's folder thread")));
     }
-    if (placement.record) {
-      // Before the message: the timeline trigger admits a member's messages through this table.
-      yield* sql`
-        INSERT OR REPLACE INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
-        VALUES (${loaded.room.id}, ${member.memberId}, ${placement.projectId}, ${targetThreadId}, ${yield* nowIso})
-      `.pipe(Effect.mapError(toRoomError("record a member's folder thread")));
-    }
-    if (bot !== null) yield* alignMemberThread(targetThreadId, bot);
     const author = entry.author;
     const authorMember =
       author.kind === "bot"
@@ -2242,6 +3488,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const countersEffect = readMemberSessionCounters({
       roomId: loaded.room.id,
       memberId: member.memberId,
+      threadId: targetThreadId,
     });
     const counters = yield* provideSql(countersEffect).pipe(
       Effect.mapError(toRoomError("read member session counters")),
@@ -2255,8 +3502,29 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       counters,
     });
     const rotationKey = sessionKeyOf(loaded.room.id, member.memberId);
-    const forcedRotation = yield* Effect.sync(() => pendingSessionRotations.has(rotationKey));
+    const persistedForced = yield* provideSql(
+      readPendingFreshContext({
+        roomId: loaded.room.id,
+        instanceId: member.memberId,
+        threadId: targetThreadId,
+      }),
+    ).pipe(Effect.orElseSucceed(() => false));
+    const forcedRotation =
+      persistedForced || (yield* Effect.sync(() => pendingSessionRotations.has(rotationKey)));
     const shouldRotate = decision.rotate || forcedRotation;
+    yield* threadModeRaise.retry(threads, targetThreadId);
+    yield* applyPendingThreadModelSelections({
+      threads,
+      threadId: targetThreadId,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply a pending model before delivery", {
+          threadId: targetThreadId,
+          cause: String(cause),
+        }),
+      ),
+    );
     const dispatched = yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -2275,6 +3543,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       .pipe(Effect.mapError(toRoomError("deliver a room message")));
     if (forcedRotation) {
       yield* Effect.sync(() => pendingSessionRotations.delete(rotationKey));
+      yield* provideSql(
+        setPendingFreshContext({
+          roomId: loaded.room.id,
+          instanceId: member.memberId,
+          threadId: targetThreadId,
+          pending: false,
+          updatedAt: yield* nowIso,
+        }),
+      ).pipe(Effect.ignore);
     }
     // Register the run immediately so a fast assistant reply on a shared thread resolves to this
     // room even before the projection/event trigger has settled.
@@ -2291,16 +3568,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         `.pipe(Effect.mapError(toRoomError("register a room run")));
         yield* sql`
           INSERT INTO room_timeline_messages (
-            room_id, message_id, thread_id, run_id, role, source_message_id, event_sequence, created_at
+            room_id, message_id, thread_id, run_id, role, source_message_id, instance_id, author_json, event_sequence, created_at
           ) VALUES (
             ${loaded.room.id}, ${entry.deliveryId}, ${targetThreadId}, ${runId}, 'user',
-            ${entry.sourceMessageId}, ${messageEvent.sequence},
+            ${entry.sourceMessageId}, ${member.memberId}, ${json(entry.author)}, ${messageEvent.sequence},
             ${DateTime.formatIso(messageEvent.event.payload.createdAt)}
           )
           ON CONFLICT(room_id, message_id) DO UPDATE SET
             event_sequence = MIN(room_timeline_messages.event_sequence, excluded.event_sequence),
             run_id = COALESCE(excluded.run_id, room_timeline_messages.run_id),
-            source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id)
+            source_message_id = COALESCE(excluded.source_message_id, room_timeline_messages.source_message_id),
+            instance_id = COALESCE(room_timeline_messages.instance_id, excluded.instance_id),
+            author_json = COALESCE(room_timeline_messages.author_json, excluded.author_json)
         `.pipe(Effect.mapError(toRoomError("index a room delivery")));
       }
     }
@@ -2308,22 +3587,39 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     // compaction that completed during the member's turn look newer than the rotation and rotate
     // every remaining queued entry again.
     const deliveredAt = yield* nowIso;
-    const nextCounters = decision.rotate
-      ? recordRotation(counters, deliveredAt)
-      : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
-    // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
-    yield* provideSql(
-      saveMemberSessionCounters({
-        roomId: loaded.room.id,
-        memberId: member.memberId,
-        counters: nextCounters,
-        updatedAt: deliveredAt,
-      }),
-    ).pipe(Effect.ignore);
+    const deliveryAlreadyMarked = deliveredRow !== undefined;
+    const deliveredMarker = deliveryAlreadyMarked
+      ? yield* sql<{ readonly delivery_id: string }>`
+          UPDATE room_delivered_entries
+          SET member_id = ${member.memberId}, thread_id = ${targetThreadId}
+          WHERE room_id = ${loaded.room.id} AND delivery_id = ${entry.deliveryId}
+          RETURNING delivery_id
+        `.pipe(Effect.mapError(toRoomError("record a room delivery")))
+      : yield* sql<{ readonly delivery_id: string }>`
+          INSERT INTO room_delivered_entries (room_id, delivery_id, member_id, thread_id, created_at)
+          VALUES (${loaded.room.id}, ${entry.deliveryId}, ${member.memberId}, ${targetThreadId}, ${deliveredAt})
+          ON CONFLICT(room_id, delivery_id) DO NOTHING
+          RETURNING delivery_id
+        `.pipe(Effect.mapError(toRoomError("record a room delivery")));
+    if (!deliveryAlreadyMarked && deliveredMarker.length > 0) {
+      const nextCounters = decision.rotate
+        ? recordRotation(counters, deliveredAt)
+        : recordDelivery(counters, utf8Bytes(entry.text) + block.bytes);
+      // A rotation that reached delivery must not fail the delivery if its bookkeeping cannot persist.
+      yield* provideSql(
+        saveMemberSessionCounters({
+          roomId: loaded.room.id,
+          memberId: member.memberId,
+          threadId: targetThreadId,
+          counters: nextCounters,
+          updatedAt: deliveredAt,
+        }),
+      ).pipe(Effect.ignore);
+    }
     if (targetThreadId !== member.threadId) {
       yield* sql`
-        UPDATE room_members SET thread_id = ${targetThreadId}
-        WHERE room_id = ${loaded.room.id} AND member_id = ${member.memberId}
+        UPDATE room_member_instances SET current_thread_id = ${targetThreadId}
+        WHERE room_id = ${loaded.room.id} AND instance_id = ${member.memberId}
       `.pipe(Effect.mapError(toRoomError("move a member to its folder thread")));
     }
     return {
@@ -2347,43 +3643,41 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     loaded: LoadedRoom,
   ) {
     if (!restartSettled) return;
-    for (const member of loaded.members) {
-      const botId = member.botId;
-      if (botId === null) continue;
-      yield* lockBotRuns(
-        botId,
-        Effect.gen(function* () {
-          const held = yield* provideSql(readRestartHeldThreads(memberThreadIds(member))).pipe(
-            Effect.mapError(toRoomError("read held queues")),
-          );
-          if (held.length === 0 || (yield* loadBot(botId)).paused) return;
-          for (const threadId of held) {
-            yield* threads
-              .dispatch({
-                type: "queue.resume",
-                commandId: CommandId.make(`${QUEUE_RELEASE_COMMAND}${yield* random.uuidV4()}`),
-                threadId,
-              })
-              .pipe(Effect.mapError(toRoomError("send on a held message")));
-          }
-        }),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.logWarning("A member's queue stays held after the restart", {
-            roomId: loaded.room.id,
-            memberId: member.memberId,
-            message: error.message,
-          }),
-        ),
-      );
+    const rows = yield* sql<{ readonly thread_id: ThreadId }>`
+      SELECT DISTINCT t.thread_id
+      FROM room_instance_threads t
+      JOIN room_member_instances m ON m.instance_id = t.instance_id
+      WHERE t.room_id = ${loaded.room.id}
+        AND t.binding_status = 'active'
+        AND m.status <> 'removed'
+    `.pipe(Effect.mapError(toRoomError("list member threads for held queue release")));
+    if (rows.length === 0) return;
+    const held = yield* provideSql(readRestartHeldThreads(rows.map((row) => row.thread_id))).pipe(
+      Effect.mapError(toRoomError("read held queues")),
+    );
+    for (const threadId of held) {
+      yield* threads
+        .dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${QUEUE_RELEASE_COMMAND}${yield* random.uuidV4()}`),
+          threadId,
+        })
+        .pipe(
+          Effect.mapError(toRoomError("send on a held message")),
+          Effect.catch((error) =>
+            Effect.logWarning("A member's queue stays held after the restart", {
+              roomId: loaded.room.id,
+              threadId,
+              message: error.message,
+            }),
+          ),
+        );
     }
   });
 
   /**
    * Drains ready members in sequence order. A failed dispatch leaves its entry pending, so a
-   * restart retries it with the same deterministic message and command ids. The queue is stored
-   * before anything is sent and a caller that hangs up cannot stop it halfway: a sent entry the
-   * store never heard of would give its id to the next message, which then counts as a repeat.
+   * restart retries it with the same deterministic message and command ids.
    */
   const drainRoom = Effect.fn("RoomService.drainRoom")(function* (
     loaded: LoadedRoom,
@@ -2391,9 +3685,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     only?: ReadonlySet<RoomMemberId>,
   ) {
     let state = loaded.state;
+    if (loaded.room.projectBinding !== "project") return state;
     if (state.paused) return state;
     yield* releaseRestartHeldQueues(loaded);
-    if (state.pending.length > 0) yield* saveRouteState(state, updatedAt);
     const publicByMember = new Map(loaded.members.map((member) => [member.memberId, member]));
     let progressed = true;
     const skipped = new Set<string>();
@@ -2408,58 +3702,57 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           const publicMember = publicByMember.get(routeMember.memberId);
           if (publicMember === undefined) break;
           const pendingEntry = entry;
-          const attempt = Effect.gen(function* () {
-            const bot =
-              publicMember.botId === null
-                ? null
-                : Option.getOrNull(yield* loadBot(publicMember.botId).pipe(Effect.option));
-            if (bot?.paused === true) return "blocked" as const;
-            const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
-            if (placement.kind === "drop") return "drop" as const;
-            // The thread is lowered to the bot's limit before the run starts.
-            const runtimeMode =
-              bot !== null && isRuntimeModeAbove(placement.runtimeMode, bot.runtimeModeLimit)
-                ? bot.runtimeModeLimit
-                : placement.runtimeMode;
-            // I7 is checked against the modes now, not only at enqueue: a target that moved to a
-            // broader mode while the delivery waited must wait for a human click instead. The mode
-            // is the placed thread's, or the mode a thread about to be created will get.
-            const senderMemberId = pendingEntry.senderMemberId;
-            const sender =
-              senderMemberId === undefined
-                ? undefined
-                : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
-            if (requiresProposal(pendingEntry, runtimeMode, sender?.runtimeMode ?? null)) {
-              return "proposal" as const;
-            }
-            if (!(yield* memberReady(publicMember))) return "blocked" as const;
-            return yield* dispatchEntry(loaded, publicMember, pendingEntry, placement, bot).pipe(
-              Effect.tapError((error) =>
-                Effect.logWarning("Room delivery stays queued", {
-                  roomId: loaded.room.id,
-                  message: error.message,
-                }),
-              ),
-              Effect.orElseSucceed(() => "blocked" as const),
-            );
-          });
-          const outcome = yield* publicMember.botId === null
-            ? attempt
-            : lockBotRuns(publicMember.botId, attempt);
-          if (outcome === "blocked") {
-            skipped.add(routeMember.memberId);
-            break;
-          }
-          if (outcome === "drop" || outcome === "proposal") {
-            state =
-              outcome === "drop"
-                ? withoutPendingEntry(state, pendingEntry.deliveryId)
-                : demoteToProposal(state, pendingEntry.deliveryId);
+          const placement = yield* placeDelivery(loaded, publicMember, pendingEntry);
+          if (placement.kind === "drop") {
+            state = withoutPendingEntry(state, pendingEntry.deliveryId);
             progressed = true;
             entry = nextPendingForMember(state, routeMember.memberId);
             continue;
           }
-          publicByMember.set(routeMember.memberId, outcome);
+          // I7 is checked against the modes now, not only at enqueue: a target that moved to a
+          // broader mode while the delivery waited must wait for a human click instead. The mode
+          // is the placed thread's, or the mode a thread about to be created will get.
+          const senderMemberId = pendingEntry.senderMemberId;
+          const sender =
+            senderMemberId === undefined
+              ? undefined
+              : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
+          if (requiresProposal(pendingEntry, placement.runtimeMode, sender?.runtimeMode ?? null)) {
+            state = demoteToProposal(state, pendingEntry.deliveryId);
+            progressed = true;
+            entry = nextPendingForMember(state, routeMember.memberId);
+            continue;
+          }
+          if (!(yield* memberReady(publicMember))) {
+            skipped.add(routeMember.memberId);
+            break;
+          }
+          if (placement.create === null) {
+            yield* threadModeRaise.retry(threads, placement.threadId);
+            const refreshedShell = yield* threadShell(placement.threadId);
+            if (
+              refreshedShell !== null &&
+              isRuntimeModeAbove(refreshedShell.runtimeMode, placement.runtimeMode) &&
+              requiresProposal(
+                pendingEntry,
+                refreshedShell.runtimeMode,
+                sender?.runtimeMode ?? null,
+              )
+            ) {
+              state = demoteToProposal(state, pendingEntry.deliveryId);
+              progressed = true;
+              entry = nextPendingForMember(state, routeMember.memberId);
+              continue;
+            }
+          }
+          const delivered = yield* dispatchEntry(loaded, publicMember, entry, placement).pipe(
+            Effect.option,
+          );
+          if (Option.isNone(delivered)) {
+            skipped.add(routeMember.memberId);
+            break;
+          }
+          publicByMember.set(routeMember.memberId, delivered.value);
           state = commitDelivery(state, entry);
           progressed = true;
           if (state.paused) break;
@@ -2481,7 +3774,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }).pipe(Effect.ignore);
     }
     return state;
-  }, Effect.uninterruptible);
+  });
 
   const memberByName = (members: ReadonlyArray<RoomRouteMember>, name: string) =>
     resolveMemberByName(members, name);
@@ -2541,20 +3834,32 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       readonly member_id: string;
       readonly project_id: string;
       readonly name: string;
+      readonly project_binding: string;
     }>`
-      SELECT t.room_id, t.member_id, t.project_id, r.name
-      FROM room_member_threads t
+      SELECT
+        t.room_id,
+        t.instance_id AS member_id,
+        t.project_id,
+        r.name,
+        r.project_binding
+      FROM room_instance_threads t
+      JOIN room_member_instances m ON m.instance_id = t.instance_id
       JOIN rooms r ON r.room_id = t.room_id
       WHERE t.thread_id = ${threadId}
+        AND t.binding_status = 'active'
+        AND m.status <> 'removed'
       UNION
-      SELECT m.room_id, m.member_id, r.project_id, r.name
-      FROM room_members m
-      JOIN rooms r ON r.room_id = m.room_id
-      WHERE m.thread_id = ${threadId}
-        AND NOT EXISTS (
-          SELECT 1 FROM room_member_threads t
-          WHERE t.room_id = m.room_id AND t.member_id = m.member_id AND t.thread_id = m.thread_id
-        )
+      SELECT
+        r.room_id,
+        'human:room' AS member_id,
+        COALESCE(
+          (SELECT f.project_id FROM room_folders f WHERE f.room_id = r.room_id ORDER BY f.sort_order ASC, f.project_id ASC LIMIT 1),
+          '__chat__'
+        ) AS project_id,
+        r.name,
+        r.project_binding
+      FROM rooms r
+      WHERE r.host_thread_id = ${threadId}
     `.pipe(Effect.mapError(toRoomError("read this thread's rooms")));
 
   const roomTool = Effect.fn("RoomService.roomTool")(function* (
@@ -2580,6 +3885,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Room ask/tell tools are only available in router mode; this room uses group_engine orchestration.",
+          );
+        }
         // Any of the member's folder threads speaks for it, not only its current one.
         const author = loaded.routeMembers.find(
           (member) => member.memberId === membership.member_id,
@@ -2604,10 +3916,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           fail("invalid_request", "A bot cannot ask or hand off to itself.");
         if (self && (tool === "ask" || input.folder === undefined)) return yield* selfRefusal();
         // The bot doing the work must be allowed in the folder; the asker needs no permission.
+        const targetMember =
+          loaded.members.find((member) => member.memberId === target.memberId) ?? target;
         const projectId =
           input.folder === undefined || target.botId === null
             ? undefined
-            : yield* resolveFolder(loaded, yield* loadBot(target.botId), input.folder);
+            : yield* resolveFolder(loaded, targetMember, input.folder);
         const callerFolder = ProjectId.make(membership.project_id);
         // Telling yourself with another folder moves your work there; same folder is a self-loop.
         if (self && projectId === callerFolder) return yield* selfRefusal();
@@ -2667,8 +3981,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           target,
           author: {
             kind: "bot",
-            botId: author.botId ?? BotId.make(author.memberId),
+            instanceId: RoomMemberInstanceId.make(author.memberId),
+            templateId: BotTemplateId.make(author.botId ?? author.memberId),
             name: author.name,
+            botId: author.botId ?? BotId.make(author.memberId),
           },
           authorMemberId: author.memberId,
           authorRuntimeMode: author.runtimeMode,
@@ -2720,12 +4036,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (routed.refusal === "duplicate") {
           return yield* fail("conflict", "This delivery was already routed.");
         }
-        if (routed.refusal === "busy") {
-          return yield* fail(
-            "limit",
-            `${target.name} has too many messages waiting already. Continue without them, or ask someone else.`,
-          );
-        }
         if (routed.refusal !== null) {
           return yield* fail("invalid_request", "The room could not route this call.");
         }
@@ -2772,21 +4082,49 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
   });
 
+  const readAllBots = sql<BotRow>`
+    SELECT
+      t.template_id,
+      t.name,
+      t.name_key,
+      t.status,
+      t.head_version,
+      v.spec_json,
+      t.created_at,
+      t.updated_at
+    FROM bot_templates t
+    JOIN bot_template_versions v
+      ON v.template_id = t.template_id AND v.version = t.head_version
+    WHERE t.status = 'active'
+      AND CASE WHEN json_valid(t.source_json) THEN json_extract(t.source_json, '$.kind') END IS NOT 'bot_snapshot'
+    ORDER BY t.name_key
+  `.pipe(
+    Effect.mapError(toRoomError("list bots")),
+    Effect.map((rows) => rows.map(botOfRow)),
+  );
+
+  const readActiveInstantiatedBots = sql<{
+    readonly bot_id: string;
+    readonly name: string;
+  }>`
+    SELECT bot_id, name
+    FROM bots
+    WHERE status = 'active'
+    ORDER BY name_key ASC
+  `.pipe(Effect.mapError(toRoomError("list instantiated bots")));
+
   const listBots = () =>
     lockBots(
       Effect.gen(function* () {
-        yield* syncBotsFromDisk();
-        const rows = yield* sql<BotRow>`${selectBots} ORDER BY b.name_key`.pipe(
-          Effect.mapError(toRoomError("list bots")),
-        );
-        return { bots: rows.map(botOfRow) };
+        const bots = yield* readAllBots;
+        return { bots };
       }),
     );
 
   const createBot = (input: RoomCreateBotInput) =>
     lockBots(
       Effect.gen(function* () {
-        yield* syncBotsFromDisk();
+        yield* authorizeAction("rooms.createBot");
         const name = input.name.trim();
         if (!BOT_NAME.test(name)) {
           return yield* fail(
@@ -2800,136 +4138,69 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             `@${name} addresses the whole room, so a bot cannot use that name.`,
           );
         }
-        const existing = yield* sql<{ readonly bot_id: string }>`
-          SELECT bot_id FROM bots WHERE name_key = ${name.toLowerCase()}
+        const existing = yield* sql<{ readonly template_id: string }>`
+          SELECT template_id
+          FROM bot_templates
+          WHERE name_key = ${name.toLowerCase()} AND status <> 'deleted'
         `.pipe(Effect.mapError(toRoomError("check a bot name")));
         if (existing.length > 0) {
           return yield* fail("conflict", `A bot named ${name} already exists.`);
         }
+        const defaultModel = yield* validateGlobalRoomModel(input.defaultModel);
         const now = yield* nowIso;
-        const botId = BotId.make(`bot:${yield* random.uuidV4()}`);
-        const admin = input.admin ?? false;
-        yield* sql`
-          INSERT INTO bots (
-            bot_id, name, name_key, persona, default_model_json, runtime_mode_limit, admin, created_at, updated_at
-          ) VALUES (
-            ${botId}, ${name}, ${name.toLowerCase()}, ${input.persona},
-            ${json(input.defaultModel)}, ${input.runtimeModeLimit}, ${admin ? 1 : 0}, ${now}, ${now}
+        const templateId = BotTemplateId.make(`tpl:${yield* random.uuidV4()}`);
+        const spec: BotTemplateSpec = {
+          persona: input.persona,
+          defaultModel,
+          runtimeModeLimit: input.runtimeModeLimit,
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        const specJson = json(spec);
+        const contentHash = canonicalJsonDigest(spec);
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO bot_templates (
+                  template_id, name, name_key, status, head_version, source_json, created_at, updated_at, deleted_at
+                ) VALUES (
+                  ${templateId}, ${name}, ${name.toLowerCase()}, 'active', 1, '{"kind":"manual"}', ${now}, ${now}, NULL
+                )
+              `;
+              yield* sql`
+                INSERT INTO bot_template_versions (
+                  template_id, version, spec_json, content_hash, change_note, created_at
+                ) VALUES (
+                  ${templateId}, 1, ${specJson}, ${contentHash}, 'Created via rooms.createBot', ${now}
+                )
+              `;
+            }),
           )
-        `.pipe(Effect.mapError(toRoomError("create a bot")));
-        if (botsRootDir !== null) {
-          yield* createN9BotFilesOnDisk({
-            botsRootDir,
-            state: n9Files,
-            botId,
-            name,
-            persona: input.persona,
-            defaultModel: input.defaultModel,
-          });
-        }
-        return withN9BotMetadata(
-          {
-            id: botId,
-            name,
-            persona: input.persona,
-            defaultModel: input.defaultModel,
-            runtimeModeLimit: input.runtimeModeLimit,
-            admin,
-            paused: false,
-            toolOverrides: {},
-            createdAt: now,
-            updatedAt: now,
-          } satisfies RoomBot,
-          n9Files,
-        );
+          .pipe(Effect.mapError(toRoomError("create a bot")));
+        return {
+          id: BotId.make(templateId),
+          name,
+          persona: input.persona,
+          defaultModel,
+          runtimeModeLimit: input.runtimeModeLimit,
+          admin: false,
+          createdAt: now,
+          updatedAt: now,
+        } satisfies RoomBot;
       }),
     );
 
-  /**
-   * Revoking admin would strand work queued for this bot in folders outside a room's folders, so
-   * it is refused like removing a folder with work queued there. Older epochs never deliver.
-   */
-  const assertNoWorkOutsideRoomFolders = Effect.fn("RoomService.assertNoWorkOutsideRoomFolders")(
-    function* (bot: RoomBot) {
-      const memberships = yield* sql<{ readonly room_id: string; readonly member_id: string }>`
-        SELECT room_id, member_id FROM room_members WHERE bot_id = ${bot.id}
-      `.pipe(Effect.mapError(toRoomError("read a bot's rooms")));
-      for (const membership of memberships) {
-        const roomRow = yield* readRoomRow(membership.room_id);
-        const routeRow = yield* readRouteRow(membership.room_id);
-        if (roomRow === undefined || routeRow === undefined) continue;
-        const room = roomOfRow(roomRow);
-        const state = routeStateOfRow(routeRow);
-        const stranded = state.pending.some(
-          (entry) =>
-            entry.epoch === state.epoch &&
-            entry.targetMemberId === membership.member_id &&
-            entry.projectId !== undefined &&
-            !botMayUseFolder({ admin: false }, room, entry.projectId),
-        );
-        if (stranded) {
-          return yield* fail(
-            "conflict",
-            `${bot.name} still has work queued outside ${room.name}'s folders. Stop the room or wait for it to finish first.`,
-          );
-        }
-      }
-    },
-  );
-
-  /**
-   * Brings member threads down to their bot's limit: all of one bot's, or one thread. The
-   * orchestrator refuses while the change would end a running turn, so this also runs when a turn
-   * starts or ends and when someone raises a thread. Until it lands `layerWithinBotLimit` holds
-   * every new turn to the limit.
-   */
-  const lowerThreadModes = Effect.fn("RoomService.lowerThreadModes")(function* (
-    target: { readonly botId: BotId } | { readonly threadId: ThreadId },
-  ) {
-    // The bot's own threads now; a fork or delegated child once it runs or changes its mode.
-    const rows = yield* (
-      "botId" in target
-        ? sql<{ readonly bot_id: string; readonly thread_id: string }>`
-            SELECT bot_id, thread_id FROM room_members WHERE bot_id = ${target.botId}
-            UNION
-            SELECT m.bot_id, t.thread_id FROM room_member_threads t
-            JOIN room_members m ON m.room_id = t.room_id AND m.member_id = t.member_id
-            WHERE m.bot_id = ${target.botId}
-          `
-        : sql<{ readonly bot_id: string; readonly thread_id: string }>`
-            SELECT bot_id, ${target.threadId} AS thread_id
-            FROM (${botIdsAboveThread(sql, target.threadId)})
-          `
-    ).pipe(Effect.mapError(toRoomError("read bot threads")));
-    for (const row of rows) {
-      const botId = BotId.make(row.bot_id);
-      const threadId = ThreadId.make(row.thread_id);
-      yield* lockBotRuns(
-        botId,
-        Effect.flatMap(loadBot(botId), (bot) => lowerThreadMode(threadId, bot)),
-      ).pipe(
-        Effect.catch((error) =>
-          Effect.logInfo("A bot's thread keeps its mode for now", {
-            threadId,
-            message: error.message,
-          }),
-        ),
-      );
-    }
-  });
-
   const updateBot = (input: RoomUpdateBotInput) =>
-    saveBot(input).pipe(
-      Effect.tap((bot) =>
-        input.runtimeModeLimit === undefined ? Effect.void : lowerThreadModes({ botId: bot.id }),
-      ),
-    );
-
-  const saveBot = (input: RoomUpdateBotInput) =>
     lockBots(
       Effect.gen(function* () {
-        yield* syncBotsFromDisk();
-        const current = yield* loadBot(input.botId);
+        yield* authorizeAction("rooms.updateBot");
+        const currentRow = yield* readBotRow(input.botId);
+        if (currentRow === undefined) {
+          return yield* fail("not_found", `Bot ${input.botId} was not found.`);
+        }
+        const current = botOfRow(currentRow);
         const name = input.name === undefined ? current.name : input.name.trim();
         if (!BOT_NAME.test(name)) {
           return yield* fail(
@@ -2944,8 +4215,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         }
         if (name.toLowerCase() !== current.name.toLowerCase()) {
-          const taken = yield* sql<{ readonly bot_id: string }>`
-            SELECT bot_id FROM bots WHERE name_key = ${name.toLowerCase()} AND bot_id <> ${input.botId}
+          const taken = yield* sql<{ readonly template_id: string }>`
+            SELECT template_id
+            FROM bot_templates
+            WHERE name_key = ${name.toLowerCase()}
+              AND status <> 'deleted'
+              AND template_id <> ${currentRow.template_id}
           `.pipe(Effect.mapError(toRoomError("check a bot name")));
           if (taken.length > 0) {
             return yield* fail("conflict", `A bot named ${name} already exists.`);
@@ -2953,257 +4228,609 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const now = yield* nowIso;
         const persona = input.persona ?? current.persona;
-        const defaultModel = input.defaultModel ?? current.defaultModel;
+        const defaultModel =
+          input.defaultModel === undefined
+            ? current.defaultModel
+            : yield* validateGlobalRoomModel(input.defaultModel);
         const runtimeModeLimit = input.runtimeModeLimit ?? current.runtimeModeLimit;
-        const admin = input.admin ?? current.admin;
-        if (current.admin && !admin) yield* assertNoWorkOutsideRoomFolders(current);
-        yield* lockBotRuns(
-          input.botId,
-          sql`
-          UPDATE bots SET
-            name = ${name},
-            name_key = ${name.toLowerCase()},
-            persona = ${persona},
-            default_model_json = ${json(defaultModel)},
-            runtime_mode_limit = ${runtimeModeLimit},
-            admin = ${admin ? 1 : 0},
-            updated_at = ${now}
-          WHERE bot_id = ${input.botId}
-        `,
-        ).pipe(Effect.mapError(toRoomError("update a bot")));
-        if (botsRootDir !== null) {
-          const metadata = n9Files.metadata.get(input.botId);
-          if (metadata !== undefined) {
-            yield* updateN9BotFilesOnDisk({
-              botsRootDir,
-              state: n9Files,
-              sourceDir: metadata.sourceDir,
-              botId: input.botId,
-              name,
-              persona,
-              nameChanged: name !== current.name,
-              personaChanged: input.persona !== undefined && persona !== current.persona,
-              ...(metadata.agentHint === undefined ? {} : { agentHint: metadata.agentHint }),
-              ...(metadata.avatar === undefined ? {} : { avatar: metadata.avatar }),
-            });
-          }
-        }
-        return withN9BotMetadata(
-          {
-            ...current,
-            name,
-            persona,
-            defaultModel,
-            runtimeModeLimit,
-            admin,
-            updatedAt: now,
-          } satisfies RoomBot,
-          n9Files,
+        const existingSpec = Option.getOrElse(
+          templateSpecDecode(parseJson(currentRow.spec_json)),
+          () =>
+            ({
+              persona: current.persona,
+              defaultModel: current.defaultModel,
+              runtimeModeLimit: current.runtimeModeLimit,
+              allowMcp: true,
+              skills: [],
+              seedNotes: [],
+            }) satisfies BotTemplateSpec,
         );
+        const nextSpec: BotTemplateSpec = {
+          ...existingSpec,
+          persona,
+          defaultModel,
+          runtimeModeLimit,
+        };
+        const nextVersion = currentRow.head_version + 1;
+        const specJson = json(nextSpec);
+        const contentHash = canonicalJsonDigest(nextSpec);
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+                UPDATE bot_templates
+                SET name = ${name}, name_key = ${name.toLowerCase()}, head_version = ${nextVersion}, updated_at = ${now}
+                WHERE template_id = ${currentRow.template_id}
+              `;
+              yield* sql`
+                INSERT INTO bot_template_versions (
+                  template_id, version, spec_json, content_hash, change_note, created_at
+                ) VALUES (
+                  ${currentRow.template_id}, ${nextVersion}, ${specJson}, ${contentHash},
+                  'Updated via rooms.updateBot', ${now}
+                )
+              `;
+            }),
+          )
+          .pipe(Effect.mapError(toRoomError("update a bot")));
+        return {
+          ...current,
+          name,
+          persona,
+          defaultModel,
+          runtimeModeLimit,
+          admin: false,
+          updatedAt: now,
+        } satisfies RoomBot;
       }),
     );
-
-  const roomsOfBot = (botId: BotId) =>
-    sql<{ readonly room_id: string }>`
-      SELECT m.room_id FROM room_members m
-      JOIN rooms r ON r.room_id = m.room_id
-      WHERE m.bot_id = ${botId} AND r.archived_at IS NULL
-      ORDER BY m.room_id
-    `.pipe(Effect.mapError(toRoomError("read a bot's rooms")));
-
-  /** Resuming delivers what waited, in order; a run already going when it pauses finishes. */
-  const setBotPaused = Effect.fn("RoomService.setBotPaused")(function* (input: {
-    readonly botId: BotId;
-    readonly paused: boolean;
-  }) {
-    const bot = yield* lockBotRuns(
-      input.botId,
-      Effect.gen(function* () {
-        yield* loadBot(input.botId);
-        yield* provideSql(saveBotPaused(input.botId, input.paused)).pipe(
-          Effect.mapError(toRoomError("pause or resume a bot")),
-        );
-        return yield* loadBot(input.botId);
-      }),
-    );
-    if (input.paused) return bot;
-    for (const row of yield* roomsOfBot(input.botId)) {
-      const roomId = RoomId.make(row.room_id);
-      yield* lockRoom(
-        roomId,
-        Effect.gen(function* () {
-          yield* drainRoom(yield* loadRoom(roomId), yield* nowIso);
-        }),
-      ).pipe(logUnlessInterrupted("Room could not deliver to a resumed bot", { roomId }));
-    }
-    return bot;
-  });
-
-  /** Member threads take the change over right before their next run. */
-  const setBotToolOverrides = Effect.fn("RoomService.setBotToolOverrides")(function* (input: {
-    readonly botId: BotId;
-    readonly toolOverrides: ThreadToolOverrides;
-  }) {
-    return yield* lockBotRuns(
-      input.botId,
-      Effect.gen(function* () {
-        yield* loadBot(input.botId);
-        yield* provideSql(saveBotToolOverrides(input.botId, input.toolOverrides)).pipe(
-          Effect.mapError(toRoomError("save a bot's switches")),
-        );
-        return yield* loadBot(input.botId);
-      }),
-    );
-  });
-
-  const startInMemberThread = Effect.fn("RoomService.startInMemberThread")(function* <
-    A,
-    E,
-    R,
-  >(input: {
-    readonly threadId: ThreadId;
-    readonly joinRunning?: boolean;
-    readonly send: Effect.Effect<A, E, R>;
-  }): Effect.fn.Return<A, E | RoomError, R> {
-    const owners = yield* sql<{ readonly bot_id: string }>`
-        SELECT DISTINCT m.bot_id FROM room_members m
-        LEFT JOIN room_member_threads t ON t.room_id = m.room_id AND t.member_id = m.member_id
-        WHERE m.bot_id IS NOT NULL AND (m.thread_id = ${input.threadId} OR t.thread_id = ${input.threadId})
-        ORDER BY m.bot_id
-      `.pipe(Effect.mapError(toRoomError("read a thread's bot")));
-    if (owners.length === 0) return yield* input.send;
-    const botIds = owners.map((row) => BotId.make(row.bot_id));
-    const start = Effect.gen(function* () {
-      const bots = yield* Effect.forEach(botIds, loadBot);
-      const paused = bots.find((bot) => bot.paused);
-      if (paused !== undefined) return yield* fail("paused", botPausedSkipReason([paused.name]));
-      if (input.joinRunning === true) return yield* input.send;
-      if (!(yield* threadsReady([input.threadId], input.threadId))) {
-        return yield* fail("conflict", `${bots[0]!.name} is busy. Try again when it is idle.`);
-      }
-      for (const bot of bots) yield* alignMemberThread(input.threadId, bot);
-      return yield* input.send;
-    });
-    // Always in id order, so two starts sharing bots cannot wait on each other.
-    return yield* botIds.reduceRight<Effect.Effect<A, E | RoomError, R>>(
-      (inner, botId) => lockBotRuns(botId, inner),
-      start,
-    );
-  });
-
-  const pausedRecipientsReason = Effect.fn("RoomService.pausedRecipientsReason")(function* (input: {
-    readonly roomId: RoomId;
-    readonly text: string;
-  }) {
-    const { room, routeMembers } = yield* loadRoom(input.roomId);
-    const mentions = parseRoomMentions(
-      input.text,
-      routeMembers.filter((member) => member.kind === "bot"),
-    );
-    const recipients = new Set(humanRecipients(room.replyPolicy, mentions, routeMembers));
-    const names: Array<string> = [];
-    for (const member of routeMembers) {
-      if (member.botId === null || !recipients.has(member.memberId)) continue;
-      if (!(yield* loadBot(member.botId)).paused) return null;
-      names.push(member.name);
-    }
-    return names.length === 0 ? null : botPausedSkipReason(names);
-  });
 
   const insertMemberThread = (row: {
     readonly roomId: string;
     readonly memberId: string;
     readonly projectId: string;
     readonly threadId: string;
+    readonly bindingKind?: "mounted" | "scratch";
+    readonly scratchDir?: string | null;
     readonly createdAt: string;
   }) =>
     sql`
-      INSERT INTO room_member_threads (room_id, member_id, project_id, thread_id, created_at)
-      VALUES (${row.roomId}, ${row.memberId}, ${row.projectId}, ${row.threadId}, ${row.createdAt})
+      INSERT INTO room_instance_threads (
+        room_id, instance_id, project_id, binding_kind, binding_status, thread_id, scratch_dir, created_at
+      )
+      VALUES (
+        ${row.roomId}, ${row.memberId}, ${row.projectId},
+        ${row.bindingKind ?? "mounted"}, 'active', ${row.threadId}, ${row.scratchDir ?? null}, ${row.createdAt}
+      )
     `.pipe(Effect.mapError(toRoomError("record a member thread")));
 
-  const projectExists = (projectId: ProjectId) =>
-    sql<{ readonly project_id: string }>`
-      SELECT project_id FROM projection_projects
-      WHERE project_id = ${projectId} AND deleted_at IS NULL
+  const assertProjectBindable = Effect.fn("RoomService.assertProjectBindable")(function* (
+    projectId: ProjectId,
+  ) {
+    const rows = yield* sql<{
+      readonly deleted_at: string | null;
+      readonly archived_at: string | null;
+    }>`
+      SELECT deleted_at, archived_at FROM projection_projects
+      WHERE project_id = ${projectId}
       LIMIT 1
-    `.pipe(
-      Effect.mapError(toRoomError("read a project")),
-      Effect.map((rows) => rows.length > 0),
-    );
+    `.pipe(Effect.mapError(toRoomError("read a project")));
+    const row = rows[0];
+    if (row === undefined || row.deleted_at !== null) {
+      return yield* fail("not_found", "That project was not found.");
+    }
+    if (row.archived_at !== null) {
+      return yield* fail("invalid_request", "That project is archived. Choose an active project.");
+    }
+    if (Option.isNone(maybeManagedFolders)) {
+      return yield* fail(
+        "internal",
+        "ManagedProjectFolders is unavailable; cannot verify that the project is not the scratch project.",
+      );
+    }
+    const isScratch = yield* maybeManagedFolders.value
+      .isScratchProject(projectId)
+      .pipe(
+        Effect.mapError((cause) => new RoomError({ code: "internal", message: cause.message })),
+      );
+    if (isScratch) {
+      return yield* fail(
+        "invalid_request",
+        "That is the scratch project. Choose a real project for this room.",
+      );
+    }
+  });
 
-  const writeFolders = (roomId: RoomId, folders: ReadonlyArray<ProjectId>, now: string) =>
-    sql`
-      UPDATE rooms SET folders_json = ${json(folders)}, updated_at = ${now} WHERE room_id = ${roomId}
-    `.pipe(Effect.mapError(toRoomError("update a room's folders")));
+  const legacyBindingRequired = fail(
+    "invalid_request",
+    "This room is not bound to a project yet. Bind it to a project before continuing.",
+  );
+
+  const rejectFolderStructureChange = (
+    input: RoomFolderInput,
+    action: "rooms.addFolder" | "rooms.removeFolder",
+  ) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        yield* authorizeAction(action);
+        yield* loadRoom(input.roomId);
+        return yield* fail(
+          "invalid_request",
+          "A room belongs to one project. Bind a legacy room to a project instead of changing its folders.",
+        );
+      }),
+    );
 
   const addFolder = (input: RoomFolderInput) =>
-    lockRoom(
-      input.roomId,
-      Effect.gen(function* () {
-        const loaded = yield* loadRoom(input.roomId);
-        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
-        if (loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
-        if (!(yield* projectExists(input.projectId))) {
-          return yield* fail("not_found", "That project folder was not found.");
-        }
-        yield* writeFolders(input.roomId, [...loaded.room.folders, input.projectId], yield* nowIso);
-        return yield* getRoom(input.roomId);
-      }),
-    );
+    rejectFolderStructureChange(input, "rooms.addFolder");
 
   const removeFolder = (input: RoomFolderInput) =>
+    rejectFolderStructureChange(input, "rooms.removeFolder");
+
+  const setFolderAccess = (input: RoomSetFolderAccessInput) =>
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
+        yield* authorizeAction("rooms.setFolderAccess");
         const loaded = yield* loadRoom(input.roomId);
-        if (input.projectId === loaded.room.projectId) {
-          return yield* fail("invalid_request", "A room's home folder cannot be removed.");
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (!loaded.room.folders.includes(input.projectId)) {
+          return yield* fail("not_found", "That folder is not mounted on this room.");
         }
-        if (!loaded.room.folders.includes(input.projectId)) return summaryOf(loaded);
-        // Stopping bumps the epoch, so only current-epoch entries can still be delivered there.
-        const queuedThere = loaded.state.pending.some(
-          (entry) => entry.projectId === input.projectId && entry.epoch === loaded.state.epoch,
-        );
-        if (queuedThere) {
-          return yield* fail(
-            "conflict",
-            "Work is still queued for that folder. Stop the room or wait for it to finish first.",
+        const previousAccess = loaded.room.mountedFolders?.find(
+          (folder) => folder.projectId === input.projectId,
+        )?.access;
+        const now = yield* nowIso;
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
+        const { replayed, postCommit: persistedPostCommit } = yield* sql
+          .withTransaction(
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId: input.commandId,
+              scopeId: input.roomId,
+              action: "rooms.setFolderAccess",
+              requestPayload: {
+                roomId: input.roomId,
+                projectId: input.projectId,
+                access: input.access,
+              },
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
+              }),
+              run: Effect.gen(function* () {
+                if (!loaded.room.folders.includes(input.projectId)) return { ok: true };
+                yield* sql`
+                  UPDATE room_folders
+                  SET access = ${input.access}
+                  WHERE room_id = ${input.roomId} AND project_id = ${input.projectId}
+                `.pipe(Effect.mapError(toRoomError("update folder access")));
+                yield* sql`
+                  UPDATE rooms
+                  SET route_generation = route_generation + 1, updated_at = ${now}
+                  WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("bump room route generation")));
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                const affectedThreadSet = new Set(roomDispatchRows.map((row) => row.thread_id));
+                const downgrade = input.access === "read-only" && previousAccess !== "read-only";
+                if (downgrade) {
+                  const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                    roomId: input.roomId,
+                    stopReason: "room_folder_access_downgraded",
+                    nowIso: now,
+                  }).pipe(Effect.mapError(toRoomError("cancel room rounds on folder downgrade")));
+                  cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                  const activeThreads = yield* sql<{ readonly thread_id: string }>`
+                    SELECT thread_id FROM room_instance_threads
+                    WHERE room_id = ${input.roomId}
+                      AND project_id = ${input.projectId}
+                      AND binding_status IN ('active', 'detached')
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  for (const row of activeThreads) affectedThreadSet.add(row.thread_id);
+                  for (const tid of cancelledRounds.affectedThreadIds) affectedThreadSet.add(tid);
+                }
+                if (affectedThreadSet.size > 0 || cancelledRoundIds.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  committedRouteGeneration =
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
+                  const allThreadIds = [...affectedThreadSet].filter(
+                    (tid) => !isPendingSyntheticThreadId(tid),
+                  );
+                  if (allThreadIds.length > 0) {
+                    fences = yield* captureRoomThreadFences(
+                      input.roomId,
+                      roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                      committedRouteGeneration,
+                      allThreadIds,
+                    );
+                    yield* persistRoomStopFences(
+                      fences,
+                      now,
+                      downgrade ? "Room folder downgraded" : "Room folder access updated",
+                    );
+                  }
+                }
+                return { ok: true };
+              }),
+            }),
+          )
+          .pipe(
+            Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("update folder access")(e))),
           );
+        // Re-read current persisted access so a replay after a newer upgrade cannot stop or
+        // downgrade threads that the room now allows again.
+        const currentFolderRows = yield* sql<{ readonly access: string }>`
+          SELECT access FROM room_folders
+          WHERE room_id = ${input.roomId} AND project_id = ${input.projectId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentAccess = currentFolderRows[0]?.access;
+        const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        const shouldStopIsolated = replayed
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        if (
+          (fencesToExecute.length > 0 || shouldStopIsolated) &&
+          (!replayed || currentAccess === "read-only")
+        ) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room folder downgraded", {
+            stopIsolatedSessions: shouldStopIsolated,
+          });
         }
-        yield* writeFolders(
-          input.roomId,
-          loaded.room.folders.filter((folder) => folder !== input.projectId),
-          yield* nowIso,
-        );
-        // A non-admin bot working in the removed folder goes back home. Its threads there stay
-        // listed, so history remains and re-adding the folder reuses them.
-        for (const member of loaded.members) {
-          if (member.botId === null) continue;
-          if (currentFolderOf(loaded.room, member) !== input.projectId) continue;
-          const bot = yield* loadBot(member.botId).pipe(Effect.option);
-          if (Option.isSome(bot) && bot.value.admin) continue;
-          const home = member.threads.find((thread) => thread.projectId === loaded.room.projectId);
-          if (home === undefined) continue;
-          yield* sql`
-            UPDATE room_members SET thread_id = ${home.threadId}
-            WHERE room_id = ${input.roomId} AND member_id = ${member.memberId}
-          `.pipe(Effect.mapError(toRoomError("move a member back to its home folder")));
+        if (currentAccess === "read-only") {
+          yield* clampRoomThreadsToCeiling(input.roomId, "approval-required", input.projectId);
         }
         return yield* getRoom(input.roomId);
       }),
     );
 
-  const readAllBots = sql<BotRow>`${selectBots} ORDER BY b.name_key`.pipe(
-    Effect.mapError(toRoomError("list bots")),
-    Effect.map((rows) => rows.map(botOfRow)),
-  );
+  const updateOrchestration = (input: RoomUpdateOrchestrationInput) =>
+    lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        yield* authorizeAction("rooms.updateOrchestration");
+        const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (input.orchestration === undefined && input.runtimeModeCeiling === undefined) {
+          return yield* fail("invalid_request", "Provide orchestration or runtimeModeCeiling.");
+        }
+        const now = yield* nowIso;
+        const nextOrchestration = input.orchestration;
+        const nextReplyPolicy =
+          nextOrchestration?.mode === "router"
+            ? nextOrchestration.replyPolicy
+            : loaded.room.replyPolicy;
+        const nextHandoffLimit =
+          nextOrchestration?.mode === "router"
+            ? nextOrchestration.handoffLimit
+            : loaded.room.handoffLimit;
+        const previousCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const nextCeiling = input.runtimeModeCeiling ?? previousCeiling;
+        const bounds = yield* readRoomRuntimeBounds(input.roomId);
+        const boundedNextCeiling = memberThreadRuntimeCeiling(
+          nextCeiling,
+          bounds.hostThreadRuntimeMode,
+          bounds.orgCeiling,
+        );
+        const loweringCeiling =
+          input.runtimeModeCeiling !== undefined &&
+          isRuntimeModeAbove(previousCeiling, nextCeiling);
+        const orchestrationChanged =
+          nextOrchestration !== undefined &&
+          json(loaded.room.orchestration) !== json(nextOrchestration);
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
+        const { replayed, postCommit: persistedPostCommit } = yield* sql
+          .withTransaction(
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId: input.commandId,
+              scopeId: input.roomId,
+              action: "rooms.updateOrchestration",
+              requestPayload: {
+                roomId: input.roomId,
+                ...(nextOrchestration === undefined ? {} : { orchestration: nextOrchestration }),
+                runtimeModeCeiling: nextCeiling,
+              },
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
+              }),
+              run: Effect.gen(function* () {
+                if (nextOrchestration === undefined) {
+                  yield* sql`
+                    UPDATE rooms
+                    SET
+                      runtime_mode_ceiling = ${nextCeiling},
+                      route_generation = route_generation + 1,
+                      updated_at = ${now}
+                    WHERE room_id = ${input.roomId}
+                  `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                } else {
+                  yield* sql`
+                    UPDATE rooms
+                    SET
+                      reply_policy = ${nextReplyPolicy},
+                      handoff_limit = ${nextHandoffLimit},
+                      runtime_mode_ceiling = ${nextCeiling},
+                      orchestration_json = ${json(nextOrchestration)},
+                      route_generation = route_generation + 1,
+                      updated_at = ${now}
+                    WHERE room_id = ${input.roomId}
+                  `.pipe(Effect.mapError(toRoomError("update room orchestration")));
+                }
+                const affectedThreadSet = new Set<string>();
+                if (orchestrationChanged) {
+                  const cancelled = yield* cancelRoomRoundsInTransaction(sql, {
+                    roomId: input.roomId,
+                    stopReason: "orchestration_updated",
+                    nowIso: now,
+                  }).pipe(
+                    Effect.mapError(toRoomError("cancel room rounds on orchestration update")),
+                  );
+                  cancelledRoundIds = cancelled.cancelledRoundIds;
+                  for (const tid of cancelled.affectedThreadIds) {
+                    if (!isPendingSyntheticThreadId(tid)) affectedThreadSet.add(tid);
+                  }
+                }
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                for (const row of roomDispatchRows) {
+                  if (isPendingSyntheticThreadId(row.thread_id)) continue;
+                  affectedThreadSet.add(row.thread_id);
+                }
+                if (loweringCeiling) {
+                  const activeThreadRows = yield* sql<{ readonly thread_id: string }>`
+                    SELECT DISTINCT thread_id
+                    FROM room_instance_threads
+                    WHERE room_id = ${input.roomId}
+                      AND binding_status IN ('active', 'detached')
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  for (const row of activeThreadRows) {
+                    if (isPendingSyntheticThreadId(row.thread_id)) continue;
+                    const records = yield* threads
+                      .getThreadRecords(ThreadId.make(row.thread_id), [])
+                      .pipe(Effect.orElseSucceed(() => null));
+                    const mode = (
+                      records as {
+                        readonly thread?: { readonly runtimeMode?: RuntimeMode };
+                      } | null
+                    )?.thread?.runtimeMode;
+                    if (
+                      records === null ||
+                      mode === undefined ||
+                      isRuntimeModeAbove(mode, boundedNextCeiling)
+                    ) {
+                      affectedThreadSet.add(row.thread_id);
+                    }
+                  }
+                }
+                const affectedThreadIds = [...affectedThreadSet];
+                if (affectedThreadIds.length > 0 || cancelledRoundIds.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.mapError(toRoomError("read room state after orchestrating")));
+                  committedRouteGeneration =
+                    roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1;
+                  if (affectedThreadIds.length > 0) {
+                    fences = yield* captureRoomThreadFences(
+                      input.roomId,
+                      roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                      committedRouteGeneration,
+                      affectedThreadIds,
+                    );
+                    yield* persistRoomStopFences(
+                      fences,
+                      now,
+                      loweringCeiling
+                        ? "Room runtime mode ceiling lowered"
+                        : "Room orchestration updated",
+                    );
+                  }
+                }
+                return { ok: true };
+              }),
+            }),
+          )
+          .pipe(
+            Effect.mapError((e) =>
+              isRoomError(e) ? e : toRoomError("update room orchestration")(e),
+            ),
+          );
+        // Clamp to the currently persisted ceiling, not this possibly stale command's ceiling,
+        // so replaying an old downgrade after a newer upgrade never lowers thread modes.
+        const currentCeilingRows = yield* sql<{ readonly runtime_mode_ceiling: string }>`
+          SELECT runtime_mode_ceiling FROM rooms
+          WHERE room_id = ${input.roomId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentCeiling = Option.getOrElse(
+          runtimeModeDecode(currentCeilingRows[0]?.runtime_mode_ceiling ?? ""),
+          () => "approval-required" as const,
+        );
+        const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        const shouldStopIsolated = replayed
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        const replayCeilingUpgraded = replayed && isRuntimeModeAbove(currentCeiling, nextCeiling);
+        if ((fencesToExecute.length > 0 && !replayCeilingUpgraded) || shouldStopIsolated) {
+          yield* executeRoomStopFences(
+            input.roomId,
+            replayCeilingUpgraded ? [] : fencesToExecute,
+            loweringCeiling ? "Room runtime mode ceiling lowered" : "Room orchestration updated",
+            { stopIsolatedSessions: shouldStopIsolated },
+          );
+        }
+        if (input.runtimeModeCeiling !== undefined) {
+          yield* syncRoomThreadRuntimeModes(
+            input.roomId,
+            replayed ? currentCeiling : previousCeiling,
+            currentCeiling,
+          );
+        }
+        return yield* getRoom(input.roomId);
+      }),
+    );
+
+  const insertBotMemberInRoom = Effect.fn("RoomService.insertBotMemberInRoom")(function* (
+    roomId: RoomId,
+    botId: string,
+  ) {
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const loadedRoom = yield* loadRoom(roomId);
+        if (loadedRoom.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        const projectId = loadedRoom.room.projectId;
+        let fences: Array<ThreadStopFence> = [];
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const botRows = yield* sql<{
+                readonly bot_id: string;
+                readonly name: string;
+                readonly status: string;
+                readonly template_id: string;
+                readonly pinned_version: number;
+                readonly baseline_json: string;
+                readonly overrides_json: string;
+              }>`
+          SELECT bot_id, name, status, template_id, pinned_version, baseline_json, overrides_json
+          FROM bots
+          WHERE bot_id = ${botId}
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("read a Bot")));
+              const bot = botRows[0];
+              if (bot === undefined)
+                return yield* fail("not_found", `Bot '${botId}' was not found.`);
+              if (bot.status !== "active") {
+                return yield* fail("conflict", `Bot '${botId}' is deleted and cannot join a room.`);
+              }
+              const existing = yield* sql<{ readonly instance_id: string }>`
+          SELECT instance_id FROM room_member_instances
+          WHERE room_id = ${roomId} AND source_bot_id = ${botId} AND status <> 'removed'
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("check Bot membership")));
+              if (existing.length > 0) return;
+              const parsedBaseline = baselineSpecJsonDecode(bot.baseline_json);
+              if (Option.isNone(parsedBaseline)) {
+                return yield* fail("invalid_request", `Bot '${botId}' baseline is unreadable.`);
+              }
+              const baselineSpec = parsedBaseline.value;
+              const parsedOverrides = memberOverridesJsonDecode(bot.overrides_json);
+              if (Option.isNone(parsedOverrides)) {
+                return yield* fail("invalid_request", `Bot '${botId}' overrides are unreadable.`);
+              }
+              const effectiveBaseline = applyMemberOverridesToBaseline(
+                baselineSpec,
+                parsedOverrides.value,
+              );
+              const normalizedSelection = yield* validateRoomModelForProject(
+                projectId,
+                effectiveBaseline.defaultModel,
+              );
+              const normalizedBaseline = {
+                ...effectiveBaseline,
+                defaultModel: normalizedSelection,
+              };
+              const normalizedOverrides = {} as RoomMemberOverrides;
+              const activeNames = yield* sql<{ readonly display_name: string }>`
+          SELECT display_name FROM room_member_instances
+          WHERE room_id = ${roomId} AND status <> 'removed'
+        `.pipe(Effect.mapError(toRoomError("read room member names")));
+              const taken = new Set(activeNames.map((row) => row.display_name.toLowerCase()));
+              let displayName = bot.name;
+              if (taken.has(displayName.toLowerCase())) {
+                let suffix = 2;
+                while (taken.has(`${bot.name} ${suffix}`.toLowerCase())) suffix += 1;
+                displayName = `${bot.name} ${suffix}`;
+              }
+              const now = yield* nowIso;
+              const instanceId = RoomMemberInstanceId.make(`rmi:${yield* random.uuidV4()}`);
+              const folderAccess: MemberFolderAccess = { kind: "all_mounted" };
+              yield* sql`
+          INSERT INTO room_member_instances (
+            instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+            display_name, display_name_source, baseline_json, overrides_json, folder_access_json, capabilities_json,
+            current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+            created_at, updated_at, source_bot_id
+          ) VALUES (
+            ${instanceId}, ${roomId}, NULL, ${bot.template_id}, ${Number(bot.pinned_version)}, 'active',
+            ${displayName}, 'bot', ${json(normalizedBaseline)}, ${json(normalizedOverrides)}, ${json(folderAccess)},
+            ${json(DEFAULT_MEMBER_CAPABILITIES)}, NULL, NULL, ${now}, NULL, NULL,
+            ${now}, ${now}, ${botId}
+          )
+        `.pipe(Effect.mapError(toRoomError("add a Bot member")));
+              yield* sql`
+          UPDATE rooms SET route_generation = route_generation + 1, updated_at = ${now}
+          WHERE room_id = ${roomId}
+        `.pipe(Effect.mapError(toRoomError("add a Bot member")));
+              const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                roomId,
+                nowIso: now,
+              }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+              if (roomDispatchRows.length > 0) {
+                const roomStateRows = yield* sql<{
+                  readonly epoch: number;
+                  readonly route_generation: number;
+                }>`
+                SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read room route state")));
+                fences = yield* captureRoomThreadFences(
+                  roomId,
+                  roomStateRows[0]?.epoch ?? 0,
+                  roomStateRows[0]?.route_generation ?? 0,
+                  roomDispatchRows.map((row) => row.thread_id),
+                );
+                yield* persistRoomStopFences(fences, now, "Bot member added");
+              }
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isRoomError(cause) ? cause : toRoomError("add a Bot member")(cause),
+            ),
+          );
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(roomId, fences, "Bot member added");
+        }
+      }),
+    );
+  });
 
   /**
    * Speaks to bots from an ordinary thread: the thread hosts a room (created on first use), every
    * @mentioned bot joins it, then the text is posted. The command id keeps retries to one post.
    */
   const summon = Effect.fn("RoomService.summon")(function* (input: RoomSummonInput) {
+    yield* authorizeAction("rooms.summon");
     return yield* locks.withLock(
       `summon:${input.threadId}`,
       Effect.gen(function* () {
@@ -3212,18 +4839,40 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           return yield* fail("not_found", "That thread was not found.");
         }
         const botThreads = yield* sql<{ readonly room_id: string }>`
-          SELECT t.room_id FROM room_member_threads t
-          JOIN room_members m ON m.room_id = t.room_id AND m.member_id = t.member_id
-          WHERE t.thread_id = ${input.threadId} AND m.kind = 'bot'
+          SELECT t.room_id
+          FROM room_instance_threads t
+          JOIN room_member_instances m ON m.instance_id = t.instance_id
+          WHERE t.thread_id = ${input.threadId}
+            AND t.binding_status = 'active'
+            AND m.status <> 'removed'
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("check the thread's rooms")));
         if (botThreads.length > 0) {
           return yield* fail("invalid_request", "Summon bots from your own thread, not a bot's.");
         }
-        const bots = yield* lockBots(Effect.andThen(syncBotsFromDisk(), readAllBots));
-        const mentioned = new Set(parseRoomMentions(input.text, bots).names);
-        const summoned = bots.filter((bot) =>
-          mentioned.has(bot.name.normalize("NFC").toLowerCase()),
+        const [botOwnThread] = yield* sql<{ readonly bot_id: string }>`
+          SELECT bot_id FROM bot_threads
+          WHERE thread_id = ${input.threadId}
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("check the thread's Bot")));
+        if (botOwnThread !== undefined) {
+          return yield* fail("invalid_request", "Summon bots from your own thread, not a bot's.");
+        }
+        const instantiated = yield* lockBots(readActiveInstantiatedBots);
+        const instantiatedMentioned = new Set(parseRoomMentions(input.text, instantiated).names);
+        const summonedInstantiated = instantiated.filter((bot) =>
+          instantiatedMentioned.has(bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyBots = yield* lockBots(readAllBots);
+        const instantiatedNames = new Set(
+          instantiated.map((bot) => bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyCandidates = legacyBots.filter(
+          (bot) => !instantiatedNames.has(bot.name.normalize("NFC").toLowerCase()),
+        );
+        const legacyMentioned = new Set(parseRoomMentions(input.text, legacyCandidates).names);
+        const summonedLegacy = legacyCandidates.filter((bot) =>
+          legacyMentioned.has(bot.name.normalize("NFC").toLowerCase()),
         );
         const [hosted] = yield* sql<{ readonly room_id: string }>`
           SELECT room_id FROM rooms WHERE host_thread_id = ${input.threadId}
@@ -3231,14 +4880,17 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           LIMIT 1
         `.pipe(Effect.mapError(toRoomError("find the thread's room")));
         let existing = hosted === undefined ? null : yield* loadRoom(RoomId.make(hosted.room_id));
-        // Addressing a bot in the thread asks for the room back: restore and resume it.
+        if (existing !== null && existing.room.projectBinding !== "project") {
+          return yield* legacyBindingRequired;
+        }
         if (existing !== null && existing.room.archivedAt !== null) {
           yield* unarchive(existing.room.id);
           yield* resume(existing.room.id);
           existing = yield* loadRoom(existing.room.id);
         }
         if (
-          summoned.length === 0 &&
+          summonedInstantiated.length === 0 &&
+          summonedLegacy.length === 0 &&
           (existing === null || !existing.members.some((member) => member.kind === "bot"))
         ) {
           return yield* fail("invalid_request", "Name a bot with @ to summon it.");
@@ -3252,9 +4904,25 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             replyPolicy: "mentions",
             handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
           })).room;
-        const memberIds = new Set(existing?.members.map((member) => member.memberId) ?? []);
-        for (const bot of summoned) {
-          if (memberIds.has(RoomMemberId.make(`bot:${bot.id}`))) continue;
+        const existingSourceBotIds = new Set(
+          existing?.members.flatMap((member) => (member.sourceBotId ? [member.sourceBotId] : [])) ??
+            [],
+        );
+        const existingBotIds = new Set(
+          existing?.members
+            .filter((member) => member.kind === "bot")
+            .flatMap((member) => [
+              ...(member.templateId !== undefined ? [member.templateId] : []),
+              ...(member.botId !== null ? [member.botId] : []),
+            ]) ?? [],
+        );
+        for (const bot of summonedInstantiated) {
+          const sourceBotId = BotId.make(bot.bot_id);
+          if (existingSourceBotIds.has(sourceBotId)) continue;
+          yield* insertBotMemberInRoom(room.id, sourceBotId);
+        }
+        for (const bot of summonedLegacy) {
+          if (existingBotIds.has(bot.id)) continue;
           yield* addMember({ roomId: room.id, botId: bot.id });
         }
         const post = yield* postHumanMessage({
@@ -3271,8 +4939,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const newThreadDefaults = Effect.fn("RoomService.newThreadDefaults")(function* (
     projectId: ProjectId,
   ) {
-    const [project] = yield* sql<{ readonly default_model_selection_json: string | null }>`
-      SELECT default_model_selection_json FROM projection_projects
+    const [project] = yield* sql<{
+      readonly default_model_selection_json: string | null;
+      readonly workspace_root: string;
+    }>`
+      SELECT default_model_selection_json, workspace_root FROM projection_projects
       WHERE project_id = ${projectId} AND deleted_at IS NULL
       LIMIT 1
     `.pipe(Effect.mapError(toRoomError("read a project")));
@@ -3288,31 +4959,62 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const resolved = resolveProjectSettings(current, projectId, {
       defaultModelSelection: legacyModel,
     }).settings;
-    const providers = yield* providerRegistry.getProviders;
-    const modelSelection = resolveNewThreadModelSelection({
-      defaultSelection:
-        resolved.defaultModelSelection ??
-        resolveProjectDefaultProviderModelSelection(providers, current, projectId),
-      fallbackSelection: resolved.fallbackModelSelection,
-      providers,
-      settings: resolved,
+    const rawProviders = yield* providerRegistry.getProviders;
+    const providers = withWorkspaceProviderModels(rawProviders, project.workspace_root);
+    const modelResolution = resolveRoomDefaultModelSelectionResult({
+      settings: current,
+      providers: rawProviders,
       projectId,
+      project: {
+        id: projectId,
+        defaultModelSelection: legacyModel,
+        workspaceRoot: project.workspace_root,
+      },
+      workspaceRoot: project.workspace_root,
       now: DateTime.toEpochMillis(yield* DateTime.now),
-    }).selection;
-    return { modelSelection, runtimeMode: resolved.defaultRuntimeMode };
+    });
+    return {
+      modelResolution,
+      runtimeMode: resolved.defaultRuntimeMode,
+      settings: resolved,
+      providers,
+      workspaceRoot: project.workspace_root,
+    };
   });
 
   /** A standalone room's host thread: the room speaks through it like any thread-hosted room. */
   const createHostThread = Effect.fn("RoomService.createHostThread")(function* (
     projectId: ProjectId,
     name: string,
+    modelSelection?: ModelSelection,
   ) {
     const defaults = yield* newThreadDefaults(projectId);
-    if (defaults.modelSelection === null) {
-      return yield* fail(
-        "invalid_request",
-        "No agent on this machine can run yet. Add or sign in to one in Settings > Providers, then try again.",
-      );
+    let normalizedSelection: ModelSelection;
+    if (modelSelection !== undefined) {
+      const check = validateRoomModelSelection({
+        selection: modelSelection,
+        settings: defaults.settings,
+        providers: defaults.providers,
+        projectId,
+      });
+      if (!check.ok || check.normalizedSelection === null) {
+        const issue = check.issue ?? {
+          code: "default_model_missing",
+          message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+        };
+        return yield* fail(issue.code, issue.message);
+      }
+      normalizedSelection = check.normalizedSelection;
+    } else {
+      const resolution = defaults.modelResolution;
+      if (resolution.selection === null || resolution.normalizedSelection === null) {
+        const issue = resolution.issue ?? {
+          code: "default_model_missing",
+          message: ROOM_DEFAULT_MODEL_MISSING_MESSAGE,
+        };
+        return yield* fail(issue.code, issue.message);
+      }
+      normalizedSelection = resolution.normalizedSelection;
     }
     const threadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
     yield* threads
@@ -3325,7 +5027,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         projectId,
         title: name,
         titleRenamed: true,
-        modelSelection: defaults.modelSelection,
+        modelSelection: normalizedSelection,
         runtimeMode: defaults.runtimeMode,
         interactionMode: "default",
         branch: null,
@@ -3335,70 +5037,185 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     return threadId;
   });
 
-  const createRoom = Effect.fn("RoomService.createRoom")(function* (
-    input: RoomCreateInput,
-    fixedId?: RoomId,
-  ) {
+  const createRoom = Effect.fn("RoomService.createRoom")(function* (input: RoomCreateInput) {
+    yield* authorizeAction("rooms.create");
     const name = input.name.trim();
     if (name.length === 0) return yield* fail("invalid_request", "A room needs a name.");
+    const projectId = input.projectId;
+    if (projectId === undefined) {
+      return yield* fail("invalid_request", "Choose a project for this room.");
+    }
+    if ((input.mountedFolders?.length ?? 0) > 1 || (input.folders?.length ?? 0) > 1) {
+      return yield* fail("invalid_request", "A room belongs to one project.");
+    }
     for (const folder of input.folders ?? []) {
-      if (folder !== input.projectId && !(yield* projectExists(folder))) {
-        return yield* fail("not_found", `The project folder ${folder} was not found.`);
+      if (folder !== projectId) {
+        return yield* fail("invalid_request", "A room belongs to one project.");
       }
     }
+    let access: RoomFolderAccessMode = "read-write";
+    for (const mount of input.mountedFolders ?? []) {
+      if (mount.projectId !== projectId) {
+        return yield* fail("invalid_request", "A room belongs to one project.");
+      }
+      access = mount.access;
+    }
+    const mounts = [{ projectId, access }];
+    const replyPolicy = input.replyPolicy ?? "mentions";
+    const handoffLimit = input.handoffLimit ?? 4;
+    const runtimeModeCeiling: RuntimeMode = input.runtimeModeCeiling ?? "full-access";
+    const orchestration: RoomOrchestrationPolicy = input.orchestration ?? {
+      mode: "router",
+      replyPolicy,
+      handoffLimit,
+    };
+
+    // Hash ONLY deterministic caller inputs (input.hostThreadId ?? null, never a server-generated UUID).
+    const requestPayload = {
+      name,
+      projectId,
+      mounts,
+      hostThreadId: input.hostThreadId ?? null,
+      replyPolicy,
+      handoffLimit,
+      runtimeModeCeiling,
+      orchestration,
+      hostName: input.hostName ?? null,
+      modelSelection: input.modelSelection ?? null,
+    };
+
+    // Pre-check commandId receipt BEFORE creating any host thread so retries never orphan threads or conflict.
+    const trimmedCommandId = input.commandId?.trim();
+    if (trimmedCommandId !== undefined && trimmedCommandId.length > 0) {
+      const requestHash = canonicalJsonDigest(requestPayload);
+      const existingReceipt = yield* sql<{
+        readonly domain: string;
+        readonly scope_id: string;
+        readonly action: string;
+        readonly request_hash: string;
+        readonly result_json: string;
+      }>`
+        SELECT domain, scope_id, action, request_hash, result_json
+        FROM room_command_receipts
+        WHERE command_id = ${trimmedCommandId}
+        LIMIT 1
+      `.pipe(Effect.mapError(toRoomError("check room create receipt")));
+      const receiptRow = existingReceipt[0];
+      if (receiptRow !== undefined) {
+        if (
+          receiptRow.domain !== "room" ||
+          receiptRow.scope_id !== "rooms" ||
+          receiptRow.action !== "rooms.create" ||
+          receiptRow.request_hash !== requestHash
+        ) {
+          return yield* fail(
+            "conflict",
+            `commandId '${trimmedCommandId}' was already used for a different room action or payload.`,
+          );
+        }
+        const parsedId = parseJson(receiptRow.result_json);
+        if (typeof parsedId === "string" && parsedId.length > 0) {
+          return yield* getRoom(RoomId.make(parsedId));
+        }
+      }
+    }
+
+    yield* assertProjectBindable(projectId);
+
     let hostThreadId: ThreadId;
     let createdHostThreadId: ThreadId | null = null;
-    let hostTitle: string;
+    let hostTitle = input.hostName ?? "You";
     if (input.hostThreadId === undefined) {
-      hostThreadId = yield* createHostThread(input.projectId, name);
+      hostThreadId = yield* createHostThread(projectId, name, input.modelSelection);
       createdHostThreadId = hostThreadId;
-      hostTitle = "You";
+      hostTitle = input.hostName ?? "You";
     } else {
       hostThreadId = input.hostThreadId;
-      const hostShell = yield* threadShell(hostThreadId);
-      if (hostShell === null || hostShell.projectId !== input.projectId) {
+      const hostShell = yield* threads
+        .getThreadShell(hostThreadId)
+        .pipe(Effect.mapError(toRoomError("read the room's host thread")));
+      if (hostShell === null || hostShell.projectId !== projectId) {
         return yield* fail("not_found", "The room's host thread was not found in that project.");
       }
       if (hostShell.deletedAt !== null) {
         return yield* fail("invalid_request", "The room's host thread is deleted.");
       }
-      hostTitle = hostShell.title;
+      hostTitle = input.hostName ?? hostShell.title;
     }
+
     const now = yield* nowIso;
-    const roomId = fixedId ?? RoomId.make(`room:${yield* random.uuidV4()}`);
-    const memberId = RoomMemberId.make(`human:${hostThreadId}`);
-    const state = emptyRoomRouteState(roomId, input.handoffLimit);
-    const folders = [...new Set([input.projectId, ...(input.folders ?? [])])];
-    yield* sql
+
+    const createdRoomId = yield* sql
       .withTransaction(
-        Effect.gen(function* () {
-          yield* sql`
+        executeWithRoomReceipt({
+          sql,
+          commandId: input.commandId,
+          scopeId: "rooms",
+          action: "rooms.create",
+          requestPayload,
+          run: Effect.gen(function* () {
+            yield* assertProjectBindable(projectId);
+            if (input.hostThreadId !== undefined) {
+              const shell = yield* threads
+                .getThreadShell(input.hostThreadId)
+                .pipe(Effect.mapError(toRoomError("read the room's host thread")));
+              if (shell === null || shell.projectId !== projectId) {
+                return yield* fail(
+                  "not_found",
+                  "The room's host thread was not found in that project.",
+                );
+              }
+              if (shell.deletedAt !== null) {
+                return yield* fail("invalid_request", "The room's host thread is deleted.");
+              }
+            }
+            // Bidirectional global thread ownership check inside transaction (no TOCTOU).
+            const existingHost = yield* sql<{ readonly room_id: string }>`
+              SELECT room_id FROM rooms WHERE host_thread_id = ${hostThreadId} LIMIT 1
+            `.pipe(Effect.mapError(toRoomError("check host thread ownership")));
+            const existingMember = yield* sql<{ readonly room_id: string }>`
+              SELECT room_id FROM room_instance_threads WHERE thread_id = ${hostThreadId} LIMIT 1
+            `.pipe(Effect.mapError(toRoomError("check member thread ownership")));
+            const tombstoned = yield* sql<{ readonly room_id: string }>`
+              SELECT room_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${hostThreadId} LIMIT 1
+            `.pipe(Effect.mapError(toRoomError("check tombstoned thread ownership")));
+            if (existingHost.length > 0 || existingMember.length > 0 || tombstoned.length > 0) {
+              return yield* fail(
+                "conflict",
+                tombstoned.length > 0
+                  ? "That thread belonged to a deleted room and cannot be reused."
+                  : "That host thread already belongs to another room.",
+              );
+            }
+            const roomId = RoomId.make(`room:${yield* random.uuidV4()}`);
+            const state = emptyRoomRouteState(roomId, handoffLimit);
+            yield* sql`
               INSERT INTO rooms (
-                room_id, name, project_id, folders_json, host_thread_id, reply_policy, handoff_limit, epoch, paused, created_at, updated_at
+                room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+                runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+                paused, archived_at, project_binding, created_at, updated_at
               ) VALUES (
-                ${roomId}, ${name}, ${input.projectId}, ${json(folders)}, ${hostThreadId}, ${input.replyPolicy},
-                ${input.handoffLimit}, 0, 0, ${now}, ${now}
+                ${roomId}, ${name}, ${hostThreadId}, ${hostTitle}, ${replyPolicy},
+                ${handoffLimit}, ${runtimeModeCeiling}, ${json(orchestration)},
+                0, 0, 0, 0, NULL, 'project', ${now}, ${now}
               )
             `.pipe(Effect.mapError(toRoomError("create a room")));
-          yield* sql`
-              INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
-              VALUES (
-                ${roomId}, ${memberId}, 'human', NULL, ${hostThreadId},
-                ${input.hostName ?? hostTitle}, ${now}
-              )
-            `.pipe(Effect.mapError(toRoomError("add the room's host")));
-          yield* insertMemberThread({
-            roomId,
-            memberId,
-            projectId: input.projectId,
-            threadId: hostThreadId,
-            createdAt: now,
-          });
-          yield* insertRouteState(state, now);
+            for (let idx = 0; idx < mounts.length; idx += 1) {
+              const m = mounts[idx]!;
+              yield* sql`
+                INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+                VALUES (${roomId}, ${m.projectId}, ${m.access}, ${now}, ${idx})
+              `.pipe(Effect.mapError(toRoomError("mount room folders")));
+            }
+            yield* insertRouteState(state, now);
+            return roomId;
+          }),
         }),
       )
       .pipe(
-        Effect.mapError(toRoomError("create a room")),
+        Effect.mapError((cause) =>
+          isRoomError(cause) ? cause : toRoomError("create a room")(cause),
+        ),
         Effect.tapError(() =>
           createdHostThreadId === null
             ? Effect.void
@@ -3413,81 +5230,435 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               }),
         ),
       );
-    return yield* getRoom(roomId);
+    return yield* getRoom(createdRoomId);
   });
 
-  /** A direct chat from before they had a fixed id: this bot alone, in this folder alone. */
-  const findEarlierDirectChat = Effect.fn("RoomService.findEarlierDirectChat")(function* (
-    projectId: ProjectId,
-    bot: RoomBot,
+  const applyRoomPendingSyncs = Effect.fn("RoomService.applyRoomPendingSyncs")(function* (
+    roomId: RoomId,
+    options: { readonly allowStopped?: boolean } = {},
   ) {
-    const rows = yield* sql<RoomRow>`
-      SELECT r.* FROM rooms r
-      WHERE r.project_id = ${projectId} AND r.reply_policy = 'all' AND r.name = ${bot.name}
-        AND 1 = (SELECT COUNT(*) FROM room_members m WHERE m.room_id = r.room_id AND m.kind = 'bot')
-        AND EXISTS (SELECT 1 FROM room_members m WHERE m.room_id = r.room_id AND m.bot_id = ${bot.id})
-      ORDER BY r.archived_at IS NOT NULL, r.created_at, r.room_id
-    `.pipe(Effect.mapError(toRoomError("find a direct chat")));
-    return rows.map(roomOfRow).find((room) => roomFolderIds(room).length === 1)?.id ?? null;
+    yield* threadModeRaise.retryRoom(threads, roomId);
+    yield* applyPendingThreadModelSelections({
+      threads,
+      roomId,
+      allowStopped: options.allowStopped === true,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply pending model syncs", {
+          roomId,
+          cause: String(cause),
+        }),
+      ),
+    );
   });
 
-  const openDirectChat = Effect.fn("RoomService.openDirectChat")(function* (
-    input: RoomOpenDirectChatInput,
-  ) {
-    const fixedId = directRoomId(input.projectId, input.botId);
-    return yield* locks.withLock(
-      `direct:${fixedId}`,
+  const bindProject = Effect.fn("RoomService.bindProject")(function* (input: RoomBindProjectInput) {
+    yield* authorizeAction("rooms.bindProject");
+    return yield* lockRoom(
+      input.roomId,
       Effect.gen(function* () {
-        const bot = yield* loadBot(input.botId);
-        const existingId =
-          (yield* readRoomRow(fixedId)) === undefined
-            ? yield* findEarlierDirectChat(input.projectId, bot)
-            : fixedId;
-        if (existingId === null) {
-          const { room } = yield* createRoom(
-            {
-              name: bot.name,
-              projectId: input.projectId,
-              replyPolicy: "all",
-              handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
-            },
-            fixedId,
+        const loaded = yield* loadRoom(input.roomId);
+        const requestPayload = {
+          roomId: input.roomId,
+          projectId: input.projectId,
+          access: input.access ?? null,
+          modelSelection: input.modelSelection ?? null,
+        };
+        const trimmedCommandId = input.commandId?.trim();
+        if (trimmedCommandId !== undefined && trimmedCommandId.length > 0) {
+          const requestHash = canonicalJsonDigest(requestPayload);
+          const existingReceipt = yield* sql<{
+            readonly domain: string;
+            readonly scope_id: string;
+            readonly action: string;
+            readonly request_hash: string;
+          }>`
+            SELECT domain, scope_id, action, request_hash
+            FROM room_command_receipts
+            WHERE command_id = ${trimmedCommandId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check room bind receipt")));
+          const receiptRow = existingReceipt[0];
+          if (receiptRow !== undefined) {
+            if (
+              receiptRow.domain !== "room" ||
+              receiptRow.scope_id !== "rooms" ||
+              receiptRow.action !== "rooms.bindProject" ||
+              receiptRow.request_hash !== requestHash
+            ) {
+              return yield* fail(
+                "conflict",
+                `commandId '${trimmedCommandId}' was already used for a different room action or payload.`,
+              );
+            }
+            const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+            yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
+            yield* applyRoomPendingSyncs(input.roomId);
+            return yield* getRoom(input.roomId);
+          }
+        }
+
+        if (loaded.room.archivedAt !== null) {
+          return yield* fail(
+            "invalid_request",
+            "Restore this room before binding it to a project.",
           );
-          return yield* addMember({ roomId: fixedId, botId: bot.id }).pipe(
-            Effect.onError(() =>
-              Effect.gen(function* () {
-                yield* deleteRoom(fixedId);
-                yield* threads.dispatch({
-                  type: "thread.delete",
-                  commandId: CommandId.make(`room-host-cleanup:${yield* random.uuidV4()}`),
-                  threadId: room.hostThreadId,
-                });
-              }).pipe(
-                Effect.catchCause((cause) =>
-                  Effect.logWarning("Could not clean up a direct chat", { roomId: fixedId, cause }),
-                ),
-              ),
+        }
+        if (loaded.room.projectBinding === "project") {
+          return yield* fail("conflict", "This room is already bound to a project.");
+        }
+        yield* assertProjectBindable(input.projectId);
+        if (!loaded.state.paused) {
+          return yield* fail("conflict", "Stop the room before binding it to a project.");
+        }
+        const liveDispatch = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_dispatch_attempts
+          WHERE room_id = ${input.roomId} AND live = 1
+          LIMIT 1
+        `.pipe(Effect.mapError(toRoomError("check active room work")));
+        if (liveDispatch.length > 0) {
+          return yield* fail(
+            "conflict",
+            "Wait for active work to finish before binding this room to a project.",
+          );
+        }
+        const oldHostThreadId = loaded.room.hostThreadId;
+        const checkedThreads = new Set<string>();
+        const assertThreadIdle = Effect.fn("RoomService.assertBindThreadIdle")(function* (
+          threadId: ThreadId,
+        ) {
+          if (
+            isPendingSyntheticThreadId(threadId) ||
+            isSyntheticRoomHostThreadId(threadId) ||
+            checkedThreads.has(threadId)
+          ) {
+            return;
+          }
+          checkedThreads.add(threadId);
+          const records = yield* threads
+            .getThreadRecords(threadId, ["runs", "runtimeRequests"])
+            .pipe(Effect.mapError(threadRecordCheckError(threadId)));
+          if (
+            records.runs.some((run) => busyRunStatuses.has(run.status)) ||
+            records.runtimeRequests.some((request) => request.status === "pending")
+          ) {
+            return yield* fail(
+              "conflict",
+              "Wait for active work to finish before binding this room to a project.",
+            );
+          }
+        });
+        for (const member of loaded.members) {
+          for (const threadId of memberThreadIds(member)) {
+            yield* assertThreadIdle(threadId);
+          }
+        }
+        // Removed members' leftover active threads are not in loaded.members; check them too.
+        const activeRoomThreads = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_instance_threads
+          WHERE room_id = ${input.roomId} AND binding_status = 'active'
+        `.pipe(Effect.mapError(toRoomError("read legacy room threads")));
+        for (const row of activeRoomThreads) {
+          yield* assertThreadIdle(ThreadId.make(row.thread_id));
+        }
+        if (loaded.room.hasHostThread === true && !isSyntheticRoomHostThreadId(oldHostThreadId)) {
+          yield* assertThreadIdle(oldHostThreadId);
+        }
+
+        const existingHostShell =
+          loaded.room.hasHostThread === true && !isSyntheticRoomHostThreadId(oldHostThreadId)
+            ? yield* threads
+                .getThreadShell(oldHostThreadId)
+                .pipe(Effect.mapError(toRoomError("read the room's host thread")))
+            : null;
+        let hostThreadId: ThreadId;
+        let createdHostThreadId: ThreadId | null = null;
+        let reusedHostThreadId: ThreadId | null = null;
+        if (
+          existingHostShell !== null &&
+          existingHostShell.deletedAt === null &&
+          existingHostShell.projectId === input.projectId
+        ) {
+          hostThreadId = oldHostThreadId;
+          reusedHostThreadId = oldHostThreadId;
+        } else {
+          hostThreadId = yield* createHostThread(
+            input.projectId,
+            loaded.room.name,
+            input.modelSelection,
+          );
+          createdHostThreadId = hostThreadId;
+        }
+
+        const existingTargetAccess = loaded.room.mountedFolders?.find(
+          (folder) => folder.projectId === input.projectId,
+        )?.access;
+        const access: RoomFolderAccessMode = input.access ?? existingTargetAccess ?? "read-write";
+        const nextUtterances = loaded.state.humanUtterances.map((utterance) =>
+          utterance.threadId === undefined
+            ? { ...utterance, threadId: oldHostThreadId }
+            : utterance,
+        );
+        const now = yield* nowIso;
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        let cancelledRoundIds: ReadonlyArray<string> = [];
+        let committedRouteGeneration: number | null = null;
+
+        const { replayed, postCommit: persistedPostCommit } = yield* sql
+          .withTransaction(
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId: input.commandId,
+              scopeId: "rooms",
+              action: "rooms.bindProject",
+              requestPayload,
+              postCommit: () => ({
+                stopFences: fences,
+                stopIsolatedSessions: cancelledRoundIds.length > 0,
+                cancelledRoundIds,
+                routeGeneration: committedRouteGeneration,
+              }),
+              run: Effect.gen(function* () {
+                const roomStateRows = yield* sql<{
+                  readonly project_binding: string;
+                  readonly archived_at: string | null;
+                  readonly paused: number;
+                }>`
+                  SELECT project_binding, archived_at, paused FROM rooms
+                  WHERE room_id = ${input.roomId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("read room binding state")));
+                const currentRoom = roomStateRows[0];
+                if (currentRoom === undefined) {
+                  return yield* fail("not_found", `Room ${input.roomId} was not found.`);
+                }
+                if (currentRoom.archived_at !== null) {
+                  return yield* fail(
+                    "invalid_request",
+                    "Restore this room before binding it to a project.",
+                  );
+                }
+                if (currentRoom.project_binding === "project") {
+                  return yield* fail("conflict", "This room is already bound to a project.");
+                }
+                if (currentRoom.paused === 0) {
+                  return yield* fail("conflict", "Stop the room before binding it to a project.");
+                }
+                yield* assertProjectBindable(input.projectId);
+                if (reusedHostThreadId !== null) {
+                  const shell = yield* threads
+                    .getThreadShell(reusedHostThreadId)
+                    .pipe(Effect.mapError(toRoomError("read the room's host thread")));
+                  if (shell === null || shell.deletedAt !== null) {
+                    return yield* fail("invalid_request", "The room's host thread is deleted.");
+                  }
+                  if (shell.projectId !== input.projectId) {
+                    return yield* fail(
+                      "invalid_request",
+                      "The room's host thread was not found in that project.",
+                    );
+                  }
+                }
+                const hostOwner = yield* sql<{ readonly room_id: string }>`
+                  SELECT room_id FROM rooms
+                  WHERE host_thread_id = ${hostThreadId} AND room_id <> ${input.roomId}
+                  LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("check host thread ownership")));
+                if (hostOwner.length > 0) {
+                  return yield* fail(
+                    "conflict",
+                    "That host thread already belongs to another room.",
+                  );
+                }
+                yield* sql`
+                  UPDATE rooms
+                  SET
+                    project_binding = 'project',
+                    host_thread_id = ${hostThreadId},
+                    route_generation = route_generation + 1,
+                    updated_at = ${now}
+                  WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("bind the room to its project")));
+                yield* sql`
+                  DELETE FROM room_folders WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("replace room folders")));
+                yield* sql`
+                  INSERT INTO room_folders (room_id, project_id, access, mounted_at, sort_order)
+                  VALUES (${input.roomId}, ${input.projectId}, ${access}, ${now}, 0)
+                `.pipe(Effect.mapError(toRoomError("mount the room project")));
+                const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId: input.roomId,
+                  stopReason: "room_bound",
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("cancel legacy room rounds on bind")));
+                cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+                const routeGenerationRows = yield* sql<{
+                  readonly epoch: number;
+                  readonly route_generation: number;
+                }>`
+                  SELECT epoch, route_generation FROM rooms
+                  WHERE room_id = ${input.roomId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("read the room's route generation")));
+                committedRouteGeneration =
+                  routeGenerationRows[0]?.route_generation ??
+                  (loaded.room.routeGeneration ?? 0) + 1;
+                const fenceThreadIds = [...new Set(cancelledRounds.affectedThreadIds)].filter(
+                  (tid) => !isPendingSyntheticThreadId(tid),
+                );
+                if (fenceThreadIds.length > 0) {
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    routeGenerationRows[0]?.epoch ?? loaded.state.epoch,
+                    committedRouteGeneration,
+                    fenceThreadIds,
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room bound to project");
+                }
+
+                const activeRows = yield* sql<{
+                  readonly instance_id: string;
+                  readonly project_id: string;
+                  readonly thread_id: string;
+                  readonly binding_kind: string;
+                }>`
+                  SELECT instance_id, project_id, thread_id, binding_kind
+                  FROM room_instance_threads
+                  WHERE room_id = ${input.roomId} AND binding_status = 'active'
+                `.pipe(Effect.mapError(toRoomError("read legacy room threads")));
+                const detached = activeRows.filter(
+                  (row) => row.project_id !== input.projectId || row.binding_kind !== "mounted",
+                );
+                const detachedThreadIds = new Set(detached.map((row) => row.thread_id));
+                for (const row of detached) {
+                  yield* sql`
+                    UPDATE room_instance_threads
+                    SET binding_status = 'detached'
+                    WHERE room_id = ${input.roomId}
+                      AND instance_id = ${row.instance_id}
+                      AND project_id = ${row.project_id}
+                  `.pipe(Effect.mapError(toRoomError("detach legacy room thread")));
+                  if (!row.thread_id.startsWith("pending:")) {
+                    yield* sql`
+                      INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                        thread_id, room_id, instance_id, deleted_at
+                      ) VALUES (${row.thread_id}, ${input.roomId}, ${row.instance_id}, ${now})
+                    `.pipe(Effect.mapError(toRoomError("tombstone legacy room thread")));
+                    yield* sql`
+                      DELETE FROM room_timeline_run_owners
+                      WHERE room_id = ${input.roomId} AND thread_id = ${row.thread_id}
+                    `.pipe(Effect.orElseSucceed(() => undefined));
+                  }
+                }
+                if (detachedThreadIds.size > 0) {
+                  yield* sql`
+                    DELETE FROM room_member_pending_model_sync
+                    WHERE thread_id IN ${sql.in([...detachedThreadIds])}
+                  `.pipe(Effect.mapError(toRoomError("clear detached thread model syncs")));
+                  yield* sql`
+                    DELETE FROM room_member_pending_mode_raise
+                    WHERE thread_id IN ${sql.in([...detachedThreadIds])}
+                  `.pipe(Effect.mapError(toRoomError("clear detached thread mode raises")));
+                }
+
+                yield* sql`
+                  UPDATE room_member_instances
+                  SET folder_access_json = '{"kind":"all_mounted"}', updated_at = ${now}
+                  WHERE room_id = ${input.roomId} AND status <> 'removed'
+                `.pipe(Effect.mapError(toRoomError("normalize member folder access")));
+
+                const targetThreadByInstance = new Map<string, string>();
+                for (const row of activeRows) {
+                  if (
+                    row.project_id === input.projectId &&
+                    row.binding_kind === "mounted" &&
+                    !detachedThreadIds.has(row.thread_id) &&
+                    !targetThreadByInstance.has(row.instance_id)
+                  ) {
+                    targetThreadByInstance.set(row.instance_id, row.thread_id);
+                  }
+                }
+                const memberRows = yield* sql<{
+                  readonly instance_id: string;
+                  readonly current_thread_id: string | null;
+                }>`
+                  SELECT instance_id, current_thread_id FROM room_member_instances
+                  WHERE room_id = ${input.roomId} AND status <> 'removed'
+                `.pipe(Effect.mapError(toRoomError("read member current threads")));
+                for (const memberRow of memberRows) {
+                  let nextThreadId = targetThreadByInstance.get(memberRow.instance_id) ?? null;
+                  if (
+                    nextThreadId === null &&
+                    memberRow.current_thread_id !== null &&
+                    !detachedThreadIds.has(memberRow.current_thread_id)
+                  ) {
+                    const shell = yield* threadShell(ThreadId.make(memberRow.current_thread_id));
+                    if (
+                      shell !== null &&
+                      shell.deletedAt === null &&
+                      shell.projectId === input.projectId
+                    ) {
+                      nextThreadId = memberRow.current_thread_id;
+                    }
+                  }
+                  if (nextThreadId !== memberRow.current_thread_id) {
+                    yield* sql`
+                      UPDATE room_member_instances
+                      SET current_thread_id = ${nextThreadId}, updated_at = ${now}
+                      WHERE room_id = ${input.roomId} AND instance_id = ${memberRow.instance_id}
+                    `.pipe(Effect.mapError(toRoomError("update member current thread on bind")));
+                  }
+                }
+
+                yield* sql`
+                  UPDATE room_human_utterances
+                  SET thread_id = ${oldHostThreadId}
+                  WHERE room_id = ${input.roomId} AND thread_id IS NULL
+                `.pipe(Effect.mapError(toRoomError("pin historical human utterances")));
+                yield* sql`
+                  UPDATE room_route_state
+                  SET human_utterances_json = ${json(nextUtterances)}, updated_at = ${now}
+                  WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("pin historical room utterances")));
+                yield* sql`
+                  UPDATE room_route_state
+                  SET pending_json = '[]', open_asks_json = '[]', open_tells_json = '[]'
+                  WHERE room_id = ${input.roomId}
+                `.pipe(Effect.mapError(toRoomError("clear legacy room pending work")));
+                return { ok: true } as const;
+              }),
+            }),
+          )
+          .pipe(
+            Effect.mapError((cause) =>
+              isRoomError(cause) ? cause : toRoomError("bind a room to a project")(cause),
+            ),
+            Effect.tapError(() =>
+              createdHostThreadId === null
+                ? Effect.void
+                : Effect.gen(function* () {
+                    yield* threads
+                      .dispatch({
+                        type: "thread.delete",
+                        commandId: CommandId.make(`room-host-cleanup:${yield* random.uuidV4()}`),
+                        threadId: createdHostThreadId,
+                      })
+                      .pipe(Effect.catchCause(() => Effect.void));
+                  }),
             ),
           );
+        const fencesToExecute = replayed ? decodePersistedStopFences(persistedPostCommit) : fences;
+        const shouldStopIsolated = replayed
+          ? yield* shouldReplayStopIsolatedSessions(sql, input.roomId, persistedPostCommit)
+          : cancelledRoundIds.length > 0;
+        if (fencesToExecute.length > 0 || shouldStopIsolated) {
+          yield* executeRoomStopFences(input.roomId, fencesToExecute, "Room bound to project", {
+            stopIsolatedSessions: shouldStopIsolated,
+          });
         }
-        // Asking for the chat asks for it back, as summoning a bot from the host thread does.
-        if ((yield* loadRoom(existingId)).room.archivedAt !== null) {
-          yield* unarchive(existingId);
-          yield* resume(existingId);
-        }
-        const hasBot = Effect.map(loadRoom(existingId), ({ members }) =>
-          members.some((member) => member.botId === bot.id),
-        );
-        if (!(yield* hasBot)) {
-          yield* addMember({ roomId: existingId, botId: bot.id }).pipe(
-            // Someone else may have added it back meanwhile.
-            Effect.catchTags({
-              RoomError: (error) =>
-                Effect.flatMap(hasBot, (added) => (added ? Effect.void : Effect.fail(error))),
-            }),
-          );
-        }
-        return yield* getRoom(existingId);
+        const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        yield* syncRoomThreadRuntimeModes(input.roomId, ceiling, ceiling);
+        yield* applyRoomPendingSyncs(input.roomId, { allowStopped: true });
+        return yield* getRoom(input.roomId);
       }),
     );
   });
@@ -3496,6 +5667,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const roomRows = yield* sql<RoomListRow>`
         SELECT
           rooms.*,
+          host_pt.runtime_mode AS host_runtime_mode,
           room_route_state.room_id AS route_room_id,
           room_route_state.epoch AS route_epoch,
           room_route_state.last_sequence AS route_last_sequence,
@@ -3513,22 +5685,53 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           room_route_state.command_receipts_json AS route_command_receipts_json,
           room_route_state.updated_at AS route_updated_at
         FROM rooms
+        LEFT JOIN orchestration_v2_projection_threads host_pt
+          ON host_pt.thread_id = rooms.host_thread_id AND host_pt.deleted_at IS NULL
         LEFT JOIN room_route_state ON room_route_state.room_id = rooms.room_id
         ORDER BY rooms.created_at DESC
       `.pipe(Effect.mapError(toRoomError("list rooms")));
     if (roomRows.length === 0) return [];
     const roomIds = roomRows.map((row) => row.room_id);
+    const allFolderRows = yield* sql<RoomFolderRow>`
+        SELECT room_id, project_id, access, mounted_at, sort_order
+        FROM room_folders
+        WHERE room_id IN ${sql.in(roomIds)}
+        ORDER BY sort_order ASC, project_id ASC
+      `.pipe(Effect.mapError(toRoomError("list room folders")));
+    const foldersByRoom = new Map<string, Array<RoomFolderRow>>();
+    for (const f of allFolderRows) {
+      const list = foldersByRoom.get(f.room_id) ?? [];
+      list.push(f);
+      foldersByRoom.set(f.room_id, list);
+    }
+
     const memberRows = yield* sql<MemberRow>`
-        SELECT m.*, b.name AS bot_name, NULL AS thread_runtime_mode,
-             (
-               SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
-               FROM room_member_threads t
-               WHERE t.room_id = m.room_id AND t.member_id = m.member_id
-             ) AS threads_json
-        FROM room_members m
-        LEFT JOIN bots b ON b.bot_id = m.bot_id
-        WHERE m.room_id IN ${sql.in(roomIds)}
-        ORDER BY m.joined_at ASC, m.member_id ASC
+        SELECT
+          m.instance_id,
+          m.room_id,
+          m.template_id,
+          m.pinned_version,
+          m.status,
+          m.display_name,
+          m.baseline_json,
+          m.overrides_json,
+          m.folder_access_json,
+          m.capabilities_json,
+          m.current_thread_id,
+          m.heartbeat_json,
+          m.source_bot_id,
+          m.joined_at,
+          NULL AS thread_runtime_mode,
+          (
+            SELECT json_group_array(json_object('projectId', t.project_id, 'threadId', t.thread_id))
+            FROM room_instance_threads t
+            WHERE t.room_id = m.room_id
+              AND t.instance_id = m.instance_id
+              AND t.binding_status = 'active'
+          ) AS threads_json
+        FROM room_member_instances m
+        WHERE m.room_id IN ${sql.in(roomIds)} AND m.status <> 'removed'
+        ORDER BY m.joined_at ASC, m.instance_id ASC
       `.pipe(Effect.mapError(toRoomError("list room members")));
     const membersByRoom = new Map<string, Array<RoomMember>>();
     for (const row of memberRows) {
@@ -3537,16 +5740,28 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       if (existing === undefined) membersByRoom.set(row.room_id, [member]);
       else existing.push(member);
     }
+    const botMembers = roomRows.flatMap((row) => membersByRoom.get(row.room_id) ?? []);
+    const statusMembers = yield* attachMemberStatus(botMembers);
+    const statusByRoomMember = new Map(
+      statusMembers.map((member) => [`${member.roomId}\u0000${member.memberId}`, member]),
+    );
     return roomRows.map((row) => {
-      const room = roomOfRow(row);
+      const room = roomOfRow(row, foldersByRoom.get(row.room_id) ?? []);
       const routeRow = routeRowOfListRow(row);
       const state =
         routeRow === undefined
           ? emptyRoomRouteState(room.id, room.handoffLimit)
           : routeStateOfRow(routeRow);
+      const humanMember = humanMemberOfRoom(row, room);
       return summaryOf({
         room,
-        members: membersByRoom.get(row.room_id) ?? [],
+        members: [
+          humanMember,
+          ...(membersByRoom.get(row.room_id) ?? []).map(
+            (member) =>
+              statusByRoomMember.get(`${member.roomId}\u0000${member.memberId}`) ?? member,
+          ),
+        ],
         routeMembers: [],
         state,
       });
@@ -3559,60 +5774,263 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
+        yield* authorizeAction("rooms.addMember");
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
-        const bot = yield* loadBot(input.botId);
-        const memberId = RoomMemberId.make(`bot:${bot.id}`);
-        if (loaded.members.some((member) => member.memberId === memberId)) {
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        const botRow = yield* readBotRow(input.botId);
+        if (botRow === undefined) {
+          return yield* fail("not_found", `Bot ${input.botId} was not found.`);
+        }
+        const bot = botOfRow(botRow);
+        if (
+          loaded.members.some(
+            (member) =>
+              member.kind === "bot" &&
+              (member.templateId === botRow.template_id || member.botId === bot.id),
+          )
+        ) {
           return yield* fail("conflict", `${bot.name} is already in this room.`);
         }
+        const isZeroFolder = loaded.room.isZeroFolder === true;
+        const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const bounds = yield* readRoomRuntimeBounds(input.roomId);
+        const effectiveRoomCeiling = memberThreadRuntimeCeiling(
+          roomCeiling,
+          bounds.hostThreadRuntimeMode,
+          bounds.orgCeiling,
+        );
+        const memberEffectiveRuntimeModeLimit = minRuntimeMode(
+          bot.runtimeModeLimit,
+          effectiveRoomCeiling,
+        );
         const requestedThreadId = input.threadId;
-        if (
-          requestedThreadId !== undefined &&
-          loaded.members.some((member) => memberThreadIds(member).includes(requestedThreadId))
-        ) {
-          return yield* fail("conflict", "That thread already belongs to another member.");
+        if (requestedThreadId !== undefined) {
+          if (
+            loaded.members.some((member) => memberThreadIds(member).includes(requestedThreadId))
+          ) {
+            return yield* fail("conflict", "That thread already belongs to another member.");
+          }
+          const boundElsewhere = yield* sql<{ readonly room_id: string }>`
+            SELECT room_id FROM room_instance_threads WHERE thread_id = ${requestedThreadId} LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check thread ownership")));
+          const hostElsewhere = yield* sql<{ readonly room_id: string }>`
+            SELECT room_id FROM rooms WHERE host_thread_id = ${requestedThreadId} LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check host thread ownership")));
+          const tombstonedElsewhere = yield* sql<{ readonly room_id: string }>`
+            SELECT room_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${requestedThreadId} LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check tombstoned thread ownership")));
+          if (
+            boundElsewhere.length > 0 ||
+            hostElsewhere.length > 0 ||
+            tombstonedElsewhere.length > 0
+          ) {
+            return yield* fail(
+              "conflict",
+              tombstonedElsewhere.length > 0
+                ? "That thread belonged to a deleted room and cannot be reused."
+                : "That thread already belongs to another room.",
+            );
+          }
+          if (isZeroFolder) {
+            return yield* fail(
+              "invalid_request",
+              "Zero-folder rooms cannot bind an external threadId.",
+            );
+          }
         }
         const now = yield* nowIso;
-        let threadId: ThreadId;
-        let createdThreadId: ThreadId | null = null;
+        const instanceId = RoomMemberInstanceId.make(`rmi:${yield* random.uuidV4()}`);
+        const folderAccess: MemberFolderAccess = isZeroFolder
+          ? { kind: "none" }
+          : { kind: "all_mounted" };
+        const parsedBotSpec = templateSpecDecode(parseJson(botRow.spec_json));
+        if (Option.isNone(parsedBotSpec)) {
+          return yield* fail(
+            "invalid_request",
+            `Bot ${input.botId} has an unreadable template spec.`,
+          );
+        }
+        const modelSelection = yield* validateRoomModelForProject(
+          loaded.room.projectId,
+          input.modelSelection ?? bot.defaultModel,
+        );
+        const normalizedBaselineJson = json({
+          ...parsedBotSpec.value,
+          defaultModel: modelSelection,
+        });
+        const normalizedOverridesJson = "{}";
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+
         if (input.threadId === undefined) {
+          let boundProjectId: ProjectId = loaded.room.projectId;
+          let scratchDir: string | null = null;
           const host = loaded.members.find((member) => member.kind === "human");
-          if (host === undefined) {
-            return yield* fail("not_found", "The room's host thread was not found.");
-          }
-          const hostShell = yield* threadShell(host.threadId);
-          if (hostShell === null) {
-            return yield* fail("not_found", "The room's host thread was not found.");
-          }
-          const runtimeMode = isRuntimeModeAbove(bot.runtimeModeLimit, hostShell.runtimeMode)
-            ? hostShell.runtimeMode
-            : bot.runtimeModeLimit;
-          const modelSelection = input.modelSelection ?? bot.defaultModel;
+          const hostShell =
+            !isZeroFolder && host !== undefined ? yield* threadShell(host.threadId) : null;
+          const primaryFolder = loaded.room.mountedFolders?.find(
+            (folder) => folder.projectId === boundProjectId,
+          );
+          const runtimeMode = isZeroFolder
+            ? ("approval-required" as const)
+            : minRuntimeMode(
+                effectiveRoomCeiling,
+                memberEffectiveRuntimeModeLimit,
+                primaryFolder?.access === "read-only" ? "approval-required" : undefined,
+                hostShell?.runtimeMode,
+              );
           const newThreadId = ThreadId.make(`thread:${yield* random.uuidV4()}`);
-          const commandId = CommandId.make(`room-member:${yield* random.uuidV4()}`);
-          yield* threads
-            .dispatch({
-              type: "thread.create",
-              createdBy: "user",
-              creationSource: "server",
-              commandId,
-              threadId: newThreadId,
-              projectId: loaded.room.projectId,
-              title: `${bot.name} · ${loaded.room.name}`,
-              titleRenamed: true,
-              modelSelection,
-              runtimeMode,
-              interactionMode: "default",
-              branch: hostShell.branch ?? null,
-              worktreePath: hostShell.worktreePath ?? null,
-            })
-            .pipe(Effect.mapError(toRoomError("create a member thread")));
-          threadId = newThreadId;
-          createdThreadId = newThreadId;
+          if (isZeroFolder) {
+            const allocated = yield* allocateZeroFolderScratch(
+              input.roomId,
+              newThreadId,
+              `${bot.name}-${loaded.room.name}`,
+            );
+            boundProjectId = allocated.projectId;
+            scratchDir = allocated.scratchDir;
+          }
+          // Reserve room_member_instances + room_instance_threads BEFORE thread.create so
+          // RoomAccessPolicy treats the new thread as an active room member from creation time,
+          // and roll back uninterruptibly on failure, defect, or fiber interruption.
+          let createDispatched = false;
+          const rollbackReservedMember = Effect.uninterruptible(
+            Effect.gen(function* () {
+              const tombstonedAt = yield* nowIso;
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    yield* sql`
+                      DELETE FROM room_instance_threads
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${instanceId}
+                        AND thread_id = ${newThreadId}
+                    `;
+                    yield* sql`
+                      DELETE FROM room_member_instances
+                      WHERE room_id = ${input.roomId}
+                        AND instance_id = ${instanceId}
+                    `;
+                    if (createDispatched) {
+                      yield* sql`
+                        INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                          thread_id, room_id, instance_id, deleted_at
+                        ) VALUES (
+                          ${newThreadId}, ${input.roomId}, ${instanceId}, ${tombstonedAt}
+                        )
+                      `;
+                    }
+                  }),
+                )
+                .pipe(Effect.ignore);
+              if (createDispatched) {
+                yield* threads
+                  .dispatch({
+                    type: "thread.delete",
+                    commandId: CommandId.make(`room-member-cleanup:${yield* random.uuidV4()}`),
+                    threadId: newThreadId,
+                  })
+                  .pipe(Effect.ignore);
+              }
+            }),
+          );
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    yield* sql`
+                      INSERT INTO room_member_instances (
+                        instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+                        display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+                        current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+                        created_at, updated_at
+                      )
+                      VALUES (
+                        ${instanceId}, ${input.roomId}, NULL, ${botRow.template_id}, ${botRow.head_version},
+                        'active', ${bot.name}, ${normalizedBaselineJson}, ${normalizedOverridesJson}, ${json(folderAccess)},
+                        ${json(DEFAULT_MEMBER_CAPABILITIES)}, ${newThreadId}, NULL, ${now}, NULL, NULL,
+                        ${now}, ${now}
+                      )
+                    `;
+                    yield* insertMemberThread({
+                      roomId: input.roomId,
+                      memberId: instanceId,
+                      projectId: boundProjectId,
+                      threadId: newThreadId,
+                      bindingKind: isZeroFolder ? "scratch" : "mounted",
+                      scratchDir,
+                      createdAt: now,
+                    });
+                  }),
+                )
+                .pipe(
+                  Effect.mapError((e) =>
+                    isRoomError(e) ? e : toRoomError("reserve a room member")(e),
+                  ),
+                );
+              yield* Effect.gen(function* () {
+                const commandId = CommandId.make(`room-member:${yield* random.uuidV4()}`);
+                createDispatched = true;
+                yield* restore(
+                  threads.dispatch({
+                    type: "thread.create",
+                    createdBy: "user",
+                    creationSource: "server",
+                    commandId,
+                    threadId: newThreadId,
+                    projectId: boundProjectId,
+                    title: `${bot.name} · ${loaded.room.name}`,
+                    titleRenamed: true,
+                    modelSelection,
+                    runtimeMode,
+                    interactionMode: "default",
+                    branch: hostShell?.branch ?? null,
+                    worktreePath: isZeroFolder ? scratchDir : (hostShell?.worktreePath ?? null),
+                  }),
+                ).pipe(Effect.mapError(toRoomError("create a member thread")));
+                yield* sql
+                  .withTransaction(
+                    Effect.gen(function* () {
+                      yield* sql`
+                        UPDATE rooms
+                        SET route_generation = route_generation + 1, updated_at = ${now}
+                        WHERE room_id = ${input.roomId}
+                      `.pipe(Effect.mapError(toRoomError("add a room member")));
+                      const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                        roomId: input.roomId,
+                        nowIso: now,
+                      }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                      if (roomDispatchRows.length > 0) {
+                        const roomStateRows = yield* sql<{
+                          readonly epoch: number;
+                          readonly route_generation: number;
+                        }>`
+                          SELECT epoch, route_generation FROM rooms
+                          WHERE room_id = ${input.roomId}
+                          LIMIT 1
+                        `.pipe(Effect.orElseSucceed(() => []));
+                        fences = yield* captureRoomThreadFences(
+                          input.roomId,
+                          roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                          roomStateRows[0]?.route_generation ?? 0,
+                          roomDispatchRows.map((row) => row.thread_id),
+                        );
+                        yield* persistRoomStopFences(fences, now, "Room member added");
+                      }
+                    }),
+                  )
+                  .pipe(
+                    Effect.mapError((e) =>
+                      isRoomError(e) ? e : toRoomError("add a room member")(e),
+                    ),
+                  );
+              }).pipe(Effect.onError(() => rollbackReservedMember));
+            }),
+          );
         } else {
-          const shell = yield* threadShell(input.threadId);
-          if (shell === null || shell.projectId !== loaded.room.projectId) {
+          const existingThreadId = input.threadId;
+          const shell = yield* threadShell(existingThreadId);
+          if (shell === null || (!isZeroFolder && shell.projectId !== loaded.room.projectId)) {
             return yield* fail(
               "not_found",
               "A bot member's thread must live in the room's project.",
@@ -3623,43 +6041,107 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           }
           const host = loaded.members.find((member) => member.kind === "human");
           const hostShell = host === undefined ? null : yield* threadShell(host.threadId);
-          if (hostShell !== null && isRuntimeModeAbove(shell.runtimeMode, hostShell.runtimeMode)) {
+          const mountedFolder = loaded.room.mountedFolders?.find(
+            (folder) => folder.projectId === shell.projectId,
+          );
+          const allowedCeiling = minRuntimeMode(
+            effectiveRoomCeiling,
+            memberEffectiveRuntimeModeLimit,
+            mountedFolder?.access === "read-only" ? "approval-required" : undefined,
+            hostShell?.runtimeMode,
+          );
+          if (isRuntimeModeAbove(shell.runtimeMode, allowedCeiling)) {
             return yield* fail(
               "mode_ceiling",
-              "The member thread runs in a broader mode than the room's host thread. Lower its mode first.",
+              hostShell !== null && isRuntimeModeAbove(shell.runtimeMode, hostShell.runtimeMode)
+                ? "The member thread runs in a broader mode than the room's host thread. Lower its mode first."
+                : `The member thread runs in a broader mode (${shell.runtimeMode}) than allowed by this room (${allowedCeiling}). Lower its mode first.`,
             );
           }
-          threadId = input.threadId;
+          const boundProjectId = shell.projectId;
+          yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                // Re-verify cross-table thread ownership inside the transaction to close TOCTOU.
+                const boundElsewhere = yield* sql<{ readonly room_id: string }>`
+                  SELECT room_id FROM room_instance_threads WHERE thread_id = ${existingThreadId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("check thread ownership")));
+                const hostElsewhere = yield* sql<{ readonly room_id: string }>`
+                  SELECT room_id FROM rooms WHERE host_thread_id = ${existingThreadId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("check host thread ownership")));
+                const tombstonedElsewhere = yield* sql<{ readonly room_id: string }>`
+                  SELECT room_id FROM room_deleted_tombstoned_threads WHERE thread_id = ${existingThreadId} LIMIT 1
+                `.pipe(Effect.mapError(toRoomError("check tombstoned thread ownership")));
+                if (
+                  boundElsewhere.length > 0 ||
+                  hostElsewhere.length > 0 ||
+                  tombstonedElsewhere.length > 0
+                ) {
+                  return yield* fail(
+                    "conflict",
+                    tombstonedElsewhere.length > 0
+                      ? "That thread belonged to a deleted room and cannot be reused."
+                      : "That thread already belongs to another room.",
+                  );
+                }
+                yield* sql`
+                  INSERT INTO room_member_instances (
+                    instance_id, room_id, legacy_member_id, template_id, pinned_version, status,
+                    display_name, baseline_json, overrides_json, folder_access_json, capabilities_json,
+                    current_thread_id, heartbeat_json, joined_at, removed_at, removed_at_sequence,
+                    created_at, updated_at
+                  )
+                  VALUES (
+                    ${instanceId}, ${input.roomId}, NULL, ${botRow.template_id}, ${botRow.head_version},
+                    'active', ${bot.name}, ${normalizedBaselineJson}, ${normalizedOverridesJson}, ${json(folderAccess)},
+                    ${json(DEFAULT_MEMBER_CAPABILITIES)}, ${existingThreadId}, NULL, ${now}, NULL, NULL,
+                    ${now}, ${now}
+                  )
+                `;
+                yield* insertMemberThread({
+                  roomId: input.roomId,
+                  memberId: instanceId,
+                  projectId: boundProjectId,
+                  threadId: existingThreadId,
+                  bindingKind: "mounted",
+                  scratchDir: null,
+                  createdAt: now,
+                });
+                yield* sql`
+                  UPDATE rooms
+                  SET route_generation = route_generation + 1, updated_at = ${now}
+                  WHERE room_id = ${input.roomId}
+                `;
+                const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                  roomId: input.roomId,
+                  nowIso: now,
+                }).pipe(Effect.mapError(toRoomError("tombstone active dispatch threads")));
+                if (roomDispatchRows.length > 0) {
+                  const roomStateRows = yield* sql<{
+                    readonly epoch: number;
+                    readonly route_generation: number;
+                  }>`
+                    SELECT epoch, route_generation FROM rooms
+                    WHERE room_id = ${input.roomId}
+                    LIMIT 1
+                  `.pipe(Effect.orElseSucceed(() => []));
+                  fences = yield* captureRoomThreadFences(
+                    input.roomId,
+                    roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                    roomStateRows[0]?.route_generation ?? 0,
+                    roomDispatchRows.map((row) => row.thread_id),
+                  );
+                  yield* persistRoomStopFences(fences, now, "Room member added");
+                }
+              }),
+            )
+            .pipe(
+              Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("add a room member")(e))),
+            );
         }
-        yield* sql`
-          INSERT INTO room_members (room_id, member_id, kind, bot_id, thread_id, name, joined_at)
-          VALUES (${input.roomId}, ${memberId}, 'bot', ${bot.id}, ${threadId}, ${bot.name}, ${now})
-        `.pipe(
-          Effect.andThen(
-            insertMemberThread({
-              roomId: input.roomId,
-              memberId,
-              projectId: loaded.room.projectId,
-              threadId,
-              createdAt: now,
-            }),
-          ),
-          Effect.mapError(toRoomError("add a room member")),
-          Effect.catchCause((cause) =>
-            Effect.gen(function* () {
-              if (createdThreadId !== null) {
-                yield* threads
-                  .dispatch({
-                    type: "thread.delete",
-                    commandId: CommandId.make(`room-member-cleanup:${yield* random.uuidV4()}`),
-                    threadId: createdThreadId,
-                  })
-                  .pipe(Effect.catchCause(() => Effect.void));
-              }
-              return yield* Effect.failCause(cause);
-            }),
-          ),
-        );
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(input.roomId, fences, "Room member added");
+        }
         return yield* getRoom(input.roomId);
       }),
     );
@@ -3668,7 +6150,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
+        yield* authorizeAction("rooms.removeMember");
         const loaded = yield* loadRoom(input.roomId);
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
@@ -3677,40 +6161,22 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           return yield* fail("invalid_request", "The room's host cannot be removed.");
         }
         const now = yield* nowIso;
-        const memberThreadIds = [
-          ...new Set([member.threadId, ...member.threads.map((thread) => thread.threadId)]),
-        ];
-        yield* sql`
-          DELETE FROM room_members WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
-        `.pipe(Effect.mapError(toRoomError("remove a room member")));
-        yield* sql`
-          DELETE FROM room_member_threads
-          WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
-        `.pipe(Effect.mapError(toRoomError("remove a room member's threads")));
-        // The timeline index is derived; drop this thread's rows so a removed member cannot keep
-        // appearing in reads or keep answering through a stale run owner.
-        yield* sql`
-          DELETE FROM room_timeline_messages
-          WHERE room_id = ${input.roomId} AND thread_id IN ${sql.in(memberThreadIds)}
-        `.pipe(Effect.mapError(toRoomError("remove a room member's timeline rows")));
-        yield* sql`
-          DELETE FROM room_timeline_run_owners
-          WHERE room_id = ${input.roomId} AND thread_id IN ${sql.in(memberThreadIds)}
-        `.pipe(Effect.mapError(toRoomError("remove a room member's run owners")));
+        let fences: ReadonlyArray<ThreadStopFence> = [];
         const removedBotId = member.botId;
+        const isAuthoredByRemovedMember = (author: RoomMessageAuthor): boolean => {
+          if (author.kind !== "bot") return false;
+          if ("instanceId" in author && author.instanceId !== undefined) {
+            return author.instanceId === (input.memberId as string);
+          }
+          return removedBotId !== null && author.botId === removedBotId;
+        };
         const nextState: RoomRouteState = {
           ...loaded.state,
-          // Drop the member's outgoing proposals too: a removed member cannot keep waiting on a
-          // human click, and accepting one would wake the target on a non-member's behalf.
           pending: loaded.state.pending.filter(
             (entry) =>
               entry.targetMemberId !== input.memberId &&
               entry.senderMemberId !== input.memberId &&
-              !(
-                removedBotId !== null &&
-                entry.author.kind === "bot" &&
-                entry.author.botId === removedBotId
-              ),
+              !isAuthoredByRemovedMember(entry.author),
           ),
           openAsks: loaded.state.openAsks.filter(
             (ask) => ask.askerMemberId !== input.memberId && ask.targetMemberId !== input.memberId,
@@ -3720,26 +6186,114 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               tell.senderMemberId !== input.memberId && tell.targetMemberId !== input.memberId,
           ),
         };
-        // Whoever still waits for this member's answer is told that none will come.
-        let settled = nextState;
-        for (const ask of loaded.state.openAsks) {
-          if (ask.targetMemberId !== input.memberId || ask.askerMemberId === input.memberId) {
-            continue;
-          }
-          settled = applyAskExpiry(
-            { ...settled, openAsks: [...settled.openAsks, ask] },
-            {
-              askId: ask.askId,
-              askerPresent: loaded.routeMembers.some(
-                (candidate) => candidate.memberId === ask.askerMemberId,
-              ),
-              author: { kind: "human", name: member.name },
-              text: `[Room ${loaded.room.name}] ${member.name} left the room before answering your question. Continue without it, or ask someone else.`,
-              createdAt: now,
-            },
-          ).state;
-        }
-        yield* saveRouteState(settled, now);
+        // Tombstone, thread detach, run-owner cleanup, and route-state update in ONE atomic transaction.
+        let cancelledRoundIds: ReadonlyArray<string> = [];
+        yield* sql
+          .withTransaction(
+            Effect.gen(function* () {
+              const seqRows = yield* sql<{ readonly seq: number }>`
+                SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
+              `;
+              const removedAtSequence = seqRows[0]?.seq ?? 0;
+              yield* sql`
+                UPDATE room_member_instances
+                SET
+                  status = 'removed',
+                  removed_at = ${now},
+                  removed_at_sequence = ${removedAtSequence},
+                  current_thread_id = NULL,
+                  updated_at = ${now}
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              const memberBindings = yield* sql<{ readonly thread_id: string }>`
+                SELECT thread_id
+                FROM room_instance_threads
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_member_pending_model_sync
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_member_pending_mode_raise
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              yield* sql`
+                DELETE FROM room_delivered_entries
+                WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+              `;
+              const roomDispatchRows = yield* collectAndTombstoneRoomDispatchThreads(sql, {
+                roomId: input.roomId,
+                nowIso: now,
+              });
+              const allThreadsToTombstone = [
+                ...new Set([
+                  member.threadId,
+                  ...member.threads.map((thread) => thread.threadId),
+                  ...memberBindings.map((row) => row.thread_id),
+                ]),
+              ].filter((tid) => !isPendingSyntheticThreadId(tid));
+              yield* sql`
+                UPDATE room_instance_threads
+                SET binding_status = 'detached'
+                WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+              `;
+              for (const threadId of allThreadsToTombstone) {
+                yield* sql`
+                  INSERT OR IGNORE INTO room_deleted_tombstoned_threads (
+                    thread_id, room_id, instance_id, deleted_at
+                  ) VALUES (${threadId}, ${input.roomId}, ${input.memberId}, ${now})
+                `;
+              }
+              if (allThreadsToTombstone.length > 0) {
+                yield* sql`
+                  DELETE FROM room_timeline_run_owners
+                  WHERE room_id = ${input.roomId} AND thread_id IN ${sql.in(allThreadsToTombstone)}
+                `;
+              }
+              yield* sql`
+                UPDATE rooms
+                SET route_generation = route_generation + 1, updated_at = ${now}
+                WHERE room_id = ${input.roomId}
+              `;
+              const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+                roomId: input.roomId,
+                stopReason: "member_removed",
+                nowIso: now,
+                onlyInvolvingInstanceId: input.memberId,
+              });
+              cancelledRoundIds = cancelledRounds.cancelledRoundIds;
+              const threadsForStopFences = [
+                ...new Set([
+                  ...allThreadsToTombstone,
+                  ...cancelledRounds.affectedThreadIds,
+                  ...roomDispatchRows.map((row) => row.thread_id),
+                ]),
+              ].filter((tid) => !isPendingSyntheticThreadId(tid));
+              yield* saveRouteState(nextState, now);
+              const roomStateRows = yield* sql<{
+                readonly epoch: number;
+                readonly route_generation: number;
+              }>`
+                SELECT epoch, route_generation FROM rooms WHERE room_id = ${input.roomId} LIMIT 1
+              `;
+              fences = yield* captureRoomThreadFences(
+                input.roomId,
+                roomStateRows[0]?.epoch ?? loaded.state.epoch,
+                roomStateRows[0]?.route_generation ?? (loaded.room.routeGeneration ?? 0) + 1,
+                threadsForStopFences,
+              );
+              yield* persistRoomStopFences(fences, now, "Room member removed");
+            }),
+          )
+          .pipe(
+            Effect.mapError((e) =>
+              isRoomError(e) ? e : toRoomError("tombstone a room member")(e),
+            ),
+          );
+        const receipt = yield* executeRoomStopFences(input.roomId, fences, "Room member removed", {
+          stopIsolatedSessions: cancelledRoundIds.length > 0,
+        });
         // The member's thread left the timeline; rebuild so stored pointers and counts cannot
         // outlive it (I40/I41).
         const after = yield* loadRoom(input.roomId);
@@ -3750,13 +6304,330 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         yield* refreshSummaryForRoom(after, pins, deriveWorkLedger(after.state), {
           force: true,
         }).pipe(Effect.ignore);
-        yield* drainRoom(after, now);
-        return yield* getRoom(input.roomId);
+        return withStopReceipt(yield* getRoom(input.roomId), receipt);
       }),
     );
 
-  const postHumanMessage = (input: RoomPostMessageInput) =>
-    lockRoom(
+  const mapRoundError = (err: RoomRoundError): RoomError =>
+    new RoomError({
+      code:
+        err.code === "not_found"
+          ? "not_found"
+          : err.code === "conflict"
+            ? "conflict"
+            : err.code === "invalid_request" ||
+                err.code === "invalid_moderator_decision" ||
+                err.code === "unsupported_moderator_driver"
+              ? "invalid_request"
+              : "internal",
+      message: err.message,
+    });
+
+  const roundEngine = yield* makeRoomRoundEngine({
+    sql,
+    writeLock: roomWriteLock,
+    isolatedSessions,
+    callbacks: {
+      loadRoomContext: Effect.fn("RoomService.roundLoadRoomContext")(function* (roomId) {
+        const loadedOpt = yield* loadRoom(roomId).pipe(Effect.option);
+        if (Option.isNone(loadedOpt)) return null;
+        const loaded = loadedOpt.value;
+        const roomCeiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        const bounds = yield* readRoomRuntimeBounds(roomId);
+        const mountedFolders = loaded.room.mountedFolders ?? [];
+        const projectRows = yield* readProjects(mountedFolders.map((f) => f.projectId)).pipe(
+          Effect.orElseSucceed(() => []),
+        );
+        const projectRootById = new Map<string, string>();
+        for (const project of projectRows) {
+          if (project.workspace_root.trim().length > 0) {
+            projectRootById.set(project.project_id, project.workspace_root);
+          }
+        }
+        const mountedReadRoots = [...projectRootById.values()];
+        const activeMembers: Array<RoundActiveMember> = [];
+        for (const member of loaded.members) {
+          if (member.kind !== "bot") continue;
+          if (member.status !== undefined && member.status !== "active") continue;
+          const effectiveCfg = yield* loadInstanceEffectiveConfig(
+            roomId,
+            member.memberId,
+            roomCeiling,
+            bounds,
+          ).pipe(Effect.orElseSucceed(() => null));
+          const modelSelection = effectiveCfg?.effective.defaultModel;
+          if (modelSelection === undefined) continue;
+          const folderAccess = effectiveCfg?.folderAccess ??
+            member.folderAccess ?? { kind: "all_mounted" };
+          const effectiveFolders =
+            loaded.room.projectBinding === "project"
+              ? effectiveInstanceFoldersForBoundProject(
+                  mountedFolders,
+                  folderAccess,
+                  loaded.room.projectId,
+                )
+              : effectiveInstanceFolders(mountedFolders, folderAccess);
+          const memberAllowedReadRoots = effectiveFolders
+            .map((folder) => projectRootById.get(folder.projectId as string))
+            .filter((root): root is string => typeof root === "string" && root.trim().length > 0);
+          activeMembers.push({
+            instanceId: RoomMemberInstanceId.make(member.memberId),
+            displayName: member.name,
+            specialty: effectiveCfg?.effective.specialty ?? null,
+            modelSelection,
+            joinedAt: member.joinedAt,
+            hasReadFolderAccess: memberAllowedReadRoots.length > 0,
+            allowedReadRoots: memberAllowedReadRoots,
+          });
+        }
+        return {
+          roomName: loaded.room.name,
+          archived: loaded.room.archivedAt !== null,
+          paused: loaded.state.paused,
+          projectBinding: loaded.room.projectBinding ?? "legacy",
+          epoch: loaded.state.epoch,
+          routeGeneration: loaded.room.routeGeneration ?? 0,
+          orchestration: loaded.room.orchestration ?? {
+            mode: "router",
+            replyPolicy: loaded.room.replyPolicy,
+            handoffLimit: loaded.room.handoffLimit,
+          },
+          activeMembers,
+          mountedReadRoots,
+        };
+      }),
+      readRoundMessages: Effect.fn("RoomService.roundReadMessages")(function* ({
+        roomId,
+        triggerUtteranceNumber,
+        sinceIso,
+      }) {
+        const messages: Array<RoundContextMessage> = [];
+        const utterances = yield* sql<{
+          readonly utterance_number: number;
+          readonly message_id: string;
+          readonly author_name: string;
+          readonly text: string;
+        }>`
+          SELECT utterance_number, message_id, author_name, text
+          FROM room_human_utterances
+          WHERE room_id = ${roomId} AND utterance_number >= ${triggerUtteranceNumber}
+          ORDER BY utterance_number ASC
+        `.pipe(Effect.orElseSucceed(() => []));
+        for (const u of utterances) {
+          messages.push({
+            messageId: u.message_id,
+            utteranceNumber: u.utterance_number,
+            authorName: u.author_name,
+            text: u.text,
+          });
+        }
+        const assistantRows = yield* sql<{
+          readonly message_id: string;
+          readonly payload_json: string;
+          readonly author_json: string | null;
+        }>`
+          SELECT rtm.message_id, m.payload_json, rtm.author_json
+          FROM room_timeline_messages rtm
+          JOIN orchestration_v2_projection_messages m ON m.message_id = rtm.message_id
+          WHERE rtm.room_id = ${roomId}
+            AND rtm.role = 'assistant'
+            AND m.streaming = 0
+            AND rtm.created_at >= ${sinceIso}
+          ORDER BY rtm.event_sequence ASC, rtm.created_at ASC
+        `.pipe(Effect.orElseSucceed(() => []));
+        for (const row of assistantRows) {
+          const decoded = decodeProjectionMessage(row.payload_json);
+          if (decoded === null || decoded.text.trim().length === 0) continue;
+          let authorName = "Member";
+          if (row.author_json !== null) {
+            const parsed = parseJson(row.author_json) as { readonly name?: unknown } | undefined;
+            if (typeof parsed?.name === "string" && parsed.name.trim().length > 0) {
+              authorName = parsed.name;
+            }
+          }
+          messages.push({
+            messageId: row.message_id,
+            authorName,
+            text: decoded.text,
+          });
+        }
+        return messages;
+      }),
+      dispatchSpeakerTurn: Effect.fn("RoomService.roundDispatchSpeakerTurn")(function* (turnInput) {
+        const loaded = yield* loadRoom(turnInput.roomId).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        if (loaded.room.archivedAt !== null || loaded.state.paused) {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Room '${turnInput.roomId}' is archived or stopped.`,
+          });
+        }
+        if (loaded.room.projectBinding !== "project") {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message:
+              "This room is not bound to a project yet. Bind it to a project before continuing.",
+          });
+        }
+        const publicMember = loaded.members.find(
+          (candidate) =>
+            candidate.kind === "bot" &&
+            candidate.memberId === (turnInput.instanceId as string) &&
+            (candidate.status === undefined || candidate.status === "active"),
+        );
+        if (publicMember === undefined) {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Active room member '${turnInput.instanceId}' was not found.`,
+          });
+        }
+        const now = yield* nowIso;
+        const humanName = loaded.members.find((m) => m.kind === "human")?.name ?? "User";
+        const entry: RoomPendingDelivery = {
+          deliveryId: MessageId.make(turnInput.attemptKey),
+          sequence: loaded.state.lastSequence + 1,
+          sourceKey: `round:${turnInput.roundId}`,
+          sourceMessageId: MessageId.make(turnInput.attemptKey),
+          targetMemberId: publicMember.memberId,
+          kind: "human",
+          text:
+            turnInput.promptText.trim().length > 0
+              ? turnInput.promptText
+              : (turnInput.instruction ?? "Respond to the room discussion."),
+          author: { kind: "human", name: humanName },
+          runtimeModeCeiling: loaded.room.runtimeModeCeiling ?? null,
+          status: "pending",
+          epoch: loaded.state.epoch,
+          createdAt: now,
+        };
+        const placement = yield* placeDelivery(loaded, publicMember, entry).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        if (placement.kind !== "thread") {
+          return yield* new RoomRoundError({
+            code: "invalid_request",
+            message: `Could not place speaker turn for member '${turnInput.instanceId}'.`,
+          });
+        }
+        yield* dispatchEntry(loaded, publicMember, entry, placement).pipe(
+          Effect.mapError((err) => new RoomRoundError({ code: "internal", message: err.message })),
+        );
+        const runRows = yield* sql<{ readonly run_id: string | null }>`
+          SELECT run_id FROM room_timeline_messages
+          WHERE room_id = ${turnInput.roomId} AND message_id = ${entry.deliveryId}
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        return {
+          threadId: placement.threadId,
+          runId: runRows[0]?.run_id ?? null,
+        };
+      }),
+      resolveSpeakerThreadId: Effect.fn("RoomService.roundResolveSpeakerThreadId")(function* ({
+        roomId,
+        instanceId,
+      }) {
+        const instanceRows = yield* sql<{ readonly current_thread_id: string | null }>`
+          SELECT current_thread_id FROM room_member_instances
+          WHERE room_id = ${roomId} AND instance_id = ${instanceId} AND status = 'active'
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const currentThreadId = instanceRows[0]?.current_thread_id;
+        if (
+          typeof currentThreadId === "string" &&
+          currentThreadId.length > 0 &&
+          !isPendingSyntheticThreadId(currentThreadId)
+        ) {
+          return ThreadId.make(currentThreadId);
+        }
+        const boundRows = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM room_instance_threads
+          WHERE room_id = ${roomId}
+            AND instance_id = ${instanceId}
+            AND binding_status = 'active'
+          ORDER BY created_at ASC
+          LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const boundThreadId = boundRows[0]?.thread_id;
+        return typeof boundThreadId === "string" &&
+          boundThreadId.length > 0 &&
+          !isPendingSyntheticThreadId(boundThreadId)
+          ? ThreadId.make(boundThreadId)
+          : null;
+      }),
+      stopOrphanedSpeakerRun: Effect.fn("RoomService.roundStopOrphanedSpeakerRun")(function* ({
+        roomId,
+        threadId,
+      }) {
+        const roomStateRows = yield* sql<{
+          readonly epoch: number;
+          readonly route_generation: number;
+        }>`
+          SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+        `.pipe(Effect.orElseSucceed(() => []));
+        const fences = yield* captureRoomThreadFences(
+          roomId,
+          roomStateRows[0]?.epoch ?? 0,
+          roomStateRows[0]?.route_generation ?? 0,
+          [threadId],
+        ).pipe(Effect.orElseSucceed(() => []));
+        if (fences.length > 0) {
+          yield* executeRoomStopFences(roomId, fences, "Round fenced during speaker dispatch").pipe(
+            Effect.ignore,
+          );
+        }
+      }),
+      readRunStatus: ({ threadId, runId }) =>
+        threads.getThreadRecords(threadId, ["runs"]).pipe(
+          Effect.map((records) => {
+            const runs = (
+              records as {
+                readonly runs?: ReadonlyArray<{ readonly id: string; readonly status: string }>;
+              }
+            ).runs;
+            const match = runs?.find((run) => run.id === runId);
+            return match?.status ?? null;
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
+      onModeratorOutcome: Effect.fn("RoomService.roundOnModeratorOutcome")(function* ({
+        roomId,
+        moderatorInstanceId,
+        kind,
+        text,
+      }) {
+        const loadedOpt = yield* loadRoom(roomId).pipe(Effect.option);
+        if (Option.isNone(loadedOpt)) return;
+        const modMember = loadedOpt.value.members.find(
+          (m) => m.kind === "bot" && m.memberId === (moderatorInstanceId as string),
+        );
+        const now = yield* nowIso;
+        const seqRows = yield* sql<{ readonly seq: number }>`
+          SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
+        `.pipe(Effect.orElseSucceed(() => [{ seq: 0 }]));
+        const postMessageId = MessageId.make(`room-round-${kind}:${yield* random.uuidV4()}`);
+        const author = {
+          kind: "bot" as const,
+          instanceId: moderatorInstanceId,
+          templateId: BotTemplateId.make(modMember?.templateId ?? (moderatorInstanceId as string)),
+          name: modMember?.name ?? "Moderator",
+        };
+        yield* sql`
+          INSERT INTO room_posts (
+            room_id, message_id, member_id, instance_id, author_json, text, event_sequence, created_at
+          ) VALUES (
+            ${roomId}, ${postMessageId}, ${moderatorInstanceId}, ${moderatorInstanceId},
+            ${json(author)}, ${text}, ${seqRows[0]?.seq ?? 0}, ${now}
+          )
+        `.pipe(Effect.ignore);
+      }),
+    },
+  });
+
+  const postHumanMessage = Effect.fn("RoomService.postHumanMessage")(function* (
+    input: RoomPostMessageInput,
+  ) {
+    const prepared = yield* lockRoom(
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
@@ -3772,16 +6643,20 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             : undefined;
         if (receipt !== undefined) {
           return {
-            utteranceNumber: receipt,
-            recipients: [],
-            queued: [],
-            paused: loaded.state.paused,
-          } satisfies RoomPostMessageResult;
+            kind: "done" as const,
+            result: {
+              utteranceNumber: receipt,
+              recipients: [],
+              queued: [],
+              paused: loaded.state.paused,
+            } satisfies RoomPostMessageResult,
+          };
         }
         // A person's post resumes a stopped room; an automated one must not.
         if (input.ifRunning === true && loaded.state.paused) {
           return yield* fail("paused", "The room is stopped.");
         }
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         if (yield* homeDeleted(loaded.room)) {
           return yield* fail(
             "invalid_request",
@@ -3793,6 +6668,68 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           input.text,
           loaded.routeMembers.filter((member) => member.kind === "bot"),
         );
+        const authorName = loaded.members.find((member) => member.kind === "human")?.name ?? "User";
+        const messageId = MessageId.make(`room:${yield* random.uuidV4()}`);
+        const eventSequence = yield* currentEventSequence;
+
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          const routed = applyHumanUtterance(loaded.state, {
+            roomName: loaded.room.name,
+            text: input.text,
+            authorName,
+            messageId,
+            threadId: loaded.room.hostThreadId,
+            recipients: [],
+            eventSequence,
+            createdAt,
+            ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+          });
+          if (routed.refusal === "duplicate") {
+            return {
+              kind: "done" as const,
+              result: {
+                utteranceNumber: routed.state.humanUtteranceCount,
+                recipients: [],
+                queued: [],
+                paused: routed.state.paused,
+              } satisfies RoomPostMessageResult,
+            };
+          }
+          const mentionedRecipientIds = humanRecipients("mentions", mentioned, loaded.routeMembers);
+          // Atomically persist human utterance, commandId receipt, and initial room_rounds plan in
+          // one lock + one SQLite transaction so any startRound validation/conflict failure rolls
+          // everything back without leaving orphaned utterances or burning commandId receipts.
+          const planned = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                yield* saveRouteState(routed.state, createdAt);
+                return yield* roundEngine
+                  .planRoundInTransaction({
+                    roomId: input.roomId,
+                    triggerUtteranceNumber: routed.state.humanUtteranceCount,
+                    triggerMessageId: messageId,
+                    triggerAuthorName: authorName,
+                    triggerText: input.text,
+                    mentionedInstanceIds: mentionedRecipientIds.map((id) =>
+                      RoomMemberInstanceId.make(id),
+                    ),
+                  })
+                  .pipe(Effect.mapError(mapRoundError));
+              }),
+            )
+            .pipe(
+              Effect.mapError((e) =>
+                isRoomError(e) ? e : toRoomError("plan group-engine round for human post")(e),
+              ),
+            );
+          return {
+            kind: "group_engine" as const,
+            utteranceNumber: routed.state.humanUtteranceCount,
+            planned,
+          };
+        }
+
+        // Router mode: 100% unchanged behavior.
         const recipientIds = humanRecipients(
           loaded.room.replyPolicy,
           mentioned,
@@ -3801,13 +6738,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const recipients = loaded.routeMembers.filter((member) =>
           recipientIds.includes(member.memberId),
         );
-        const messageId = MessageId.make(`room:${yield* random.uuidV4()}`);
-        const eventSequence = yield* currentEventSequence;
         const routed = applyHumanUtterance(loaded.state, {
           roomName: loaded.room.name,
           text: input.text,
-          authorName: loaded.members.find((member) => member.kind === "human")?.name ?? "User",
+          authorName,
           messageId,
+          threadId: loaded.room.hostThreadId,
           recipients,
           eventSequence,
           createdAt,
@@ -3815,16 +6751,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         });
         if (routed.refusal === "duplicate") {
           return {
-            utteranceNumber: routed.state.humanUtteranceCount,
-            recipients: [],
-            queued: [],
-            paused: routed.state.paused,
-          } satisfies RoomPostMessageResult;
+            kind: "done" as const,
+            result: {
+              utteranceNumber: routed.state.humanUtteranceCount,
+              recipients: [],
+              queued: [],
+              paused: routed.state.paused,
+            } satisfies RoomPostMessageResult,
+          };
         }
         if (routed.refusal === "limit") {
           return yield* fail(
             "limit",
-            "Too many messages are already waiting for every bot this would reach. Wait for them to catch up, then post again.",
+            "Too many deliveries are queued for this room. Wait for the room to catch up, then post again.",
           );
         }
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: routed.state });
@@ -3833,27 +6772,117 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           .filter((entry) => entry.kind === "human" && entry.epoch === drained.epoch)
           .map((entry) => entry.targetMemberId);
         return {
-          utteranceNumber: drained.humanUtteranceCount,
-          recipients: recipientIds.filter((memberId) =>
-            routed.state.pending.some(
-              (entry) =>
-                entry.targetMemberId === memberId &&
-                entry.sourceKey === `human:${routed.state.humanUtteranceCount}`,
-            ),
-          ),
-          queued,
-          paused: drained.paused,
-        } satisfies RoomPostMessageResult;
+          kind: "done" as const,
+          result: {
+            utteranceNumber: drained.humanUtteranceCount,
+            recipients: recipientIds,
+            queued,
+            paused: drained.paused,
+          } satisfies RoomPostMessageResult,
+        };
       }),
     );
 
+    if (prepared.kind === "done") {
+      return prepared.result;
+    }
+
+    const started = yield* roundEngine
+      .executePlannedAction(prepared.planned)
+      .pipe(Effect.mapError(mapRoundError));
+
+    const speakerRecipients = [
+      ...new Set(
+        started.turns
+          .filter((t) => t.role === "speaker")
+          .map((t) => RoomMemberId.make(t.instanceId)),
+      ),
+    ];
+    return {
+      utteranceNumber: prepared.utteranceNumber,
+      recipients: speakerRecipients,
+      queued: [],
+      paused: false,
+    } satisfies RoomPostMessageResult;
+  });
+
+  const stopRoomCore = Effect.fn("RoomService.stopRoomCore")(function* (
+    roomId: RoomId,
+    options: { readonly archive: boolean },
+  ) {
+    const loaded = yield* loadRoom(roomId);
+    const now = yield* nowIso;
+    const next = stopRoom(loaded.state);
+    const reason = options.archive ? "Room archived" : "Room stopped";
+    const roundStopReason = options.archive ? "room_archived" : "room_stopped";
+    let fences: ReadonlyArray<ThreadStopFence> = [];
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* saveRouteState(next, now);
+          if (options.archive) {
+            yield* sql`
+              UPDATE rooms SET archived_at = ${now} WHERE room_id = ${roomId}
+            `.pipe(Effect.mapError(toRoomError("archive a room")));
+          }
+          const cancelledRounds = yield* cancelRoomRoundsInTransaction(sql, {
+            roomId,
+            stopReason: roundStopReason,
+            nowIso: now,
+          }).pipe(Effect.mapError(toRoomError("cancel room rounds")));
+          // Include detached bindings: a prior stop may have failed while the run stayed live.
+          const roomRows = yield* sql<{ readonly thread_id: string }>`
+            SELECT thread_id FROM room_instance_threads WHERE room_id = ${roomId}
+          `.pipe(Effect.orElseSucceed(() => []));
+          const dispatchRows = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
+            Effect.orElseSucceed(() => []),
+          );
+          const roomStateRows = yield* sql<{
+            readonly epoch: number;
+            readonly route_generation: number;
+          }>`
+            SELECT epoch, route_generation FROM rooms WHERE room_id = ${roomId} LIMIT 1
+          `.pipe(Effect.orElseSucceed(() => []));
+          const epoch = roomStateRows[0]?.epoch ?? next.epoch;
+          const routeGeneration =
+            roomStateRows[0]?.route_generation ?? loaded.room.routeGeneration ?? 0;
+          fences = yield* captureRoomThreadFences(roomId, epoch, routeGeneration, [
+            ...roomRows.map((row) => row.thread_id),
+            ...dispatchRows.map((row) => row.thread_id),
+            ...cancelledRounds.affectedThreadIds,
+          ]);
+          yield* persistRoomStopFences(fences, now, reason);
+        }),
+      )
+      .pipe(Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("stop a room")(e))));
+    // Stop closes every open item; the stored summary must stop listing them too.
+    const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
+      Effect.mapError(toRoomError("read room pins")),
+      Effect.orElseSucceed(() => []),
+    );
+    yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next), {
+      force: true,
+    }).pipe(Effect.ignore);
+    const receipt = yield* executeRoomStopFences(roomId, fences, reason, {
+      stopIsolatedSessions: true,
+    });
+    return { summary: yield* getRoom(roomId), receipt };
+  });
+
+  const stopUnlocked = Effect.fn("RoomService.stopUnlocked")(function* (roomId: RoomId) {
+    return yield* stopRoomCore(roomId, { archive: false });
+  });
+
   const archive = Effect.fn("RoomService.archive")(function* (roomId: RoomId) {
-    const stopped = yield* stop(roomId);
-    if (stopped.room.archivedAt !== null) return stopped;
-    yield* sql`
-        UPDATE rooms SET archived_at = ${yield* nowIso} WHERE room_id = ${roomId}
-      `.pipe(Effect.mapError(toRoomError("archive a room")));
-    return yield* getRoom(roomId);
+    yield* authorizeAction("rooms.archive");
+    return yield* lockRoom(
+      roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(roomId);
+        const stopped = yield* stopRoomCore(roomId, { archive: loaded.room.archivedAt === null });
+        return withStopReceipt(stopped.summary, stopped.receipt);
+      }),
+    );
   });
 
   // A restored room stays stopped; the person resumes it when they want bots to act again.
@@ -3861,69 +6890,163 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     lockRoom(
       roomId,
       Effect.gen(function* () {
-        yield* loadRoom(roomId);
+        yield* authorizeAction("rooms.unarchive");
+        const loaded = yield* loadRoom(roomId);
+        if (loaded.room.archivedAt === null) return yield* getRoom(roomId);
         yield* sql`UPDATE rooms SET archived_at = NULL WHERE room_id = ${roomId}`.pipe(
           Effect.mapError(toRoomError("restore a room")),
         );
+        const ceiling = loaded.room.runtimeModeCeiling ?? "approval-required";
+        yield* syncRoomThreadRuntimeModes(roomId, ceiling, ceiling);
+        yield* applyRoomPendingSyncs(roomId, { allowStopped: true });
         return yield* getRoom(roomId);
       }),
     );
 
-  // Threads are the work's history, so they stay; only the room and its derived state go.
-  const deleteRoom = (roomId: RoomId) =>
-    lockRoom(
+  // Threads are the work's history, so they stay; preserve tombstones in room_deleted_tombstoned_threads
+  // so live threads are never promoted to unmanaged by RoomAccessPolicy after deletion.
+  const deleteRoom = (input: RoomId | RoomDeleteInput) => {
+    const roomId = typeof input === "string" ? input : input.roomId;
+    const commandId = typeof input === "string" ? undefined : input.commandId;
+    return lockRoom(
       roomId,
       Effect.gen(function* () {
-        yield* loadRoom(roomId);
-        const now = yield* nowIso;
-        yield* sql
+        yield* authorizeAction("rooms.delete");
+        let fences: ReadonlyArray<ThreadStopFence> = [];
+        const { value: result, replayed } = yield* sql
           .withTransaction(
-            Effect.gen(function* () {
-              yield* sql`
-                UPDATE scheduled_tasks
-                SET enabled = 0, next_run_at = NULL, updated_at = ${now}
-                WHERE room_id = ${roomId} AND enabled = 1
-              `;
-              for (const table of [
-                "room_timeline_run_owners",
-                "room_timeline_messages",
-                "room_posts",
-                "room_summaries",
-                "room_pins",
-                "room_member_sessions",
-                "room_member_threads",
-                "room_members",
-                "room_route_state",
-                "rooms",
-              ]) {
-                yield* sql`DELETE FROM ${sql(table)} WHERE room_id = ${roomId}`;
-              }
+            executeWithRoomReceiptDetailed({
+              sql,
+              commandId,
+              scopeId: roomId,
+              action: "rooms.delete",
+              requestPayload: { roomId },
+              run: Effect.gen(function* () {
+                const loaded = yield* loadRoom(roomId);
+                const now = yield* nowIso;
+                const boundThreads = yield* sql<{
+                  readonly thread_id: string;
+                  readonly instance_id: string;
+                }>`
+                  SELECT thread_id, instance_id
+                  FROM room_instance_threads
+                  WHERE room_id = ${roomId}
+                `.pipe(Effect.mapError(toRoomError("read room threads before delete")));
+                const dispatchThreads = yield* listActiveRoomDispatchThreads(sql, roomId).pipe(
+                  Effect.orElseSucceed(() => []),
+                );
+                fences = yield* captureRoomThreadFences(
+                  roomId,
+                  loaded.state.epoch,
+                  loaded.room.routeGeneration ?? 0,
+                  [
+                    ...boundThreads.map((row) => row.thread_id),
+                    ...dispatchThreads.map((row) => row.thread_id),
+                  ],
+                );
+                for (const row of boundThreads) {
+                  yield* sql`
+                    INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
+                      thread_id, room_id, instance_id, deleted_at
+                    ) VALUES (${row.thread_id}, ${roomId}, ${row.instance_id}, ${now})
+                  `;
+                }
+                for (const row of dispatchThreads) {
+                  yield* sql`
+                    INSERT OR REPLACE INTO room_deleted_tombstoned_threads (
+                      thread_id, room_id, instance_id, deleted_at
+                    ) VALUES (
+                      ${row.thread_id}, ${roomId},
+                      ${row.instance_id ?? roomDispatchTombstoneInstanceId(row)}, ${now}
+                    )
+                  `;
+                }
+                yield* cancelRoomRoundsInTransaction(sql, {
+                  roomId,
+                  stopReason: "room_deleted",
+                  nowIso: now,
+                });
+                yield* persistRoomStopFences(fences, now, "Room deleted");
+                const scheduledTasksTable = yield* sql<{ readonly name: string }>`
+                  SELECT name FROM sqlite_master
+                  WHERE type = 'table' AND name = 'scheduled_tasks'
+                  LIMIT 1
+                `;
+                if (scheduledTasksTable.length > 0) {
+                  yield* sql`
+                    UPDATE scheduled_tasks
+                    SET enabled = 0,
+                        next_run_at = NULL,
+                        updated_at = ${now}
+                    WHERE room_id = ${roomId} AND enabled = 1
+                  `;
+                }
+                yield* sql`
+                  DELETE FROM room_dispatch_evidence
+                  WHERE binding_id IN (
+                    SELECT binding_id FROM room_dispatch_bindings WHERE room_id = ${roomId}
+                  )
+                `.pipe(Effect.orElseSucceed(() => undefined));
+                for (const table of [
+                  "room_dispatch_receipts",
+                  "room_dispatch_stream_cursors",
+                  "room_dispatch_facts",
+                  "room_dispatch_inputs",
+                  "room_dispatch_attempts",
+                  "room_dispatch_bindings",
+                  "room_round_turns",
+                  "room_rounds",
+                  "room_timeline_run_owners",
+                  "room_timeline_messages",
+                  "room_posts",
+                  "room_summaries",
+                  "room_pins",
+                  "room_instance_sessions",
+                  "room_instance_notes",
+                  "room_instance_threads",
+                  "room_member_instances",
+                  "room_member_pending_model_sync",
+                  "room_member_pending_mode_raise",
+                  "room_delivered_entries",
+                  "room_human_utterances",
+                  "room_folders",
+                  "room_route_state",
+                  "rooms",
+                ]) {
+                  yield* sql`DELETE FROM ${sql(table)} WHERE room_id = ${roomId}`;
+                }
+                return { roomId };
+              }).pipe(
+                Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("delete a room")(e))),
+              ),
             }),
           )
-          .pipe(Effect.mapError(toRoomError("delete a room")));
-        return { roomId };
+          .pipe(Effect.mapError((e) => (isRoomError(e) ? e : toRoomError("delete a room")(e))));
+        const receipt = replayed
+          ? {
+              roomId,
+              confirmedThreads: [],
+              confirmedIsolatedSessions: [],
+              unconfirmed: [],
+            }
+          : yield* executeRoomStopFences(roomId, fences, "Room deleted", {
+              stopIsolatedSessions: true,
+            });
+        return withStopReceipt(result, receipt);
       }),
     );
+  };
 
   const stop = (roomId: RoomId) =>
     lockRoom(
       roomId,
-      Effect.gen(function* () {
-        const loaded = yield* loadRoom(roomId);
-        const now = yield* nowIso;
-        const next = stopRoom(loaded.state);
-        yield* saveRouteState(next, now);
-        // Stop closes every open item; the stored summary must stop listing them too.
-        const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
-          Effect.mapError(toRoomError("read room pins")),
-          Effect.orElseSucceed(() => []),
-        );
-        yield* refreshSummaryForRoom({ ...loaded, state: next }, pins, deriveWorkLedger(next), {
-          force: true,
-        }).pipe(Effect.ignore);
-        return yield* getRoom(roomId);
-      }),
+      stopUnlocked(roomId).pipe(
+        Effect.map(({ summary, receipt }) => withStopReceipt(summary, receipt)),
+      ),
     );
+
+  const stopWithReceipt = (roomId: RoomId) =>
+    lockRoom(roomId, stopUnlocked(roomId).pipe(Effect.map(({ receipt }) => receipt)));
 
   const resume = (roomId: RoomId) =>
     lockRoom(
@@ -3931,11 +7054,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const now = yield* nowIso;
         const next = resumeRoom(loaded.state);
+        // Persist the resumed state before applying pending model syncs so room state
+        // checks see paused=0.
+        yield* saveRouteState(next, now);
         // Resume changes the stored summary's status line even when no new message arrived.
         yield* ensureSummaryBeforeDelivery({ ...loaded, state: next }, { force: true });
-        yield* drainRoom({ ...loaded, state: next }, now);
+        yield* applyRoomPendingSyncs(roomId);
+        if (loaded.room.orchestration?.mode !== "group_engine") {
+          yield* drainRoom({ ...loaded, state: next }, now);
+        }
         return yield* getRoom(roomId);
       }),
     );
@@ -3946,6 +7076,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Router proposals are not supported in group_engine mode.",
+          );
+        }
         const proposal = loaded.state.pending.find(
           (entry) => entry.deliveryId === input.deliveryId && entry.status === "proposal",
         );
@@ -4018,16 +7155,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     } satisfies RoomTimeline;
   });
 
-  /** Health, last activity and next heartbeat, derived per read for the open room only. */
-  const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
-    loaded: Pick<LoadedRoom, "members">,
+  /**
+   * Health, last activity and next heartbeat for bot members. Both the timeline of one open room
+   * and the whole room list share this batch pass so list reads never issue per-member queries.
+   */
+  const attachMemberStatus = Effect.fn("RoomService.attachMemberStatus")(function* (
+    members: ReadonlyArray<RoomMember>,
   ) {
     const nowUtc = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(nowUtc);
-    const threadIds = loaded.members
-      .filter((member) => member.kind === "bot")
-      .flatMap(memberThreadIds);
-    if (threadIds.length === 0) return loaded.members;
+    const botMembers = members.filter((member) => member.kind === "bot");
+    const threadIds = botMembers.flatMap(memberThreadIds);
+    if (threadIds.length === 0) return members;
     const runs = yield* sql<{
       readonly thread_id: string;
       readonly status: string;
@@ -4058,7 +7197,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const runByThread = new Map(runs.map((run) => [run.thread_id, run]));
     const activityByThread = new Map(activity.map((row) => [row.stream_id, row.occurred_at]));
     const now = serverLocal(nowUtc);
-    return loaded.members.map((member): RoomMember => {
+    return members.map((member): RoomMember => {
       if (member.kind !== "bot") return member;
       const memberThreads = memberThreadIds(member);
       const memberRuns = memberThreads.flatMap((threadId) => {
@@ -4080,7 +7219,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       const lastActivity =
         lastActivityAt === null ? null : Option.getOrNull(DateTime.make(lastActivityAt));
       const lastActivityMs = lastActivity === null ? null : DateTime.toEpochMillis(lastActivity);
-      // A run waiting on a person or in a queue is not expected to show provider activity.
       const stallable =
         busyRun !== undefined && busyRun.status !== "waiting" && busyRun.status !== "queued";
       const next = member.heartbeat === undefined ? null : nextHeartbeatAt(member.heartbeat, now);
@@ -4099,12 +7237,26 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     });
   });
 
+  /** Health, last activity and next heartbeat, derived per read. */
+  const membersWithStatus = Effect.fn("RoomService.membersWithStatus")(function* (
+    loaded: LoadedRoom,
+  ) {
+    return yield* attachMemberStatus(loaded.members);
+  });
+
   const updateMemberHeartbeat = (input: RoomUpdateMemberHeartbeatInput) =>
     lockRoom(
       input.roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Member heartbeats are not supported in group_engine mode.",
+          );
+        }
         const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
@@ -4120,8 +7272,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           ...(focus.length === 0 ? {} : { focus }),
         };
         yield* sql`
-          UPDATE room_members SET heartbeat_json = ${json(heartbeat)}
-          WHERE room_id = ${input.roomId} AND member_id = ${input.memberId}
+          UPDATE room_member_instances SET heartbeat_json = ${json(heartbeat)}
+          WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
         `.pipe(Effect.mapError(toRoomError("save a member's heartbeat")));
         return yield* getRoom(input.roomId);
       }),
@@ -4133,15 +7285,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(input.roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Member heartbeats are not supported in group_engine mode.",
+          );
+        }
         const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
         }
         if (member.kind !== "bot") {
           return yield* fail("invalid_request", "Only a bot member has a heartbeat.");
-        }
-        if (member.botId !== null && (yield* loadBot(member.botId)).paused) {
-          return yield* fail("paused", `${member.name} is paused. Resume it first.`);
         }
         const createdAt = yield* nowIso;
         const routed = applyHeartbeat(loaded.state, {
@@ -4174,6 +7330,259 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
 
   let postCounter = 0;
+  const deletePendingWakeReceipt = Effect.fn("RoomService.deletePendingWakeReceipt")(function* (
+    commandId: string,
+  ) {
+    yield* sql`
+      DELETE FROM room_command_receipts
+      WHERE command_id = ${commandId} AND result_json = ${WAKE_RECEIPT_PENDING_JSON}
+    `.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not clear a pending wake receipt", {
+          commandId,
+          cause: String(cause),
+        }),
+      ),
+    );
+  });
+  const wakeMember = Effect.fn("RoomService.wakeMember")(function* (input: RoomWakeMemberInput) {
+    yield* authorizeAction("rooms.wakeMember");
+    const commandId = input.commandId?.trim();
+    const hasCommandId = commandId !== undefined && commandId.length > 0;
+    const execute = lockRoom(
+      input.roomId,
+      Effect.gen(function* () {
+        const loaded = yield* loadRoom(input.roomId);
+        const requestHash = canonicalJsonDigest({
+          roomId: input.roomId,
+          memberId: input.memberId,
+        });
+        type WakeReceiptRow = {
+          readonly domain: string;
+          readonly scope_id: string;
+          readonly action: string;
+          readonly request_hash: string;
+          readonly result_json: string;
+        };
+        const readReceipt = () =>
+          sql<WakeReceiptRow>`
+            SELECT domain, scope_id, action, request_hash, result_json
+            FROM room_command_receipts
+            WHERE command_id = ${commandId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("check a wake receipt")));
+        const mismatchReceipt = (receipt: WakeReceiptRow) =>
+          receipt.domain !== "room" ||
+          receipt.scope_id !== input.roomId ||
+          receipt.action !== "rooms.wakeMember" ||
+          receipt.request_hash !== requestHash;
+        if (hasCommandId && commandId !== undefined) {
+          const receipt = (yield* readReceipt())[0];
+          if (receipt !== undefined) {
+            if (mismatchReceipt(receipt)) {
+              return yield* fail(
+                "conflict",
+                `commandId '${commandId}' was already used for a different room action or payload.`,
+              );
+            }
+            if (isPendingWakeReceipt(receipt.result_json)) {
+              const deliveryId = roomDeliveryId(input.roomId, `wake:${commandId}`, input.memberId);
+              const deliveredRows = yield* sql<{
+                readonly delivery_id: string;
+                readonly thread_id: string;
+                readonly member_id: string;
+              }>`
+                SELECT delivery_id, thread_id, member_id FROM room_delivered_entries
+                WHERE room_id = ${loaded.room.id} AND delivery_id = ${deliveryId}
+                LIMIT 1
+              `.pipe(Effect.mapError(toRoomError("read a room delivery marker")));
+              const deliveredRow = deliveredRows[0];
+              if (
+                deliveredRow !== undefined &&
+                deliveredRow.member_id === String(input.memberId) &&
+                deliveredRow.thread_id.length > 0
+              ) {
+                const storedThreadId = ThreadId.make(deliveredRow.thread_id);
+                const storedShell = yield* threadShell(storedThreadId);
+                const deliveredMember = loaded.members.find(
+                  (candidate) => candidate.memberId === input.memberId,
+                );
+                if (
+                  storedShell !== null &&
+                  storedShell.deletedAt === null &&
+                  deliveredMember !== undefined
+                ) {
+                  if (deliveredMember.threadId !== storedThreadId) {
+                    yield* sql`
+                      UPDATE room_member_instances SET current_thread_id = ${storedThreadId}
+                      WHERE room_id = ${loaded.room.id} AND instance_id = ${input.memberId}
+                    `.pipe(Effect.mapError(toRoomError("sync a member's current thread")));
+                  }
+                  const result: RoomWakeMemberResult = {
+                    roomId: loaded.room.id,
+                    memberId: input.memberId,
+                    threadId: storedThreadId,
+                  };
+                  yield* sql`
+                    UPDATE room_command_receipts
+                    SET result_json = ${json(result)}
+                    WHERE command_id = ${commandId}
+                  `.pipe(Effect.mapError(toRoomError("finalize a wake receipt")));
+                  return result;
+                }
+                yield* Effect.logWarning(
+                  "Room wake delivery marker points to an unavailable thread; retrying delivery",
+                  {
+                    roomId: loaded.room.id,
+                    deliveryId,
+                    threadId: storedThreadId,
+                  },
+                );
+              }
+              yield* deletePendingWakeReceipt(commandId);
+            } else {
+              const decoded = wakeMemberResultDecode(parseJson(receipt.result_json));
+              if (Option.isSome(decoded)) return decoded.value;
+              return yield* fail("internal", "The stored wake receipt could not be read.");
+            }
+          }
+        }
+        if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
+        if (loaded.room.orchestration?.mode === "group_engine") {
+          return yield* fail(
+            "invalid_request",
+            "Direct wake is not supported in group_engine mode.",
+          );
+        }
+        if (loaded.state.paused) {
+          return yield* fail("paused", "This room is stopped. Resume it first.");
+        }
+        const member = loaded.members.find((candidate) => candidate.memberId === input.memberId);
+        if (member === undefined) {
+          const removed = yield* sql<{ readonly status: string }>`
+            SELECT status FROM room_member_instances
+            WHERE room_id = ${input.roomId} AND instance_id = ${input.memberId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toRoomError("read a member's status")));
+          if (removed[0]?.status === "removed") {
+            return yield* fail("conflict", "That member was removed from this room.");
+          }
+          return yield* fail("not_found", "That member is not in this room.");
+        }
+        if (member.kind !== "bot") {
+          return yield* fail("invalid_request", "Only bot members can be woken.");
+        }
+        if (loaded.state.pending.some((entry) => entry.targetMemberId === member.memberId)) {
+          return yield* fail(
+            "conflict",
+            "This member already has queued work. Wait for it to finish before waking it.",
+          );
+        }
+        if (!(yield* memberReady(member))) {
+          return yield* fail(
+            "conflict",
+            "This member is already running. Wait for it to finish before waking it.",
+          );
+        }
+        yield* ensureSummaryBeforeDelivery(loaded);
+        const createdAt = yield* nowIso;
+        const sourceKey = hasCommandId ? `wake:${commandId}` : `wake:${yield* random.uuidV4()}`;
+        const deliveryId = roomDeliveryId(input.roomId, sourceKey, member.memberId);
+        const authorName =
+          loaded.members.find((candidate) => candidate.kind === "human")?.name ?? "User";
+        const entry: RoomPendingDelivery = {
+          deliveryId,
+          sequence: loaded.state.lastSequence + 1,
+          sourceKey,
+          sourceMessageId: deliveryId,
+          targetMemberId: member.memberId,
+          kind: "wake",
+          text: wakeText({ roomName: loaded.room.name, memberName: member.name }),
+          author: { kind: "human", name: authorName },
+          runtimeModeCeiling: null,
+          status: "pending",
+          epoch: loaded.state.epoch,
+          createdAt,
+        };
+        const placement = yield* placeDelivery(loaded, member, entry);
+        if (placement.kind === "drop") {
+          if (hasCommandId) yield* deletePendingWakeReceipt(commandId);
+          return yield* fail(
+            "invalid_request",
+            "This member has no available folder or default model to wake in.",
+          );
+        }
+        if (hasCommandId && commandId !== undefined) {
+          const reservation = yield* sql`
+            INSERT INTO room_command_receipts (
+              command_id, domain, scope_id, action, request_hash, result_json, created_at
+            ) VALUES (
+              ${commandId}, 'room', ${input.roomId}, 'rooms.wakeMember', ${requestHash},
+              ${WAKE_RECEIPT_PENDING_JSON}, ${createdAt}
+            )
+          `.pipe(
+            Effect.as({ kind: "inserted" as const }),
+            Effect.catchCause((cause) =>
+              Effect.gen(function* () {
+                const existing = (yield* readReceipt())[0];
+                if (existing === undefined) {
+                  if (String(cause).includes("UNIQUE constraint failed")) {
+                    return { kind: "conflict" as const };
+                  }
+                  return yield* toRoomError("reserve a wake receipt")(cause);
+                }
+                if (mismatchReceipt(existing)) {
+                  return yield* fail(
+                    "conflict",
+                    `commandId '${commandId}' was already used for a different room action or payload.`,
+                  );
+                }
+                if (isPendingWakeReceipt(existing.result_json)) {
+                  return { kind: "conflict" as const };
+                }
+                const decoded = wakeMemberResultDecode(parseJson(existing.result_json));
+                if (Option.isSome(decoded)) {
+                  return { kind: "result" as const, result: decoded.value };
+                }
+                return yield* fail("internal", "The stored wake receipt could not be read.");
+              }),
+            ),
+          );
+          if (reservation.kind === "conflict") {
+            return yield* fail("conflict", "This wake command is already being processed.");
+          }
+          if (reservation.kind === "result") {
+            return reservation.result;
+          }
+        }
+        const delivered = yield* dispatchEntry(loaded, member, entry, placement).pipe(
+          Effect.catchCause((cause) =>
+            (hasCommandId && commandId !== undefined && !isDeliveryMarkerReadFailure(cause)
+              ? deletePendingWakeReceipt(commandId)
+              : Effect.void
+            ).pipe(Effect.andThen(Effect.failCause(cause))),
+          ),
+        );
+        const result: RoomWakeMemberResult = {
+          roomId: loaded.room.id,
+          memberId: member.memberId,
+          threadId: delivered.threadId,
+        };
+        if (hasCommandId) {
+          yield* sql`
+            UPDATE room_command_receipts
+            SET result_json = ${json(result)}
+            WHERE command_id = ${commandId}
+          `.pipe(Effect.mapError(toRoomError("save a wake receipt")));
+        }
+        return result;
+      }),
+    );
+    if (!hasCommandId) return yield* execute;
+    return yield* wakeCommandLock.withRoomWrite(`wake:${commandId}`, execute);
+  });
+
   const post = Effect.fn("RoomService.post")(function* (input: {
     readonly room: string;
     readonly text: string;
@@ -4206,6 +7615,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
         if (loaded.room.archivedAt !== null) return yield* archivedFailure;
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const author = loaded.routeMembers.find(
           (member) => member.memberId === membership.member_id,
         );
@@ -4240,8 +7650,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
 
   const botAuthorOf = (member: RoomRouteMember): RoomMessageAuthor => ({
     kind: "bot",
-    botId: member.botId ?? BotId.make(member.memberId),
+    instanceId: RoomMemberInstanceId.make(member.memberId),
+    templateId: BotTemplateId.make(member.botId ?? member.memberId),
     name: member.name,
+    botId: member.botId ?? BotId.make(member.memberId),
   });
 
   /**
@@ -4261,18 +7673,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const nowMs = DateTime.toEpochMillis(now);
     const loaded = yield* loadRoom(roomId);
     if (loaded.room.archivedAt !== null || loaded.state.paused) return;
+    if (loaded.room.projectBinding !== "project") return;
+    if (loaded.room.orchestration?.mode === "group_engine") return;
     if (yield* homeDeleted(loaded.room)) return;
     const createdAt = DateTime.formatIso(now);
-    const pausedBots = new Set(
-      (yield* sql<{ readonly bot_id: string }>`
-        SELECT bot_id FROM bot_controls WHERE paused = 1
-      `.pipe(Effect.mapError(toRoomError("read paused bots")))).map((row) => row.bot_id),
-    );
-    // Reminders and heartbeats for a paused bot are skipped, not saved up for its return.
-    const memberAwake = (member: RoomMember) =>
-      member.botId !== null && pausedBots.has(member.botId)
-        ? Effect.succeed(false)
-        : memberReady(member);
     const publicMember = (memberId: RoomMemberId) =>
       loaded.members.find((member) => member.memberId === memberId);
     let state = loaded.state;
@@ -4284,7 +7688,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         asksOpenAtStart.delete(ask.askId);
         continue;
       }
-      if (!(yield* memberAwake(target))) continue;
+      if (!(yield* memberReady(target))) continue;
       const routed = applyAskNudge(state, {
         askId: ask.askId,
         author: botAuthorOf(asker),
@@ -4320,7 +7724,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       });
       if (routed.refusal !== null) continue;
       const target = publicMember(askee.memberId);
-      if (target === undefined || !(yield* memberAwake(target))) continue;
+      if (target === undefined || !(yield* memberReady(target))) continue;
       state = routed.state;
     }
     const local = serverLocal(now);
@@ -4340,7 +7744,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         createdAt,
       });
       if (routed.refusal !== null) continue;
-      if (!(yield* memberAwake(member))) continue;
+      if (!(yield* memberReady(member))) continue;
       state = routed.state;
     }
     if (state === loaded.state) return;
@@ -4362,8 +7766,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       SELECT r.room_id FROM rooms r
       WHERE r.archived_at IS NULL AND r.paused = 0 AND (
         EXISTS (
-          SELECT 1 FROM room_members m
-          WHERE m.room_id = r.room_id AND m.heartbeat_json IS NOT NULL
+          SELECT 1 FROM room_member_instances m
+          WHERE m.room_id = r.room_id AND m.status <> 'removed' AND m.heartbeat_json IS NOT NULL
         )
         OR EXISTS (
           SELECT 1 FROM room_route_state s
@@ -4380,23 +7784,40 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         Effect.ignore,
       );
     }
-    const held = yield* sql<{ readonly room_id: string }>`
-      SELECT DISTINCT r.room_id FROM rooms r
-      JOIN room_members m ON m.room_id = r.room_id AND m.bot_id IS NOT NULL
-      LEFT JOIN room_member_threads t ON t.room_id = m.room_id AND t.member_id = m.member_id
+    const heldRooms = yield* sql<{ readonly room_id: string }>`
+      SELECT DISTINCT r.room_id
+      FROM rooms r
+      JOIN room_member_instances m
+        ON m.room_id = r.room_id AND m.status <> 'removed'
+      JOIN room_instance_threads t
+        ON t.room_id = r.room_id AND t.instance_id = m.instance_id AND t.binding_status = 'active'
       JOIN orchestration_v2_projection_runs run
-        ON run.thread_id IN (m.thread_id, t.thread_id) AND run.status = 'queued'
+        ON run.thread_id = t.thread_id
+        AND run.status = 'queued'
         AND json_extract(run.payload_json, '$.queueHeld') IS 1
-      WHERE r.archived_at IS NULL AND r.paused = 0
+      WHERE r.archived_at IS NULL AND r.paused = 0 AND r.project_binding = 'project'
     `.pipe(Effect.mapError(toRoomError("list rooms with held queues")));
-    for (const row of held) {
+    for (const row of heldRooms) {
       const roomId = RoomId.make(row.room_id);
       yield* lockRoom(
         roomId,
         Effect.gen(function* () {
-          yield* drainRoom(yield* loadRoom(roomId), DateTime.formatIso(now));
+          const loaded = yield* loadRoom(roomId);
+          if (
+            loaded.room.archivedAt !== null ||
+            loaded.room.paused ||
+            loaded.room.projectBinding !== "project"
+          ) {
+            return;
+          }
+          yield* releaseRestartHeldQueues(loaded);
         }),
-      ).pipe(logUnlessInterrupted("Room could not send on a held message", { roomId }));
+      ).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Room held queue release failed", { roomId, message: error.message }),
+        ),
+        Effect.ignore,
+      );
     }
   });
 
@@ -4404,7 +7825,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   const tell = (input: RoomTellInput & { readonly threadId: ThreadId }) => roomTool(input, "tell");
 
   const isMemberThread = (threadId: ThreadId) =>
-    membershipsOfThread(threadId).pipe(Effect.map((rows) => rows.length > 0));
+    sql<{ readonly room_id: string }>`
+      SELECT t.room_id
+      FROM room_instance_threads t
+      JOIN room_member_instances m ON m.instance_id = t.instance_id
+      WHERE t.thread_id = ${threadId}
+        AND t.binding_status = 'active'
+        AND m.status <> 'removed'
+      LIMIT 1
+    `.pipe(
+      Effect.mapError(toRoomError("check room member thread")),
+      Effect.map((rows) => rows.length > 0),
+    );
 
   const workLedger = (roomId: RoomId) =>
     loadRoom(roomId).pipe(Effect.map((loaded) => deriveWorkLedger(loaded.state)));
@@ -4446,10 +7878,14 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           };
     const pins = yield* readPinBoard(roomId);
     const rotationRows = yield* sql<RotationRow>`
-      SELECT member_id, rotation_count, last_rotation_at
-      FROM room_member_sessions
+      SELECT
+        instance_id AS member_id,
+        SUM(rotation_count) AS rotation_count,
+        MAX(last_rotation_at) AS last_rotation_at
+      FROM room_instance_sessions
       WHERE room_id = ${roomId} AND rotation_count > 0 AND last_rotation_at IS NOT NULL
-      ORDER BY last_rotation_at DESC, member_id
+      GROUP BY instance_id
+      ORDER BY last_rotation_at DESC, instance_id
     `.pipe(Effect.mapError(toRoomError("read room session rotations")));
     const memberIds = new Set(loaded.members.map((member) => member.memberId));
     const { contextBlockBytes, droppedItems } = yield* contextBlockMetrics(roomId);
@@ -4513,6 +7949,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const pins = yield* provideSql(readRoomPins({ roomId })).pipe(
           Effect.mapError(toRoomError("read room pins")),
           Effect.orElseSucceed(() => []),
@@ -4543,6 +7980,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       roomId,
       Effect.gen(function* () {
         const loaded = yield* loadRoom(roomId);
+        if (loaded.room.projectBinding !== "project") return yield* legacyBindingRequired;
         const member = loaded.members.find((candidate) => candidate.memberId === memberId);
         if (member === undefined) {
           return yield* fail("not_found", "That member is not in this room.");
@@ -4550,13 +7988,19 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (member.kind !== "bot") {
           return yield* fail("invalid_request", "Only bot members have rotatable sessions.");
         }
-        const counters = yield* provideSql(readMemberSessionCounters({ roomId, memberId })).pipe(
-          Effect.mapError(toRoomError("read member session counters")),
-        );
+        const counters = yield* provideSql(
+          readMemberSessionCounters({ roomId, memberId, threadId: member.threadId }),
+        ).pipe(Effect.mapError(toRoomError("read member session counters")));
         const rotatedAt = yield* nowIso;
         const next = recordRotation(counters, rotatedAt);
         yield* provideSql(
-          saveMemberSessionCounters({ roomId, memberId, counters: next, updatedAt: rotatedAt }),
+          saveMemberSessionCounters({
+            roomId,
+            memberId,
+            threadId: member.threadId,
+            counters: next,
+            updatedAt: rotatedAt,
+          }),
         ).pipe(Effect.mapError(toRoomError("save member session counters")));
         yield* Effect.sync(() => pendingSessionRotations.add(sessionKeyOf(roomId, memberId)));
         return next;
@@ -4610,22 +8054,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       }),
     );
 
-  const botNoteOfRow = (row: BotNoteRow): RoomBotNote => ({
-    noteId: row.note_id,
-    botId: row.bot_id as BotId,
-    text: row.text,
-    source: row.source,
-    createdAt: row.created_at,
-  });
-
   const listBotNotes = (botId: BotId) =>
     provideSql(readBotNotes({ botId })).pipe(Effect.mapError(toRoomError("read bot notes")));
-
-  const syncBotsBeforeNoteMutation = Effect.fnUntraced(function* () {
-    if (botsRootDir === null) return;
-    // 首次写回前懒加载元数据；水位未变时只做 lstat 短路，磁盘变更先对齐再写入，避免外部删行被复活。
-    yield* syncBotsFromDisk();
-  });
 
   const addBotNote = Effect.fn("RoomService.addBotNote")(function* (input: {
     readonly botId: BotId;
@@ -4634,7 +8064,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   }) {
     return yield* lockBots(
       Effect.gen(function* () {
-        yield* syncBotsBeforeNoteMutation();
         const text = normalizeN9BotNoteText(input.text);
         if (text === null) {
           return yield* fail("invalid_request", "A bot note needs some text.");
@@ -4652,7 +8081,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         if (appended.note.text === "") {
           return yield* fail("invalid_request", "A bot note needs some text.");
         }
-        yield* syncBotNotesToDisk(input.botId);
         return appended.note;
       }),
     );
@@ -4669,40 +8097,57 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   }) {
     return yield* lockBots(
       Effect.gen(function* () {
-        yield* syncBotsBeforeNoteMutation();
         const text = normalizeN9BotNoteText(input.text);
         if (text === null) return yield* fail("invalid_request", "A bot note needs some text.");
-        const updated = yield* sql
+        return yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              const rows = yield* sql<BotNoteRow>`
-                SELECT note_id, bot_id, text, source, created_at
-                FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+              const rows = yield* sql<{
+                readonly note_id: string;
+                readonly room_id: string;
+                readonly instance_id: string;
+                readonly text: string;
+                readonly source: "person" | "bot" | "seed";
+                readonly created_at: string;
+              }>`
+                SELECT note_id, room_id, instance_id, text, source, created_at
+                FROM room_instance_notes
+                WHERE note_id = ${input.noteId}
                 LIMIT 1
               `;
               const existing = rows[0];
               if (existing === undefined) {
                 return yield* fail("not_found", "That note is not on this bot.");
               }
-              if (existing.text === text) return botNoteOfRow(existing);
-              const duplicate = yield* sql<BotNoteRow>`
-                SELECT note_id, bot_id, text, source, created_at
-                FROM bot_notes
-                WHERE bot_id = ${input.botId} AND text = ${text} AND note_id <> ${input.noteId}
+              const toBotNote = (r: typeof existing): RoomBotNote => ({
+                noteId: r.note_id,
+                botId: input.botId,
+                text: r.text,
+                source: r.source === "bot" ? "bot" : "person",
+                createdAt: r.created_at,
+              });
+              if (existing.text === text) return toBotNote(existing);
+              const duplicate = yield* sql<typeof existing>`
+                SELECT note_id, room_id, instance_id, text, source, created_at
+                FROM room_instance_notes
+                WHERE room_id = ${existing.room_id}
+                  AND instance_id = ${existing.instance_id}
+                  AND text = ${text}
+                  AND note_id <> ${input.noteId}
                 LIMIT 1
               `;
               const found = duplicate[0];
               if (found !== undefined) {
                 yield* sql`
-                  DELETE FROM bot_notes WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+                  DELETE FROM room_instance_notes WHERE note_id = ${input.noteId}
                 `;
-                return botNoteOfRow(found);
+                return toBotNote(found);
               }
               yield* sql`
-                UPDATE bot_notes SET text = ${text}
-                WHERE bot_id = ${input.botId} AND note_id = ${input.noteId}
+                UPDATE room_instance_notes SET text = ${text}
+                WHERE note_id = ${input.noteId}
               `;
-              return botNoteOfRow({ ...existing, text });
+              return toBotNote({ ...existing, text });
             }),
           )
           .pipe(
@@ -4715,8 +8160,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                   }),
             ),
           );
-        yield* syncBotNotesToDisk(input.botId);
-        return updated;
       }),
     );
   });
@@ -4726,108 +8169,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     readonly noteId: string;
   }) {
     return yield* lockBots(
-      Effect.gen(function* () {
-        yield* syncBotsBeforeNoteMutation();
-        const removed = yield* provideSql(deleteBotNote(input)).pipe(
-          Effect.mapError(toRoomError("delete a bot note")),
-        );
-        if (removed) yield* syncBotNotesToDisk(input.botId);
-        return removed;
-      }),
+      provideSql(deleteBotNote(input)).pipe(Effect.mapError(toRoomError("delete a bot note"))),
     );
-  });
-
-  /** Makes the notes exactly these, newest first; kept ones keep their id and author. */
-  const replaceBotNotes = Effect.fn("RoomService.replaceBotNotes")(function* (input: {
-    readonly botId: BotId;
-    readonly texts: ReadonlyArray<string>;
-  }) {
-    if (input.texts.some((text) => text.length > BOT_NOTE_MAX_CHARS)) {
-      return yield* fail("limit", `A note is limited to ${BOT_NOTE_MAX_CHARS} characters.`);
-    }
-    const bytes = input.texts.reduce((sum, text) => sum + utf8Bytes(text), 0);
-    if (bytes > BOT_NOTES_MAX_TOTAL_BYTES) {
-      return yield* fail(
-        "limit",
-        `A bot's notes are limited to ${BOT_NOTES_MAX_TOTAL_BYTES} bytes.`,
-      );
-    }
-    return yield* lockBots(
-      Effect.gen(function* () {
-        yield* syncBotsBeforeNoteMutation();
-        yield* loadBot(input.botId);
-        const now = yield* nowIso;
-        yield* provideSql(
-          sql.withTransaction(
-            reconcileBotMemoryNotes({ botId: input.botId, memories: input.texts, now }),
-          ),
-        ).pipe(Effect.mapError(toRoomError("replace a bot's notes")));
-        yield* syncBotNotesToDisk(input.botId);
-        return yield* provideSql(readBotNotes({ botId: input.botId })).pipe(
-          Effect.mapError(toRoomError("read bot notes")),
-        );
-      }),
-    );
-  });
-
-  const botFolder = Effect.fn("RoomService.botFolder")(function* (botId: BotId) {
-    yield* syncBotsFromDisk();
-    yield* loadBot(botId);
-    const sourceDir = n9Files.metadata.get(botId)?.sourceDir;
-    return botsRootDir === null || sourceDir === undefined ? null : { botsRootDir, sourceDir };
-  });
-
-  const readBotFile = (input: { readonly botId: BotId; readonly fileName: N9BotWorkspaceFile }) =>
-    lockBots(
-      Effect.gen(function* () {
-        const folder = yield* botFolder(input.botId);
-        if (folder === null) return null;
-        return yield* readN9BotWorkspaceFile(folder.botsRootDir, folder.sourceDir, input.fileName);
-      }),
-    );
-
-  const writeBotFile = (input: {
-    readonly botId: BotId;
-    readonly fileName: N9BotWorkspaceFile;
-    readonly content: string;
-  }) =>
-    lockBots(
-      Effect.gen(function* () {
-        if (utf8Bytes(input.content) > N9_BOT_WORKSPACE_FILE_MAX_BYTES) {
-          return yield* fail(
-            "limit",
-            `${input.fileName} is limited to ${N9_BOT_WORKSPACE_FILE_MAX_BYTES} bytes.`,
-          );
-        }
-        const folder = yield* botFolder(input.botId);
-        const written =
-          folder !== null &&
-          (yield* atomicWriteBotFile(
-            folder.botsRootDir,
-            n9Files,
-            folder.sourceDir,
-            input.fileName,
-            input.content,
-          ));
-        if (!written) {
-          return yield* fail(
-            "invalid_request",
-            `${input.fileName} could not be saved in this bot's folder.`,
-          );
-        }
-      }),
-    );
-
-  const listBotMembers = Effect.fn("RoomService.listBotMembers")(function* () {
-    const open = (yield* listRooms()).filter((summary) => summary.room.archivedAt === null);
-    const members = yield* membersWithStatus({
-      members: open.flatMap((summary) => summary.members),
-    });
-    const summaries = new Map(open.map((summary) => [summary.room.id, summary]));
-    return members.flatMap((member) => {
-      const summary = summaries.get(member.roomId);
-      return member.kind !== "bot" || summary === undefined ? [] : [{ summary, member }];
-    });
   });
 
   // One stream serves every room, so a room or event that fails is logged and passed over.
@@ -4864,54 +8207,33 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
    * that carries a question answers that one only. Other runs may answer any open ask.
    */
   const runMayAnswer = (
-    room: LoadedRoom["room"],
+    roomId: RoomId,
     questions: ReadonlyArray<string>,
     ask: RoomRouteState["openAsks"][number],
   ) =>
     questions.length === 0 ||
     questions.includes(ask.askId) ||
-    questions.includes(
-      roomDeliveryId(roomDeliveryScope(room), `nudge:${ask.askId}`, ask.targetMemberId),
+    questions.includes(roomDeliveryId(roomId, `nudge:${ask.askId}`, ask.targetMemberId));
+
+  const applyPendingModelAfterRun = (threadId: ThreadId) =>
+    applyPendingThreadModelSelections({
+      threads,
+      threadId,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply a pending model after run terminal", {
+          threadId,
+          cause: String(cause),
+        }),
+      ),
     );
 
-  const observeMemberMessage: (
-    input: RoomAssistantObservation | RoomRunTerminalObservation,
-  ) => Effect.Effect<void, RoomError> = Effect.fn("RoomService.observeMemberMessage")(function* (
+  const observeMemberMessage = Effect.fn("RoomService.observeMemberMessage")(function* (
     input: RoomAssistantObservation | RoomRunTerminalObservation,
   ) {
-    if (input.type === "run_terminal") yield* lowerThreadModes({ threadId: input.threadId });
     const membership = yield* membershipsOfThread(input.threadId);
     const runId = input.runId ?? null;
-    // What a bot says on the way ("let me look") is not its answer: only a completed turn's last
-    // words are. A run without a row keeps answering at once.
-    if (runId !== null && membership.length > 0) {
-      const [run] = yield* sql<{ readonly status: string }>`
-        SELECT status FROM orchestration_v2_projection_runs WHERE run_id = ${runId}
-      `.pipe(Effect.mapError(toRoomError("read a run's status")));
-      if (input.type === "assistant_message") {
-        if (run !== undefined && run.status !== "completed") return;
-      } else if (run?.status === "completed") {
-        const [last] = yield* sql<{ readonly payload_json: string }>`
-          SELECT m.payload_json FROM orchestration_v2_projection_messages m
-          LEFT JOIN room_timeline_messages i
-            ON i.thread_id = m.thread_id AND i.run_id = m.run_id AND i.message_id = m.message_id
-          WHERE m.run_id = ${runId} AND m.thread_id = ${input.threadId}
-            AND m.role = 'assistant' AND m.streaming = 0
-          -- Message ids are random and the clock can step back; the event sequence is the order.
-          ORDER BY i.event_sequence DESC, m.created_at DESC, m.message_id DESC
-          LIMIT 1
-        `.pipe(Effect.mapError(toRoomError("read a run's last words")));
-        const words = last === undefined ? null : decodeProjectionMessage(last.payload_json);
-        if (words !== null) {
-          yield* observeMemberMessage({
-            type: "assistant_message",
-            threadId: input.threadId,
-            runId,
-            text: words.text,
-          });
-        }
-      }
-    }
     // A thread can be a member of several rooms (uniqueness is per room). With a run id, only its
     // registered owner may consume the observation; broadcasting would leak one room's answer.
     const ownedRoomId =
@@ -4949,6 +8271,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         roomId,
         Effect.gen(function* () {
           const loaded = yield* loadRoom(roomId);
+          if (loaded.room.projectBinding !== "project") return;
+          if (loaded.room.orchestration?.mode === "group_engine") return;
           if (input.type === "run_terminal") {
             const now = yield* nowIso;
             yield* drainRoom(loaded, now);
@@ -4964,7 +8288,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               candidate.targetMemberId === memberId &&
               candidate.epoch === loaded.state.epoch &&
               !queued.has(candidate.askId) &&
-              runMayAnswer(loaded.room, questions, candidate),
+              runMayAnswer(roomId, questions, candidate),
           );
           if (ask === undefined) {
             // A reply with no open ask still answers the member's oldest delivered handoff (I38).
@@ -5014,8 +8338,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             asker,
             author: {
               kind: "bot",
-              botId: target.botId ?? BotId.make(target.memberId),
+              instanceId: RoomMemberInstanceId.make(target.memberId),
+              templateId: BotTemplateId.make(target.botId ?? target.memberId),
               name: target.name,
+              botId: target.botId ?? BotId.make(target.memberId),
             },
             authorRuntimeMode: target.runtimeMode,
             answerText: input.text,
@@ -5042,10 +8368,37 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           );
         }),
       );
+    // A Bot's own session belongs to no room, so there is no room lock to take.
+    if (
+      input.type === "run_terminal" &&
+      !observedMembership.some((row) => row.project_binding === "project")
+    ) {
+      yield* applyPendingModelAfterRun(input.threadId);
+    }
     for (const row of observedMembership) {
-      const roomId = RoomId.make(row.room_id);
-      yield* observeInRoom(roomId, RoomMemberId.make(row.member_id)).pipe(
-        logUnlessInterrupted("Room could not take in a member's message", { roomId }),
+      if (row.project_binding !== "project") continue;
+      const targetRoomId = RoomId.make(row.room_id);
+      if (input.type === "run_terminal") {
+        // Before the round engine or the drain starts the member's next turn. Both take this lock.
+        yield* lockRoom(
+          targetRoomId,
+          threadModeRaise
+            .retry(threads, input.threadId)
+            .pipe(Effect.andThen(applyPendingModelAfterRun(input.threadId))),
+        );
+        const roundResult = yield* roundEngine
+          .onRunTerminal({
+            roomId: targetRoomId,
+            threadId: input.threadId,
+            runId,
+            instanceId: RoomMemberInstanceId.make(row.member_id),
+            ...(input.status === undefined ? {} : { status: input.status }),
+          })
+          .pipe(Effect.mapError(mapRoundError));
+        if (roundResult.handled) continue;
+      }
+      yield* observeInRoom(targetRoomId, RoomMemberId.make(row.member_id)).pipe(
+        logUnlessInterrupted("Room could not take in a member's message", { roomId: targetRoomId }),
       );
     }
   });
@@ -5059,6 +8412,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   );
 
   const recoverOpenAsks = Effect.fn("RoomService.recoverOpenAsks")(function* (loaded: LoadedRoom) {
+    if (loaded.room.projectBinding !== "project") return;
     for (const ask of loaded.state.openAsks) {
       const target = loaded.members.find((member) => member.memberId === ask.targetMemberId);
       if (target === undefined) continue;
@@ -5081,14 +8435,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           ON i.room_id = ${loaded.room.id} AND i.message_id = m.message_id
         LEFT JOIN room_timeline_run_owners owner
           ON owner.thread_id = m.thread_id AND owner.run_id = m.run_id
-        LEFT JOIN orchestration_v2_projection_runs run ON run.run_id = m.run_id
         WHERE m.thread_id IN ${sql.in([...memberThreadIds(target)])}
-          AND (run.run_id IS NULL OR run.status = 'completed')
-          ${askDeliveredSequence === null ? sql`` : sql`AND i.event_sequence > ${askDeliveredSequence}`}
           AND m.role = 'assistant'
           AND m.streaming = 0
           AND (m.run_id IS NULL OR owner.room_id IS NULL OR owner.room_id = ${loaded.room.id})
-        ORDER BY i.event_sequence DESC, m.created_at DESC, m.message_id DESC
+        ORDER BY m.created_at DESC, m.message_id DESC
         LIMIT ${RECOVERY_LOOKBACK_MESSAGES}
       `.pipe(Effect.mapError(toRoomError("read a member's recent answers")));
       for (const row of rows) {
@@ -5107,7 +8458,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         }
         const runId = row.run_id ?? message.runId;
         const questions = yield* questionsOfRun(loaded.room.id, message.threadId, runId);
-        if (!runMayAnswer(loaded.room, questions, ask)) continue;
+        if (!runMayAnswer(loaded.room.id, questions, ask)) continue;
         yield* observeMemberMessage({
           type: "assistant_message",
           threadId: message.threadId,
@@ -5120,15 +8471,50 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
   });
 
   const start = Effect.fn("RoomService.start")(function* () {
-    yield* lockBots(syncBotsFromDisk());
-    // A stop can land between saving a lower limit and lowering the threads.
-    for (const bot of yield* readAllBots) yield* lowerThreadModes({ botId: bot.id });
+    // GE-01 & r2-w1-01: run synchronous SQLite-only recovery BEFORE draining rooms or subscribing;
+    // execute deferred live LLM/dispatch actions asynchronously AFTER the event stream is live.
+    const recoveryPlan = yield* roundEngine.recoverPendingRoundsDb({ coldStartup: true }).pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Room round DB recovery failed", { message: error.message }),
+      ),
+      Effect.orElseSucceed(() => ({
+        summary: {
+          cancelledZeroTurnRounds: [],
+          recoveredFinalDecisionRounds: [],
+          recoveredActiveRounds: [],
+          cancelledStaleRounds: [],
+        },
+        deferredActions: [],
+      })),
+    );
+    // Capture the stream cursor before startup retries so runs finishing mid-startup still emit terminal events.
+    const afterSequence = yield* currentEventSequence;
+    // Before any room drains, so a member's first turn after a restart has the raised mode.
+    yield* threadModeRaise.retryAll(threads, lockRoom).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply waiting permission raises during startup", {
+          cause: String(cause),
+        }),
+      ),
+    );
+    yield* applyPendingThreadModelSelections({
+      threads,
+      validation: { settings: serverSettings, providerRegistry },
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Room could not apply pending model syncs during startup", {
+          cause: String(cause),
+        }),
+      ),
+    );
     const roomRows = yield* sql<{ readonly room_id: string }>`SELECT room_id FROM rooms`.pipe(
       Effect.mapError(toRoomError("list rooms for recovery")),
     );
     for (const row of roomRows) {
       const loaded = yield* loadRoom(RoomId.make(row.room_id)).pipe(Effect.option);
       if (Option.isNone(loaded)) continue;
+      if (loaded.value.room.projectBinding !== "project") continue;
+      if (loaded.value.room.orchestration?.mode === "group_engine") continue;
       yield* recoverOpenAsks(loaded.value).pipe(Effect.ignore);
       // Recovery routes answers and may pause the room; draining the pre-recovery snapshot would
       // save it back over that state (I20). Reload after every recovery pass.
@@ -5139,63 +8525,73 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       yield* ensureSummaryBeforeDelivery(recovered.value).pipe(Effect.ignore);
       yield* drainRoom(recovered.value, now).pipe(Effect.ignore);
     }
-    const afterSequence = yield* currentEventSequence;
     yield* threads.streamDomainEventsFrom(afterSequence).pipe(
-      Stream.runForEach((event) => {
-        const threadId = event.threadId;
-        if (event.type === "message.updated") {
-          const message = event.payload;
-          if (message.role !== "assistant" || message.streaming) return Effect.void;
-          return observeMemberMessage({
-            type: "assistant_message",
-            threadId,
-            runId: message.runId,
-            text: message.text,
-          }).pipe(logUnlessInterrupted("Room event failed", { threadId, type: event.type }));
-        }
-        if (
-          event.type === "thread.runtime-mode-updated" ||
-          (event.type === "run.updated" && event.payload.status === "running")
-        ) {
-          return lowerThreadModes({ threadId }).pipe(
-            logUnlessInterrupted("Room event failed", { threadId, type: event.type }),
-          );
-        }
-        if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
-          return observeMemberMessage({
-            type: "run_terminal",
-            threadId,
-            runId: event.payload.id,
-          }).pipe(logUnlessInterrupted("Room event failed", { threadId, type: event.type }));
-        }
-        return Effect.void;
-      }),
+      Stream.runForEach((event) =>
+        Effect.suspend(() => {
+          const threadId = event.threadId;
+          if (event.type === "message.updated") {
+            const message = event.payload;
+            if (message.role !== "assistant" || message.streaming) return Effect.void;
+            return observeMemberMessage({
+              type: "assistant_message",
+              threadId,
+              runId: message.runId,
+              text: message.text,
+            });
+          }
+          if (event.type === "run.updated" && isTerminalRunStatus(event.payload.status)) {
+            return observeMemberMessage({
+              type: "run_terminal",
+              threadId,
+              runId: event.payload.id,
+              status: event.payload.status,
+            });
+          }
+          return Effect.void;
+        }).pipe(
+          logUnlessInterrupted("Room event failed", {
+            threadId: event.threadId,
+            type: event.type,
+          }),
+        ),
+      ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Room event stream stopped", { cause: String(cause) }),
       ),
       Effect.forkScoped,
     );
+    if (recoveryPlan.deferredActions.length > 0) {
+      yield* Effect.yieldNow.pipe(
+        Effect.andThen(roundEngine.executeDeferredRecoveryActions(recoveryPlan.deferredActions)),
+        Effect.forkIn(serviceScope),
+      );
+    }
   });
+
+  const getActiveRound = (roomId: RoomId) =>
+    roundEngine.getActiveRound(roomId).pipe(Effect.mapError(mapRoundError));
+
+  const listRounds = (roomId: RoomId, limit?: number) =>
+    roundEngine.listRounds(roomId, limit).pipe(Effect.mapError(mapRoundError));
 
   return RoomService.of({
     listBots,
     createBot,
     updateBot,
-    setBotPaused,
-    setBotToolOverrides,
-    startInMemberThread,
-    pausedRecipientsReason,
     createRoom,
-    openDirectChat,
     listRooms,
     getRoom,
     addMember,
     removeMember,
+    bindProject,
     addFolder,
     removeFolder,
+    setFolderAccess,
+    updateOrchestration,
     summon,
     postHumanMessage,
     stop,
+    stopWithReceipt,
     resume,
     archive,
     unarchive,
@@ -5216,14 +8612,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     addBotNote,
     updateBotNote,
     removeBotNote,
-    replaceBotNotes,
-    readBotFile,
-    writeBotFile,
-    listBotMembers,
     observeMemberMessage,
     updateMemberHeartbeat,
     runHeartbeatNow,
+    wakeMember,
     post,
+    getActiveRound,
+    listRounds,
     runDueWork,
     start,
   });
@@ -5254,34 +8649,21 @@ const decodeProjectionMessage = (raw: string): OrchestrationV2ConversationMessag
 
 interface ResolvedRoomServiceOptions {
   readonly botsRootDir: string | null;
+  readonly stopWaitTimeoutMs: number;
 }
 
 export interface RoomServiceOptions {
   readonly botsRootDir?: string | null;
+  readonly stopWaitTimeoutMs?: number | undefined;
 }
 
-const resolveBotsRootDir = (
-  value: string | null | undefined,
-  options: { readonly baseDir?: string; readonly fallbackRootDir?: string } = {},
-): string | null => {
-  if (value === null) return null;
-  if (value === undefined) return resolveDefaultN9BotsRootDir(options);
-  const trimmed = value.trim();
-  return trimmed.length === 0 ? null : trimmed;
-};
-
-/** @public */
-export const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function* (
+const makeWithOptions = Effect.fn("RoomService.makeWithOptions")(function* (
   options: RoomServiceOptions = {},
 ) {
-  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
-  const rootOptions: { readonly baseDir?: string; readonly fallbackRootDir?: string } =
-    Option.isNone(config)
-      ? {}
-      : config.value.devUrl === undefined
-        ? { baseDir: config.value.baseDir }
-        : { fallbackRootDir: botsDirIn(config.value.stateDir) };
-  return yield* make({ botsRootDir: resolveBotsRootDir(options.botsRootDir, rootOptions) });
+  return yield* make({
+    botsRootDir: options.botsRootDir ?? null,
+    stopWaitTimeoutMs: options.stopWaitTimeoutMs ?? ROOM_STOP_WAIT_TIMEOUT_MS,
+  });
 });
 
 export const layerWithOptions = (options: RoomServiceOptions = {}) =>

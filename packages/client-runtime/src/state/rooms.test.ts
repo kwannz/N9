@@ -5,18 +5,38 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import type {
-  OrchestrationV2ShellSnapshot,
-  RoomMember,
-  RoomTimelineItem,
+import {
+  ThreadId,
+  type OrchestrationV2ShellSnapshot,
+  type RoomMember,
+  type RoomTimelineItem,
 } from "@n9tools/contracts";
 
 import {
+  DEFAULT_MODEL_ROOM_ERROR,
   isBotMemberThread,
+  threadLimitsRoomBots,
+  isPendingRoomThreadId,
   leadingBotSummon,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
+  roomInstanceMembers,
   roomMemberThreadState,
+  roomMemberSessionState,
+  roomMemberSessionThreadId,
+  roomAttentionMemberCount,
+  roomMountedFolders,
+  roomOrchestration,
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
+  roomEmptyMentionNoticeVisible,
+  roomModelFailureKind,
+  roomNoticeContextKey,
+  roomPostWokeNobody,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
+  roomThreadOpenable,
+  textMentionsEveryone,
   roomTimelineAfterSequence,
   roomTimelineSignature,
   shouldRefreshRoomTimeline,
@@ -30,6 +50,7 @@ type ThreadOverrides = {
   readonly visibleItemCount?: number;
   readonly pendingRuntimeRequest?: boolean;
   readonly hasActionableProposedPlan?: boolean;
+  readonly lastError?: string | null;
 };
 
 const thread = (id: string, overrides: ThreadOverrides = {}): ThreadShell =>
@@ -41,6 +62,7 @@ const thread = (id: string, overrides: ThreadOverrides = {}): ThreadShell =>
     visibleItemCount: overrides.visibleItemCount ?? 0,
     pendingRuntimeRequest: overrides.pendingRuntimeRequest === true ? { id: "request-1" } : null,
     hasActionableProposedPlan: overrides.hasActionableProposedPlan === true,
+    lastError: overrides.lastError ?? null,
   }) as unknown as ThreadShell;
 
 const snapshot = (
@@ -62,6 +84,105 @@ const member = (index: number): RoomMember =>
     threads: [],
     joinedAt: "2026-01-01T00:00:00.000Z",
   }) as unknown as RoomMember;
+
+describe("room member session state", () => {
+  const sessionMember = (overrides: Record<string, unknown> = {}): RoomMember =>
+    ({
+      roomId: "room-1",
+      memberId: "rmi:member-0",
+      instanceId: "rmi:member-0",
+      kind: "bot",
+      botId: "bot-0",
+      threadId: "thread-0",
+      name: "member 0",
+      threads: [],
+      joinedAt: "2026-01-01T00:00:00.000Z",
+      ...overrides,
+    }) as unknown as RoomMember;
+
+  it("shows members without a real thread as not started", () => {
+    const pending = sessionMember({ threadId: "pending:rmi:member-0" });
+    expect(roomMemberSessionThreadId(pending)).toBeNull();
+    expect(roomMemberSessionState(pending, snapshot([])).status).toBe("not_started");
+    expect(
+      roomMemberSessionThreadId(
+        sessionMember({
+          threadId: "pending:rmi:member-0",
+          threads: [{ projectId: "project-a", threadId: "thread-real" }],
+        }),
+      ),
+    ).toBe("thread-real");
+  });
+
+  it("derives attention, working, stalled, failed, completed and idle", () => {
+    const attention = sessionMember({ threadId: "thread-0" });
+    expect(
+      roomMemberSessionState(
+        attention,
+        snapshot([thread("thread-0", { pendingRuntimeRequest: true })]),
+      ).status,
+    ).toBe("needs_attention");
+
+    const working = sessionMember({ threadId: "thread-0" });
+    expect(
+      roomMemberSessionState(working, snapshot([thread("thread-0", { status: "running" })])).status,
+    ).toBe("working");
+
+    const stalled = sessionMember({ threadId: "thread-0", health: "stalled" });
+    expect(roomMemberSessionState(stalled, null).status).toBe("stalled");
+
+    const failed = sessionMember({
+      threadId: "thread-0",
+      health: "crashed",
+    });
+    expect(roomMemberSessionState(failed, null).threadState).toBeNull();
+    expect(
+      roomMemberSessionState(
+        failed,
+        snapshot([thread("thread-0", { status: "failed", lastError: "boom" })]),
+      ).status,
+    ).toBe("failed");
+
+    const completed = sessionMember({
+      threadId: "thread-0",
+      threads: [{ projectId: "project-a", threadId: "thread-0" }],
+    });
+    expect(
+      roomMemberSessionState(completed, snapshot([thread("thread-0", { status: "completed" })]))
+        .status,
+    ).toBe("completed");
+
+    expect(roomMemberSessionState(sessionMember(), null).status).toBe("idle");
+  });
+
+  it("lets stalled and crashed health win over a live active thread", () => {
+    const live = snapshot([thread("thread-0", { status: "running", activeRunId: "run-1" })]);
+    expect(roomMemberSessionState(sessionMember({ health: "stalled" }), live).status).toBe(
+      "stalled",
+    );
+    expect(roomMemberSessionState(sessionMember({ health: "crashed" }), live).status).toBe(
+      "failed",
+    );
+  });
+
+  it("counts attention and failed bot members only", () => {
+    const human: RoomMember = {
+      ...sessionMember({ memberId: "human:room" }),
+      kind: "human",
+    } as RoomMember;
+    expect(
+      roomAttentionMemberCount(
+        [
+          human,
+          sessionMember({ memberId: "rmi:a", health: "waiting" }),
+          sessionMember({ memberId: "rmi:b", health: "crashed" }),
+          sessionMember({ memberId: "rmi:c", health: "idle" }),
+        ],
+        null,
+      ),
+    ).toBe(2);
+  });
+});
 
 describe("room member thread state", () => {
   it("reads activity and counts from the live thread, then the archived one", () => {
@@ -733,15 +854,31 @@ describe("room timeline increment merge", () => {
 });
 
 describe("bot summons and multi-folder members", () => {
-  const bots = [{ name: "Red" }, { name: "Red-Team" }, { name: "审查员" }];
+  const bots = [
+    { name: "Red" },
+    { name: "Red-Team" },
+    { name: "审查员" },
+    { name: "src" },
+    { name: "scope" },
+  ];
 
   it("summons only when the message opens with a known bot's name", () => {
     expect(leadingBotSummon("@red fix the build", bots)?.name).toBe("Red");
     expect(leadingBotSummon("  @Red-Team look", bots)?.name).toBe("Red-Team");
     expect(leadingBotSummon("@审查员", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@red, fix the build", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@审查员，看一下", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@审查员，check PR 123", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@审查员：PR #42", bots)?.name).toBe("审查员");
+    expect(leadingBotSummon("@Red,fix", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@Red:look", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@red.", bots)?.name).toBe("Red");
+    expect(leadingBotSummon("@red.ts explain", bots)).toBeNull();
     expect(leadingBotSummon("@redder hi", bots)).toBeNull();
     expect(leadingBotSummon("ask @red later", bots)).toBeNull();
+    expect(leadingBotSummon("user@red.com", bots)).toBeNull();
     expect(leadingBotSummon("@src/index.ts explain", bots)).toBeNull();
+    expect(leadingBotSummon("@scope/pkg explain", bots)).toBeNull();
   });
 
   it("knows a bot's own thread in any of its folders, where summoning is refused", () => {
@@ -795,4 +932,233 @@ describe("archived room partition", () => {
     expect(active.map((entry) => entry.id)).toEqual(["a", "c"]);
     expect(archived.map((entry) => entry.id)).toEqual(["d", "e", "b"]);
   });
+});
+
+describe("phase 2 folder and orchestration helpers", () => {
+  const home = "project:home" as never;
+  const api = "project:api" as never;
+  const gone = "project:gone" as never;
+  const mounted = (projectId: never, access: "read-only" | "read-write") => ({
+    projectId,
+    access,
+    mountedAt: "2026-01-01T00:00:00.000Z",
+    sortOrder: 0,
+  });
+
+  it("normalizes explicit mountedFolders and hides the compat chat id", () => {
+    expect(
+      roomMountedFolders({
+        projectId: home,
+        folders: [home, api],
+        mountedFolders: [mounted(home, "read-only"), mounted(api, "read-write")],
+        isZeroFolder: false,
+      }),
+    ).toEqual([
+      { projectId: home, access: "read-only" },
+      { projectId: api, access: "read-write" },
+    ]);
+    expect(
+      roomMountedFolders({
+        projectId: home,
+        folders: [home],
+        mountedFolders: [mounted(home, "read-write"), mounted("__chat__" as never, "read-write")],
+        isZeroFolder: false,
+      }),
+    ).toEqual([{ projectId: home, access: "read-write" }]);
+    expect(
+      roomMountedFolders({
+        projectId: "__chat__" as never,
+        folders: [],
+        mountedFolders: [],
+        isZeroFolder: true,
+      }),
+    ).toEqual([]);
+    expect(roomMountedFolders({ projectId: home, folders: [gone, home] })).toEqual([
+      { projectId: home, access: "read-write" },
+      { projectId: gone, access: "read-write" },
+    ]);
+  });
+
+  it("reads orchestration with router fallback and group_engine policy", () => {
+    expect(roomOrchestration({ replyPolicy: "mentions", handoffLimit: 8 })).toEqual({
+      mode: "router",
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+    });
+    const group = {
+      mode: "group_engine" as const,
+      engineMode: "moderated" as const,
+      moderatorInstanceId: "rmi:mod" as never,
+      maxTurnsPerRound: 5,
+    };
+    expect(roomOrchestration({ orchestration: group, replyPolicy: "all", handoffLimit: 8 })).toBe(
+      group,
+    );
+  });
+
+  it("keeps only active instance members", () => {
+    const base = {
+      roomId: "room-1",
+      threadId: "thread-1",
+      name: "red",
+      kind: "bot" as const,
+      botId: null,
+      threads: [],
+      joinedAt: "2026-01-01T00:00:00.000Z",
+    };
+    expect(
+      roomInstanceMembers([
+        { ...base, botId: "tpl:a", instanceId: "rmi:a", status: "active" } as never,
+        { ...base, memberId: "bot:human", kind: "human" } as never,
+        { ...base, botId: "tpl:b", instanceId: "rmi:b", status: "removed" } as never,
+      ]).map((member) => member.instanceId),
+    ).toEqual(["rmi:a"]);
+  });
+
+  it("filters compat chat ids", () => {
+    expect(isPendingRoomThreadId("pending:rmi:1")).toBe(true);
+    expect(isPendingRoomThreadId("thread:1")).toBe(false);
+  });
+});
+
+describe("room thread openability and mention notices", () => {
+  it("keeps synthetic host threads closed and real threads open", () => {
+    const room = { hostThreadId: "room-host:room-1" as never, hasHostThread: false };
+    expect(roomThreadOpenable("room-host:room-1", room)).toBe(false);
+    expect(roomThreadOpenable("pending:rmi:red", room)).toBe(false);
+    expect(roomThreadOpenable("thread:real", { hostThreadId: "thread:real" as never })).toBe(true);
+    expect(
+      roomThreadOpenable("thread:real", {
+        hostThreadId: "thread:real" as never,
+        hasHostThread: true,
+      }),
+    ).toBe(true);
+  });
+
+  it("recognizes reserved @everyone tokens", () => {
+    expect(textMentionsEveryone("@everyone hello")).toBe(true);
+    expect(textMentionsEveryone("@Everyone， hello")).toBe(true);
+    expect(textMentionsEveryone("`@everyone`")).toBe(false);
+    expect(textMentionsEveryone("@everyone.com")).toBe(false);
+    expect(textMentionsEveryone("mail a@everyone.com")).toBe(false);
+    expect(textMentionsEveryone("> @everyone")).toBe(false);
+    expect(textMentionsEveryone("~~~\n@everyone\n~~~")).toBe(false);
+    expect(textMentionsEveryone("`` @everyone ``")).toBe(false);
+    expect(textMentionsEveryone("> quoted\n@everyone")).toBe(true);
+    expect(
+      roomNoticeContextKey({
+        roomId: "room:1" as never,
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+      }),
+    ).toBe("room:1:router:mentions:2");
+  });
+
+  it("keeps a notice through same-context sends, clears on A→B→A, and drops late old-context sends", () => {
+    let state = initialRoomEmptyMentionNoticeState("A");
+    const sent = state;
+    state = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(true);
+    state = clearRoomEmptyMentionNotice(state);
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(false);
+    state = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    state = syncRoomEmptyMentionNoticeContext(state, "B");
+    expect(state.noticeKey).toBeNull();
+    expect(roomEmptyMentionNoticeVisible(state, "B")).toBe(false);
+    state = syncRoomEmptyMentionNoticeContext(state, "A");
+    expect(state.generation).toBe(2);
+    expect(roomEmptyMentionNoticeVisible(state, "A")).toBe(false);
+    const late = showRoomEmptyMentionNotice(state, {
+      wokeNobody: true,
+      sentContextKey: sent.contextKey,
+      sentGeneration: sent.generation,
+    });
+    expect(late).toBe(state);
+  });
+
+  it("only warns when a router mentions-policy post with bots woke nobody", () => {
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(true);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "@everyone hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "router",
+        replyPolicy: "mentions",
+        botMemberCount: 0,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
+    expect(
+      roomPostWokeNobody({
+        routingMode: "group_engine",
+        replyPolicy: "mentions",
+        botMemberCount: 2,
+        text: "hello",
+        recipients: [],
+        queued: [],
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("roomModelFailureKind", () => {
+  it("reads structured model failure codes and legacy messages", () => {
+    expect(roomModelFailureKind({ code: "provider_disabled" })).toBe("provider_disabled");
+    expect(roomModelFailureKind({ code: "invalid_model_options" })).toBe("invalid_model_options");
+    expect(roomModelFailureKind({ message: DEFAULT_MODEL_ROOM_ERROR })).toBe(
+      "default_model_missing",
+    );
+    expect(roomModelFailureKind({ code: "forbidden", message: "nope" })).toBeNull();
+    expect(roomModelFailureKind(null)).toBeNull();
+  });
+});
+
+it("finds the threads whose permission mode limits a room's bots", () => {
+  const summary = (
+    hostThreadId: string,
+    room: { readonly archivedAt?: string; readonly projectBinding?: "project" | "legacy" } = {},
+  ) => ({
+    room: {
+      hostThreadId: ThreadId.make(hostThreadId),
+      archivedAt: room.archivedAt ?? null,
+      projectBinding: room.projectBinding ?? ("project" as const),
+    },
+  });
+  const rooms = [
+    summary("thread-host"),
+    summary("thread-archived", { archivedAt: "2026-01-01T00:00:00.000Z" }),
+    summary("thread-legacy", { projectBinding: "legacy" }),
+  ];
+  expect(threadLimitsRoomBots(rooms, "thread-host")).toBe(true);
+  expect(threadLimitsRoomBots(rooms, "thread-archived")).toBe(false);
+  expect(threadLimitsRoomBots(rooms, "thread-legacy")).toBe(false);
+  expect(threadLimitsRoomBots(rooms, "thread-other")).toBe(false);
 });

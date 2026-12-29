@@ -1,8 +1,11 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  IssueUnavailableError,
   ProjectId,
   ProviderInstanceId,
+  RoomId,
+  RoomMemberInstanceId,
   ThreadId,
   type IssueDetail,
   type OrchestrationProjectShell,
@@ -25,6 +28,7 @@ import * as IssueService from "../../../issue/IssueService.ts";
 import * as IssueTrackerRegistry from "../../../issue/IssueTrackerRegistry.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../../../orchestration-v2/ThreadIssueService.ts";
+import { ThreadAccessPolicyPort } from "../../../rooms/access/ThreadAccessPolicyPort.ts";
 import { v2PullRequestThread } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as IssueTrackerBindings from "../../../persistence/IssueTrackerBindings.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -41,6 +45,7 @@ const GITHUB = IssueTrackerKind.make("github");
 
 const invocation = (
   capabilities: ReadonlyArray<McpInvocationContext.McpCapability>,
+  roomAccess?: McpInvocationContext.McpRoomAccess | undefined,
 ): McpInvocationContext.McpInvocationScope => ({
   environmentId: EnvironmentId.make("environment-1"),
   requestNamespace: "provider-session-1",
@@ -52,6 +57,7 @@ const invocation = (
   client: undefined,
   capabilities: new Set(capabilities),
   issuedAt: 1,
+  ...(roomAccess === undefined ? {} : { roomMember: true, roomAccess }),
 });
 
 const project: OrchestrationProjectShell = {
@@ -148,6 +154,7 @@ const projectLayer = Layer.mock(ProjectService.ProjectService)({
 const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
   issues: ReadonlyArray<ThreadIssueLink> = [],
   issueLayer?: Layer.Layer<IssueService.IssueService>,
+  roomAccess?: McpInvocationContext.McpRoomAccess | undefined,
 ) {
   const links = yield* Ref.make<ReadonlyArray<ThreadIssueService.LinkThreadIssueInput>>([]);
   const layerDependencies = Layer.mergeAll(
@@ -203,7 +210,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(
+        McpInvocationContext.McpInvocationContext,
+        invocation(capabilities, roomAccess),
+      ),
       Effect.provide(layerDependencies),
     );
   return { links, call };
@@ -457,6 +467,284 @@ describe("issue toolkit handlers", () => {
       expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
       const unlinked = yield* harness.call("unlink_issue", { url: detail.url });
       expect(unlinked.wasLinked).toBe(true);
+    }),
+  );
+
+  it.effect("room members cannot bypass allowedFolders with an issue url", () =>
+    Effect.gen(function* () {
+      const other = ProjectId.make("project:other");
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const unauthorizedLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed({ ...detail, projectId: other }),
+        linkMetadata: () => Effect.succeed({ ...detail, projectId: other }),
+        resolveUrl: (url) =>
+          Effect.succeed({
+            projectId: other,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "acme/other",
+            key: url.split("/").at(-1)!,
+            writable: true,
+          }),
+      });
+      const denied = yield* makeHarness([], unauthorizedLayer, roomAccess);
+      expect(
+        yield* denied
+          .call("read_issue", { url: "https://github.com/acme/other/issues/1" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+
+      const mixedLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed({ ...detail, projectId: other }),
+        linkMetadata: () => Effect.succeed({ ...detail, projectId: other }),
+        resolveUrl: (url) =>
+          Effect.succeed({
+            projectId: other,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "acme/other",
+            key: url.split("/").at(-1)!,
+            writable: true,
+          }),
+      });
+      const mixed = yield* makeHarness([], mixedLayer, {
+        ...roomAccess,
+        allowedFolders: [
+          { projectId: PROJECT_ID, access: "read-write" },
+          { projectId: other, access: "read-only" },
+        ],
+      });
+      expect(
+        yield* mixed
+          .call("comment_on_issue", {
+            url: "https://github.com/acme/other/issues/1",
+            body: "hello",
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+    }),
+  );
+
+  it.effect(
+    "room members reject tombstones, allowMcp=false, and zero-folder URL resolution early",
+    () =>
+      Effect.gen(function* () {
+        const calls = { resolveUrl: 0 };
+        const issueLayer = Layer.mock(IssueService.IssueService)({
+          detail: () => Effect.succeed(detail),
+          linkMetadata: () => Effect.succeed(detail),
+          projectScope: (projectId) =>
+            Effect.succeed({
+              projectId,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "n9tools/n9code",
+            }),
+          resolveUrl: () => {
+            calls.resolveUrl += 1;
+            return Effect.succeed({
+              projectId: PROJECT_ID,
+              tracker: GITHUB,
+              host: "github.com",
+              scope: "acme/secret",
+              key: "1",
+              writable: false,
+            });
+          },
+        });
+        const baseRoomAccess: McpInvocationContext.McpRoomAccess = {
+          roomId: RoomId.make("room:1"),
+          instanceId: RoomMemberInstanceId.make("rmi:1"),
+          allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+          isScratchZeroFolder: false,
+          boundProjectId: PROJECT_ID,
+          allowMcp: true,
+          allowedTools: null,
+        };
+        const zeroHarness = yield* makeHarness([], issueLayer, {
+          ...baseRoomAccess,
+          allowedFolders: [],
+          isScratchZeroFolder: true,
+        });
+        expect(
+          yield* zeroHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+
+        const noMcpHarness = yield* makeHarness([], issueLayer, {
+          ...baseRoomAccess,
+          allowMcp: false,
+        });
+        expect(
+          yield* noMcpHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+
+        const tombstonePort = {
+          resolveThreadAccess: () =>
+            Effect.succeed({
+              kind: "tombstoned" as const,
+              roomId: RoomId.make("room:1"),
+              instanceId: RoomMemberInstanceId.make("rmi:1"),
+            }),
+        };
+        const tombstoneHarness = yield* makeHarness([], issueLayer, baseRoomAccess);
+        expect(
+          yield* tombstoneHarness
+            .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+            .pipe(Effect.provideService(ThreadAccessPolicyPort, tombstonePort), Effect.flip),
+        ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+        expect(calls.resolveUrl).toBe(0);
+      }),
+  );
+
+  it.effect("room members reject lender and unbound standalone issue URLs", () =>
+    Effect.gen(function* () {
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const lenderLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
+        resolveUrl: () =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: GITHUB,
+            host: "github.com",
+            scope: "acme/secret",
+            key: "1",
+            writable: false,
+          }),
+      });
+      const lenderHarness = yield* makeHarness([], lenderLayer, roomAccess);
+      expect(
+        yield* lenderHarness
+          .call("read_issue", { url: "https://github.com/acme/secret/issues/1" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+
+      const unboundLayer = Layer.mock(IssueService.IssueService)({
+        detail: () => Effect.succeed(detail),
+        linkMetadata: () => Effect.succeed(detail),
+        projectScope: () =>
+          Effect.fail(new IssueUnavailableError({ reason: "tracker-unsupported" })),
+        resolveUrl: () =>
+          Effect.succeed({
+            projectId: PROJECT_ID,
+            tracker: IssueTrackerKind.make("linear"),
+            host: "linear.app",
+            scope: "ENG",
+            key: "ENG-7",
+            writable: true,
+          }),
+      });
+      const unboundHarness = yield* makeHarness([], unboundLayer, roomAccess);
+      expect(
+        yield* unboundHarness
+          .call("read_issue", { url: "https://linear.app/acme/issue/ENG-7" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+    }),
+  );
+
+  it.effect("room members reject key-only cross-team issue access", () =>
+    Effect.gen(function* () {
+      const tracker = IssueTrackerKind.make("linear");
+      const roomAccess: McpInvocationContext.McpRoomAccess = {
+        roomId: RoomId.make("room:1"),
+        instanceId: RoomMemberInstanceId.make("rmi:1"),
+        allowedFolders: [{ projectId: PROJECT_ID, access: "read-write" }],
+        isScratchZeroFolder: false,
+        boundProjectId: PROJECT_ID,
+        allowMcp: true,
+        allowedTools: null,
+      };
+      const linearDetail: IssueDetail = {
+        ...detail,
+        tracker,
+        host: "linear.app",
+        scope: "ENG",
+        key: "ENG-7",
+        displayKey: "ENG-7",
+      };
+      const issueLayer = Layer.mock(IssueService.IssueService)({
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker,
+            host: "linear.app",
+            scope: "ENG",
+          }),
+        detail: () => Effect.succeed(linearDetail),
+        linkMetadata: () =>
+          Effect.succeed({
+            url: linearDetail.url,
+            title: linearDetail.title,
+            displayKey: linearDetail.displayKey,
+          }),
+      });
+      const harness = yield* makeHarness([], issueLayer, roomAccess);
+
+      for (const params of [{ projectId: PROJECT_ID, key: "SEC-99" }, { key: "SEC-99" }]) {
+        expect(yield* harness.call("read_issue", params).pipe(Effect.flip)).toMatchObject({
+          _tag: "OrchestratorMcpFailure",
+          code: "capability_denied",
+        });
+      }
+      expect(
+        yield* harness.call("read_issue", { projectId: PROJECT_ID, key: "eng-7" }),
+      ).toMatchObject({
+        key: "eng-7",
+        displayKey: "ENG-7",
+      });
+      expect(yield* Ref.get(harness.links)).toEqual([]);
+
+      const driftLayer = Layer.mock(IssueService.IssueService)({
+        projectScope: (projectId) =>
+          Effect.succeed({
+            projectId,
+            tracker,
+            host: "linear.app",
+            scope: "ENG",
+          }),
+        detail: () => Effect.succeed({ ...linearDetail, displayKey: "SEC-99" }),
+        linkMetadata: () =>
+          Effect.succeed({
+            url: linearDetail.url,
+            title: linearDetail.title,
+            displayKey: "SEC-99",
+          }),
+      });
+      const driftHarness = yield* makeHarness([], driftLayer, roomAccess);
+      expect(
+        yield* driftHarness
+          .call("read_issue", { projectId: PROJECT_ID, key: "ENG-99" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+      expect(
+        yield* driftHarness
+          .call("link_issue", { projectId: PROJECT_ID, key: "ENG-99" })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "capability_denied" });
+      expect(yield* Ref.get(driftHarness.links)).toEqual([]);
     }),
   );
 });

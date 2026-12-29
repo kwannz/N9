@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@n9tools/contracts";
+import type { IsolatedReadOnlyPolicy, OrchestrationV2HistoricalMessage } from "@n9tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -590,6 +590,8 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
   readonly initialNativeThreadId?: string;
   readonly initialProviderItemIdentityVersion?: 2;
+  /** Launch-enforced read-only / no-MCP isolation policy for Wave 1 group-engine sessions. */
+  readonly isolatedReadOnly?: IsolatedReadOnlyPolicy;
 }
 
 export interface ProviderAdapterV2EnsureThreadInput {
@@ -1017,6 +1019,8 @@ export class ProviderAdapterV2 extends Context.Service<
   {
     readonly instanceId: ProviderInstanceId;
     readonly driver: ProviderDriverKind;
+    /** Certified launch-enforced support for `isolatedReadOnly` sessions (no MCP, no settings load). */
+    readonly supportsIsolatedReadOnly?: true;
     /**
      * Set when `openSession` rates the version the runtime reports at its handshake. The host then
      * skips its own check, which only knows the version from the last status probe.

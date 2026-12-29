@@ -15,9 +15,25 @@ export default defineConfig({
     },
   },
   test: {
-    environment: "node",
     hookTimeout: 60_000,
     testTimeout: 60_000,
-    include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: "unit",
+          environment: "node",
+          include: ["src/**/*.test.ts", "scripts/**/*.test.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "react",
+          environment: "jsdom",
+          include: ["src/**/*.test.tsx"],
+        },
+      },
+    ],
   },
 });

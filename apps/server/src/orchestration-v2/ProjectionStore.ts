@@ -11678,7 +11678,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{ readonly thread_id: string; readonly worktree_path: string }>`
         SELECT thread_id,
           CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree_path
-        FROM orchestration_v2_projection_threads
+        FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_worktree_lookup_idx
         WHERE deleted_at IS NULL
           ${options?.includeArchived === true ? sql`` : sql`AND archived_at IS NULL`}
           AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END IS NOT NULL

@@ -11,6 +11,11 @@ import * as Schema from "effect/Schema";
 import packageJson from "../../package.json" with { type: "json" };
 import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
 import { FORK_MIGRATIONS_TABLE, forkMigrationManifest } from "../persistence/ForkMigrations.ts";
+import {
+  HARNESS_MIGRATIONS_TABLE,
+  classifyLegacyHarnessForkRows,
+  harnessMigrationManifest,
+} from "../persistence/HarnessMigrations.ts";
 import { checkMigrationHistory } from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
@@ -43,6 +48,33 @@ export type ServicePreflightResult =
       readonly reason: string;
     };
 
+function validateManifestLedger(
+  rows: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+  manifest: ReadonlyArray<readonly [id: number, name: string]>,
+  label: "fork" | "harness",
+): { readonly reason?: string } {
+  if (rows.length === 0) return {};
+  const maxManifestId = Math.max(...manifest.map(([id]) => id));
+  const future = rows.findLast((row) => row.id > maxManifestId);
+  if (future !== undefined) {
+    return {
+      reason: `This N9 build does not support database ${label} migration ${future.id}_${future.name}. Its latest ${label} migration is ${maxManifestId}. Start the build that wrote the database or update to a release that includes this migration.`,
+    };
+  }
+  const recorded = new Map(rows.map((row) => [row.id, row.name]));
+  const maxRecorded = Math.max(0, ...recorded.keys());
+  for (const [id, name] of manifest) {
+    if (id > maxRecorded) continue;
+    const actual = recorded.get(id);
+    if (actual !== name) {
+      return {
+        reason: `This database's ${label} migration history would skip ${id}_${name} (recorded: ${actual ?? "nothing"}). Start the build that wrote it, or report this ${label} migration history so an upgrade path can be added.`,
+      };
+    }
+  }
+  return {};
+}
+
 function checkForkMigrationHistory(databasePath: string): { readonly reason?: string } {
   const ledgerPath = NodeFS.existsSync(databasePath)
     ? databasePath
@@ -57,32 +89,58 @@ function checkForkMigrationHistory(databasePath: string): { readonly reason?: st
     return {};
   }
   try {
-    const table = db
+    const forkTable = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
       .get(FORK_MIGRATIONS_TABLE);
-    if (table === undefined) return {};
-    const rows = db
-      .prepare(`SELECT migration_id, name FROM ${FORK_MIGRATIONS_TABLE} ORDER BY migration_id`)
-      .all()
-      .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
-    const maxManifestId = Math.max(...forkMigrationManifest.map(([id]) => id));
-    const future = rows.findLast((row) => row.id > maxManifestId);
-    if (future !== undefined) {
-      return {
-        reason: `This N9 build does not support database fork migration ${future.id}_${future.name}. Its latest fork migration is ${maxManifestId}. Start the build that wrote the database or update to a release that includes this migration.`,
-      };
+    const harnessTable = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(HARNESS_MIGRATIONS_TABLE);
+
+    const forkRows =
+      forkTable === undefined
+        ? []
+        : db
+            .prepare(
+              `SELECT migration_id, name FROM ${FORK_MIGRATIONS_TABLE} ORDER BY migration_id`,
+            )
+            .all()
+            .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+
+    const harnessTableExists = harnessTable !== undefined;
+    const legacy = classifyLegacyHarnessForkRows(forkRows, harnessTableExists);
+    if (legacy.kind === "invalid") {
+      return { reason: legacy.reason };
     }
-    const recorded = new Map(rows.map((row) => [row.id, row.name]));
-    const maxRecorded = Math.max(0, ...recorded.keys());
-    for (const [id, name] of forkMigrationManifest) {
-      if (id > maxRecorded) continue;
-      const actual = recorded.get(id);
-      if (actual !== name) {
-        return {
-          reason: `This database's fork migration history would skip ${id}_${name} (recorded: ${actual ?? "nothing"}). Start the build that wrote it, or report this fork migration history so an upgrade path can be added.`,
-        };
-      }
+    if (legacy.kind === "legacy_ready") {
+      const forkResult = validateManifestLedger(
+        legacy.forkRowsBeforeSplit,
+        forkMigrationManifest,
+        "fork",
+      );
+      if (forkResult.reason !== undefined) return forkResult;
+      return validateManifestLedger(
+        legacy.legacyHarnessRows.map((row) => ({ id: row.id, name: row.harnessName })),
+        harnessMigrationManifest,
+        "harness",
+      );
     }
+
+    const forkResult = validateManifestLedger(forkRows, forkMigrationManifest, "fork");
+    if (forkResult.reason !== undefined) return forkResult;
+
+    if (harnessTableExists) {
+      const harnessRows = db
+        .prepare(`SELECT migration_id, name FROM ${HARNESS_MIGRATIONS_TABLE} ORDER BY migration_id`)
+        .all()
+        .map((row) => ({ id: Number(row.migration_id), name: String(row.name) }));
+      const harnessResult = validateManifestLedger(
+        harnessRows,
+        harnessMigrationManifest,
+        "harness",
+      );
+      if (harnessResult.reason !== undefined) return harnessResult;
+    }
+
     return {};
   } catch {
     return {

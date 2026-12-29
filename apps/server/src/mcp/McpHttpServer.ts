@@ -47,7 +47,6 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
-import * as RoomService from "../rooms/RoomService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import {
@@ -65,6 +64,7 @@ import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@n9tools/shared/htmlRender";
+import { DISPATCH_INPUT_TOOL } from "@n9tools/contracts";
 import {
   compactN9McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -81,6 +81,10 @@ import {
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as RoomHandlers from "./toolkits/rooms/handlers.ts";
 import { RoomToolkit } from "./toolkits/rooms/tools.ts";
+import * as ContextHubHandlers from "./toolkits/contextHub/handlers.ts";
+import { ContextHubToolkit } from "./toolkits/contextHub/tools.ts";
+import * as DispatchHandlers from "./toolkits/dispatch/handlers.ts";
+import { DispatchToolkit } from "./toolkits/dispatch/tools.ts";
 import * as CanvasHandlers from "./toolkits/canvas/handlers.ts";
 import { CanvasToolkit } from "./toolkits/canvas/tools.ts";
 import * as CanvasBridge from "./CanvasBridge.ts";
@@ -143,6 +147,8 @@ import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
+import { resolveRoomPrincipalForThreadWithPort, tombstonedRoomMessage } from "./roomAccessGate.ts";
+import { ThreadAccessPolicyPort } from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { routineSpan } from "@n9tools/shared/observability";
 
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
@@ -263,6 +269,12 @@ const parseModeLimit = (value: string) => {
   return rest.length === 0 ? decodeModeLimit({ runtimeMode, interactionMode }) : Option.none();
 };
 
+const forbiddenRoomAccess = (message: string) =>
+  HttpServerResponse.jsonUnsafe(
+    { error: "room_access_denied", message },
+    { status: 403, headers: { "cache-control": "no-store" } },
+  );
+
 const invalidModeLimit = HttpServerResponse.jsonUnsafe(
   {
     error: "invalid_mode_limit",
@@ -338,6 +350,9 @@ const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const roomAccessPolicy = yield* ThreadAccessPolicyPort;
+  const resolveRoomPrincipal = (threadId: ThreadId | undefined) =>
+    resolveRoomPrincipalForThreadWithPort(threadId, roomAccessPolicy);
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -403,17 +418,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
-  const rooms = yield* Effect.serviceOption(RoomService.RoomService);
-  // A room tool is advertised only while the calling thread is a member. Membership changes are
-  // rare, so a short cache keeps this off the per-request SQLite path.
-  const roomMemberOfThread = yield* Cache.make({
-    capacity: 1_000,
-    timeToLive: Duration.minutes(1),
-    lookup: (threadId: ThreadId): Effect.Effect<boolean> =>
-      Option.isNone(rooms)
-        ? Effect.succeed(false)
-        : rooms.value.isMemberThread(threadId).pipe(Effect.orElseSucceed(() => false)),
-  });
   const canvas = yield* Effect.serviceOption(CanvasBridge.CanvasBridge);
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
@@ -426,6 +430,25 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         ? yield* clients.value.authenticate(request)
         : undefined);
     if (!invocation) {
+      const revokedThreadId = yield* Effect.suspend(() => {
+        if (typeof registry.resolveRevokedThread !== "function") {
+          return Effect.undefined;
+        }
+        const effect = registry.resolveRevokedThread(token);
+        return Effect.isEffect(effect) ? effect : Effect.undefined;
+      }).pipe(Effect.catchCause(() => Effect.undefined));
+      if (revokedThreadId !== undefined) {
+        const revokedPrincipal = yield* resolveRoomPrincipal(revokedThreadId);
+        if (revokedPrincipal.kind === "tombstoned") {
+          return forbiddenRoomAccess(tombstonedRoomMessage(revokedPrincipal));
+        }
+        if (
+          revokedPrincipal.kind === "active_room_member" &&
+          !revokedPrincipal.roomAccess.allowMcp
+        ) {
+          return forbiddenRoomAccess("This room member is not allowed to use N9 MCP tools.");
+        }
+      }
       yield* Effect.logWarning("rejected MCP request with an unusable credential", {
         reason:
           authorization === undefined
@@ -448,6 +471,16 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+    const roomPrincipal =
+      limited.thread === undefined
+        ? ({ kind: "unmanaged" } as const)
+        : yield* resolveRoomPrincipal(limited.thread.threadId);
+    if (roomPrincipal.kind === "tombstoned") {
+      return forbiddenRoomAccess(tombstonedRoomMessage(roomPrincipal));
+    }
+    if (roomPrincipal.kind === "active_room_member" && !roomPrincipal.roomAccess.allowMcp) {
+      return forbiddenRoomAccess("This room member is not allowed to use N9 MCP tools.");
+    }
     const { agentFeedback, workflows, threadGroups, settings } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
@@ -465,10 +498,6 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.map(Option.getOrUndefined),
           );
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
-    const roomMember =
-      limited.thread === undefined
-        ? false
-        : yield* Cache.get(roomMemberOfThread, limited.thread.threadId);
     const callingThread = limited.thread;
     const dynamicWorkflows =
       callingThread === undefined ||
@@ -489,7 +518,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
           );
     return {
       ...limited,
-      roomMember,
+      roomMember: roomPrincipal.kind === "active_room_member",
+      ...(roomPrincipal.kind === "active_room_member"
+        ? { roomAccess: roomPrincipal.roomAccess }
+        : {}),
       canvasOffered:
         callingThread !== undefined &&
         Option.isSome(canvas) &&
@@ -1467,7 +1499,8 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
     addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const toolName = options.tool.name;
       // html_render tracks its own path/hash recovery with publish cleanup in HtmlRender.
-      if (toolName === HTML_RENDER_TOOL_NAME) {
+      // ctx_read_input returns private worker input; never persist it in the recovery cache.
+      if (toolName === HTML_RENDER_TOOL_NAME || toolName === DISPATCH_INPUT_TOOL) {
         return server.addTool(options);
       }
       return server.addTool({
@@ -1701,6 +1734,11 @@ export const layerDynamicWorkflowToolkit = toolkitRegistration(
 
 /** Room tools are listed only to member threads; the handler checks membership again. */
 const layerRoomToolkit = toolkitRegistration(RoomToolkit, RoomHandlers.layer);
+export const layerContextHubToolkit = toolkitRegistration(
+  ContextHubToolkit,
+  ContextHubHandlers.layer,
+);
+const layerDispatchToolkit = toolkitRegistration(DispatchToolkit, DispatchHandlers.layer);
 
 /** Canvas tools are listed only to a thread whose canvas is open; the bridge checks it again. */
 const layerCanvasToolkit = toolkitRegistration(CanvasToolkit, CanvasHandlers.layer);
@@ -1825,6 +1863,8 @@ export const layerTools = Layer.mergeAll(
   layerRoomToolkit,
   layerCanvasToolkit,
   layerDynamicWorkflowToolkit,
+  layerContextHubToolkit,
+  layerDispatchToolkit,
 );
 
 const enabledWhenFallbackClient = {

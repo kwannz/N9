@@ -125,6 +125,7 @@ import {
   scheduleFromDraft,
   scheduleLabel,
   scheduledTaskDefaultModel,
+  scheduledTaskRoomChoices,
   weekdayShortLabel,
   taskToDraft,
   unbindDraftFromThread,
@@ -1655,9 +1656,7 @@ function ScheduledTaskRoomField({
   const roomsQuery = useEnvironmentQuery(
     roomsLabsEnabled ? roomEnvironment.list({ environmentId, input: {} }) : null,
   );
-  const rooms = (roomsQuery.data?.rooms ?? []).filter(
-    (summary) => summary.room.archivedAt === null || summary.room.id === roomId,
-  );
+  const rooms = scheduledTaskRoomChoices(roomsQuery.data?.rooms ?? [], roomId);
   if (rooms.length === 0 && roomId === null) return null;
   const current = rooms.find((summary) => summary.room.id === roomId);
   return (

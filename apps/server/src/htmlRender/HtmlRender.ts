@@ -1,8 +1,6 @@
 import type { ThreadId } from "@n9tools/contracts";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@n9tools/shared/HostProcess";
-import { safeDecodeURIComponent } from "@n9tools/shared/markdownLinks";
-import { isNetworkPath } from "@n9tools/shared/path";
 import {
   clampHtmlRenderHeight,
   HTML_RENDER_COLUMN_WIDTH,
@@ -38,7 +36,13 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
 import { decodeHtmlAttribute } from "../project/ProjectFaviconResolver.ts";
 import * as HeadlessChrome from "./headlessChrome.ts";
+import {
+  canonicalizeExistingLocalPath,
+  isUncOrNetworkPath,
+  resolveExistingLocalPath,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import { filePathCandidatesFor, findLocalImages } from "./localImageReferences.ts";
 import * as PreviewBrowser from "../preview/PreviewBrowser.ts";
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
@@ -201,6 +205,9 @@ export type HtmlRenderPrepareError =
 
 export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
 
+/** Checks a resolved, canonical local path against the caller's allowed roots at read time. */
+export type HtmlRenderLocalImageAuthorizer = (realPath: string) => boolean;
+
 export interface HtmlPreview {
   readonly png: string;
   readonly width: number;
@@ -217,6 +224,7 @@ export class HtmlRender extends Context.Service<
     readonly prepare: (
       html: string,
       localImages: boolean,
+      authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined,
     ) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
       input: HtmlRenderSource & {
@@ -224,6 +232,7 @@ export class HtmlRender extends Context.Service<
         readonly title: string;
         readonly height: number;
         readonly localImages: boolean;
+        readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
       },
     ) => Effect.Effect<
       HtmlRenderReference,
@@ -238,6 +247,7 @@ export class HtmlRender extends Context.Service<
         readonly width?: number | undefined;
         readonly appearance?: ThemeAppearance | undefined;
         readonly localImages: boolean;
+        readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
       },
     ) => Effect.Effect<
       HtmlPreview,
@@ -264,73 +274,6 @@ const IMAGE_MIME_TYPES: Record<string, string> = {
   bmp: "image/bmp",
   ico: "image/x-icon",
 };
-const IMAGE_EXTENSIONS = Object.keys(IMAGE_MIME_TYPES).join("|");
-const ABSOLUTE_PATH = String.raw`(?:/(?!/)|[a-z]:[\\/])`;
-const LOCAL_IMAGE_PATTERN = new RegExp(
-  String.raw`(["'\x60])(${ABSOLUTE_PATH}(?:(?!\1)[^\r\n]){0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#(?:(?!\1)[^\r\n]){0,2048})?\1` +
-    String.raw`|url\(\s*(${ABSOLUTE_PATH}[^\s"'\x60()]{0,2048}?\.(?:${IMAGE_EXTENSIONS}))(?:(?<=\.svg)#[^\s"'\x60()]{0,2048})?\s*\)`,
-  "gid",
-);
-const HTML_TAG_END = String.raw`(?:[^"'<>]|"[^"]*(?:"|$)|'[^']*(?:'|$))*(?:>|$)`;
-const HTML_COMMENT_CONTEXT = new RegExp(
-  String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))|(<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_END})[\s\S]*?(?:</\2(?=[\s/>])${HTML_TAG_END}|$)|<plaintext(?=[\s/>])[\s\S]*$|<[a-z!/]${HTML_TAG_END}`,
-  "gi",
-);
-const isStartTag = (source: string) => /^<(?!plaintext(?=[\s/>]))[a-z]/i.test(source);
-const HTML_TAG_ATTR = /([^\s"'<>/=]+)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/g;
-const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$/i;
-const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
-const blankPlainTextAttrs = (tag: string) =>
-  tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
-    value && PLAIN_TEXT_ATTR.test(name) ? attr.slice(0, -value.length) + blank(value) : attr,
-  );
-
-// A path in text content or a text attribute like `title` is visible text, never an image reference.
-const findLocalImages = (html: string) => {
-  const contexts = html.matchAll(HTML_COMMENT_CONTEXT);
-  let context = contexts.next().value;
-  return Array.from(
-    // Blank comments and text attribute values without shifting offsets; keep everything else.
-    html
-      .replace(HTML_COMMENT_CONTEXT, (source, openTag: string | undefined) =>
-        source.startsWith("<!--")
-          ? blank(source)
-          : openTag
-            ? blankPlainTextAttrs(openTag) + source.slice(openTag.length)
-            : isStartTag(source)
-              ? blankPlainTextAttrs(source)
-              : source,
-      )
-      .matchAll(LOCAL_IMAGE_PATTERN),
-  ).flatMap((match) => {
-    const span = match.indices?.[2] ?? match.indices?.[3];
-    if (!span) return [];
-    const [start, end] = span;
-    const rawPath = html.slice(start, end);
-    while (context && context.index + context[0].length <= start) context = contexts.next().value;
-    if (!context || start < context.index) return [];
-    const [source, , rawText] = context;
-    const path =
-      !rawText && isStartTag(source) && end <= context.index + source.length
-        ? decodeHtmlAttribute(rawPath, true)
-        : rawPath;
-    return path !== rawPath && isNetworkPath(path) ? [] : [{ start, end, path }];
-  });
-};
-
-// Inside a JS string literal a Windows path's backslashes are escaped.
-const filePathFor = (reference: string) =>
-  /^[a-z]:/i.test(reference) ? reference.replaceAll("\\\\", "\\") : reference;
-
-// Try the literal path first so raw filesystem strings keep working, then percent-decode URL paths.
-const filePathCandidatesFor = (reference: string) => {
-  const literal = filePathFor(reference);
-  const decoded = safeDecodeURIComponent(literal);
-  return decoded !== literal && !decoded.includes("\0") && !isNetworkPath(decoded)
-    ? [literal, decoded]
-    : [literal];
-};
-
 const dataUriPrefix = (path: string) =>
   `data:${IMAGE_MIME_TYPES[path.slice(path.lastIndexOf(".") + 1).toLowerCase()] ?? "application/octet-stream"};base64,`;
 
@@ -390,9 +333,23 @@ const afterDoctype = (text: string, from: number) => {
   return -1;
 };
 
+const canonicalRealPath = (filePath: string): string | undefined => {
+  if (isUncOrNetworkPath(filePath)) return undefined;
+  const realPath = canonicalizeExistingLocalPath(filePath);
+  return realPath === null || isUncOrNetworkPath(realPath) ? undefined : realPath;
+};
+
+interface ResolvedLocalImageFile {
+  readonly path: string;
+  readonly filePath: string | undefined;
+  readonly size: number | undefined;
+  readonly denied: boolean;
+}
+
 const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
   html: string,
   localImages: boolean,
+  authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const references = findLocalImages(html);
@@ -402,20 +359,53 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
       paths: [...new Set(references.map((reference) => reference.path))],
     });
   }
-  const files = yield* Effect.forEach(
+  const resolvedFiles: ReadonlyArray<ResolvedLocalImageFile> = yield* Effect.forEach(
     [...new Set(references.map((reference) => reference.path))],
     (path) =>
-      Effect.gen(function* () {
+      Effect.gen(function* (): Effect.fn.Return<ResolvedLocalImageFile> {
+        let sawDenied = false;
         for (const candidate of filePathCandidatesFor(path)) {
-          const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
-          if (Option.isSome(info) && info.value.type === "File") {
-            return { path, filePath: candidate, size: Number(info.value.size) };
+          // Reject network/UNC candidates before any filesystem call can touch a share.
+          if (isUncOrNetworkPath(candidate)) {
+            return { path, filePath: undefined, size: undefined, denied: true };
           }
+          // Resolve symlinks and `..` per component before authorizing, statting, or reading the file.
+          const filePath = canonicalRealPath(candidate);
+          if (filePath === undefined) {
+            if (resolveExistingLocalPath(candidate).kind === "denied") {
+              return { path, filePath: undefined, size: undefined, denied: true };
+            }
+            // Missing paths still go through the authorizer so unauthorized paths cannot probe existence.
+            if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(candidate)) {
+              sawDenied = true;
+            }
+            continue;
+          }
+          if (isUncOrNetworkPath(filePath)) {
+            return { path, filePath: undefined, size: undefined, denied: true };
+          }
+          // Authorize before stat so an unauthorized path cannot reveal whether it exists.
+          if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(filePath)) {
+            sawDenied = true;
+            continue;
+          }
+          const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+          if (!Option.isSome(info) || info.value.type !== "File") continue;
+          return { path, filePath, size: Number(info.value.size), denied: false };
         }
-        return { path, filePath: undefined, size: undefined };
+        return { path, filePath: undefined, size: undefined, denied: sawDenied };
       }),
     { concurrency: 8 },
   );
+  const deniedPaths = resolvedFiles.filter((file) => file.denied).map((file) => file.path);
+  if (deniedPaths.length > 0) {
+    return yield* new HtmlRenderLocalImagesDeniedError({ paths: [...new Set(deniedPaths)] });
+  }
+  const files = resolvedFiles.map((file) => ({
+    path: file.path,
+    filePath: file.filePath,
+    size: file.size,
+  }));
   const oversized = files.find((file) => file.size !== undefined && file.size > MAX_IMAGE_BYTES);
   if (oversized?.size !== undefined) {
     return yield* new HtmlRenderImageTooLargeError({
@@ -443,8 +433,14 @@ const inlineLocalImages = Effect.fn("HtmlRender.inlineLocalImages")(function* (
     (file) =>
       Effect.gen(function* () {
         if (file.filePath === undefined) return [];
+        // Re-resolve right before opening so a swapped symlink cannot leave the authorized root.
+        const currentRealPath = canonicalRealPath(file.filePath);
+        if (currentRealPath === undefined) return [];
+        if (authorizeLocalImagePath !== undefined && !authorizeLocalImagePath(currentRealPath)) {
+          return yield* new HtmlRenderLocalImagesDeniedError({ paths: [file.path] });
+        }
         const read = yield* fileSystem
-          .stream(file.filePath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
+          .stream(currentRealPath, { bytesToRead: MAX_IMAGE_BYTES + 1 })
           .pipe(Stream.mkUint8Array, Effect.option);
         if (Option.isNone(read) || !isImageBytes(read.value)) return [];
         const bytes = read.value;
@@ -574,13 +570,19 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (filePath: string) {
+  const readPageFile = Effect.fn("HtmlRender.readPageFile")(function* (
+    filePath: string,
+    authorizeLocalPath?: HtmlRenderLocalImageAuthorizer,
+  ) {
     const unreadable = new HtmlRenderFileError({ path: filePath });
-    if (!path.isAbsolute(filePath) || isNetworkPath(filePath)) return yield* unreadable;
-    // Check the resolved file, so a symlink named .html cannot reach another file.
-    const realPath = yield* fileSystem
-      .realPath(filePath)
-      .pipe(Effect.mapError((cause) => new HtmlRenderFileError({ path: filePath, cause })));
+    if (!path.isAbsolute(filePath) || isUncOrNetworkPath(filePath)) return yield* unreadable;
+    // Check the resolved file per component, so a symlink named .html cannot reach a UNC share.
+    const realPath = canonicalizeExistingLocalPath(filePath);
+    if (realPath === null || isUncOrNetworkPath(realPath)) return yield* unreadable;
+    // Authorize the resolved page before opening it, closing the gate-to-read TOCTOU window.
+    if (authorizeLocalPath !== undefined && !authorizeLocalPath(realPath)) {
+      return yield* new HtmlRenderLocalImagesDeniedError({ paths: [filePath] });
+    }
     if (!HTML_FILE_EXTENSION.test(realPath) || (yield* isServerInternalPath(realPath))) {
       return yield* unreadable;
     }
@@ -618,18 +620,29 @@ const make = Effect.gen(function* () {
     return HTML_DOCUMENT_START.test(html) ? html : yield* unreadable;
   });
 
-  const readSource = (input: HtmlRenderSource) =>
-    "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
+  const readSource = (
+    input: HtmlRenderSource,
+    authorizeLocalPath?: HtmlRenderLocalImageAuthorizer,
+  ) =>
+    "path" in input ? readPageFile(input.path, authorizeLocalPath) : Effect.succeed(input.html);
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
-  const inline = (html: string, localImages: boolean) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages).pipe(
+  const inline = (
+    html: string,
+    localImages: boolean,
+    authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
+  ) =>
+    inlineLocalImages(injectHtmlRenderBootstrap(html), localImages, authorizeLocalImagePath).pipe(
       Effect.provideContext(services),
     );
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, localImages: boolean) {
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (
+    html: string,
+    localImages: boolean,
+    authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer,
+  ) {
     yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html, localImages);
+    const inlined = yield* inline(html, localImages, authorizeLocalImagePath);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
     }
@@ -642,10 +655,11 @@ const make = Effect.gen(function* () {
       readonly title: string;
       readonly height: number;
       readonly localImages: boolean;
+      readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
     },
   ) {
-    const source = yield* readSource(input);
-    const html = yield* prepare(source, input.localImages);
+    const source = yield* readSource(input, input.authorizeLocalImagePath);
+    const html = yield* prepare(source, input.localImages, input.authorizeLocalImagePath);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -704,6 +718,7 @@ const make = Effect.gen(function* () {
       readonly width?: number | undefined;
       readonly appearance?: ThemeAppearance | undefined;
       readonly localImages: boolean;
+      readonly authorizeLocalImagePath?: HtmlRenderLocalImageAuthorizer | undefined;
     },
   ) {
     const width = Math.min(
@@ -713,9 +728,9 @@ const make = Effect.gen(function* () {
     const viewerTheme =
       input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
-    const source = yield* readSource(input);
+    const source = yield* readSource(input, input.authorizeLocalImagePath);
     yield* rejectViewportHeight(source);
-    const inlined = yield* inline(source, input.localImages);
+    const inlined = yield* inline(source, input.localImages, input.authorizeLocalImagePath);
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? N9_CODE_LIGHT_THEME_COLORS : N9_CODE_DARK_THEME_COLORS,

@@ -7,12 +7,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   RoomAddMemberInput,
+  RoomBindProjectInput,
   RoomBot,
+  RoomCreateInput,
   RoomSummary,
   RoomTimeline,
   RoomTimelineInput,
   botMayUseFolder,
+  isSyntheticRoomHostThreadId,
   roomFolderIds,
+  roomHasRealHostThread,
+  roomProjectBinding,
 } from "./room.ts";
 
 const decodeTimelineInput = Schema.decodeUnknownSync(RoomTimelineInput);
@@ -241,5 +246,91 @@ describe("multi-folder rooms and admin bots", () => {
     expect(botMayUseFolder({ admin: false }, decoded.room, decoded.room.folders[0]!)).toBe(true);
     expect(botMayUseFolder({ admin: false }, decoded.room, elsewhere)).toBe(false);
     expect(botMayUseFolder({ admin: true }, decoded.room, elsewhere)).toBe(true);
+  });
+});
+
+describe("room host thread and creation model contract", () => {
+  it("distinguishes synthetic host thread ids from real host threads", () => {
+    expect(isSyntheticRoomHostThreadId("room-host:room-1")).toBe(true);
+    expect(isSyntheticRoomHostThreadId("thread:real")).toBe(false);
+    expect(isSyntheticRoomHostThreadId(null)).toBe(false);
+    expect(roomHasRealHostThread({ hostThreadId: "thread:real" as never })).toBe(true);
+    expect(roomHasRealHostThread({ hostThreadId: "room-host:room-1" as never })).toBe(false);
+    expect(
+      roomHasRealHostThread({ hostThreadId: "thread:real" as never, hasHostThread: false }),
+    ).toBe(false);
+    expect(
+      roomHasRealHostThread({ hostThreadId: "thread:real" as never, hasHostThread: true }),
+    ).toBe(true);
+    expect(roomHasRealHostThread({ hostThreadId: null })).toBe(false);
+    expect(roomHasRealHostThread({})).toBe(false);
+  });
+
+  it("accepts an optional host model selection on room creation", () => {
+    const decodeCreate = Schema.decodeUnknownSync(RoomCreateInput);
+    const decoded = decodeCreate({
+      name: "rooms",
+      projectId: "project-1",
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+      modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
+    });
+    expect(decoded.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5.3-codex" });
+  });
+
+  it("decodes optional projectBinding and derives it for older servers", () => {
+    const decodeSummary = Schema.decodeUnknownSync(RoomSummary);
+    const withoutBinding = decodeSummary({
+      room,
+      members: [],
+      state,
+    });
+    expect(withoutBinding.room.projectBinding).toBeUndefined();
+    expect(roomProjectBinding(withoutBinding.room)).toBe("legacy");
+    expect(
+      roomProjectBinding({
+        folders: ["project-1"],
+        hostThreadId: "thread-real",
+        hasHostThread: true,
+      }),
+    ).toBe("project");
+    expect(
+      roomProjectBinding({
+        folders: ["project-1", "project-2"],
+        hostThreadId: "thread-real",
+        hasHostThread: true,
+      }),
+    ).toBe("legacy");
+    expect(roomProjectBinding({ isZeroFolder: true, hostThreadId: "room-host:room-1" })).toBe(
+      "legacy",
+    );
+    const withBinding = decodeSummary({
+      room: { ...room, projectBinding: "legacy" },
+      members: [],
+      state,
+    });
+    expect(withBinding.room.projectBinding).toBe("legacy");
+    expect(
+      roomProjectBinding({
+        projectBinding: "project",
+        folders: [],
+        hostThreadId: "room-host:room-1",
+      }),
+    ).toBe("project");
+  });
+
+  it("decodes bindProject input with optional access, model and commandId", () => {
+    const decodeBind = Schema.decodeUnknownSync(RoomBindProjectInput);
+    const decoded = decodeBind({ roomId: "room-1", projectId: "project-1" });
+    expect(decoded).toEqual({ roomId: "room-1", projectId: "project-1" });
+    const full = decodeBind({
+      roomId: "room-1",
+      projectId: "project-1",
+      access: "read-only",
+      modelSelection: { instanceId: "codex", model: "gpt-5.3-codex" },
+      commandId: "bind-1",
+    });
+    expect(full.access).toBe("read-only");
+    expect(full.commandId).toBe("bind-1");
   });
 });

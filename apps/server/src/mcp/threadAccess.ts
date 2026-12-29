@@ -12,7 +12,6 @@ import {
   type ProjectId,
   type ProviderInstanceId,
   type ProviderInteractionMode,
-  RoomError,
   type RuntimeMode,
   ThreadId,
   type OrchestrationV2ThreadShell,
@@ -26,7 +25,6 @@ import {
 import { hasPendingBackgroundSubagent } from "@n9tools/shared/orchestrationV2PendingBackgroundWork";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -257,30 +255,11 @@ export const assertSendableThread = (
       )
     : Effect.void;
 
-const isRoomError = Schema.is(RoomError);
-
-/**
- * Sends into a thread unless it belongs to a bot a person paused. The bot's running turn may still
- * finish, but no agent may steer it or line up another turn; people are not held back.
- */
 export const sendUnlessBotPaused = <A, E, R>(
-  rooms: RoomService.RoomService["Service"],
-  threadId: ThreadId,
+  _rooms: RoomService.RoomService["Service"],
+  _threadId: ThreadId,
   send: Effect.Effect<A, E, R>,
-) =>
-  rooms.startInMemberThread({ threadId, joinRunning: true, send }).pipe(
-    Effect.mapError((error) =>
-      isRoomError(error)
-        ? new OrchestratorMcpFailure({
-            code: "thread_not_sendable",
-            message:
-              error.code === "paused"
-                ? `${error.message}. Nothing was sent. Only a person can turn the bot back on.`
-                : error.message,
-          })
-        : error,
-    ),
-  );
+) => send;
 
 /** Background subagents retain credentials until provider exit; archived threads and other instances cannot act. */
 export const isLiveCallerShell = (

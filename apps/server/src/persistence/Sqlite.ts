@@ -16,6 +16,7 @@ import {
   runMigrations,
 } from "./Migrations.ts";
 import { checkForkMigrations, hasPendingForkMigrations } from "./ForkMigrations.ts";
+import { checkHarnessMigrations, hasPendingHarnessMigrations } from "./HarnessMigrations.ts";
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
 import * as ServerConfig from "../config.ts";
@@ -78,6 +79,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA busy_timeout = 5000;`;
       const { latest } = yield* checkMigrations();
       yield* checkForkMigrations();
+      yield* checkHarnessMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{
@@ -92,7 +94,11 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      if (latest < BUILD_MIGRATION_HEAD || (yield* hasPendingForkMigrations())) {
+      if (
+        latest < BUILD_MIGRATION_HEAD ||
+        (yield* hasPendingForkMigrations()) ||
+        (yield* hasPendingHarnessMigrations())
+      ) {
         // Index builds sort the entire history. Let SQLite spill to disk on the writer worker.
         yield* sql`PRAGMA temp_store = FILE;`;
         yield* migrate;

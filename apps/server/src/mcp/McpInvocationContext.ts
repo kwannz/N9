@@ -10,6 +10,11 @@ import {
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
   type ThreadId,
+  type RoomFolderAccessMode,
+  type ProjectId,
+  type RoomId,
+  type RoomMemberInstanceId,
+  type RoomOrchestrationPolicy,
 } from "@n9tools/contracts";
 import * as Context from "effect/Context";
 import type * as DateTime from "effect/DateTime";
@@ -155,6 +160,24 @@ export const withRuntimeModeCeiling = (
 };
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
+export interface McpRoomFolderGrant {
+  readonly projectId: ProjectId;
+  readonly access: RoomFolderAccessMode;
+}
+
+export interface McpRoomAccess {
+  readonly roomId: RoomId;
+  readonly instanceId: RoomMemberInstanceId;
+  readonly allowedFolders: ReadonlyArray<McpRoomFolderGrant>;
+  readonly isScratchZeroFolder: boolean;
+  readonly boundProjectId: ProjectId;
+  readonly scratchDir?: string | undefined;
+  readonly allowMcp: boolean;
+  readonly allowedTools?: ReadonlyArray<string> | null | undefined;
+  readonly capabilities?: ReadonlyArray<string> | undefined;
+  readonly orchestration?: RoomOrchestrationPolicy | undefined;
+}
+
 export interface McpInvocationScope {
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
@@ -180,6 +203,8 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while the calling thread is a member of a room; `/mcp` reads it per request. */
   readonly roomMember?: boolean;
+  /** Live room member instance access resolved per MCP request. */
+  readonly roomAccess?: McpRoomAccess | undefined;
   /** True once this session has found its thread's canvas open; `/mcp` reads it per request. */
   readonly canvasOffered?: boolean;
   /**

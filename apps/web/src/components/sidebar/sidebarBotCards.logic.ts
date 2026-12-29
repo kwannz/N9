@@ -1,21 +1,13 @@
 // 职责：侧栏 Bot 卡片的纯逻辑：从已在线上的 Bot 列表、房间摘要与外壳快照推导每个 Bot 的状态、活跃任务数与跳转房间。
 // 边界：只读 contracts / client-runtime 已有形状，不发 RPC、不读文件；渲染与导航在 SidebarBotCard.tsx。
-// 不变量：快照选择器输出是按线程 id 排序的字符串签名，等价状态得到相同签名；卡片按 attention > working > idle
-// 排列，同级保持服务端顺序，只计未归档房间；arrangeSidebarBots 的 first 总是标题下实际画出的第一行，天空图按它裁切。
+// 不变量：快照选择器输出是按线程 id 排序的字符串签名，等价状态得到相同签名（Object.is 去重渲染）；
+// 卡片顺序 attention > working > idle，同级保持服务端 Bot 顺序；只计未归档房间。
 import {
   RoomMemberId,
   type OrchestrationV2ShellSnapshot,
-  type RoomBot,
   type RoomSummary,
 } from "@n9tools/contracts";
 import { roomMemberThreadIds, roomMemberThreadState } from "@n9tools/client-runtime/state/rooms";
-
-import {
-  arrangeByGroup,
-  sortBots,
-  type ArrangedGroup,
-  type SidebarSections,
-} from "./sidebarSections.logic";
 
 export type SidebarBotStatus = "attention" | "working" | "idle";
 
@@ -29,6 +21,39 @@ export interface SidebarBotCardModel {
   readonly activeCount: number;
   /** The room a click opens: where it works now, else its first live room; null when in none. */
   readonly roomId: string | null;
+  /** Primary standalone session thread, when the Bot has started one. */
+  readonly threadId: string | null;
+}
+
+type SidebarBotInput =
+  | {
+      readonly botId: string;
+      readonly name: string;
+      readonly baseline?: { readonly persona?: string };
+      readonly overrides?: {
+        readonly persona?:
+          | { readonly mode: "inherit" }
+          | { readonly mode: "override"; readonly value: string }
+          | undefined;
+      };
+      readonly standaloneThreadId?: string | null;
+    }
+  | {
+      readonly id: string;
+      readonly name: string;
+      readonly persona?: string;
+      readonly standaloneThreadId?: string | null;
+    };
+
+function sidebarBotPersona(bot: SidebarBotInput): string {
+  if ("baseline" in bot || "overrides" in bot || "botId" in bot) {
+    const baseline = "baseline" in bot ? bot.baseline : undefined;
+    const override = "overrides" in bot ? bot.overrides?.persona : undefined;
+    return override !== undefined && override.mode === "override"
+      ? override.value
+      : (baseline?.persona ?? "");
+  }
+  return "persona" in bot ? (bot.persona ?? "") : "";
 }
 
 type LiveThreadState = Exclude<SidebarBotStatus, "idle">;
@@ -62,14 +87,22 @@ function botInitial(name: string): string {
   return first === undefined ? "?" : first.toLocaleUpperCase();
 }
 
-/** Every thread id a bot member owns across the live rooms, deduplicated. */
-export function botMemberThreadIds(rooms: ReadonlyArray<BotRoomSummary>): ReadonlySet<string> {
+/** Every thread id a bot member or standalone bot owns across the live rooms, deduplicated. */
+export function botMemberThreadIds(
+  rooms: ReadonlyArray<BotRoomSummary>,
+  bots?: ReadonlyArray<{ readonly standaloneThreadId?: string | null | undefined }>,
+): ReadonlySet<string> {
   const ids = new Set<string>();
   for (const summary of rooms) {
     if (summary.room.archivedAt !== null) continue;
     for (const member of summary.members) {
       if (member.kind !== "bot") continue;
       for (const id of roomMemberThreadIds(member)) ids.add(id);
+    }
+  }
+  for (const bot of bots ?? []) {
+    if (typeof bot.standaloneThreadId === "string" && bot.standaloneThreadId.length > 0) {
+      ids.add(bot.standaloneThreadId);
     }
   }
   return ids;
@@ -113,11 +146,12 @@ export function parseLiveThreadSignature(signature: string): ReadonlyMap<string,
 }
 
 export function sidebarBotCards(input: {
-  readonly bots: ReadonlyArray<Pick<RoomBot, "id" | "name" | "persona">>;
+  readonly bots: ReadonlyArray<SidebarBotInput>;
   readonly rooms: ReadonlyArray<BotRoomSummary>;
   readonly live: ReadonlyMap<string, LiveThreadState>;
 }): ReadonlyArray<SidebarBotCardModel> {
   const cards = input.bots.map((bot, order) => {
+    const botId = "botId" in bot ? bot.botId : bot.id;
     let activeCount = 0;
     let attention = false;
     let firstRoom: string | null = null;
@@ -125,7 +159,7 @@ export function sidebarBotCards(input: {
     for (const summary of input.rooms) {
       if (summary.room.archivedAt !== null) continue;
       for (const member of summary.members) {
-        if (member.kind !== "bot" || member.botId !== bot.id) continue;
+        if (member.kind !== "bot" || member.botId !== botId) continue;
         firstRoom ??= summary.room.id;
         for (const threadId of roomMemberThreadIds(member)) {
           const state = input.live.get(threadId);
@@ -136,15 +170,25 @@ export function sidebarBotCards(input: {
         }
       }
     }
+    const standaloneThreadId =
+      "standaloneThreadId" in bot ? (bot.standaloneThreadId ?? null) : null;
+    if (standaloneThreadId !== null) {
+      const standaloneState = input.live.get(standaloneThreadId);
+      if (standaloneState !== undefined) {
+        activeCount += 1;
+        attention ||= standaloneState === "attention";
+      }
+    }
     const status: SidebarBotStatus = attention ? "attention" : activeCount > 0 ? "working" : "idle";
     const card: SidebarBotCardModel = {
-      botId: bot.id,
+      botId,
       name: bot.name,
       initial: botInitial(bot.name),
-      description: botDescription(bot.persona),
+      description: botDescription(sidebarBotPersona(bot)),
       status,
       activeCount,
       roomId: workingRoom ?? firstRoom,
+      threadId: standaloneThreadId,
     };
     return { card, order };
   });
@@ -155,36 +199,58 @@ export function sidebarBotCards(input: {
   return cards.map(({ card }) => card);
 }
 
-/** The sidebar shows this many ungrouped bots; the rest are one click away on the N9 Bots page. */
-const SIDEBAR_BOT_LIMIT = 3;
-
-export interface SidebarBotList {
-  /** What is drawn first under the header; "header" while the section is collapsed. */
-  readonly first: "header" | "empty" | "group" | "bot";
-  readonly groups: ReadonlyArray<ArrangedGroup<SidebarBotCardModel>>;
-  readonly rest: ReadonlyArray<SidebarBotCardModel>;
-  /** Ungrouped bots past the limit, behind the "All bots" row. */
-  readonly hidden: ReadonlyArray<SidebarBotCardModel>;
+export interface SidebarRoomRowModel {
+  readonly roomId: string;
+  readonly name: string;
+  readonly status: SidebarBotStatus;
+  readonly paused: boolean;
 }
 
-/** The Bots section as drawn. A group whose bots are all gone keeps its place in storage only. */
-export function arrangeSidebarBots(input: {
-  readonly cards: ReadonlyArray<SidebarBotCardModel>;
-  readonly sections: SidebarSections;
-  readonly openRoomId: string | null;
-}): SidebarBotList {
-  const { cards, sections, openRoomId } = input;
-  const sorted = sortBots(cards, sections.botSort);
-  const isOpen = (card: SidebarBotCardModel) => openRoomId !== null && card.roomId === openRoomId;
-  if (sections.collapsed.includes("bots"))
-    return { first: "header", groups: [], rest: sorted.filter(isOpen), hidden: [] };
-  const arranged = arrangeByGroup(sorted, sections.botGroups, (card) => [card.botId], isOpen);
-  const groups = arranged.groups.filter(({ items }) => items.length > 0);
-  const rest = sections.botShowAll ? arranged.rest : arranged.rest.slice(0, SIDEBAR_BOT_LIMIT);
-  return {
-    first: cards.length === 0 ? "empty" : groups.length > 0 ? "group" : "bot",
-    groups,
-    rest,
-    hidden: arranged.rest.slice(rest.length),
-  };
+/** The open rooms for the sidebar: those that need the person first, then working, then the rest. */
+export function sidebarRoomRows(input: {
+  readonly rooms: ReadonlyArray<
+    Pick<RoomSummary, "members"> & {
+      readonly room: Pick<RoomSummary["room"], "id" | "name" | "archivedAt">;
+      readonly state: Pick<RoomSummary["state"], "paused">;
+    }
+  >;
+  readonly live: ReadonlyMap<string, LiveThreadState>;
+}): ReadonlyArray<SidebarRoomRowModel> {
+  return input.rooms
+    .filter((summary) => summary.room.archivedAt === null)
+    .map((summary) => {
+      const states = [...botMemberThreadIds([summary])].map((id) => input.live.get(id));
+      const status: SidebarBotStatus = states.includes("attention")
+        ? "attention"
+        : states.includes("working")
+          ? "working"
+          : "idle";
+      return {
+        roomId: summary.room.id,
+        name: summary.room.name,
+        status,
+        paused: summary.state.paused,
+      };
+    })
+    .toSorted((left, right) => STATUS_RANK[left.status] - STATUS_RANK[right.status]);
+}
+
+/** The first `limit` rows, with the open one swapped in for the last when it falls outside them. */
+export function rowsWithActive<Row>(
+  rows: ReadonlyArray<Row>,
+  limit: number,
+  isActive: (row: Row) => boolean,
+): ReadonlyArray<Row> {
+  const shown = rows.slice(0, limit);
+  const active = rows.slice(limit).find(isActive);
+  return active === undefined ? shown : [...shown.slice(0, limit - 1), active];
+}
+
+/** Decodes a URL path segment without throwing when a deep link carries malformed percent escapes. */
+export function safeDecodeURIComponent(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
 }

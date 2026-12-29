@@ -1,4 +1,7 @@
-import { createProviderWorkspaceSnapshotRefreshAtomFamily } from "@n9tools/client-runtime/providerSkills";
+import {
+  createProviderWorkspaceSnapshotRefreshAtomFamily,
+  createProviderWorkspaceSnapshotsRefreshAtomFamily,
+} from "@n9tools/client-runtime/providerSkills";
 
 import { serverEnvironment } from "./server.ts";
 
@@ -10,3 +13,7 @@ export const providerWorkspaceSnapshotRefresh = createProviderWorkspaceSnapshotR
   providers: serverEnvironment.providersValueAtom,
   refreshProviders: serverEnvironment.refreshProviders,
 });
+
+export const providerWorkspaceSnapshotsRefresh = createProviderWorkspaceSnapshotsRefreshAtomFamily(
+  providerWorkspaceSnapshotRefresh,
+);

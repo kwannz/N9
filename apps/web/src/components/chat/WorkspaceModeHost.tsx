@@ -18,15 +18,14 @@ import { ConversationReturnContext, ConversationStageContext } from "./backgroun
 import { ChatHeader } from "./ChatHeader";
 import { RetainedView } from "./RetainedView";
 import {
-  selectThreadBots,
   setThreadWorkspaceMode,
   useThreadProjectId,
   useThreadWorkspace,
 } from "./workspaceModeStore";
 
-const AgentBotWorkspaceView = lazy(() =>
-  import("../rooms/AgentBotWorkspaceView").then((module) => ({
-    default: module.AgentBotWorkspaceView,
+const EmbeddedRoomsPage = lazy(() =>
+  import("../rooms/RoomsPage").then((module) => ({
+    default: module.EmbeddedRoomsPage,
   })),
 );
 
@@ -111,11 +110,10 @@ export function WorkspaceModeHost({
           <AgentBotHeader threadRef={threadRef} projectId={projectId} />
           <PendingRequestNotice threadRef={threadRef} />
           <Suspense fallback={null}>
-            <AgentBotWorkspaceView
+            <EmbeddedRoomsPage
               environmentId={selection?.environmentId ?? threadRef.environmentId}
               projectId={projectId}
-              selection={selection}
-              onSelect={(next) => selectThreadBots(threadRef, next)}
+              selectedRoomId={selection?.kind === "room" ? selection.roomId : undefined}
             />
           </Suspense>
         </div>

@@ -424,3 +424,52 @@ export function createProviderWorkspaceSnapshotRefreshAtomFamily(input: {
   ): Atom.Atom<ProviderWorkspaceSnapshotRefreshState> =>
     family({ environmentId: target.environmentId, instanceId: target.instanceId, cwd: target.cwd });
 }
+
+export type ProviderWorkspaceSnapshotRefreshFamily = ReturnType<
+  typeof createProviderWorkspaceSnapshotRefreshAtomFamily
+>;
+
+/**
+ * Keeps workspace snapshots for several provider instances fresh for one cwd. Reading the
+ * returned atom subscribes to each instance's single refresh atom, so late-mounting and
+ * remounting room forms still trigger the missing snapshot scans.
+ */
+export function createProviderWorkspaceSnapshotsRefreshAtomFamily(
+  single: ProviderWorkspaceSnapshotRefreshFamily,
+) {
+  const idle: Atom.Atom<boolean> = Atom.make(false).pipe(
+    Atom.withLabel("provider-workspace-snapshots-refresh:idle"),
+  );
+  const family = Atom.family((key: string) => {
+    const [environmentId, cwd, instanceIds] = JSON.parse(key) as [
+      EnvironmentId,
+      string,
+      ReadonlyArray<ProviderInstanceId>,
+    ];
+    return Atom.make((get) => {
+      let scanning = false;
+      for (const instanceId of instanceIds) {
+        const state = get(
+          single({
+            environmentId,
+            instanceId,
+            cwd,
+          }),
+        );
+        if (isProviderWorkspaceSnapshotScanning(state)) scanning = true;
+      }
+      return scanning;
+    }).pipe(Atom.withLabel(`provider-workspace-snapshots-refresh:${key}`));
+  });
+  return (target: {
+    readonly environmentId: EnvironmentId | null | undefined;
+    readonly cwd: string | null | undefined;
+    readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
+  }): Atom.Atom<boolean> => {
+    if (target.environmentId == null || target.cwd == null || target.instanceIds.length === 0) {
+      return idle;
+    }
+    const instanceIds = [...new Set(target.instanceIds)].sort();
+    return family(JSON.stringify([target.environmentId, target.cwd, instanceIds]));
+  };
+}

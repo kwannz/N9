@@ -22,6 +22,13 @@ import {
   preloadMigration,
   runForkMigrations,
 } from "./ForkMigrations.ts";
+import {
+  checkHarnessMigrations,
+  hasPendingHarnessMigrations,
+  migrateLegacyHarnessLedger,
+  preloadHarnessMigrations,
+  runHarnessMigrations,
+} from "./HarnessMigrations.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", () => import("./Migrations/001_OrchestrationEvents.ts")],
@@ -556,18 +563,20 @@ export const checkDatabaseFile = Effect.fn("checkDatabaseFile")(function* (
   filename: string,
   options?: { readonly writerWorker: boolean },
 ) {
-  yield* Effect.andThen(checkMigrations(), checkForkMigrations()).pipe(
-    Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })),
-  );
+  yield* Effect.andThen(
+    checkMigrations(),
+    Effect.andThen(checkForkMigrations(), checkHarnessMigrations()),
+  ).pipe(Effect.provide(NodeSqliteClient.layer({ ...options, filename, readonly: true })));
 });
 
 const latestMigrationId = BUILD_MIGRATION_HEAD;
 
-// Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation and fork ledger.
+// Mirrors the Migrator, which runs only ids above the highest recorded, plus the V2-preview reconciliation, fork ledger, and harness ledger.
 export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* () {
   const { latest, preview } = yield* checkMigrations();
   const pendingFork = yield* hasPendingForkMigrations();
-  return preview || latest < BUILD_MIGRATION_HEAD || pendingFork;
+  const pendingHarness = yield* hasPendingHarnessMigrations();
+  return preview || latest < BUILD_MIGRATION_HEAD || pendingFork || pendingHarness;
 });
 
 const run = Migrator.make({});
@@ -582,11 +591,13 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   const pendingForkMigrations = yield* hasPendingForkMigrations();
+  const pendingHarnessMigrations = yield* hasPendingHarnessMigrations();
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (
     preview ||
     latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD) ||
-    pendingForkMigrations
+    pendingForkMigrations ||
+    pendingHarnessMigrations
   ) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
   }
@@ -603,6 +614,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     discard: true,
   });
   if (runsFullMainLedger && pendingForkMigrations) yield* preloadForkMigrations;
+  if (runsFullMainLedger && pendingHarnessMigrations) yield* preloadHarnessMigrations;
   const previewMigrations = preview ? yield* reconcileV2PreviewMigration() : [];
   // One transaction per migration: an index build on a large database can take minutes, and a
   // restart then resumes after the last finished migration instead of rolling all of them back.
@@ -627,25 +639,36 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
-  // 分支账本只在完整主账本全部成功后运行，避免部分迁移或主账本失败时分支表先于上游 schema 落地。
-  const executedForkMigrations =
-    runsFullMainLedger && (yield* hasPendingForkMigrations())
+  // 分支账本与 Harness 账本只在完整主账本全部成功后运行，避免部分迁移或主账本失败时分支表先于上游 schema 落地。
+  const runSecondaryLedgers = Effect.gen(function* () {
+    const didSplit = yield* migrateLegacyHarnessLedger();
+    const forkExecuted = (yield* hasPendingForkMigrations()) ? yield* runForkMigrations() : [];
+    const harnessExecuted = (yield* hasPendingHarnessMigrations())
+      ? yield* runHarnessMigrations()
+      : [];
+    return { didSplit, forkExecuted, harnessExecuted };
+  });
+  const secondary =
+    runsFullMainLedger &&
+    ((yield* hasPendingForkMigrations()) || (yield* hasPendingHarnessMigrations()))
       ? yield* Effect.gen(function* () {
           // 分支迁移也可能很久：保持进度非空，launcher 才不会按超时回滚。
           const total = Math.max(pending.length, 1);
           if (Option.isSome(progress)) {
             yield* Ref.set(progress.value.current, { current: total, total });
           }
-          return yield* runForkMigrations();
+          return yield* runSecondaryLedgers;
         }).pipe(
           Effect.ensuring(
             Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void,
           ),
         )
-      : [];
+      : { didSplit: false, forkExecuted: [], harnessExecuted: [] };
   const migrations = [
     ...executedMigrations.map(([id, name]) => `${id}_${name}`),
-    ...executedForkMigrations.map(([, name]) => name),
+    ...(secondary.didSplit ? ["legacy_harness_ledger_split"] : []),
+    ...secondary.forkExecuted.map(([, name]) => name),
+    ...secondary.harnessExecuted.map(([, name]) => name),
   ];
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")

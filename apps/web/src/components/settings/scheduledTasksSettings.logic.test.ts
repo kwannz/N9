@@ -17,6 +17,7 @@ import {
   changeDraftProject,
   matchesScheduledTaskScope,
   scheduleFromDraft,
+  scheduledTaskRoomChoices,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
 
@@ -233,5 +234,27 @@ describe("webhook scheduled tasks", () => {
         filters: [{ id: "f1", path: "body.action", op: "in", value: " , " }],
       }),
     ).toBeNull();
+  });
+});
+
+describe("scheduled task room choices", () => {
+  const summary = (id: string, projectBinding: "project" | "legacy", archivedAt: string | null) =>
+    ({
+      room: { id, projectBinding, archivedAt },
+    }) as never;
+
+  it("offers active project-bound rooms and keeps the current selection visible", () => {
+    const rooms = [
+      summary("project-room", "project", null),
+      summary("legacy-room", "legacy", null),
+      summary("archived-room", "project", "2026-01-01T00:00:00.000Z"),
+      summary("current-legacy", "legacy", null),
+    ];
+    expect(scheduledTaskRoomChoices(rooms, null).map((item) => item.room.id)).toEqual([
+      "project-room",
+    ]);
+    expect(
+      scheduledTaskRoomChoices(rooms, "current-legacy" as never).map((item) => item.room.id),
+    ).toEqual(["project-room", "current-legacy"]);
   });
 });

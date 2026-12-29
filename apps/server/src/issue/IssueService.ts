@@ -229,6 +229,10 @@ export class IssueService extends Context.Service<
     readonly resolveUrl: (
       url: string,
       preferredProjectId?: ProjectId,
+      options?: {
+        readonly requireBoundProject?: boolean;
+        readonly allowedProjectIds?: ReadonlyArray<ProjectId>;
+      },
     ) => Effect.Effect<
       IssueRef & {
         readonly host: string;
@@ -925,13 +929,15 @@ const make = Effect.gen(function* () {
     return { projectId, tracker: own.tracker, host: own.host, scope: own.scope };
   });
 
-  /** A host whose hostname does not name it, such as GitHub Enterprise Server, is vouched for by a project on it. */
-  const parseOnProjectHost = (value: string) => {
+  const parseOnProjectHost = (value: string, allowedProjectIds?: ReadonlySet<ProjectId>) => {
     const url = parseUrl(value);
     if (url === null) return Effect.succeed(null);
     return listProjects({ host: url.hostname, authority: url.host.toLowerCase() }).pipe(
       Effect.map(({ supported }) => {
         for (const project of supported) {
+          if (allowedProjectIds !== undefined && !allowedProjectIds.has(project.project.id)) {
+            continue;
+          }
           const parsed = sourceControlDefinitions.parseIssueUrl(
             value,
             SourceControlProviderKind.make(project.tracker),
@@ -944,11 +950,20 @@ const make = Effect.gen(function* () {
   };
 
   const resolveUrl: IssueService["Service"]["resolveUrl"] = Effect.fn("IssueService.resolveUrl")(
-    function* (url, preferredProjectId) {
+    function* (url, preferredProjectId, options) {
+      const allowedProjectIds =
+        options?.allowedProjectIds === undefined ? undefined : new Set(options.allowedProjectIds);
       // A local issue's URL names the project that holds it, so it needs no repository lookup.
       const local = LocalIssueTracker.parseLocalIssueUrl(url);
       if (local !== null) {
         const projectId = ProjectId.make(local.projectId);
+        if (allowedProjectIds !== undefined && !allowedProjectIds.has(projectId)) {
+          return yield* new IssueOperationError({
+            operation: "resolveUrl",
+            reason: "not-found",
+            detail: "No project in N9 holds that local issue.",
+          });
+        }
         const { supported } = yield* listProjects({ projectId });
         const served = supported.find(
           (candidate) => candidate.tracker === LocalIssueTracker.LOCAL_ISSUE_TRACKER_KIND,
@@ -972,7 +987,9 @@ const make = Effect.gen(function* () {
       const recognized = sourceControlDefinitions.parseIssueUrl(url);
       const standalone =
         recognized === null ? findStandaloneIssueUrl(yield* registry.standalone, url) : null;
-      const gitHost = recognized ?? (standalone === null ? yield* parseOnProjectHost(url) : null);
+      const gitHost =
+        recognized ??
+        (standalone === null ? yield* parseOnProjectHost(url, allowedProjectIds) : null);
       const parsed =
         gitHost === null
           ? standalone
@@ -988,7 +1005,11 @@ const make = Effect.gen(function* () {
       // A link names its server's port; a binding does only when its remote or web URL did.
       const authority = new URL(url).host.toLowerCase();
       const { supported } = yield* listProjects({ host: link.host, authority });
-      const onHost = supported.filter((project) => project.tracker === tracker);
+      const onHost = supported.filter(
+        (project) =>
+          project.tracker === tracker &&
+          (allowedProjectIds === undefined || allowedProjectIds.has(project.project.id)),
+      );
       const onAuthority = onHost.filter((project) => project.host === authority);
       const onTracker = onAuthority.length > 0 ? onAuthority : onHost;
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
@@ -1045,6 +1066,16 @@ const make = Effect.gen(function* () {
         if (preferredProjectId === undefined) {
           return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
         }
+        if (options?.requireBoundProject === true) {
+          return {
+            projectId: preferredProjectId,
+            tracker,
+            host: standalone.api.standalone.host,
+            scope: link.scope,
+            key: link.key,
+            writable: false,
+          };
+        }
         const served = yield* requireStandaloneProject(
           { projectId: preferredProjectId, tracker, scope: link.scope },
           standalone.api,
@@ -1077,9 +1108,25 @@ const make = Effect.gen(function* () {
         };
       }
       let failure: IssueError | null = null;
+      let unbound:
+        | {
+            projectId: ProjectId;
+            tracker: IssueTrackerKind;
+            host: string;
+            scope: string;
+            key: string;
+            writable: boolean;
+          }
+        | undefined;
+      let sawBound = false;
       for (const accountId of accounts) {
         const found = serve(onTracker.filter((project) => project.accountId === accountId));
         if (found === null) continue;
+        if (options?.requireBoundProject === true && !found.resolved.writable) {
+          unbound ??= found.resolved;
+          continue;
+        }
+        sawBound = true;
         const read = yield* found.lender.api
           .getIssue({
             cwd: found.lender.project.workspaceRoot,
@@ -1098,6 +1145,9 @@ const make = Effect.gen(function* () {
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
           return { ...found.resolved, issue: toDetail(found.served, read.success) };
         }
+      }
+      if (options?.requireBoundProject === true && !sawBound && unbound !== undefined) {
+        return unbound;
       }
       return yield* (
         failure ??

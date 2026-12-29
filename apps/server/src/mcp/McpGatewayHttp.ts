@@ -26,6 +26,11 @@ import * as McpGateway from "./McpGateway.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import { gatewayStillAllows } from "./mcpGatewayPolicy.ts";
 import * as McpSignInNotices from "./McpSignInNotices.ts";
+import { resolveRoomPrincipalForThreadWithPort, tombstonedRoomMessage } from "./roomAccessGate.ts";
+import {
+  ThreadAccessPolicyPort,
+  type ThreadAccessPolicyPortShape,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 
 /** JSON-RPC requests are small; a body past this is not one an MCP client sends. */
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
@@ -87,12 +92,33 @@ const isHandshake = (body: Uint8Array) => {
   return Option.isSome(message) && ["initialize", "server/discover"].includes(message.value.method);
 };
 
+const roomAccessDenial = Effect.fn("McpGatewayHttp.roomAccessDenial")(function* (
+  threadId: ThreadId,
+  policyPort: ThreadAccessPolicyPortShape | undefined,
+) {
+  const principal = yield* resolveRoomPrincipalForThreadWithPort(threadId, policyPort);
+  if (principal.kind === "tombstoned") {
+    return {
+      reason: "room_member_revoked" as const,
+      message: tombstonedRoomMessage(principal),
+    };
+  }
+  if (principal.kind === "active_room_member" && !principal.roomAccess.allowMcp) {
+    return {
+      reason: "room_mcp_disabled" as const,
+      message: "This room member is not allowed to use N9 MCP tools.",
+    };
+  }
+  return undefined;
+});
+
 const makeHandler = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const gateway = yield* McpGateway.McpGateway;
   const oauth = yield* McpClientOAuth.McpClientOAuth;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const threadAccessPolicy = yield* ThreadAccessPolicyPort;
   const client = yield* HttpClient.HttpClient;
 
   /**
@@ -130,6 +156,24 @@ const makeHandler = Effect.gen(function* () {
     const bearer = parseBearerToken(request) ?? "";
     const scope = yield* registry.resolve(bearer);
     if (scope === undefined) {
+      const revokedThreadId = yield* Effect.suspend(() => {
+        if (typeof registry.resolveRevokedThread !== "function") {
+          return Effect.undefined;
+        }
+        const effect = registry.resolveRevokedThread(bearer);
+        return Effect.isEffect(effect) ? effect : Effect.undefined;
+      }).pipe(Effect.catchCause(() => Effect.undefined));
+      if (revokedThreadId !== undefined) {
+        const denial = yield* roomAccessDenial(revokedThreadId, threadAccessPolicy);
+        if (denial !== undefined) {
+          yield* Effect.logWarning("mcp-gateway.refused", {
+            threadId: revokedThreadId,
+            server: name,
+            reason: denial.reason,
+          });
+          return refuse(403, "room_access_denied", denial.message);
+        }
+      }
       yield* Effect.logWarning("mcp-gateway.refused", { server: name, reason: "credential" });
       return HttpServerResponse.jsonUnsafe(
         {
@@ -144,6 +188,15 @@ const makeHandler = Effect.gen(function* () {
           },
         },
       );
+    }
+    const denial = yield* roomAccessDenial(scope.thread.threadId, threadAccessPolicy);
+    if (denial !== undefined) {
+      yield* Effect.logWarning("mcp-gateway.refused", {
+        threadId: scope.thread.threadId,
+        server: name,
+        reason: denial.reason,
+      });
+      return refuse(403, "room_access_denied", denial.message);
     }
     const route = yield* gateway.upstream(scope, name);
     const allowed =
@@ -227,6 +280,7 @@ const makeHandler = Effect.gen(function* () {
       return (
         current?.thread.providerSessionId === scope.thread.providerSessionId &&
         current.thread.threadId === scope.thread.threadId &&
+        (yield* roomAccessDenial(scope.thread.threadId, threadAccessPolicy)) === undefined &&
         (yield* route.active) &&
         (yield* stillAllowed(scope.thread.threadId, upstream))
       );

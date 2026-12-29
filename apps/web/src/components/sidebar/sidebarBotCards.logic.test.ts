@@ -4,12 +4,13 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
-import { DEFAULT_SIDEBAR_SECTIONS } from "./sidebarSections.logic";
 import {
-  arrangeSidebarBots,
   botDescription,
+  botMemberThreadIds,
   liveThreadSignature,
   parseLiveThreadSignature,
+  rowsWithActive,
+  safeDecodeURIComponent,
   sidebarBotCards,
 } from "./sidebarBotCards.logic";
 
@@ -136,70 +137,6 @@ describe("sidebarBotCards", () => {
   });
 });
 
-describe("arrangeSidebarBots", () => {
-  const cards = sidebarBotCards({
-    bots: ["a", "b", "c", "d", "e"].map(bot),
-    rooms: [room("r", [member("b", "t")])],
-    live: new Map(),
-  });
-  const group = { id: "g", name: "G", members: ["b", "gone"], collapsed: false };
-  const arrange = (sections: Partial<typeof DEFAULT_SIDEBAR_SECTIONS>, bots = cards) =>
-    arrangeSidebarBots({
-      cards: bots,
-      sections: { ...DEFAULT_SIDEBAR_SECTIONS, ...sections },
-      openRoomId: "r",
-    });
-  const ids = (list: ReturnType<typeof arrange>) => [
-    ...list.groups.flatMap(({ shown }) => shown.map((card) => card.botId)),
-    ...list.rest.map((card) => card.botId),
-  ];
-
-  it("names the first drawn row and loses no bot (property)", () => {
-    fc.assert(
-      fc.property(
-        fc.integer({ min: 0, max: cards.length }),
-        fc.boolean(),
-        fc.boolean(),
-        fc.subarray(["a", "b", "c", "d", "e", "gone"]),
-        (count, botShowAll, collapsed, members) => {
-          const list = arrange(
-            {
-              botShowAll,
-              collapsed: collapsed ? ["bots"] : [],
-              botGroups: members.length > 0 ? [{ ...group, members }] : [],
-            },
-            cards.slice(0, count),
-          );
-          const drawn = list.groups.length > 0 ? "group" : list.rest.length > 0 ? "bot" : "empty";
-          expect(list.first).toBe(collapsed ? "header" : drawn);
-          if (!collapsed)
-            expect([...ids(list), ...list.hidden.map((card) => card.botId)].toSorted()).toEqual(
-              cards
-                .slice(0, count)
-                .map((card) => card.botId)
-                .toSorted(),
-            );
-          if (botShowAll) expect(list.hidden).toEqual([]);
-        },
-      ),
-    );
-  });
-
-  it("limits ungrouped bots, ignores gone members and keeps the open room's bot (witness)", () => {
-    const grouped = arrange({ botGroups: [group] });
-    expect([grouped.first, ids(grouped), grouped.hidden.map((card) => card.botId)]).toEqual([
-      "group",
-      ["b", "a", "c", "d"],
-      ["e"],
-    ]);
-    expect(arrange({ botGroups: [{ ...group, members: ["gone"] }] }).first).toBe("bot");
-    expect(
-      ids(arrange({ botGroups: [{ ...group, members: ["a", "b"], collapsed: true }] })),
-    ).toEqual(["b", "c", "d", "e"]);
-    expect(ids(arrange({ collapsed: ["bots"] }))).toEqual(["b"]);
-  });
-});
-
 describe("botDescription", () => {
   it("takes the first prose line of a SOUL.md and skips headings", () => {
     expect(botDescription("# leon\n\n你是负责运维的 **工程师**\n\n## Never")).toBe(
@@ -208,5 +145,78 @@ describe("botDescription", () => {
     expect(botDescription("# only a title\n")).toBe("");
     expect(botDescription("- does `reviews`")).toBe("does reviews");
     expect(botDescription("---\n# leo\n***\nships growth")).toBe("ships growth");
+  });
+
+  it("reads instantiated Bot fields and exposes the primary standalone thread", () => {
+    const cards = sidebarBotCards({
+      bots: [
+        {
+          botId: "bot:1",
+          name: "Scout",
+          baseline: { persona: "# Scout\nKeeps changes minimal" },
+          overrides: {},
+          standaloneThreadId: "thread:standalone",
+        } as never,
+      ],
+      rooms: [room("busy", [member("bot:1", "t-busy")])],
+      live: new Map([["t-busy", "working" as const]]),
+    });
+    expect(cards).toEqual([
+      {
+        botId: "bot:1",
+        name: "Scout",
+        initial: "S",
+        description: "Keeps changes minimal",
+        status: "working",
+        activeCount: 1,
+        roomId: "busy",
+        threadId: "thread:standalone",
+      },
+    ]);
+  });
+
+  it("includes standaloneThreadId in watched threads and live card status", () => {
+    const bots = [
+      {
+        botId: "bot:solo",
+        name: "Solo",
+        baseline: { persona: "Independent helper" },
+        standaloneThreadId: "thread:solo-dm",
+      },
+    ];
+    const watched = botMemberThreadIds([], bots);
+    expect(watched.has("thread:solo-dm")).toBe(true);
+    const live = parseLiveThreadSignature("thread:solo-dm=attention");
+    const cards = sidebarBotCards({ bots, rooms: [], live });
+    expect(cards).toEqual([
+      {
+        botId: "bot:solo",
+        name: "Solo",
+        initial: "S",
+        description: "Independent helper",
+        status: "attention",
+        activeCount: 1,
+        roomId: null,
+        threadId: "thread:solo-dm",
+      },
+    ]);
+  });
+});
+
+describe("rowsWithActive", () => {
+  it("keeps the open row in view without growing the list", () => {
+    const rows = ["a", "b", "c", "d"];
+    expect(rowsWithActive(rows, 3, (row) => row === "d")).toEqual(["a", "b", "d"]);
+    expect(rowsWithActive(rows, 3, (row) => row === "b")).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("safeDecodeURIComponent", () => {
+  it("decodes valid URI segments and falls back to the raw input on malformed escapes", () => {
+    expect(safeDecodeURIComponent("bot%3A1")).toBe("bot:1");
+    expect(safeDecodeURIComponent("%E5%AE%A1%E6%9F%A5%E5%91%98")).toBe("审查员");
+    expect(safeDecodeURIComponent("%ZZ")).toBe("%ZZ");
+    expect(safeDecodeURIComponent("%E0%A4%A")).toBe("%E0%A4%A");
+    expect(safeDecodeURIComponent("room%")).toBe("room%");
   });
 });

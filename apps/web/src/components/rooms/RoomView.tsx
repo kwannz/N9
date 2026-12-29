@@ -1,32 +1,38 @@
 // 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板、停止/恢复与归档/还原/删除；并跳转到成员线程或消息。
-// 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMember 命令；上下文面板自带读写命令。
+// 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMemberInstance 命令；上下文面板自带读写命令。
 // 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
 //         已归档房间只读，只能还原或删除。
 import {
-  roomFolderIds,
+  roomProjectBinding,
   type EnvironmentId,
   type MessageId,
   type ProjectId,
   type RoomId,
   type RoomMember,
-  type RoomMemberId,
+  type RoomMemberInstanceId,
   type RoomTimeline,
   type RoomTimelineItem,
   type ScopedThreadRef,
   type ThreadId,
 } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   mergeRoomTimelineIncrement,
+  roomMemberThreadIds,
   roomMemberThreadState,
+  roomMountedFolders,
+  roomOrchestration,
+  roomThreadOpenable,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
+  type RoomInstanceMember,
   type RoomMemberThreadState,
 } from "@n9tools/client-runtime/state/rooms";
 import type { AsyncResult } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
@@ -34,6 +40,7 @@ import {
   BotIcon,
   FolderIcon,
   HeartPulseIcon,
+  MoreHorizontalIcon,
   PanelRightIcon,
   PlayIcon,
   PlusIcon,
@@ -41,17 +48,19 @@ import {
   Trash2Icon,
   UserIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useClientSettings } from "../../hooks/useSettings";
+import { ROOM_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -61,10 +70,9 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
 import { ImpactFrame } from "../ImpactFrame";
 import { RelativeTime } from "../RelativeTime";
-import { fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
+import { botTemplateEnvironment, fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
-import { BotAdminBadge } from "./BotAdminBadge";
 import { RoomContextPanel } from "./RoomContextPanel";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
 import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
@@ -79,10 +87,16 @@ import {
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
-import { setThreadWorkspaceMode } from "../chat/workspaceModeStore";
 import { RoomComposer } from "./RoomComposer";
+import { setThreadWorkspaceMode } from "../chat/workspaceModeStore";
 
 const HIGHLIGHT_MS = 1_400;
+
+const ALWAYS_ALLOWED = Atom.make(true);
+const permissionAtomFor = (
+  command: { readonly permissionAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean> },
+  environmentId: EnvironmentId,
+) => command.permissionAtom?.(environmentId) ?? ALWAYS_ALLOWED;
 
 /** The cursor pages fetched since the window loaded, with the room state the server sent. */
 interface RoomTimelineTail {
@@ -110,6 +124,15 @@ const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; 
 
 type MemberStatus = "attention" | "working" | "idle" | "stalled" | "crashed";
 
+function groupEngineModeLabel(
+  mode: "free_form" | "moderated" | "round_robin",
+  resolve: ReturnType<typeof useMessages>,
+): string {
+  if (mode === "moderated") return resolve(msg("Moderated"));
+  if (mode === "round_robin") return resolve(msg("Round robin"));
+  return resolve(msg("Free form"));
+}
+
 /** The server's health wins when it reports trouble; otherwise the live thread state is fresher. */
 function memberStatus(
   member: RoomMember,
@@ -127,16 +150,19 @@ export function RoomView(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly onAddMember: () => void;
-  readonly onManageBots?: () => void;
   /** Called once the room is deleted, so the host can move off it. */
   readonly onDeleted: () => void;
   readonly compact?: boolean;
   readonly hostPanelRef?: ScopedThreadRef;
+  /** Opens the context panel focused on this member's settings editor. */
+  readonly openContextForMemberId?: string | null | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const view = useOwnerWindow();
   const navigate = useNavigate();
+  const [roomRootRef, roomCompact] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
+  const compactLayout = props.compact === true || roomCompact;
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
   );
@@ -147,22 +173,49 @@ export function RoomView(props: {
     }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const botsQuery = useEnvironmentQuery(
-    roomEnvironment.bots({ environmentId: props.environmentId, input: {} }),
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
+  const scheduledTasksQuery = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} }),
+    m,
+  );
+  const activeScheduledTaskCount = (scheduledTasksQuery.data?.tasks ?? []).filter(
+    (task) => task.roomId === props.roomId && task.enabled,
+  ).length;
   const stop = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
   const resume = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
   const archive = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
   const unarchive = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
   const deleteRoom = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
-  const removeMember = useAtomCommand(roomEnvironment.removeMember, { reportFailure: false });
+  const removeMemberInstance = useAtomCommand(roomEnvironment.removeMemberInstance, {
+    reportFailure: false,
+  });
   const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
-  // 所有房间写操作共用一个作用域；只读客户端看得到界面，但按钮不可用。
+  // 操作类与成员管理类写操作分别按各自命令的 permissionAtom 门控。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canInstantiate = useAtomValue(
+    permissionAtomFor(roomEnvironment.instantiateMember, props.environmentId),
+  );
+  const canArchive = useAtomValue(permissionAtomFor(roomEnvironment.archive, props.environmentId));
+  const canUnarchive = useAtomValue(
+    permissionAtomFor(roomEnvironment.unarchive, props.environmentId),
+  );
+  const canDeleteRoom = useAtomValue(
+    permissionAtomFor(roomEnvironment.delete, props.environmentId),
+  );
+  const canRemoveMember = useAtomValue(
+    permissionAtomFor(roomEnvironment.removeMemberInstance, props.environmentId),
+  );
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [showIgnored, setShowIgnored] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(
+    () => props.openContextForMemberId !== undefined && props.openContextForMemberId !== null,
+  );
+  const showMemberRoster = props.compact === true;
+  const contextPanelId = useId();
+  const roomHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const [highlight, setHighlight] = useState<{
     readonly messageId: string;
     readonly nonce: number;
@@ -313,22 +366,27 @@ export function RoomView(props: {
     return failure === null;
   };
 
-  const removeMemberNow = async (roomId: RoomId, memberId: RoomMemberId) => {
+  const removeMemberNow = async (roomId: RoomId, instanceId: RoomMemberInstanceId) => {
     await run(() =>
-      removeMember({
+      removeMemberInstance({
         environmentId: props.environmentId,
-        input: { roomId, memberId },
+        input: { roomId, instanceId },
       }),
     );
   };
   const stopNow = async (roomId: RoomId) => {
     await run(() => stop({ environmentId: props.environmentId, input: { roomId } }));
   };
-  const coyote = useCoyoteUndo<RoomCoyoteAction>((action) => {
+  const commitAction = (action: RoomCoyoteAction) => {
     const target = roomCoyoteTarget(action);
     if (target.kind === "stop") void stopNow(target.roomId);
-    else void removeMemberNow(target.roomId, target.memberId);
-  });
+    else void removeMemberNow(target.roomId, target.instanceId);
+  };
+  const coyote = useCoyoteUndo<RoomCoyoteAction>(commitAction);
+  /** Only one action can wait for undo, so a second one flushes the first atomically. */
+  const armAction = (action: RoomCoyoteAction) => {
+    coyote.arm(action, { flushPrevious: true });
+  };
   const discardPendingPinRemoval = useRef<((roomId: RoomId) => (() => void) | null) | null>(null);
   const armedAction = coyote.state.status === "armed" ? coyote.state.action : null;
   const pendingAction = armedAction?.roomId === props.roomId ? armedAction : null;
@@ -375,11 +433,16 @@ export function RoomView(props: {
   }
 
   const archived = room.archivedAt !== null;
-  // The server refuses every room write while archived; only Restore and Delete stay available.
-  const canChange = canOperate && !archived;
+  const legacyRoom = roomProjectBinding(room) !== "project";
+  // The server refuses every room write while archived or unbound legacy; only lifecycle stays.
+  const canChange = canOperate && !archived && !legacyRoom;
   const deleteNow = async () => {
+    const confirmMessage =
+      activeScheduledTaskCount > 0
+        ? gt`Delete ${{ name: room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records, and ${plural({ count: activeScheduledTaskCount }, { one: part`${{ count: activeScheduledTaskCount }} active scheduled task`, other: part`${{ count: activeScheduledTaskCount }} active scheduled tasks` })} targeting this room will be paused.`
+        : gt`Delete ${{ name: room.name }}? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records.`;
     const confirmed = await (requestConfirmDialog(
-      gt`Delete ${{ name: room.name }}? Its timeline is removed for good. Member threads stay as ordinary threads.`,
+      confirmMessage,
       { variant: "destructive" },
       view,
     ) ?? Promise.resolve(false));
@@ -391,20 +454,64 @@ export function RoomView(props: {
     setDeleted(true);
     props.onDeleted();
   };
+  const archiveNow = () => {
+    // Archiving stops the room itself, and an archived room refuses member and pin changes.
+    const dropped = pendingAction !== null ? coyote.undo() : null;
+    const restorePin = discardPendingPinRemoval.current?.(props.roomId) ?? null;
+    void run(() =>
+      archive({
+        environmentId: props.environmentId,
+        input: { roomId: props.roomId },
+      }),
+    ).then((wasArchived) => {
+      // The room stays open, so the dropped actions are still wanted.
+      if (wasArchived) return;
+      if (dropped !== null) coyote.restore(dropped);
+      restorePin?.();
+    });
+  };
   const threadTitle = (threadId: string) =>
     snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
   const folderName = (projectId: ProjectId) =>
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
     m(msg("Unavailable folder"));
-  const folderCount = roomFolderIds(room).length;
-  const adminBotIds = new Set(
-    (botsQuery.data?.bots ?? []).flatMap((bot) => (bot.admin ? [bot.id] : [])),
+  const folderCount = roomMountedFolders(room).length;
+  const projectBinding = roomProjectBinding(room);
+  const boundProject =
+    projectBinding === "project"
+      ? (snapshot?.projects.find((project) => project.id === room.projectId) ?? null)
+      : null;
+  const boundProjectArchived = projectBinding === "project" && boundProject?.archivedAt != null;
+  const templateHeadById = new Map(
+    (templatesQuery.data?.templates ?? [])
+      .filter((template) => template.status === "active")
+      .map((template) => [template.templateId, template.headVersion]),
   );
+  const orchestration = roomOrchestration(room);
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
+  const threadCanOpen = (threadId: string, openable?: boolean | undefined) =>
+    roomThreadOpenable(threadId, room, openable);
   const openThread = (threadId: string) => {
+    if (!threadCanOpen(threadId)) return;
     if (props.hostPanelRef !== undefined) {
       useRightPanelStore.getState().openThread(props.hostPanelRef, threadId as ThreadId);
+      return;
+    }
+    const member = visibleMembers.find(
+      (candidate) =>
+        candidate.kind === "bot" && roomMemberThreadIds(candidate).includes(threadId as ThreadId),
+    );
+    if (member !== undefined) {
+      void navigate({
+        to: "/rooms/$roomId",
+        params: { roomId: props.roomId },
+        search: {
+          env: props.environmentId,
+          member: member.memberId,
+          thread: threadId,
+        },
+      });
       return;
     }
     // The thread may be the one behind this room, or remembered in another mode.
@@ -499,155 +606,212 @@ export function RoomView(props: {
     );
   };
 
+  const actionLabelClass = compactLayout ? "sr-only" : undefined;
+  const replyPolicy =
+    orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
+  const backgroundInert = compactLayout && contextOpen;
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+    <div ref={roomRootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
+        inert={backgroundInert}
         className={
           props.compact
-            ? "flex flex-col gap-1.5 border-b border-border/60 px-3 py-2"
-            : "flex flex-col gap-2 border-b border-border/60 px-4 py-3"
+            ? "flex min-w-0 flex-col gap-1.5 border-b border-border/60 px-3 py-2"
+            : "flex min-w-0 flex-col gap-2 border-b border-border/60 px-4 py-3"
         }
       >
         <div className="flex flex-wrap items-center gap-2">
           <h1
+            ref={roomHeadingRef}
+            tabIndex={-1}
             className={
               props.compact
-                ? "min-w-0 flex-1 truncate font-semibold text-sm"
-                : "min-w-40 flex-1 truncate font-semibold text-lg"
+                ? "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-sm outline-none"
+                : "min-w-24 flex-1 truncate whitespace-nowrap font-semibold text-lg outline-none"
             }
           >
             {room.name}
           </h1>
-          <Button
-            size="compact"
-            variant="outline"
-            aria-label={gt`Folders`}
-            onClick={() => setContextOpen(true)}
-          >
-            <FolderIcon aria-hidden />
-            <span className={props.compact ? "sr-only" : undefined}>
-              <T>Folders</T>
-            </span>
-            <span className="text-muted-foreground tabular-nums">{folderCount}</span>
-          </Button>
-          <Button
-            size="compact"
-            variant={contextOpen ? "secondary" : "outline"}
-            aria-expanded={contextOpen}
-            onClick={() => setContextOpen((open) => !open)}
-          >
-            <PanelRightIcon aria-hidden />
-            <T>Context</T>
-          </Button>
-          {props.onManageBots === undefined ? null : (
-            <Button size="compact" variant="outline" onClick={props.onManageBots}>
-              <BotIcon aria-hidden />
-              <T>Manage bots</T>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="compact"
+              variant="outline"
+              aria-expanded={contextOpen}
+              aria-controls={contextOpen ? contextPanelId : undefined}
+              aria-label={gt`Folders`}
+              title={gt`Folders`}
+              onClick={() => setContextOpen(true)}
+            >
+              <FolderIcon aria-hidden />
+              <span className={actionLabelClass}>
+                <T>Folders</T>
+              </span>
+              <span className="text-muted-foreground tabular-nums">{folderCount}</span>
             </Button>
-          )}
-          {archived ? (
-            <>
-              <Button
-                size="compact"
-                disabled={!canOperate}
-                onClick={() =>
-                  void run(() =>
-                    unarchive({
-                      environmentId: props.environmentId,
-                      input: { roomId: props.roomId },
-                    }),
-                  )
-                }
-              >
-                <ArchiveRestoreIcon aria-hidden />
-                <T context="verb, bring an archived room back">Restore</T>
-              </Button>
-              <Button
-                size="compact"
-                variant="destructive-outline"
-                disabled={!canOperate}
-                onClick={() => void deleteNow()}
-              >
-                <Trash2Icon aria-hidden />
-                <T>Delete</T>
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                size="compact"
-                variant="outline"
-                disabled={!canOperate}
-                onClick={props.onAddMember}
-              >
-                <PlusIcon aria-hidden />
-                <T>Add member</T>
-              </Button>
-              {state.paused ? (
+            <Button
+              size="compact"
+              variant={contextOpen ? "secondary" : "outline"}
+              aria-expanded={contextOpen}
+              aria-controls={contextOpen ? contextPanelId : undefined}
+              aria-label={gt`Context`}
+              title={gt`Context`}
+              onClick={() => setContextOpen((open) => !open)}
+            >
+              <PanelRightIcon aria-hidden />
+              <span className={actionLabelClass}>
+                <T>Context</T>
+              </span>
+            </Button>
+            {archived ? (
+              <>
                 <Button
                   size="compact"
-                  disabled={!canOperate}
+                  disabled={!canUnarchive}
+                  aria-label={gt`Restore`}
+                  title={gt`Restore`}
                   onClick={() =>
                     void run(() =>
-                      resume({
+                      unarchive({
                         environmentId: props.environmentId,
                         input: { roomId: props.roomId },
                       }),
                     )
                   }
                 >
-                  <PlayIcon aria-hidden />
-                  <T>Resume</T>
+                  <ArchiveRestoreIcon aria-hidden />
+                  <span className={actionLabelClass}>
+                    <T context="verb, bring an archived room back">Restore</T>
+                  </span>
                 </Button>
-              ) : (
                 <Button
                   size="compact"
-                  variant="outline"
-                  disabled={!canOperate || stopPending}
-                  onClick={() => coyote.arm({ kind: "stop", roomId: props.roomId })}
+                  variant="destructive-outline"
+                  disabled={!canDeleteRoom}
+                  aria-label={gt`Delete`}
+                  title={gt`Delete`}
+                  onClick={() => void deleteNow()}
                 >
-                  <SquareIcon aria-hidden />
-                  <T>Stop</T>
+                  <Trash2Icon aria-hidden />
+                  <span className={actionLabelClass}>
+                    <T>Delete</T>
+                  </span>
                 </Button>
-              )}
-              <Button
-                size="compact"
-                variant="outline"
-                aria-label={gt`Archive room`}
-                disabled={!canOperate}
-                onClick={() => {
-                  // Archiving stops the room itself, and an archived room refuses member and pin changes.
-                  const dropped = pendingAction !== null ? coyote.undo() : null;
-                  const restorePin = discardPendingPinRemoval.current?.(props.roomId) ?? null;
-                  void run(() =>
-                    archive({
-                      environmentId: props.environmentId,
-                      input: { roomId: props.roomId },
-                    }),
-                  ).then((archived) => {
-                    // The room stays open, so the dropped actions are still wanted.
-                    if (archived) return;
-                    if (dropped !== null) coyote.restore(dropped);
-                    restorePin?.();
-                  });
-                }}
-              >
-                <ArchiveIcon aria-hidden />
-                <span className={props.compact ? "sr-only" : undefined}>
-                  <T>Archive</T>
-                </span>
-              </Button>
-            </>
-          )}
+              </>
+            ) : (
+              <>
+                {!legacyRoom ? (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={!canInstantiate}
+                    aria-label={gt`Add member`}
+                    title={gt`Add member`}
+                    onClick={props.onAddMember}
+                  >
+                    <PlusIcon aria-hidden />
+                    <span className={actionLabelClass}>
+                      <T>Add member</T>
+                    </span>
+                  </Button>
+                ) : null}
+                {state.paused ? (
+                  <Button
+                    size="compact"
+                    disabled={!canOperate || legacyRoom}
+                    aria-label={gt`Resume`}
+                    title={gt`Resume`}
+                    onClick={() =>
+                      void run(() =>
+                        resume({
+                          environmentId: props.environmentId,
+                          input: { roomId: props.roomId },
+                        }),
+                      )
+                    }
+                  >
+                    <PlayIcon aria-hidden />
+                    <span className={actionLabelClass}>
+                      <T>Resume</T>
+                    </span>
+                  </Button>
+                ) : (
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    disabled={!canOperate || stopPending}
+                    aria-label={gt`Stop`}
+                    title={gt`Stop`}
+                    onClick={() => armAction({ kind: "stop", roomId: props.roomId })}
+                  >
+                    <SquareIcon aria-hidden />
+                    <span className={actionLabelClass}>
+                      <T>Stop</T>
+                    </span>
+                  </Button>
+                )}
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="compact"
+                        variant="outline"
+                        aria-label={gt`More room actions`}
+                        title={gt`More room actions`}
+                        disabled={!canArchive && !canDeleteRoom}
+                      />
+                    }
+                  >
+                    <MoreHorizontalIcon aria-hidden />
+                    <span className="sr-only">
+                      <T>More room actions</T>
+                    </span>
+                  </MenuTrigger>
+                  <MenuPopup align="end">
+                    <MenuItem disabled={!canArchive} onClick={archiveNow}>
+                      <ArchiveIcon aria-hidden />
+                      <T>Archive</T>
+                    </MenuItem>
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!canDeleteRoom}
+                      onClick={() => void deleteNow()}
+                    >
+                      <Trash2Icon aria-hidden />
+                      <T>Delete permanently</T>
+                    </MenuItem>
+                  </MenuPopup>
+                </Menu>
+              </>
+            )}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <span>
-            {room.replyPolicy === "mentions" ? (
-              <T>Only @-mentioned bots reply</T>
-            ) : (
-              <T>Every bot member replies</T>
-            )}
-          </span>
+          {orchestration.mode === "router" ? (
+            <span>
+              <T>Router</T> ·{" "}
+              {orchestration.replyPolicy === "mentions" ? (
+                <T>Only @-mentioned bots reply</T>
+              ) : (
+                <T>Every bot member replies</T>
+              )}
+            </span>
+          ) : (
+            <>
+              <span>
+                <T>Group engine</T> · {groupEngineModeLabel(orchestration.engineMode, m)}
+              </span>
+              <span>
+                {orchestration.moderatorInstanceId === null
+                  ? m(msg("No moderator"))
+                  : m(
+                      msg`Moderator: ${{ name: members.find((member) => member.instanceId === orchestration.moderatorInstanceId)?.name ?? orchestration.moderatorInstanceId }}`,
+                    )}
+              </span>
+              <span>
+                {m(msg`Max turns per round: ${{ count: orchestration.maxTurnsPerRound }}`)}
+              </span>
+            </>
+          )}
           <span>
             {m(msg`Handoffs ${{ count: state.handoffCount }} of ${{ limit: state.handoffLimit }}`)}
           </span>
@@ -662,49 +826,104 @@ export function RoomView(props: {
               <T>Active</T>
             )}
           </span>
+          {projectBinding === "project" ? (
+            <span
+              data-room-project={room.projectId}
+              className={
+                boundProjectArchived
+                  ? "rounded-full bg-warning/15 px-1.5 py-0.5 text-warning-foreground"
+                  : undefined
+              }
+            >
+              {boundProject?.title ?? m(msg("Unavailable project"))}
+              {boundProjectArchived ? (
+                <>
+                  {" · "}
+                  <T>Project archived</T>
+                </>
+              ) : null}
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-room-legacy
+              className="cursor-pointer rounded-full bg-muted px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
+              onClick={() => setContextOpen(true)}
+            >
+              <T>Legacy room · bind to a project</T>
+            </button>
+          )}
         </div>
-        <ul
-          aria-label={gt`Room members`}
-          className={props.compact ? "flex flex-wrap gap-1" : "flex flex-wrap gap-1.5"}
-        >
-          {visibleMembers.map((member) => (
-            <li key={member.memberId}>
-              <MemberChip
-                member={member}
-                admin={member.botId !== null && adminBotIds.has(member.botId)}
-                currentFolder={
-                  folderCount > 1 && member.kind === "bot"
-                    ? folderName(roomMemberCurrentFolder(member, room))
-                    : null
-                }
-                folderThreads={member.threads.map((thread) => ({
+        {showMemberRoster ? (
+          <ul
+            aria-label={gt`Room members`}
+            className={
+              props.compact
+                ? "flex min-w-0 flex-nowrap gap-1 overflow-x-auto pb-0.5"
+                : "flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto pb-0.5"
+            }
+          >
+            {visibleMembers.map((member) => {
+              const folderThreads = member.threads
+                .filter((thread) => threadCanOpen(thread.threadId))
+                .map((thread) => ({
                   threadId: thread.threadId,
                   folder: folderName(thread.projectId),
-                }))}
-                onOpenFolderThread={openThread}
-                threadTitle={threadTitle(member.threadId)}
-                threadState={roomMemberThreadState(snapshot, member)}
-                currentHost={
-                  props.compact === true &&
-                  props.hostPanelRef !== undefined &&
-                  member.threadId === props.hostPanelRef.threadId
-                }
-                onOpenThread={() => openThread(member.threadId)}
-                onRemove={
-                  member.kind === "bot" && canChange
-                    ? () =>
-                        coyote.arm({
-                          kind: "removeMember",
-                          roomId: props.roomId,
-                          memberId: member.memberId,
-                          name: member.name,
-                        })
-                    : null
-                }
-              />
-            </li>
-          ))}
-        </ul>
+                }));
+              const primaryThreadId = threadCanOpen(member.threadId)
+                ? member.threadId
+                : (folderThreads[0]?.threadId ?? null);
+              const instanceId = member.instanceId;
+              return (
+                <li key={member.memberId} className="shrink-0">
+                  <MemberChip
+                    member={member}
+                    pinnedVersion={member.pinnedVersion}
+                    updateAvailable={
+                      (member.sourceBotId ?? null) === null &&
+                      member.templateId !== undefined &&
+                      member.pinnedVersion !== undefined &&
+                      (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
+                    }
+                    currentFolder={
+                      folderCount > 1 && member.kind === "bot"
+                        ? folderName(roomMemberCurrentFolder(member, room))
+                        : null
+                    }
+                    folderThreads={folderThreads}
+                    onOpenFolderThread={openThread}
+                    threadTitle={primaryThreadId === null ? null : threadTitle(primaryThreadId)}
+                    threadState={roomMemberThreadState(snapshot, member)}
+                    currentHost={
+                      props.compact === true &&
+                      props.hostPanelRef !== undefined &&
+                      member.threadId === props.hostPanelRef.threadId
+                    }
+                    onOpenThread={
+                      primaryThreadId === null ? null : () => openThread(primaryThreadId)
+                    }
+                    onRemove={
+                      member.kind === "bot" &&
+                      canRemoveMember &&
+                      !archived &&
+                      !legacyRoom &&
+                      instanceId !== undefined
+                        ? () =>
+                            armAction({
+                              kind: "removeMember",
+                              roomId: props.roomId,
+                              memberId: member.memberId,
+                              instanceId,
+                              name: member.name,
+                            })
+                        : null
+                    }
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
         {pendingAction === null ? null : (
           <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
             {pendingAction.kind === "stop" ? (
@@ -725,8 +944,15 @@ export function RoomView(props: {
           </p>
         )}
       </div>
-      <div className="flex min-h-0 flex-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div
+          inert={backgroundInert}
+          className={
+            compactLayout
+              ? "flex min-h-0 min-w-0 flex-1 flex-col"
+              : "flex min-h-0 min-w-80 flex-1 flex-col"
+          }
+        >
           <div
             ref={scrollRef}
             className={
@@ -761,6 +987,7 @@ export function RoomView(props: {
                   canAccept={
                     canChange && (item.type !== "proposal" || item.delivery.epoch === state.epoch)
                   }
+                  canOpenThread={threadCanOpen}
                   onOpenThread={openThread}
                   onAccept={(deliveryId) => void accept(deliveryId)}
                   onIgnore={(deliveryId) =>
@@ -788,8 +1015,11 @@ export function RoomView(props: {
             environmentId={props.environmentId}
             roomId={props.roomId}
             members={visibleMembers}
+            routingMode={orchestration.mode}
+            replyPolicy={replyPolicy}
             paused={state.paused}
             archived={archived}
+            legacy={legacyRoom}
             canPost={canChange}
             onPostStart={startPost}
             onPostFailed={failPost}
@@ -797,8 +1027,10 @@ export function RoomView(props: {
           />
         </div>
         {contextOpen ? (
-          props.compact ? (
+          compactLayout ? (
             <div
+              data-room-context-overlay=""
+              role="presentation"
               className="absolute inset-0 z-20 flex justify-end bg-background/40"
               onClick={() => setContextOpen(false)}
             >
@@ -807,32 +1039,75 @@ export function RoomView(props: {
                 onClick={(event) => event.stopPropagation()}
               >
                 <RoomContextPanel
+                  id={contextPanelId}
                   environmentId={props.environmentId}
                   roomId={props.roomId}
                   room={room}
                   members={visibleMembers}
                   items={items}
-                  canEdit={canChange}
+                  canEdit={!archived}
                   discardPendingPinRemoval={discardPendingPinRemoval}
                   compact
+                  fallbackFocusRef={roomHeadingRef}
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
                   onOpenThread={openThread}
+                  onOpenMemberSession={(memberId) =>
+                    void navigate({
+                      to: "/rooms/$roomId",
+                      params: { roomId: props.roomId },
+                      search: { env: props.environmentId, member: memberId },
+                    })
+                  }
+                  onRemoveMember={
+                    canRemoveMember && !archived && !legacyRoom
+                      ? (member: RoomInstanceMember) =>
+                          armAction({
+                            kind: "removeMember",
+                            roomId: props.roomId,
+                            memberId: member.memberId,
+                            instanceId: member.instanceId,
+                            name: member.name,
+                          })
+                      : undefined
+                  }
+                  focusMemberId={props.openContextForMemberId}
                 />
               </div>
             </div>
           ) : (
             <RoomContextPanel
+              id={contextPanelId}
               environmentId={props.environmentId}
               roomId={props.roomId}
               room={room}
               members={visibleMembers}
               items={items}
-              canEdit={canChange}
+              canEdit={!archived}
               discardPendingPinRemoval={discardPendingPinRemoval}
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
               onOpenThread={openThread}
+              onOpenMemberSession={(memberId) =>
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: { env: props.environmentId, member: memberId },
+                })
+              }
+              onRemoveMember={
+                canRemoveMember && !archived && !legacyRoom
+                  ? (member: RoomInstanceMember) =>
+                      armAction({
+                        kind: "removeMember",
+                        roomId: props.roomId,
+                        memberId: member.memberId,
+                        instanceId: member.instanceId,
+                        name: member.name,
+                      })
+                  : undefined
+              }
+              focusMemberId={props.openContextForMemberId}
             />
           )
         ) : null}
@@ -843,7 +1118,8 @@ export function RoomView(props: {
 
 function MemberChip(props: {
   readonly member: RoomMember;
-  readonly admin: boolean;
+  readonly pinnedVersion: number | undefined;
+  readonly updateAvailable: boolean;
   /** The folder the bot works in now; null when the room has a single folder. */
   readonly currentFolder: string | null;
   readonly folderThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly folder: string }>;
@@ -851,7 +1127,7 @@ function MemberChip(props: {
   readonly threadTitle: string | null;
   readonly threadState: RoomMemberThreadState | null;
   readonly currentHost?: boolean;
-  readonly onOpenThread: () => void;
+  readonly onOpenThread: (() => void) | null;
   readonly onRemove: (() => void) | null;
 }) {
   const gt = useGT();
@@ -885,7 +1161,16 @@ function MemberChip(props: {
         <UserIcon className="size-3 shrink-0" aria-hidden />
       )}
       <span className="truncate font-medium">{props.member.name}</span>
-      {props.admin ? <BotAdminBadge /> : null}
+      {props.pinnedVersion === undefined ? null : (
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+          {`v${props.pinnedVersion}`}
+        </span>
+      )}
+      {props.updateAvailable ? (
+        <span className="shrink-0 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs text-info-foreground">
+          <T>Update available</T>
+        </span>
+      ) : null}
       {props.currentFolder === null ? null : (
         <span className="inline-flex max-w-32 shrink-0 items-center gap-0.5 text-muted-foreground">
           <FolderIcon className="size-3 shrink-0" aria-hidden />
@@ -941,7 +1226,7 @@ function MemberChip(props: {
     return (
       <span
         aria-current="true"
-        className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs"
+        className="inline-flex max-w-64 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs"
       >
         <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
         <span className="shrink-0 text-muted-foreground">
@@ -951,15 +1236,19 @@ function MemberChip(props: {
     );
   }
   return (
-    <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
-      <button
-        type="button"
-        className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
-        aria-label={gt`Open member thread`}
-        onClick={props.onOpenThread}
-      >
-        {label}
-      </button>
+    <span className="inline-flex max-w-64 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
+      {props.onOpenThread === null ? (
+        <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
+      ) : (
+        <button
+          type="button"
+          className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
+          aria-label={gt`Open member thread`}
+          onClick={props.onOpenThread}
+        >
+          {label}
+        </button>
+      )}
       {props.folderThreads.length > 1 ? (
         <Menu>
           <MenuTrigger
@@ -980,7 +1269,7 @@ function MemberChip(props: {
             ))}
           </MenuPopup>
         </Menu>
-      ) : (
+      ) : props.onOpenThread === null ? null : (
         <button
           type="button"
           className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
@@ -1012,6 +1301,7 @@ function TimelineRow(props: {
   readonly impactNonce: number;
   readonly canAccept: boolean;
   readonly memberName: (memberId: string) => string;
+  readonly canOpenThread: (threadId: string, openable?: boolean | undefined) => boolean;
   readonly onOpenThread: (threadId: string) => void;
   readonly onAccept: (deliveryId: MessageId) => void;
   readonly onIgnore: (deliveryId: MessageId) => void;
@@ -1106,14 +1396,16 @@ function TimelineRow(props: {
         )}
         <span className="font-medium text-foreground">{item.author.name}</span>
         <RelativeTime timestamp={item.createdAt} />
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
-          onClick={() => props.onOpenThread(item.threadId)}
-        >
-          <T>Open thread</T>
-          <ArrowUpRightIcon className="size-3" aria-hidden />
-        </button>
+        {props.canOpenThread(item.threadId, item.openable) ? (
+          <button
+            type="button"
+            className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
+            onClick={() => props.onOpenThread(item.threadId)}
+          >
+            <T>Open thread</T>
+            <ArrowUpRightIcon className="size-3" aria-hidden />
+          </button>
+        ) : null}
         <span className="sr-only">{gt`Room timeline message`}</span>
       </div>
       <p

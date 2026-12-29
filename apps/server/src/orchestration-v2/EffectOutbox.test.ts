@@ -8,6 +8,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RoomId,
   RunId,
   ThreadId,
 } from "@n9tools/contracts";
@@ -23,6 +24,12 @@ import * as fc from "fast-check";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import {
+  captureThreadStopFence,
+  persistThreadStopIntent,
+  roomStopEffectId,
+  stopFenceMatches,
+} from "../rooms/RoomStop.ts";
 
 const makeOutboxLayer = () => EffectOutbox.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 
@@ -362,6 +369,340 @@ it.effect("enqueue deduplicates by effect id and claim respects lease ownership"
       assert.isTrue(yield* outbox.succeed({ effectId: claimed.value.id, workerId: "slot-a" }));
     }
   }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect("thread.stop fence matching ignores room bumps and rejects newer runs or sessions", () =>
+  Effect.sync(() => {
+    const threadId = ThreadId.make("thread:fence");
+    const roomId = RoomId.make("room:fence");
+    const fence = captureThreadStopFence({
+      threadId,
+      records: {
+        runs: [
+          {
+            id: RunId.make("run:new"),
+            ordinal: 2,
+            status: "running",
+            providerThreadId: "pt:1",
+          },
+        ],
+        providerThreads: [{ id: "pt:1", providerSessionId: ProviderSessionId.make("s:1") }],
+        providerTurns: [{ id: ProviderTurnId.make("turn:new"), status: "running", ordinal: 1 }],
+      },
+      roomId,
+      epoch: 3,
+      routeGeneration: 7,
+    });
+    assert.deepEqual(fence, {
+      threadId,
+      roomId,
+      runId: RunId.make("run:new"),
+      executedRunId: RunId.make("run:new"),
+      providerTurnId: ProviderTurnId.make("turn:new"),
+      providerSessionId: ProviderSessionId.make("s:1"),
+      epoch: 3,
+      routeGeneration: 7,
+    });
+    assert.isTrue(
+      stopFenceMatches(fence, {
+        room: { roomFound: true, roomEpoch: 3, roomRouteGeneration: 7 },
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          latestExecutedRunId: RunId.make("run:new"),
+          runningProviderTurnId: ProviderTurnId.make("turn:new"),
+          providerSessionId: ProviderSessionId.make("s:1"),
+        },
+      }),
+    );
+    // Unrelated room epoch/routeGeneration bumps do not supersede a continuing run.
+    assert.isTrue(
+      stopFenceMatches(fence, {
+        room: { roomFound: true, roomEpoch: 4, roomRouteGeneration: 8 },
+        thread: { activeRunId: RunId.make("run:new") },
+      }),
+    );
+    assert.isFalse(
+      stopFenceMatches(fence, {
+        thread: { activeRunId: RunId.make("run:newer") },
+      }),
+    );
+    assert.isFalse(
+      stopFenceMatches(fence, {
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          providerSessionId: ProviderSessionId.make("s:2"),
+        },
+      }),
+    );
+    assert.isFalse(stopFenceMatches(fence, {}));
+    assert.isTrue(
+      stopFenceMatches(fence, {
+        room: { roomFound: false },
+        thread: {
+          activeRunId: RunId.make("run:new"),
+          runningProviderTurnId: ProviderTurnId.make("turn:new"),
+        },
+      }),
+    );
+  }),
+);
+
+it.effect("thread.stop intent persists fence fields through EffectOutbox", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:fence:outbox");
+    const roomId = RoomId.make("room:fence:outbox");
+    const fence = {
+      threadId,
+      runId: RunId.make("run:fence:outbox"),
+      providerTurnId: ProviderTurnId.make("turn:fence:outbox"),
+      providerSessionId: ProviderSessionId.make("session:fence:outbox"),
+      roomId,
+      epoch: 2,
+      routeGeneration: 9,
+    } as const;
+    const effectId = yield* persistThreadStopIntent(sql, fence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    assert.equal(effectId, roomStopEffectId(fence));
+    const stored = yield* outbox.get(effectId);
+    assert.isTrue(Option.isSome(stored));
+    if (Option.isSome(stored)) {
+      assert.deepEqual(stored.value.request, {
+        type: "thread.stop",
+        runId: fence.runId,
+        providerTurnId: fence.providerTurnId,
+        providerSessionId: fence.providerSessionId,
+        roomId,
+        epoch: 2,
+        routeGeneration: 9,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
+    }
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect("thread.stop intent round-trips queuedRunIds and captureUnknown fences", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:fence:outbox-queued");
+    const roomId = RoomId.make("room:fence:outbox-queued");
+    const queuedRunIds = [RunId.make("run:queued:1"), RunId.make("run:queued:2")] as const;
+    const executedRunId = RunId.make("run:executed:1");
+    const queuedFence = {
+      threadId,
+      runId: RunId.make("run:active:1"),
+      executedRunId,
+      queuedRunIds,
+      roomId,
+      epoch: 4,
+      routeGeneration: 11,
+    } as const;
+    const queuedEffectId = yield* persistThreadStopIntent(sql, queuedFence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    const queuedStored = yield* outbox.get(queuedEffectId);
+    assert.isTrue(Option.isSome(queuedStored));
+    if (Option.isSome(queuedStored)) {
+      assert.deepEqual(queuedStored.value.request, {
+        type: "thread.stop",
+        runId: queuedFence.runId,
+        executedRunId,
+        queuedRunIds: [...queuedRunIds],
+        roomId,
+        epoch: 4,
+        routeGeneration: 11,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
+    }
+
+    const unknownFence = {
+      threadId: ThreadId.make("thread:fence:outbox-unknown"),
+      captureUnknown: true,
+      roomId,
+      epoch: 5,
+      routeGeneration: 12,
+    } as const;
+    const unknownEffectId = yield* persistThreadStopIntent(sql, unknownFence, {
+      stopDelegatedTasks: true,
+      reason: "Room stopped",
+    });
+    const unknownStored = yield* outbox.get(unknownEffectId);
+    assert.isTrue(Option.isSome(unknownStored));
+    if (Option.isSome(unknownStored)) {
+      assert.deepEqual(unknownStored.value.request, {
+        type: "thread.stop",
+        captureUnknown: true,
+        roomId,
+        epoch: 5,
+        routeGeneration: 12,
+        stopDelegatedTasks: true,
+        reason: "Room stopped",
+      });
+    }
+  }).pipe(Effect.provide(makeOutboxLayer())),
+);
+
+it.effect(
+  "stop fence matches still-queued captured runs and rejects captureUnknown from a newer room epoch",
+  () =>
+    Effect.sync(() => {
+      const threadId = ThreadId.make("thread:fence:queued");
+      const roomId = RoomId.make("room:fence:queued");
+      const activeRunId = RunId.make("run:fence:active");
+      const queuedRunId = RunId.make("run:fence:queued");
+      const fence = {
+        threadId,
+        runId: activeRunId,
+        queuedRunIds: [queuedRunId],
+        roomId,
+        epoch: 1,
+        routeGeneration: 1,
+      } as const;
+      // A legacy fence without executedRunId still matches its captured active run after it ends.
+      assert.isTrue(
+        stopFenceMatches(fence, {
+          thread: { latestExecutedRunId: activeRunId },
+        }),
+      );
+      // An unrelated newer active run R2 supersedes the old fence even while old Q1 is queued.
+      assert.isFalse(
+        stopFenceMatches(fence, {
+          thread: { activeRunId: RunId.make("run:fence:other"), queuedRunIds: [queuedRunId] },
+        }),
+      );
+      const executedRun = RunId.make("run:fence:executed");
+      const doneFence = captureThreadStopFence({
+        threadId,
+        records: {
+          runs: [
+            { id: executedRun, ordinal: 1, status: "completed" },
+            { id: queuedRunId, ordinal: 2, status: "queued" },
+          ],
+          providerThreads: [],
+          providerTurns: [],
+        },
+      });
+      assert.equal(doneFence.executedRunId, executedRun);
+      assert.equal(doneFence.runId, queuedRunId);
+      assert.deepEqual(doneFence.queuedRunIds, [queuedRunId]);
+      assert.isTrue(
+        stopFenceMatches(doneFence, {
+          thread: { latestExecutedRunId: executedRun },
+        }),
+      );
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            activeRunId: RunId.make("run:fence:other"),
+            latestExecutedRunId: RunId.make("run:fence:other"),
+            queuedRunIds: [queuedRunId],
+          },
+        }),
+      );
+      // Held queued Q1 is excluded from the live snapshot's queuedRunIds.
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            activeRunId: RunId.make("run:fence:other"),
+            latestExecutedRunId: RunId.make("run:fence:other"),
+          },
+        }),
+      );
+      const unknown = {
+        threadId,
+        captureUnknown: true,
+        roomId,
+        epoch: 2,
+        routeGeneration: 1,
+      } as const;
+      assert.isTrue(
+        stopFenceMatches(unknown, {
+          room: { roomFound: true, roomEpoch: 2, roomRouteGeneration: 1 },
+          thread: { activeRunId },
+        }),
+      );
+      assert.isFalse(
+        stopFenceMatches(unknown, {
+          room: { roomFound: true, roomEpoch: 3, roomRouteGeneration: 1 },
+          thread: { activeRunId },
+        }),
+      );
+      assert.isTrue(
+        stopFenceMatches(unknown, {
+          room: { roomFound: false },
+          thread: { activeRunId },
+        }),
+      );
+    }),
+);
+
+it.effect(
+  "stop fence matches promoted queued completion, rejects new queued work, and keys on executedRunId",
+  () =>
+    Effect.sync(() => {
+      const threadId = ThreadId.make("thread:fence:r7");
+      const run0 = RunId.make("run:fence:r7:0");
+      const run1 = RunId.make("run:fence:r7:1");
+      const queuedFence = {
+        threadId,
+        runId: run0,
+        executedRunId: run0,
+        providerTurnId: ProviderTurnId.make("turn:fence:r7:old"),
+        providerSessionId: ProviderSessionId.make("session:fence:r7:old"),
+        queuedRunIds: [run1],
+      } as const;
+      // Captured active R0 + queued Q1; after Q1 is promoted and finishes, its new
+      // provider session must not veto the captured queued run.
+      assert.isTrue(
+        stopFenceMatches(queuedFence, {
+          thread: {
+            latestExecutedRunId: run1,
+            providerSessionId: ProviderSessionId.make("session:fence:r7:new"),
+          },
+        }),
+      );
+      // A stale fence does not match newer queued work it never captured.
+      const doneFence = {
+        threadId,
+        runId: run0,
+        executedRunId: run0,
+      } as const;
+      assert.isFalse(
+        stopFenceMatches(doneFence, {
+          thread: {
+            latestExecutedRunId: run0,
+            queuedRunIds: [RunId.make("run:fence:r7:new-queued")],
+          },
+        }),
+      );
+      // A run cancelled before starting never counts as executed.
+      const cancelledFence = captureThreadStopFence({
+        threadId,
+        records: {
+          runs: [
+            { id: run0, ordinal: 1, status: "completed", startedAt: "2026-01-01T00:00:00.000Z" },
+            { id: run1, ordinal: 2, status: "cancelled", startedAt: null },
+          ],
+          providerThreads: [],
+          providerTurns: [],
+        },
+      });
+      assert.equal(cancelledFence.runId, run0);
+      assert.equal(cancelledFence.executedRunId, run0);
+      assert.isUndefined(cancelledFence.queuedRunIds);
+      // Distinct executedRunId fences must not collide on effect_id.
+      assert.notEqual(
+        roomStopEffectId({ threadId, runId: run0, executedRunId: run0 }),
+        roomStopEffectId({ threadId, runId: run0, executedRunId: run1 }),
+      );
+    }),
 );
 
 it.effect("a clock that steps back does not hold back work that was already due", () =>

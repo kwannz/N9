@@ -9,6 +9,7 @@ import {
   getProviderOptionDescriptors,
   readCustomModelEntries,
   modelSelectionsEqual,
+  modelSupportsTextGeneration,
   pickModelSelection,
   withImplicitFastModeDefault,
 } from "./model.ts";
@@ -31,6 +32,20 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
       type: "boolean",
     },
   ],
+});
+
+describe("modelSupportsTextGeneration", () => {
+  it("honors explicit capability flags and rejects image/non-text slugs by default", () => {
+    expect(modelSupportsTextGeneration({ slug: "gpt-image-1" })).toBe(false);
+    expect(modelSupportsTextGeneration({ slug: "text-embedding-3" })).toBe(false);
+    expect(modelSupportsTextGeneration({ slug: "gemini-2.5-audio-video" })).toBe(true);
+    expect(modelSupportsTextGeneration({ slug: "gpt-image-1", supportsTextGeneration: true })).toBe(
+      true,
+    );
+    expect(
+      modelSupportsTextGeneration({ slug: "deepseek-chat", supportsTextGeneration: false }),
+    ).toBe(false);
+  });
 });
 
 describe("descriptor helpers", () => {

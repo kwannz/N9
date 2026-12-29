@@ -6,17 +6,25 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@n9tools/client-runtime/errors";
 import {
+  clearRoomEmptyMentionNotice,
+  initialRoomEmptyMentionNoticeState,
   mergeRoomTimelineIncrement,
   partitionArchivedRooms,
   roomTimelineAfterSequence,
   roomTimelineItemIdentity,
   roomTimelineSignature,
+  roomMountedFolders,
+  roomEmptyMentionNoticeVisible,
+  roomNoticeContextKey,
+  roomOrchestration,
+  roomPostWokeNobody,
   shouldRefreshRoomTimeline,
+  showRoomEmptyMentionNotice,
+  syncRoomEmptyMentionNoticeContext,
 } from "@n9tools/client-runtime/state/rooms";
 import { runAtomCommand } from "@n9tools/client-runtime/state/runtime";
 import {
   MessageId,
-  roomFolderIds,
   type EnvironmentId,
   type RoomId,
   type RoomSummary,
@@ -47,7 +55,16 @@ import { NewRoomForm } from "./NewRoomForm.tsx";
 import { RoomContextReadOnly } from "./RoomContextReadOnly.tsx";
 import { RoomFolders } from "./RoomFolders.tsx";
 import { roomContextEnvironment, roomEnvironment, roomTimelineIncrement } from "./roomAtoms.ts";
-import { memberCurrentFolder, roomFolderRows } from "./roomContext.logic.ts";
+import {
+  memberCurrentFolder,
+  openableMemberThreads,
+  primaryMemberThreadId,
+  roomFolderRows,
+  roomMetadataWritable,
+  roomThreadOpenableFor,
+  roomWriteState,
+  timelineAuthorOpenable,
+} from "./roomContext.logic.ts";
 import {
   handoffFoldSummary,
   handoffLines,
@@ -403,6 +420,9 @@ function RoomTimelineScreen(props: {
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(props.initialError);
+  const [emptyMentionNotice, setEmptyMentionNotice] = useState(() =>
+    initialRoomEmptyMentionNoticeState(""),
+  );
 
   const timelineAtom = roomEnvironment.timeline({
     environmentId: props.environmentId,
@@ -419,13 +439,11 @@ function RoomTimelineScreen(props: {
   const refreshTimeline = useAtomRefresh(timelineAtom);
   const refreshContext = useAtomRefresh(contextAtom);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const bots =
-    AsyncResult.getOrElse(
-      useAtomValue(roomEnvironment.bots({ environmentId: props.environmentId, input: {} })),
-      () => null,
-    )?.bots ?? [];
-  // 房间的所有写操作共用一个作用域；只读客户端看得到界面，但按钮与输入框全部关闭。
+  // 操作类与成员管理类写操作分别按各自命令的 permissionAtom 门控。
   const canOperate = useAtomValue(roomEnvironment.postMessage.permissionAtom(props.environmentId));
+  const canRemoveMember = useAtomValue(
+    roomEnvironment.removeMember.permissionAtom(props.environmentId),
+  );
   const canEditPins = useAtomValue(
     roomContextEnvironment.removePin.permissionAtom(props.environmentId),
   );
@@ -456,7 +474,27 @@ function RoomTimelineScreen(props: {
   const signature = roomTimelineSignature(snapshot, members);
   // 归档的房间只读：服务端拒绝发言、恢复、提议与改动，界面只留还原与删除。
   const archived = room.archivedAt !== null;
-  const canChange = canOperate && !archived;
+  const { legacy, canChange } = roomWriteState(room, canOperate);
+  const orchestration = roomOrchestration(room);
+  const noticeReplyPolicy =
+    orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
+  const botMemberCount = members.filter((member) => member.kind === "bot").length;
+  const noticeContextKey = roomNoticeContextKey({
+    roomId,
+    routingMode: orchestration.mode,
+    replyPolicy: noticeReplyPolicy,
+    botMemberCount,
+  });
+  const currentNoticeState = syncRoomEmptyMentionNoticeContext(
+    emptyMentionNotice,
+    noticeContextKey,
+  );
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- clears the stale notice and advances the context generation when policy changes
+    setEmptyMentionNotice((current) =>
+      syncRoomEmptyMentionNoticeContext(current, noticeContextKey),
+    );
+  }, [noticeContextKey]);
 
   const incrementInFlight = useRef(false);
   const pendingIncrement = useRef(false);
@@ -562,6 +600,7 @@ function RoomTimelineScreen(props: {
   };
 
   const openThread = (threadId: string) => {
+    if (!roomThreadOpenableFor(threadId, room)) return;
     navigation.push("Thread", {
       environmentId: props.environmentId,
       threadId: threadId as DetailRoutes["Thread"]["threadId"],
@@ -582,6 +621,8 @@ function RoomTimelineScreen(props: {
     const human = members.find((member) => member.kind === "human");
     setSending(true);
     setError(null);
+    const sentNoticeState = currentNoticeState;
+    setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
     // 立即清空输入框并上屏：失败会把它放回草稿，成功则由真实条目接管。
     setDraft("");
     setComposerKey((current) => current + 1);
@@ -615,6 +656,21 @@ function RoomTimelineScreen(props: {
           : entry,
       ),
     );
+    const wokeNobody = roomPostWokeNobody({
+      routingMode: orchestration.mode,
+      replyPolicy: noticeReplyPolicy,
+      botMemberCount,
+      text,
+      recipients: result.value.recipients,
+      queued: result.value.queued,
+    });
+    setEmptyMentionNotice((current) =>
+      showRoomEmptyMentionNotice(current, {
+        wokeNobody,
+        sentContextKey: sentNoticeState.contextKey,
+        sentGeneration: sentNoticeState.generation,
+      }),
+    );
     refreshTimeline();
     refreshContext();
   };
@@ -640,7 +696,7 @@ function RoomTimelineScreen(props: {
   };
 
   const folderRows = roomFolderRows(room, snapshot?.projects ?? []);
-  const multiFolder = roomFolderIds(room).length > 1;
+  const multiFolder = roomMountedFolders(room).length > 1;
   const folderTitle = (projectId: string) =>
     folderRows.find((row) => row.projectId === projectId)?.title ??
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
@@ -683,26 +739,49 @@ function RoomTimelineScreen(props: {
           {meta}
         </Text>
         <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-          {members.map((member) => (
-            <View
-              key={member.memberId}
-              layout={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 6,
-                paddingLeft: 8,
-                paddingRight: 8,
-                paddingTop: 2,
-                paddingBottom: 2,
-              }}
-              style={{
-                background: theme.subtle,
-                cornerRadius: 12,
-                opacity: member.memberId === pendingRemoveMemberId ? 0.4 : 1,
-              }}
-            >
-              {member.threads.length > 1 ? (
-                <View>
+          {members.map((member) => {
+            const openableThreads = openableMemberThreads(member, room);
+            const primaryThreadId = primaryMemberThreadId(member, room);
+            return (
+              <View
+                key={member.memberId}
+                layout={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 6,
+                  paddingLeft: 8,
+                  paddingRight: 8,
+                  paddingTop: 2,
+                  paddingBottom: 2,
+                }}
+                style={{
+                  background: theme.subtle,
+                  cornerRadius: 12,
+                  opacity: member.memberId === pendingRemoveMemberId ? 0.4 : 1,
+                }}
+              >
+                {openableThreads.length > 1 ? (
+                  <View>
+                    <Text
+                      fontSize={12}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={1}
+                    >
+                      {member.name}
+                    </Text>
+                    <MenuOverlay
+                      accessibilityTitle={member.name}
+                      items={openableThreads.map((thread) => ({
+                        id: thread.threadId,
+                        title: m(msg`Open thread in ${{ folder: folderTitle(thread.projectId) }}`),
+                        group: "member-threads",
+                        on: thread.threadId === member.threadId,
+                      }))}
+                      onSelect={openThread}
+                    />
+                  </View>
+                ) : primaryThreadId === null ? (
                   <Text
                     fontSize={12}
                     fontWeight="medium"
@@ -711,48 +790,35 @@ function RoomTimelineScreen(props: {
                   >
                     {member.name}
                   </Text>
-                  <MenuOverlay
-                    accessibilityTitle={member.name}
-                    items={member.threads.map((thread) => ({
-                      id: thread.threadId,
-                      title: m(msg`Open thread in ${{ folder: folderTitle(thread.projectId) }}`),
-                      group: "member-threads",
-                      on: thread.threadId === member.threadId,
-                    }))}
-                    onSelect={openThread}
-                  />
-                </View>
-              ) : (
-                <Pressable onPress={() => openThread(member.threadId)}>
-                  <Text
-                    fontSize={12}
-                    fontWeight="medium"
-                    color={theme.foreground}
-                    numberOfLines={1}
+                ) : (
+                  <Pressable onPress={() => openThread(primaryThreadId)}>
+                    <Text
+                      fontSize={12}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={1}
+                    >
+                      {member.name}
+                    </Text>
+                  </Pressable>
+                )}
+                {multiFolder && member.kind === "bot" ? (
+                  <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+                    {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
+                  </Text>
+                ) : null}
+                {member.kind === "bot" && canRemoveMember && !archived && !legacy ? (
+                  <Pressable
+                    onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}
                   >
-                    {member.name}
-                  </Text>
-                </Pressable>
-              )}
-              {member.kind === "bot" && bots.some((bot) => bot.id === member.botId && bot.admin) ? (
-                <Text fontSize={11} color={theme.muted}>
-                  {m(msg("Admin"))}
-                </Text>
-              ) : null}
-              {multiFolder && member.kind === "bot" ? (
-                <Text fontSize={11} color={theme.muted} numberOfLines={1}>
-                  {m(msg`Works in ${{ folder: folderTitle(memberCurrentFolder(member, room)) }}`)}
-                </Text>
-              ) : null}
-              {member.kind === "bot" && canChange ? (
-                <Pressable onPress={() => undo.arm({ kind: "removeMember", id: member.memberId })}>
-                  <Text fontSize={12} color={theme.danger}>
-                    ×
-                  </Text>
-                </Pressable>
-              ) : null}
-            </View>
-          ))}
+                    <Text fontSize={12} color={theme.danger}>
+                      ×
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
         </View>
         {archived ? (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, paddingTop: 4 }}>
@@ -828,7 +894,16 @@ function RoomTimelineScreen(props: {
             {m(msg("This room is archived and read-only. Restore it to continue."))}
           </Text>
         ) : null}
-        {canOperate ? null : (
+        {legacy && !archived ? (
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {m(
+              msg(
+                "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+              ),
+            )}
+          </Text>
+        ) : null}
+        {canOperate || lifecycle.canManage ? null : (
           <Text fontSize={12} color={theme.muted} numberOfLines={0}>
             {m(msg("Read-only connection: this room cannot be changed from here."))}
           </Text>
@@ -867,9 +942,10 @@ function RoomTimelineScreen(props: {
         members={members}
         items={items}
         onOpenThread={openThread}
-        canEdit={canChange && canEditPins}
+        canEdit={roomMetadataWritable(room, canOperate) && canEditPins}
         onRemovePin={(pinId) => undo.arm({ kind: "removePin", id: pinId })}
         pendingRemovedPinIds={pendingRemovePinIds}
+        room={room}
       />
       {items.length === 0 ? (
         <Text fontSize={14} color={theme.muted} numberOfLines={0}>
@@ -958,11 +1034,17 @@ function RoomTimelineScreen(props: {
           return (
             <View key={key} layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Pressable onPress={() => openThread(item.threadId)}>
+                {!timelineAuthorOpenable(item, room) ? (
                   <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
                     {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
                   </Text>
-                </Pressable>
+                ) : (
+                  <Pressable onPress={() => openThread(item.threadId)}>
+                    <Text fontSize={12} fontWeight="medium" color={theme.muted} numberOfLines={1}>
+                      {item.author.kind === "bot" ? `@${item.author.name}` : item.author.name}
+                    </Text>
+                  </Pressable>
+                )}
                 {unconfirmed.has(item.messageId) ? (
                   <Text fontSize={12} color={theme.muted}>
                     {m(msg("Sending…"))}
@@ -998,13 +1080,27 @@ function RoomTimelineScreen(props: {
               ? m(msg("Read-only connection: sending is disabled."))
               : archived
                 ? m(msg("This room is archived. Restore it to send messages."))
-                : m(msg("Message the room. @ a member to wake it."))
+                : legacy
+                  ? m(
+                      msg(
+                        "This is a legacy room from the multi-folder era. Its history stays readable; bind it to one project in the desktop app to start new work.",
+                      ),
+                    )
+                  : m(msg("Message the room. @ a member to wake it."))
           }
           multiline
-          onTextChanged={(change) => setDraft(change.text)}
+          onTextChanged={(change) => {
+            setDraft(change.text);
+            setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
+          }}
           onBeforeTextChange={(edit) => (canChange ? edit.proposedText : edit.text)}
           layout={{ minHeight: 72 }}
         />
+        {roomEmptyMentionNoticeVisible(currentNoticeState, noticeContextKey) ? (
+          <Text fontSize={12} color={theme.muted} numberOfLines={0}>
+            {m(msg("No member was mentioned. Add @member or @everyone to wake a bot."))}
+          </Text>
+        ) : null}
         <Button label={m(msg("Send"))} onPress={() => void send()} disabled={!canSend} compact />
       </View>
     </ScrollPage>

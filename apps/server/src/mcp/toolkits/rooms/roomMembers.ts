@@ -62,8 +62,10 @@ export function roomMembersView(
         role: member.kind === "human" ? ("host" as const) : ("bot" as const),
         you: member.memberId === selfId,
         folder:
-          member.threads.find((thread) => thread.threadId === member.threadId)?.projectId ??
-          summary.room.projectId,
+          summary.room.isZeroFolder === true || (summary.room.projectId as string) === "__chat__"
+            ? null
+            : (member.threads.find((thread) => thread.threadId === member.threadId)?.projectId ??
+              summary.room.projectId),
         ...(member.health === undefined ? {} : { health: member.health }),
         ...(member.lastActivityAt == null ? {} : { lastActivityAt: member.lastActivityAt }),
         work,

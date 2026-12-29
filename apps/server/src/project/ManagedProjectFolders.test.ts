@@ -313,6 +313,58 @@ it.effect("leaves threads in other projects alone", () =>
   ),
 );
 
+it.effect("fails closed when the scratch project check cannot read projects or probe Git", () =>
+  Effect.gen(function* () {
+    const unreadableProjectId = ProjectId.make("project:unreadable");
+    yield* withScratch(
+      () =>
+        Effect.gen(function* () {
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const error = yield* scratch.isScratchProject(unreadableProjectId).pipe(Effect.flip);
+          assert.instanceOf(error, ManagedProjectFolders.ScratchProjectCheckError);
+        }),
+      {
+        projects: (real) => ({
+          ...real,
+          getById: (id, options) =>
+            id === unreadableProjectId
+              ? Effect.fail(
+                  new ProjectService.ProjectOperationError({
+                    operation: "read-project",
+                    projectId: id,
+                    cause: "project read failed",
+                  }),
+                )
+              : real.getById(id, options),
+        }),
+      },
+    );
+
+    const failingVcs = Layer.succeed(VcsProcess.VcsProcess, {
+      run: (input) =>
+        Effect.fail(
+          new VcsProcessTimeoutError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            timeoutMs: 5_000,
+          }),
+        ),
+    } as VcsProcess.VcsProcess["Service"]);
+    yield* withScratch(
+      () =>
+        Effect.gen(function* () {
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const error = yield* scratch
+            .isScratchProject(ProjectId.make("project:any"))
+            .pipe(Effect.flip);
+          assert.instanceOf(error, ManagedProjectFolders.ScratchProjectCheckError);
+        }),
+      { vcsProcess: failingVcs },
+    );
+  }),
+);
+
 const GIT_IDENTITY_KEYS = [
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",
@@ -516,4 +568,37 @@ it.effect("preserves an owned named project folder when interrupted after commit
       },
     );
   }),
+);
+
+it.effect(
+  "still recognizes an existing scratch project row when baseDir is inside a Git repository",
+  () =>
+    withScratch(({ baseDir }) =>
+      withGitEnv(
+        TEST_IDENTITY,
+        Effect.gen(function* () {
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const projects = yield* ProjectService.ProjectService;
+          const path = yield* Path.Path;
+          const scratchRoot = path.resolve(baseDir, "scratch");
+          const created = yield* projects.create({
+            commandId: CommandId.make("command:scratch-in-git"),
+            projectId: ProjectId.make("project:scratch-in-git"),
+            title: "No project",
+            workspaceRoot: scratchRoot,
+            createWorkspaceRootIfMissing: true,
+          });
+          const other = yield* projects.create({
+            commandId: CommandId.make("command:other-in-git"),
+            projectId: ProjectId.make("project:other-in-git"),
+            title: "Other",
+            workspaceRoot: path.join(baseDir, "other"),
+            createWorkspaceRootIfMissing: true,
+          });
+          yield* git(baseDir, ["init"]);
+          assert.isTrue(yield* scratch.isScratchProject(created.id));
+          assert.isFalse(yield* scratch.isScratchProject(other.id));
+        }),
+      ),
+    ),
 );

@@ -71,7 +71,7 @@ export function resolveSelectableProviderInstanceEntry<Entry extends SelectableP
   );
 }
 
-export function defaultProviderInstanceModel(
+function defaultProviderInstanceModel(
   entry: Pick<SelectableProviderInstance, "driverKind" | "models">,
 ): string | undefined {
   return (

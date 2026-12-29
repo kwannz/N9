@@ -12,7 +12,13 @@ import {
   type OrchestrationV2ConversationMessage,
   type ThreadId,
 } from "@n9tools/contracts";
-import { roomEnvelopePayload, roomHandoffPausedNotice, roomMarkerOf } from "@n9tools/contracts";
+import {
+  roomEnvelopePayload,
+  roomHandoffPausedNotice,
+  roomMarkerOf,
+  roomHasRealHostThread,
+  isSyntheticRoomHostThreadId,
+} from "@n9tools/contracts";
 
 import { isNoReply } from "./roomHeartbeat.ts";
 import { roomDeliveryId, roomDeliveryScope, type RoomRouteState } from "./roomRouter.ts";
@@ -21,6 +27,8 @@ export interface RoomTimelineRow {
   readonly message: OrchestrationV2ConversationMessage;
   /** The sequence of the first orchestration event that carried this message. */
   readonly eventSequence: number;
+  /** Immutable author snapshot persisted in room_timeline_messages.author_json. */
+  readonly storedAuthor?: RoomMessageAuthor;
 }
 
 /** A bot's status post, stored outside any thread; it woke nobody. */
@@ -78,18 +86,24 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
 
   // The routing state holds the canonical copy of each human utterance, so it appears once even
   // before any member thread commits its copy.
+  const hostThreadOpenable = roomHasRealHostThread(input.room);
   for (const utterance of input.state.humanUtterances) {
+    const utteranceThreadId = utterance.threadId ?? input.room.hostThreadId;
+    const utteranceOpenable =
+      !isSyntheticRoomHostThreadId(utteranceThreadId) &&
+      (utteranceThreadId !== input.room.hostThreadId || hostThreadOpenable);
     items.push({
       type: "message",
       order: utterance.eventSequence,
       eventSequence: utterance.eventSequence,
       messageId: utterance.messageId,
-      threadId: input.room.hostThreadId,
+      threadId: utteranceThreadId,
       role: "user",
       author: { kind: "human", name: utterance.authorName },
       text: utterance.text,
       createdAt: utterance.createdAt,
       utteranceNumber: utterance.utteranceNumber,
+      ...(utteranceOpenable ? {} : { openable: false }),
     });
   }
 
@@ -100,18 +114,25 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
     if (message.role !== "assistant" && message.runId !== null) roomRunIds.add(message.runId);
   }
 
-  for (const { message, eventSequence } of input.rows) {
+  for (const { message, eventSequence, storedAuthor } of input.rows) {
     if (message.role === "assistant") {
-      if (message.streaming || message.runId === null || !roomRunIds.has(message.runId)) continue;
+      if (message.streaming) continue;
+      if (
+        storedAuthor === undefined &&
+        (message.runId === null || !roomRunIds.has(message.runId))
+      ) {
+        continue;
+      }
       if (seenAssistantMessages.has(message.id)) continue;
       if (isNoReply(message.text)) continue;
       const member = memberByThread.get(message.threadId);
-      if (member === undefined) continue;
+      if (member === undefined && storedAuthor === undefined) continue;
       seenAssistantMessages.add(message.id);
       const author: RoomMessageAuthor =
-        member.kind === "bot" && member.botId !== null
-          ? { kind: "bot", botId: member.botId, name: member.name }
-          : { kind: "human", name: member.name };
+        storedAuthor ??
+        (member!.kind === "bot" && member!.botId !== null
+          ? { kind: "bot", botId: member!.botId, name: member!.name }
+          : { kind: "human", name: member!.name });
       items.push({
         type: "message",
         order: eventSequence,
@@ -162,8 +183,8 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       });
       continue;
     }
-    // 心跳与提醒是服务端写给单个 bot 的，不进时间线；过期只留一条通知。
-    if (marker.kind === "heartbeat" || marker.kind === "nudge") continue;
+    // 心跳、直接唤醒与提醒是服务端写给单个 bot 的，不进时间线；过期只留一条通知。
+    if (marker.kind === "heartbeat" || marker.kind === "nudge" || marker.kind === "wake") continue;
     if (marker.kind === "ask_expired") {
       const asker = memberByThread.get(message.threadId);
       if (asker === undefined || asker.kind !== "bot" || marker.author.kind !== "bot") continue;
@@ -176,24 +197,34 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       });
       continue;
     }
-    // 投递副本来自源 bot；作者必须是房间里的另一个 bot 成员，不能借标记自称任意身份。
-    // 优先按 botId 匹配，改名后仍能找回成员；缺失 botId 的旧行再退化到名称匹配。
+    // 投递副本来自源 bot；优先信任 F017 落盘的不可变 storedAuthor（保证墓碑/改名后历史不丢失且作者名不变），
+    // 无 storedAuthor 的旧行再回退按 botId / 名称校验并保留历史 markerAuthor.name。
     const target = memberByThread.get(message.threadId);
     const markerAuthor = marker.author.kind === "bot" ? marker.author : null;
-    const author =
-      markerAuthor === null
-        ? undefined
-        : (input.members.find(
-            (candidate) =>
-              candidate.kind === "bot" &&
-              candidate.botId !== null &&
-              candidate.botId === markerAuthor.botId,
-          ) ??
-          input.members.find(
-            (candidate) => candidate.kind === "bot" && candidate.name === markerAuthor.name,
-          ));
-    if (target === undefined || target.kind !== "bot" || author === undefined) continue;
-    if (author.memberId === target.memberId) continue;
+    let resolvedAuthor: RoomMessageAuthor | undefined;
+    if (storedAuthor !== undefined && storedAuthor.kind === "bot") {
+      resolvedAuthor = storedAuthor;
+    } else {
+      const author =
+        markerAuthor === null
+          ? undefined
+          : (input.members.find(
+              (candidate) =>
+                candidate.kind === "bot" &&
+                candidate.botId !== null &&
+                candidate.botId === markerAuthor.botId,
+            ) ??
+            input.members.find(
+              (candidate) => candidate.kind === "bot" && candidate.name === markerAuthor.name,
+            ));
+      if (target === undefined || target.kind !== "bot" || author === undefined) continue;
+      if (author.memberId === target.memberId) continue;
+      resolvedAuthor = {
+        kind: "bot",
+        botId: author.botId ?? BotId.make(author.memberId),
+        name: markerAuthor?.name ?? author.name,
+      };
+    }
     const sourceKey = marker.sourceMessageId ?? message.id;
     if (seenBotSources.has(sourceKey)) continue;
     seenBotSources.add(sourceKey);
@@ -204,11 +235,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
       messageId: message.id,
       threadId: message.threadId,
       role: "user",
-      author: {
-        kind: "bot",
-        botId: author.botId ?? BotId.make(author.memberId),
-        name: author.name,
-      },
+      author: resolvedAuthor,
       text: roomEnvelopePayload(message.text),
       createdAt: DateTime.formatIso(message.createdAt),
     });

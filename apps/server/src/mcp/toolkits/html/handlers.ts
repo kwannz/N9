@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { resolveRoomLocalImageAuthorizer } from "../../roomAccessGate.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
@@ -61,12 +62,14 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+      const authorizeLocalImagePath = yield* resolveRoomLocalImageAuthorizer(scope);
       const { png, ...preview } = yield* htmlRender
         .preview({
           ...source,
           threadId: scope.thread?.threadId,
           width: input.width,
           appearance: input.appearance,
+          ...(authorizeLocalImagePath === undefined ? {} : { authorizeLocalImagePath }),
         })
         .pipe(Effect.mapError(toFailure));
       return {
@@ -86,8 +89,15 @@ const handlers = {
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+      const authorizeLocalImagePath = yield* resolveRoomLocalImageAuthorizer(scope);
       const reference = yield* htmlRender
-        .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
+        .publish({
+          ...source,
+          threadId: thread.threadId,
+          title: input.title,
+          height: input.height,
+          ...(authorizeLocalImagePath === undefined ? {} : { authorizeLocalImagePath }),
+        })
         .pipe(Effect.mapError(toFailure));
       return {
         htmlRender: reference,

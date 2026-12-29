@@ -1,10 +1,12 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isWebhookDedupeTemplate } from "@n9tools/contracts";
+import { isWebhookDedupeTemplate, roomProjectBinding } from "@n9tools/contracts";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
+  type RoomId,
+  type RoomSummary,
   ScheduledTaskId,
   type ScheduledTask,
   type ScheduledTaskSchedule,
@@ -40,6 +42,18 @@ import {
 } from "../../timestampFormat";
 
 import type { ResolvedSettingsScope } from "./settingsScope";
+
+/** Rooms a scheduled task may target: active project-bound rooms, keeping the current selection visible. */
+export function scheduledTaskRoomChoices(
+  summaries: ReadonlyArray<RoomSummary>,
+  selectedRoomId: RoomId | null,
+): ReadonlyArray<RoomSummary> {
+  return summaries.filter(
+    (summary) =>
+      summary.room.id === selectedRoomId ||
+      (summary.room.archivedAt === null && roomProjectBinding(summary.room) === "project"),
+  );
+}
 
 /** Abbreviated weekday name, 0 = Sunday. */
 export function weekdayShortLabel(day: number, locale: string = getActiveLocale()): string {

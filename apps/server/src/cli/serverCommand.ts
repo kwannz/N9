@@ -46,8 +46,10 @@ export const refuseIncompatibleDatabase = <A, E, R>(run: Effect.Effect<A, E, R>)
     const refused =
       error instanceof Migrator.MigrationError
         ? error.kind === "BadState"
-        : // ForkMigrations.ts reports a mismatched fork ledger as a defect, known only by its message.
-          error instanceof Error && error.message.startsWith("分支迁移账本");
+        : // ForkMigrations.ts and HarnessMigrations.ts report mismatched ledgers as defects, known only by message.
+          error instanceof Error &&
+          (error.message.startsWith("分支迁移账本") ||
+            error.message.startsWith("Harness 迁移账本"));
     return refused
       ? Effect.fail(new IncompatibleDatabaseError({ cause: error }))
       : Effect.failCause(cause);

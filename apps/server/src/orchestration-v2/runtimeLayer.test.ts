@@ -9,7 +9,13 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
+import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
@@ -28,6 +34,11 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
+  AuthSessionId,
+  type BotTemplateSpec,
   CheckpointId,
   CheckpointRef,
   CommandId,
@@ -38,6 +49,7 @@ import {
   RuntimeRequestId,
   TurnItemId,
   type ModelSelection,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
@@ -50,9 +62,12 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
+  type ServerProvider,
   ThreadId,
 } from "@n9tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -64,6 +79,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -83,6 +99,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import type { ProviderInstance } from "@n9tools/provider-core/server/driver";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -98,7 +115,17 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as BotService from "../bots/BotService.ts";
+import * as BotTemplateService from "../bots/BotTemplateService.ts";
+import * as RoomMemberService from "../rooms/RoomMemberService.ts";
+import * as RoomService from "../rooms/RoomService.ts";
+import { CurrentCaller } from "../rooms/access/RoomManagementGuard.ts";
+import {
+  ThreadAccessPolicyPort,
+  type ThreadAccessPolicyPortShape,
+} from "../rooms/access/ThreadAccessPolicyPort.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2Support.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -5873,6 +5900,1048 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
+    );
+  },
+);
+
+const productionBotProjectId = ProjectId.make("project:production-bot-test");
+
+// Production-layer assembly direction: the shared orchestration graph and leaves are
+// dependencies built underneath, while BotService depends on the same memoized
+// ThreadManagementService/OrchestratorV2/ManagedProjectFolders/ProviderSessionManager layers.
+const productionBotProviderSnapshot = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  displayName: "Codex test",
+  enabled: true,
+  installed: true,
+  status: "ready",
+  availability: "available",
+  auth: { status: "authenticated" },
+  models: [{ slug: modelSelection.model, name: "GPT-5.4", isCustom: false, capabilities: null }],
+} as unknown as ServerProvider;
+
+const layerProductionBotServiceTest = Layer.mergeAll(RuntimeLayer.layerCore).pipe(
+  Layer.provideMerge(RuntimeLayer.layerBotServiceProduction),
+  Layer.provideMerge(RuntimeLayer.layerManagedProjectFoldersProvided),
+  Layer.provideMerge(RuntimeLayer.layerLeaves),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provide(layerProjectServiceTest),
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(McpProviderSessions.layer),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provide(layerServerConfig),
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(ProviderRegistryMock.layer([productionBotProviderSnapshot])),
+  Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerPlatformTest),
+);
+
+const productionCaller = {
+  kind: "ws_session" as const,
+  sessionId: AuthSessionId.make("production-bot-test-owner"),
+  scopes: [AuthProvidersManageScope, AuthOrchestrationOperateScope, AuthOrchestrationReadScope],
+};
+
+it.layer(layerProductionBotServiceTest)("production BotService layer wiring", (it) => {
+  it.effect("sends and rotates a Bot standalone session through the shared thread services", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        INSERT INTO projection_projects (
+          project_id, title, workspace_root, default_model_selection_json, scripts_json,
+          created_at, updated_at, deleted_at
+        ) VALUES (
+          ${productionBotProjectId}, 'Production Bot Project', ${process.cwd()}, NULL, '[]',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+        )
+      `.pipe(Effect.orDie);
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const spec: BotTemplateSpec = {
+        persona: "Production wiring check",
+        defaultModel: modelSelection,
+        runtimeModeLimit: "full-access",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* Effect.gen(function* () {
+        const bot = yield* bots.create({ name: "Production Bot", spec, copySeedNotes: false });
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "hello from production layer",
+          projectId: productionBotProjectId,
+        });
+        const sentShell = yield* threads.getThreadShell(sent.threadId);
+        assert.isNotNull(sentShell);
+        assert.equal(String(sentShell?.projectId), String(productionBotProjectId));
+        assert.equal(sentShell?.runtimeMode, "full-access");
+        const rootProjection = yield* orchestrator.getThreadProjection(sent.threadId);
+        assert.equal(String(rootProjection.thread.id), String(sent.threadId));
+        const rotated = yield* bots.rotateSession({
+          botId: bot.botId,
+          projectId: productionBotProjectId,
+        });
+        assert.notEqual(rotated.threadId, sent.threadId);
+        assert.equal(rotated.previousThreadId, sent.threadId);
+        const rotatedShell = yield* threads.getThreadShell(rotated.threadId);
+        assert.isNotNull(rotatedShell);
+        assert.equal(rotatedShell?.runtimeMode, "full-access");
+        const reused = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "second message reuses the active session",
+          projectId: productionBotProjectId,
+        });
+        assert.equal(reused.threadId, rotated.threadId);
+        const updated = yield* bots.get({ botId: bot.botId });
+        assert.equal(updated.standaloneThreadId, rotated.threadId);
+        yield* bots.update({
+          botId: bot.botId,
+          overrides: { runtimeModeLimit: { mode: "override", value: "approval-required" } },
+        });
+        const clampedShell = yield* threads.getThreadShell(rotated.threadId);
+        assert.equal(clampedShell?.runtimeMode, "approval-required");
+      }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+    }),
+  );
+
+  it.effect("sends a Bot standalone session without a projectId into a scratch project", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const spec: BotTemplateSpec = {
+        persona: "Scratch wiring check",
+        defaultModel: modelSelection,
+        runtimeModeLimit: "full-access",
+        allowMcp: true,
+        skills: [],
+        seedNotes: [],
+      };
+      yield* Effect.gen(function* () {
+        const bot = yield* bots.create({ name: "Scratch Bot", spec, copySeedNotes: false });
+        const sent = yield* bots.sendMessage({
+          botId: bot.botId,
+          text: "hello scratch session",
+        });
+        const shell = yield* threads.getThreadShell(sent.threadId);
+        assert.isNotNull(shell);
+        assert.notEqual(String(shell?.projectId), String(productionBotProjectId));
+        const projects = yield* sql<{ readonly title: string }>`
+          SELECT title FROM projection_projects WHERE project_id = ${String(shell?.projectId)}
+        `.pipe(Effect.orDie);
+        assert.equal(projects[0]?.title, "No project");
+      }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+    }),
+  );
+  it.effect(
+    "shares the shared orchestration graph's ThreadManagementService and OrchestratorV2 instances",
+    () =>
+      Effect.gen(function* () {
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadService = threads as unknown as {
+          getThreadRecords: typeof threads.getThreadRecords;
+          dispatch: typeof threads.dispatch;
+        };
+        const orchestratorService = orchestrator as unknown as {
+          getThreadRecords: typeof orchestrator.getThreadRecords;
+          dispatch: typeof orchestrator.dispatch;
+        };
+        let threadCalls = 0;
+        let orchestratorCalls = 0;
+        const originalGetThreadRecords = threadService.getThreadRecords;
+        const originalThreadDispatch = threadService.dispatch;
+        const originalOrchestratorGetRecords = orchestratorService.getThreadRecords;
+        const originalOrchestratorDispatch = orchestratorService.dispatch;
+        threadService.getThreadRecords = (...args) => {
+          threadCalls += 1;
+          return originalGetThreadRecords(...args);
+        };
+        threadService.dispatch = (...args) => {
+          threadCalls += 1;
+          return originalThreadDispatch(...args);
+        };
+        orchestratorService.getThreadRecords = (...args) => {
+          orchestratorCalls += 1;
+          return originalOrchestratorGetRecords(...args);
+        };
+        orchestratorService.dispatch = (...args) => {
+          orchestratorCalls += 1;
+          return originalOrchestratorDispatch(...args);
+        };
+        try {
+          const bots = yield* BotService.BotService;
+          const spec: BotTemplateSpec = {
+            persona: "Shared graph wiring check",
+            defaultModel: modelSelection,
+            runtimeModeLimit: "full-access",
+            allowMcp: true,
+            skills: [],
+            seedNotes: [],
+          };
+          yield* Effect.gen(function* () {
+            const bot = yield* bots.create({
+              name: "Shared Graph Bot",
+              spec,
+              copySeedNotes: false,
+            });
+            yield* bots.sendMessage({ botId: bot.botId, text: "shared graph message" });
+          }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+          assert.isAtLeast(threadCalls, 1);
+          assert.isAtLeast(orchestratorCalls, 1);
+        } finally {
+          threadService.getThreadRecords = originalGetThreadRecords;
+          threadService.dispatch = originalThreadDispatch;
+          orchestratorService.getThreadRecords = originalOrchestratorGetRecords;
+          orchestratorService.dispatch = originalOrchestratorDispatch;
+        }
+      }),
+  );
+  it.effect("captures the shared provider session instance", () =>
+    Effect.gen(function* () {
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mutableSessions = sessions as unknown as {
+        clearMcpSession: ProviderSessionManager.ProviderSessionManagerV2Shape["clearMcpSession"];
+      };
+      const originalClear = mutableSessions.clearMcpSession;
+      const cleared: Array<ThreadId> = [];
+      mutableSessions.clearMcpSession = (threadId) => {
+        cleared.push(threadId);
+        return originalClear(threadId);
+      };
+      try {
+        const bots = yield* BotService.BotService;
+        const spec: BotTemplateSpec = {
+          persona: "Provider session wiring check",
+          defaultModel: modelSelection,
+          runtimeModeLimit: "full-access",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* Effect.gen(function* () {
+          const bot = yield* bots.create({ name: "Session Graph Bot", spec, copySeedNotes: false });
+          const sent = yield* bots.sendMessage({ botId: bot.botId, text: "session graph message" });
+          yield* bots.update({
+            botId: bot.botId,
+            overrides: { allowMcp: { mode: "override", value: false } },
+          });
+          assert.include(cleared, sent.threadId);
+        }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+      } finally {
+        mutableSessions.clearMcpSession = originalClear;
+      }
+    }),
+  );
+  it.effect("captures the shared managed folders instance", () =>
+    Effect.gen(function* () {
+      const managed = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const mutableManaged = managed as unknown as {
+        ensureScratchProject: ManagedProjectFolders.ManagedProjectFolders["Service"]["ensureScratchProject"];
+        folderForThread: ManagedProjectFolders.ManagedProjectFolders["Service"]["folderForThread"];
+      };
+      const originalEnsure = mutableManaged.ensureScratchProject;
+      const originalFolder = mutableManaged.folderForThread;
+      let ensureCalls = 0;
+      let folderCalls = 0;
+      mutableManaged.ensureScratchProject = Effect.tap(originalEnsure, () =>
+        Effect.sync(() => {
+          ensureCalls += 1;
+        }),
+      );
+      mutableManaged.folderForThread = (input) => {
+        folderCalls += 1;
+        return originalFolder(input);
+      };
+      try {
+        const bots = yield* BotService.BotService;
+        const spec: BotTemplateSpec = {
+          persona: "Managed folders wiring check",
+          defaultModel: modelSelection,
+          runtimeModeLimit: "full-access",
+          allowMcp: true,
+          skills: [],
+          seedNotes: [],
+        };
+        yield* Effect.gen(function* () {
+          const bot = yield* bots.create({ name: "Managed Graph Bot", spec, copySeedNotes: false });
+          yield* bots.sendMessage({ botId: bot.botId, text: "managed graph message" });
+          assert.isAtLeast(folderCalls, 1);
+        }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+        assert.isAtLeast(ensureCalls, 1);
+      } finally {
+        mutableManaged.ensureScratchProject = originalEnsure;
+        mutableManaged.folderForThread = originalFolder;
+      }
+    }),
+  );
+  it.effect("captures the shared orchestration services by identity", () =>
+    Effect.gen(function* () {
+      const bots = yield* BotService.BotService;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const managed = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const dependencies = BotService.botServiceLayerDependencies(bots);
+      assert.isDefined(dependencies);
+      assert.strictEqual(dependencies!.threads, threads);
+      assert.strictEqual(dependencies!.orchestrator, orchestrator);
+      assert.strictEqual(dependencies!.managedFolders, managed);
+      assert.strictEqual(dependencies!.providerSessions, sessions);
+    }),
+  );
+});
+
+const hostClampProjectId = ProjectId.make("project:production-host-clamp-test");
+const hostClampModelSelection = {
+  instanceId: claudeInstanceId,
+  model: "claude-sonnet-4-6",
+} satisfies ModelSelection;
+
+const makeProductionHostClampFixture = () => {
+  interface BusyTurnState {
+    readonly providerThreadId: ProviderThreadId;
+    readonly providerTurnId: ProviderTurnId;
+    readonly runOrdinal: number;
+    readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
+    settled: boolean;
+  }
+  const turns = new Map<ThreadId, BusyTurnState>();
+  const startedTurns: Array<{
+    readonly threadId: ThreadId;
+    readonly runOrdinal: number;
+    readonly runtimeMode: string;
+    readonly maxRuntimeMode: string | undefined;
+  }> = [];
+  const constructionAccessPorts = new Map<string, ThreadAccessPolicyPortShape | undefined>();
+  const observedConstructionSpans = new Set([
+    "orchestrationV2.Orchestrator.layer",
+    "RoomService.make",
+  ]);
+  let onStartNextQueuedRunEnd: (() => void) | undefined;
+  const constructionTracer = Tracer.make({
+    span: (options) => {
+      const span = new Tracer.NativeSpan(options);
+      if (options.name === "Orchestrator.startNextQueuedRun") {
+        const originalEnd = span.end.bind(span);
+        span.end = (...args) => {
+          originalEnd(...args);
+          onStartNextQueuedRunEnd?.();
+        };
+      }
+      return span;
+    },
+    context: (primitive, fiber) => {
+      const span = Context.getOrUndefined(fiber.context, Tracer.ParentSpan);
+      if (
+        span !== undefined &&
+        "name" in span &&
+        observedConstructionSpans.has(span.name) &&
+        !constructionAccessPorts.has(span.name)
+      ) {
+        constructionAccessPorts.set(span.name, Context.get(fiber.context, ThreadAccessPolicyPort));
+      }
+      return primitive["~effect/Effect/evaluate"](fiber);
+    },
+  });
+
+  const awaitNextQueuedStartAttempt = () =>
+    Effect.gen(function* () {
+      const settled = yield* Deferred.make<void>();
+      onStartNextQueuedRunEnd = () => {
+        onStartNextQueuedRunEnd = undefined;
+        Deferred.doneUnsafe(settled, Exit.void);
+      };
+      return Deferred.await(settled);
+    });
+
+  const completeActiveTurn = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const record = turns.get(threadId);
+      if (record === undefined || record.settled) return;
+      record.settled = true;
+      yield* Queue.offer(record.events, {
+        type: "turn.terminal",
+        driver: claudeDriver,
+        providerThreadId: record.providerThreadId,
+        providerTurnId: record.providerTurnId,
+        runOrdinal: record.runOrdinal as never,
+        status: "completed",
+        failure: null,
+        threadDisposition: "reusable",
+      });
+    });
+
+  const busyClaudeAdapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    instanceId: hostClampModelSelection.instanceId,
+    driver: claudeDriver,
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+    openSession: (input) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        return {
+          instanceId: hostClampModelSelection.instanceId,
+          driver: claudeDriver,
+          providerSessionId: input.providerSessionId,
+          providerSession: {
+            id: input.providerSessionId,
+            driver: claudeDriver,
+            providerInstanceId: hostClampModelSelection.instanceId,
+            status: "ready",
+            cwd: input.runtimePolicy.cwd ?? process.cwd(),
+            model: hostClampModelSelection.model,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.fromQueue(events),
+          ensureThread: ({ threadId }) =>
+            Effect.succeed({
+              id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              driver: claudeDriver,
+              providerInstanceId: hostClampModelSelection.instanceId,
+              providerSessionId: input.providerSessionId,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: {
+                driver: claudeDriver,
+                nativeId: `native:${threadId}`,
+                strength: "strong" as const,
+              },
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            }),
+          resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+          startTurn: (turn) =>
+            Effect.gen(function* () {
+              const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
+              startedTurns.push({
+                threadId: turn.threadId,
+                runOrdinal: turn.runOrdinal,
+                runtimeMode: turn.runtimePolicy.runtimeMode,
+                maxRuntimeMode: turn.runtimePolicy.maxRuntimeMode,
+              });
+              turns.set(turn.threadId, {
+                providerThreadId: turn.providerThread.id,
+                providerTurnId,
+                runOrdinal: turn.runOrdinal,
+                events,
+                settled: false,
+              });
+              yield* Queue.offer(events, {
+                type: "provider_turn.updated",
+                driver: claudeDriver,
+                threadId: turn.threadId,
+                providerTurn: {
+                  id: providerTurnId,
+                  providerThreadId: turn.providerThread.id,
+                  nodeId: turn.rootNodeId,
+                  runAttemptId: turn.attemptId,
+                  nativeTurnRef: {
+                    driver: claudeDriver,
+                    nativeId: `native:${turn.attemptId}`,
+                    strength: "strong" as const,
+                  },
+                  ordinal: turn.providerTurnOrdinal,
+                  status: "running",
+                  startedAt: now,
+                  completedAt: null,
+                },
+              });
+            }),
+          interruptTurn: (interrupt) =>
+            Effect.gen(function* () {
+              const record = [...turns.values()].find(
+                (entry) => entry.providerThreadId === interrupt.providerThread.id,
+              );
+              if (record === undefined || record.settled) return;
+              record.settled = true;
+              yield* Queue.offer(record.events, {
+                type: "turn.terminal",
+                driver: claudeDriver,
+                providerThreadId: record.providerThreadId,
+                providerTurnId: record.providerTurnId,
+                runOrdinal: record.runOrdinal as never,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              });
+            }),
+          steerTurn: () => Effect.void,
+          respondToRuntimeRequest: () => Effect.void,
+          readThreadSnapshot: () => Effect.die("unused"),
+          rollbackThread: () => Effect.die("unused"),
+          forkThread: () => Effect.die("unused"),
+        };
+      }),
+  };
+
+  const busyClaudeInstance = {
+    ...claudeProviderInstance,
+    snapshot: {
+      getSnapshot: Effect.succeed({
+        supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
+      }),
+    } as unknown as ProviderInstance["snapshot"],
+    orchestrationAdapter: busyClaudeAdapter,
+  } satisfies ProviderInstance;
+
+  const busyClaudeSnapshot = {
+    instanceId: hostClampModelSelection.instanceId,
+    driver: claudeDriver,
+    displayName: "Claude test",
+    enabled: true,
+    installed: true,
+    status: "ready",
+    availability: "available",
+    auth: { status: "authenticated" },
+    models: [
+      {
+        slug: hostClampModelSelection.model,
+        name: "Claude Sonnet 4.6",
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+  } as unknown as ServerProvider;
+
+  const layerBusyProviderInstanceRegistry = Layer.merge(
+    ModelManifest.layerTest,
+    Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+      getInstance: (instanceId) =>
+        Effect.succeed(
+          instanceId === busyClaudeInstance.instanceId ? busyClaudeInstance : undefined,
+        ),
+      listInstances: Effect.succeed([busyClaudeInstance]),
+      listUnavailable: Effect.succeed([]),
+      streamChanges: Stream.empty,
+      subscribeChanges: Effect.never,
+    }),
+  );
+
+  const layerVcsStatusBroadcasterTest = VcsStatusBroadcaster.layer.pipe(
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer))),
+    Layer.provide(
+      BackgroundPolicy.layer.pipe(
+        Layer.provide(
+          Layer.succeed(HostPowerMonitor.HostPowerMonitor, {
+            snapshot: Effect.succeed({
+              source: "unknown",
+              idle: "unknown",
+              idleSeconds: null,
+              locked: "unknown",
+              suspended: false,
+              onBattery: "unknown",
+              lowPowerMode: "unknown",
+              thermalState: "unknown",
+              stale: true,
+              updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+            } as const),
+            report: () => Effect.void,
+            streamChanges: Stream.empty,
+          }),
+        ),
+      ),
+    ),
+  );
+
+  const layerAnalyticsNoop = Layer.succeed(AnalyticsService.AnalyticsService, {
+    record: () => Effect.succeed(false),
+    flush: Effect.void,
+  });
+
+  const layerCloudManagedEndpointNoop = Layer.succeed(
+    CloudManagedEndpointRuntime.CloudManagedEndpointRuntime,
+    {
+      applyConfig: () => Effect.succeed({ status: "disabled" }),
+      inspectConnector: Effect.succeed(null),
+      readinessChanged: Stream.empty,
+      recoveryRequests: Stream.empty,
+      requestRecovery: () => Effect.void,
+      restartConnector: () => Effect.succeed(false),
+      tunnelConnected: Stream.empty,
+      withLinkStateLock: (effect) => effect,
+    },
+  );
+
+  const layer = RuntimeLayer.layerProduction.pipe(
+    Layer.provide(Layer.succeed(WorkflowForge, unavailableForge)),
+    Layer.provide(layerGitWorkflowTest),
+    Layer.provide(layerCheckpointStoreTest),
+    Layer.provide(
+      Layer.mergeAll(
+        ManagedPolicy.layerTest(),
+        ServerSecretStore.layer,
+        SecretResolver.layer,
+        PreviewManager.layer,
+        layerTerminalManagerTest,
+        Layer.effect(
+          DeviceService.DeviceService,
+          DeviceService.makeWithHosts(new Map([[bootedSimulatorHost.id, bootedSimulatorHost]])),
+        ),
+        McpSessionRegistryTestkit.layer,
+        McpProviderSessions.layer,
+        layerServerEnvironmentTest,
+        layerVcsStatusBroadcasterTest,
+        layerAnalyticsNoop,
+        layerCloudManagedEndpointNoop,
+        DocumentText.layer,
+        ProjectStore.layer,
+      ),
+    ),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provide(layerServerConfig),
+    Layer.provide(
+      ServerSettings.layerTest({
+        defaultModelSelection: hostClampModelSelection,
+        providerInstances: {
+          [claudeInstanceId]: { driver: claudeDriver, enabled: true },
+        },
+      }),
+    ),
+    Layer.provide(ProviderRegistryMock.layer([busyClaudeSnapshot])),
+    Layer.provide(layerBusyProviderInstanceRegistry),
+    Layer.provideMerge(layerPlatformTest),
+    Layer.provide(Layer.succeed(Tracer.Tracer, constructionTracer)),
+  );
+
+  return {
+    layer,
+    constructionAccessPorts,
+    startedTurns,
+    completeActiveTurn,
+    awaitNextQueuedStartAttempt,
+  };
+};
+
+const productionHostClampFixture = makeProductionHostClampFixture();
+
+it.layer(productionHostClampFixture.layer)(
+  "production runtimeLayer host mode clamp wiring",
+  (it) => {
+    it.effect(
+      "provides ThreadAccessPolicyPort during both Orchestrator.layer and RoomService.layer construction",
+      () =>
+        Effect.sync(() => {
+          assert.isDefined(
+            productionHostClampFixture.constructionAccessPorts.get(
+              "orchestrationV2.Orchestrator.layer",
+            ),
+            "Orchestrator.layer must receive ThreadAccessPolicyPort at construction time",
+          );
+          assert.isDefined(
+            productionHostClampFixture.constructionAccessPorts.get("RoomService.make"),
+            "RoomService.layer must receive ThreadAccessPolicyPort at construction time",
+          );
+        }),
+    );
+
+    it.effect(
+      "clamps a busy full-access room member with a queued follow-up to approval-required after host downgrade and delivers the follow-up under approval-required",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const fs = yield* FileSystem.FileSystem;
+          const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+            prefix: "n9-prod-host-clamp-",
+          });
+          yield* sql`
+            INSERT OR REPLACE INTO projection_projects (
+              project_id, title, workspace_root, default_model_selection_json, scripts_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              ${hostClampProjectId}, 'Production Host Clamp Project', ${workspaceRoot}, NULL, '[]',
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+            )
+          `.pipe(Effect.orDie);
+
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+          yield* Effect.gen(function* () {
+            const template = yield* templates.create({
+              commandId: CommandId.make("cmd-prod-clamp-tpl"),
+              name: "ProdClampBot",
+              spec: {
+                persona: "busy member clamp regression",
+                defaultModel: hostClampModelSelection,
+                runtimeModeLimit: "full-access",
+                allowMcp: true,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const room = (yield* rooms.createRoom({
+              name: "Prod Clamp Room",
+              projectId: hostClampProjectId,
+              mountedFolders: [{ projectId: hostClampProjectId, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+              commandId: CommandId.make("cmd-prod-clamp-room"),
+            })).room;
+            const member = yield* members.instantiate({
+              roomId: room.id,
+              templateId: template.templateId,
+              folderAccess: { kind: "all_mounted" },
+              commandId: CommandId.make("cmd-prod-clamp-member"),
+            });
+            const memberThreadId = ThreadId.make("thread-prod-host-clamp-member");
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${member.instanceId}, ${hostClampProjectId}, 'mounted', 'active',
+                ${memberThreadId}, NULL, '2026-01-01T00:00:01.000Z'
+              )
+            `.pipe(Effect.orDie);
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-prod-clamp-member-create"),
+              threadId: memberThreadId,
+              projectId: hostClampProjectId,
+              title: "Prod Clamp Member",
+              modelSelection: hostClampModelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+
+            const waitFor = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+              Effect.forkScoped(
+                orchestrator.streamDomainEvents.pipe(
+                  Stream.filter(predicate),
+                  Stream.take(1),
+                  Stream.runDrain,
+                ),
+              );
+
+            const memberFirstRunning = yield* waitFor(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.status === "running",
+            );
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("cmd-prod-clamp-member-msg-1"),
+              threadId: memberThreadId,
+              messageId: MessageId.make("msg-prod-clamp-member-1"),
+              text: "stay busy while host downgrades",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(memberFirstRunning);
+
+            // Queue a second message while the first run is busy in full-access.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("cmd-prod-clamp-member-msg-2"),
+              threadId: memberThreadId,
+              messageId: MessageId.make("msg-prod-clamp-member-2"),
+              text: "queued follow-up after host downgrade",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+
+            assert.strictEqual(
+              (yield* orchestrator.getThreadRecords(room.hostThreadId, [])).thread.runtimeMode,
+              "full-access",
+            );
+            assert.strictEqual(
+              (yield* orchestrator.getThreadRecords(memberThreadId, [])).thread.runtimeMode,
+              "full-access",
+            );
+
+            const memberInterrupted = yield* waitFor(
+              (event) =>
+                event.type === "run.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.status === "interrupted",
+            );
+            const memberClamped = yield* waitFor(
+              (event) =>
+                event.type === "thread.runtime-mode-updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.runtimeMode === "approval-required",
+            );
+
+            yield* orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make("cmd-prod-clamp-lower-host"),
+              threadId: room.hostThreadId,
+              runtimeMode: "approval-required",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(memberInterrupted);
+            yield* Fiber.join(memberClamped);
+
+            assert.strictEqual(
+              (yield* orchestrator.getThreadRecords(room.hostThreadId, [])).thread.runtimeMode,
+              "approval-required",
+            );
+            const afterClamp = yield* orchestrator.getThreadRecords(memberThreadId, ["runs"]);
+            assert.strictEqual(afterClamp.thread.runtimeMode, "approval-required");
+            const firstRun = afterClamp.runs.find((run) => run.ordinal === 1);
+            const queuedRun = afterClamp.runs.find((run) => run.ordinal === 2);
+            assert.strictEqual(firstRun?.status, "interrupted");
+            assert.strictEqual(queuedRun?.status, "queued");
+            assert.isTrue(queuedRun?.queueHeld);
+
+            // Resume the queued follow-up and verify it runs under the clamped approval-required policy.
+            const memberSecondRunning = yield* waitFor(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.status === "running",
+            );
+            yield* orchestrator.dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make("cmd-prod-clamp-resume-queued"),
+              threadId: memberThreadId,
+            });
+            yield* worker.drain();
+            yield* Fiber.join(memberSecondRunning);
+
+            const memberTurns = productionHostClampFixture.startedTurns.filter(
+              (turn) => turn.threadId === memberThreadId,
+            );
+            assert.deepEqual(
+              memberTurns.map((turn) => ({
+                runOrdinal: turn.runOrdinal,
+                runtimeMode: turn.runtimeMode,
+                maxRuntimeMode: turn.maxRuntimeMode,
+              })),
+              [
+                { runOrdinal: 1, runtimeMode: "full-access", maxRuntimeMode: "full-access" },
+                {
+                  runOrdinal: 2,
+                  runtimeMode: "approval-required",
+                  maxRuntimeMode: "approval-required",
+                },
+              ],
+            );
+            yield* productionHostClampFixture.completeActiveTurn(memberThreadId);
+          }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+        }),
+    );
+
+    it.effect(
+      "enforces RoomAccessPolicy in Orchestrator.layer forkScoped startNextQueuedRun when ceiling drops before a busy run completes",
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const fs = yield* FileSystem.FileSystem;
+          const workspaceRoot = yield* fs.makeTempDirectoryScoped({
+            prefix: "n9-prod-host-clamp-",
+          });
+          yield* sql`
+            INSERT OR REPLACE INTO projection_projects (
+              project_id, title, workspace_root, default_model_selection_json, scripts_json,
+              created_at, updated_at, deleted_at
+            ) VALUES (
+              ${hostClampProjectId}, 'Production Host Clamp Project', ${workspaceRoot}, NULL, '[]',
+              '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+            )
+          `.pipe(Effect.orDie);
+
+          const templates = yield* BotTemplateService.BotTemplateService;
+          const rooms = yield* RoomService.RoomService;
+          const members = yield* RoomMemberService.RoomMemberService;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+
+          yield* Effect.gen(function* () {
+            const template = yield* templates.create({
+              commandId: CommandId.make("cmd-prod-queued-guard-tpl"),
+              name: "ProdQueuedGuardBot",
+              spec: {
+                persona: "queued start ceiling guard",
+                defaultModel: hostClampModelSelection,
+                runtimeModeLimit: "full-access",
+                allowMcp: true,
+                skills: [],
+                seedNotes: [],
+              },
+            });
+            const room = (yield* rooms.createRoom({
+              name: "Prod Queued Guard Room",
+              projectId: hostClampProjectId,
+              mountedFolders: [{ projectId: hostClampProjectId, access: "read-write" }],
+              replyPolicy: "mentions",
+              handoffLimit: 4,
+              runtimeModeCeiling: "full-access",
+              commandId: CommandId.make("cmd-prod-queued-guard-room"),
+            })).room;
+            const member = yield* members.instantiate({
+              roomId: room.id,
+              templateId: template.templateId,
+              folderAccess: { kind: "all_mounted" },
+              commandId: CommandId.make("cmd-prod-queued-guard-member"),
+            });
+            const memberThreadId = ThreadId.make("thread-prod-queued-guard-member");
+            yield* sql`
+              INSERT INTO room_instance_threads (
+                room_id, instance_id, project_id, binding_kind, binding_status, thread_id,
+                scratch_dir, created_at
+              ) VALUES (
+                ${room.id}, ${member.instanceId}, ${hostClampProjectId}, 'mounted', 'active',
+                ${memberThreadId}, NULL, '2026-01-01T00:00:01.000Z'
+              )
+            `.pipe(Effect.orDie);
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("cmd-prod-queued-guard-create"),
+              threadId: memberThreadId,
+              projectId: hostClampProjectId,
+              title: "Prod Queued Guard Member",
+              modelSelection: hostClampModelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              createdBy: "user",
+              creationSource: "web",
+            });
+
+            const waitFor = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+              Effect.forkScoped(
+                orchestrator.streamDomainEvents.pipe(
+                  Stream.filter(predicate),
+                  Stream.take(1),
+                  Stream.runDrain,
+                ),
+              );
+
+            const firstRunning = yield* waitFor(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.status === "running",
+            );
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("cmd-prod-queued-guard-msg-1"),
+              threadId: memberThreadId,
+              messageId: MessageId.make("msg-prod-queued-guard-1"),
+              text: "active full-access turn",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(firstRunning);
+
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("cmd-prod-queued-guard-msg-2"),
+              threadId: memberThreadId,
+              messageId: MessageId.make("msg-prod-queued-guard-2"),
+              text: "queued follow-up that must be held when ceiling drops",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+
+            // Lower the room ceiling in persistence while the member thread stays at full-access.
+            yield* sql`
+              UPDATE rooms
+              SET runtime_mode_ceiling = 'approval-required'
+              WHERE room_id = ${room.id}
+            `.pipe(Effect.orDie);
+
+            const firstCompleted = yield* waitFor(
+              (event) =>
+                event.type === "run.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.ordinal === 1 &&
+                event.payload.status === "completed",
+            );
+            const queuedStartChecked =
+              yield* productionHostClampFixture.awaitNextQueuedStartAttempt();
+            yield* productionHostClampFixture.completeActiveTurn(memberThreadId);
+            yield* Fiber.join(firstCompleted);
+            yield* worker.drain();
+            yield* queuedStartChecked;
+
+            const afterComplete = yield* orchestrator.getThreadRecords(memberThreadId, ["runs"]);
+            const secondRun = afterComplete.runs.find((run) => run.ordinal === 2);
+            assert.strictEqual(
+              secondRun?.status,
+              "queued",
+              "startNextQueuedRun must not start a queued run above the lowered room ceiling",
+            );
+
+            // Lowering the member thread mode to approval-required lets the waiting queued run start under approval-required.
+            const secondRunning = yield* waitFor(
+              (event) =>
+                event.type === "provider-turn.updated" &&
+                event.threadId === memberThreadId &&
+                event.payload.status === "running",
+            );
+            yield* orchestrator.dispatch({
+              type: "thread.runtime-mode.set",
+              commandId: CommandId.make("cmd-prod-queued-guard-lower-member"),
+              threadId: memberThreadId,
+              runtimeMode: "approval-required",
+            });
+            yield* orchestrator.dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make("cmd-prod-queued-guard-resume"),
+              threadId: memberThreadId,
+            });
+            yield* worker.drain();
+            yield* Fiber.join(secondRunning);
+
+            const guardTurns = productionHostClampFixture.startedTurns.filter(
+              (turn) => turn.threadId === memberThreadId,
+            );
+            assert.deepEqual(
+              guardTurns.map((turn) => ({
+                runOrdinal: turn.runOrdinal,
+                runtimeMode: turn.runtimeMode,
+                maxRuntimeMode: turn.maxRuntimeMode,
+              })),
+              [
+                { runOrdinal: 1, runtimeMode: "full-access", maxRuntimeMode: "full-access" },
+                {
+                  runOrdinal: 2,
+                  runtimeMode: "approval-required",
+                  maxRuntimeMode: "approval-required",
+                },
+              ],
+            );
+            yield* productionHostClampFixture.completeActiveTurn(memberThreadId);
+          }).pipe(Effect.provideService(CurrentCaller, productionCaller));
+        }),
     );
   },
 );

@@ -41,6 +41,7 @@ function setup(initial?: RuntimeMode) {
       showFailure: (error: unknown) => {
         failures.push(error);
       },
+      limitsRoomBots: async () => false,
     },
   };
 }
@@ -126,4 +127,78 @@ it.each([
   });
   expect(picked()).toBe("approval-required");
   expect(failures).toMatchObject(shown);
+});
+
+const host: Thread = { ...idle, runtimeMode: "auto" };
+
+it("saves a lower mode at once on an idle thread that limits a room's bots, and no higher one", async () => {
+  const { input, picked } = setup();
+  const saved: Array<RuntimeMode> = [];
+  let roomReads = 0;
+  const pick = (mode: RuntimeMode) =>
+    pickRuntimeMode({
+      ...input,
+      mode,
+      thread: host,
+      capabilities: {},
+      limitsRoomBots: async () => {
+        roomReads += 1;
+        return true;
+      },
+      save: async () => {
+        saved.push(mode);
+        return succeeded;
+      },
+    });
+  await pick("full-access");
+  expect(saved).toEqual([]);
+  expect(roomReads).toBe(0);
+  expect(picked()).toBe("full-access");
+
+  await pick("approval-required");
+  expect(saved).toEqual(["approval-required"]);
+  expect(picked()).toBeUndefined();
+});
+
+it("leaves a room's limit alone when the person picks again before the rooms are read", async () => {
+  const { input, picked } = setup();
+  let saves = 0;
+  await pickRuntimeMode({
+    ...input,
+    mode: "approval-required",
+    thread: host,
+    capabilities: capable,
+    limitsRoomBots: async () => {
+      input.pick.set("full-access");
+      return true;
+    },
+    save: async () => {
+      saves += 1;
+      return succeeded;
+    },
+  });
+  expect(saves).toBe(0);
+  expect(picked()).toBe("full-access");
+});
+
+it.each([
+  ["in full access", running],
+  ["in a mode the next message would save", { ...running, runtimeMode: "auto" as const }],
+])("says so when a running turn %s keeps a room's limit from going down", async (_case, thread) => {
+  const { input, picked, failures } = setup();
+  let roomReads = 0;
+  await pickRuntimeMode({
+    ...input,
+    mode: "approval-required",
+    thread,
+    capabilities: capable,
+    limitsRoomBots: async () => {
+      roomReads += 1;
+      return true;
+    },
+    save: async () => refused({ blockedByActiveTurn: true }),
+  });
+  expect(picked()).toBe("approval-required");
+  expect(failures).toMatchObject([{ message: "Refused" }]);
+  expect(roomReads).toBe(1);
 });
