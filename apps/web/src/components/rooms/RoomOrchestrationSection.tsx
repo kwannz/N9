@@ -1,6 +1,7 @@
 // 职责：房间编排配置节：查看并编辑 router / group_engine 策略与 group_engine 参数。
 // 边界：只调用 rooms.updateOrchestration；权限由 permissionAtom 门控。
 import {
+  isCertifiedIsolatedModeratorDriver,
   roomProjectBinding,
   type EnvironmentId,
   type Room,
@@ -27,6 +28,7 @@ import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useManagedPolicy } from "../../state/managedPolicy";
+import { serverEnvironment } from "../../state/server";
 
 interface OrchestrationPolicyDraft {
   readonly mode: "router" | "group_engine";
@@ -109,6 +111,14 @@ export function RoomOrchestrationSection(props: {
 }) {
   const m = useMessages();
   const managedPolicy = useManagedPolicy(props.environmentId);
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const isMemberUnsupportedAsModerator = (member: RoomInstanceMember | undefined): boolean => {
+    const providerInstanceId =
+      member?.defaultModel?.instanceId ?? member?.baselineDefaultModel?.instanceId;
+    if (providerInstanceId === undefined) return false;
+    const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
+    return provider !== undefined && !isCertifiedIsolatedModeratorDriver(provider.driver);
+  };
   const runtimeModeChoices = runtimeModeOptions.map((mode) => ({
     mode,
     label: m(runtimeModeConfig[mode].label),
@@ -142,11 +152,15 @@ export function RoomOrchestrationSection(props: {
   const dirty = !samePolicyDraft(policyDraft, savedPolicy) || runtimeModeCeiling !== savedCeiling;
   const handoffLimit = parseInteger(draft.handoffLimit, 0);
   const maxTurnsPerRound = parseInteger(draft.maxTurnsPerRound, 1);
-  const moderatorActive =
-    draft.moderatorInstanceId !== null &&
-    props.members.some((member) => member.instanceId === draft.moderatorInstanceId);
+  const moderatorMember =
+    draft.moderatorInstanceId === null
+      ? undefined
+      : props.members.find((member) => member.instanceId === draft.moderatorInstanceId);
+  const moderatorActive = moderatorMember !== undefined;
   const moderatorRemoved = draft.moderatorInstanceId !== null && !moderatorActive;
   const moderated = draft.mode === "group_engine" && draft.engineMode === "moderated";
+  const moderatorUnsupported =
+    moderated && moderatorActive && isMemberUnsupportedAsModerator(moderatorMember);
   const valid =
     draft.mode === "router"
       ? handoffLimit !== null
@@ -235,7 +249,10 @@ export function RoomOrchestrationSection(props: {
                   draft.moderatorInstanceId !== null &&
                   props.members.some((member) => member.instanceId === draft.moderatorInstanceId)
                     ? draft.moderatorInstanceId
-                    : (props.members[0]?.instanceId ?? null);
+                    : ((
+                        props.members.find((member) => !isMemberUnsupportedAsModerator(member)) ??
+                        props.members[0]
+                      )?.instanceId ?? null);
                 updatePolicyDraft({
                   mode: "group_engine",
                   engineMode: preset.mode,
@@ -436,6 +453,13 @@ export function RoomOrchestrationSection(props: {
               ) : (
                 <T>Pick an active room member as moderator.</T>
               )}
+            </p>
+          ) : moderatorUnsupported ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              <T>
+                This member's provider does not support isolated Coordinator-led mode. Choose a
+                Claude or Codex member as moderator, or switch to Free form or Round robin.
+              </T>
             </p>
           ) : null}
           <label className="flex flex-col gap-1.5 text-sm">

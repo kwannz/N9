@@ -634,3 +634,27 @@ it.effect.each(["adapter", "textGeneration"] as const)(
       assert.isAbove(witness.survivedInterrupt, 0);
     }),
 );
+
+it.effect("preserves supportsIsolatedReadOnly certification on lazy adapters", () =>
+  Effect.gen(function* () {
+    const adapter = yield* makeLazyProviderAdapter({
+      instanceId: INSTANCE_ID,
+      driver: DRIVER,
+      supportsIsolatedReadOnly: true,
+      planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+      loadModule: () => Promise.resolve({}),
+      create: () =>
+        Effect.succeed(
+          ProviderAdapterV2.of({
+            instanceId: INSTANCE_ID,
+            driver: DRIVER,
+            supportsIsolatedReadOnly: true,
+            getCapabilities: () => Effect.die("unused"),
+            planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
+            openSession: () => Effect.succeed({} as ProviderAdapterV2SessionRuntime),
+          }),
+        ),
+    });
+    assert.strictEqual(adapter.supportsIsolatedReadOnly, true);
+  }).pipe(Effect.scoped),
+);
