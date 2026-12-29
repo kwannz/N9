@@ -167,3 +167,15 @@ it("navigates from a section label in the compact search overlay and closes on b
   await userEvent.keyboard("{Escape}");
   expect(documentEscapes).toBe(1);
 });
+
+it("hides SnapShots from the sidebar navigation on web", async () => {
+  setup();
+  await using _screen = await render(
+    <SidebarProvider defaultOpen>
+      <SettingsSidebarNav pathname="/settings/general" />
+    </SidebarProvider>,
+    { router: "/settings/general" },
+  );
+  await expect.element(page.getByRole("button", { name: "General" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "SnapShots" })).not.toBeInTheDocument();
+});

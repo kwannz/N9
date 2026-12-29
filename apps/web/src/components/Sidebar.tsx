@@ -269,6 +269,7 @@ import { setThreadWorkspaceMode, useThreadWorkspace } from "./chat/workspaceMode
 import { useRoomsLabsEnabled } from "./rooms/roomLabs";
 import { SidebarBotProjects } from "./sidebar/SidebarBotProjects";
 import { SidebarBotCard } from "./sidebar/SidebarBotCard";
+import { SidebarFunctionCard } from "./sidebar/SidebarFunctionCard";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -679,7 +680,7 @@ function useSidebarThreads(input: {
   const projectRows =
     projectFolders === null ? null : sidebarProjectRows(projectFolders, sections, isRouteRow);
   const listedActiveThreads =
-    projectRows === null ? activeThreads : [...projectRowThreads(projectRows), ...shownChats];
+    projectRows === null ? activeThreads : [...shownChats, ...projectRowThreads(projectRows)];
   const orderedThreads = [
     ...pinnedThreads,
     ...listedActiveThreads,
@@ -2440,7 +2441,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         settledCount ===
         0
     ) {
-      // The Projects and Chats headers show even when nothing is listed.
+      // The Chats and Projects headers show even when nothing is listed.
       return projectFolders === null ? [] : [{ kind: "marker", marker: "active-placeholder" }];
     }
     const items: SidebarListItem[] = [{ kind: "marker", marker: "pinned-header" }];
@@ -3726,6 +3727,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarFunctionCard />
       <SidebarBotCard />
       <SidebarContent
         ref={sidebarContentRef}
@@ -3863,7 +3865,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
           {/* A scope can hide every active thread; say so even when its project still has settled ones. */}
           {showEmptyState && !showsBots ? (
-            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+            <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-sidebar-muted-foreground">
               {projects.length === 0 ? (
                 noProjects
               ) : scopedProjectGroups.length > 0 ? (
@@ -4216,6 +4218,41 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const chatsRow = sidebarSectionRowId("chats");
                         const projectsCollapsed = sections.collapsed.includes("projects");
                         items.push(
+                          <SidebarSectionBar
+                            key={chatsRow}
+                            as="li"
+                            section="chats"
+                            count={chats.length}
+                            collapsed={sections.collapsed.includes("chats")}
+                            indicator={<SidebarHiddenThreadsDot threads={hiddenChats} />}
+                            onToggle={() => sectionActions.toggleSection("chats")}
+                          >
+                            <SidebarChatsMenu
+                              environmentIds={[
+                                ...new Set(chats.map((thread) => thread.environmentId)),
+                              ]}
+                              currentEnvironmentId={
+                                newThreadContext.routeThreadRef?.environmentId ??
+                                newThreadContext.activeDraftThread?.environmentId ??
+                                null
+                              }
+                              sort={sections.chatSort}
+                              settledExpanded={settledShelfExpanded}
+                              onSort={sectionActions.setChatSort}
+                              onToggleSettled={toggleSettledShelf}
+                              onNewGroup={() => openChatGroupDialog(null)}
+                            />
+                          </SidebarSectionBar>,
+                        );
+                        for (const thread of shownChats) {
+                          const key = threadShellKey(thread);
+                          const outline = outlines.get(key);
+                          if (outline?.members[0] === thread)
+                            items.push(renderGroupHeading(outline, chatsRow));
+                          if (!outline?.collapsed || key === routeRowThreadKey)
+                            items.push(renderThreadRow(thread, "active", chatsRow));
+                        }
+                        items.push(
                           projectsBar(
                             projectFolders?.length ?? 0,
                             <SidebarHiddenThreadsDot threads={hiddenProjectThreads} />,
@@ -4317,41 +4354,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               </li>,
                             );
                           }
-                        }
-                        items.push(
-                          <SidebarSectionBar
-                            key={chatsRow}
-                            as="li"
-                            section="chats"
-                            count={chats.length}
-                            collapsed={sections.collapsed.includes("chats")}
-                            indicator={<SidebarHiddenThreadsDot threads={hiddenChats} />}
-                            onToggle={() => sectionActions.toggleSection("chats")}
-                          >
-                            <SidebarChatsMenu
-                              environmentIds={[
-                                ...new Set(chats.map((thread) => thread.environmentId)),
-                              ]}
-                              currentEnvironmentId={
-                                newThreadContext.routeThreadRef?.environmentId ??
-                                newThreadContext.activeDraftThread?.environmentId ??
-                                null
-                              }
-                              sort={sections.chatSort}
-                              settledExpanded={settledShelfExpanded}
-                              onSort={sectionActions.setChatSort}
-                              onToggleSettled={toggleSettledShelf}
-                              onNewGroup={() => openChatGroupDialog(null)}
-                            />
-                          </SidebarSectionBar>,
-                        );
-                        for (const thread of shownChats) {
-                          const key = threadShellKey(thread);
-                          const outline = outlines.get(key);
-                          if (outline?.members[0] === thread)
-                            items.push(renderGroupHeading(outline, chatsRow));
-                          if (!outline?.collapsed || key === routeRowThreadKey)
-                            items.push(renderThreadRow(thread, "active", chatsRow));
                         }
                         continue;
                       }

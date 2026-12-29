@@ -48,4 +48,22 @@ describe("FoldedSettingsSection", () => {
     await act(() => setSearchTarget("advanced"));
     await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("opens when a search target matches one of its targetIds", async () => {
+    setSearchTarget(null);
+    await using screen = await render(
+      <FoldedSettingsSection
+        id="desktop-only"
+        targetIds={["browser-profiles", "browser-link-target"]}
+        title="Desktop browser settings"
+      >
+        <div>Desktop body</div>
+      </FoldedSettingsSection>,
+    );
+    const trigger = screen.getByRole("button", { name: "Desktop browser settings" });
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+
+    await act(() => setSearchTarget("browser-link-target"));
+    await expect.element(trigger).toHaveAttribute("aria-expanded", "true");
+  });
 });

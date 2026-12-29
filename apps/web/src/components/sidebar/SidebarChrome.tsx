@@ -97,7 +97,13 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
             )}
           </div>
           {isElectron ? (
-            <div className="hidden items-center md:flex">
+            <div
+              className={cn(
+                "hidden items-center md:flex",
+                // The sun or moon can pass right behind these two arrows.
+                backdropVariant !== null && "rounded-md bg-black/50",
+              )}
+            >
               <HistoryNavigationButton direction="back" onBackdrop={backdropVariant !== null} />
               <HistoryNavigationButton direction="forward" onBackdrop={backdropVariant !== null} />
             </div>

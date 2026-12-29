@@ -185,6 +185,7 @@ export function SidebarVersionControlView({
           />
         }
       >
+        {/* Opaque, since the label sits on the sidebar artwork; the tag beside it announces updates. */}
         <Badge data-testid="sidebar-version-tag" size="sm" variant="secondary">
           {currentLabel}
         </Badge>

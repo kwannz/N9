@@ -34,6 +34,8 @@ If a turn fails because its workspace folder is missing, N9 pauses sending and s
 
 ## Sidebar layout and organization
 
+On web and desktop, the top of the sidebar shows quick actions (**Add bot**, **New room**, **Report error to GitHub**) above your **Bots**, **Chats**, and **Projects** sections.
+
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
@@ -65,11 +67,11 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Mobile shows groups. Create and edit them on web or desktop. Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
-### Bots, Projects, and Chats
+### Bots, Chats, and Projects
 
 With **Group by project** on (**Settings → General**, per device), active threads list in collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and active thread reordering are disabled (dragging a thread onto the composer on web/desktop still works). On web and desktop, drop a thread on another project's folder to open **Move to project…** with that project chosen.
 
-On web and desktop, the sidebar has separate sections for **Bots** (when enabled), **Projects**, and **Chats**, which are threads without a project. The **+** on each section creates an item or a group and sets how the section is sorted. A collapsed section or group still lists the thread you have open.
+On web and desktop, the sidebar has separate sections for **Bots** (when enabled), **Chats** (threads without a project), and, below them, **Projects**. The **+** on each section creates an item or a group and sets how the section is sorted. A collapsed section or group still lists the thread you have open.
 
 Groups of bots and projects are saved in this browser or app only. Groups of chats are [thread groups](#thread-groups-beta): they follow you to every device, and need that setting on the chats' machine.
 

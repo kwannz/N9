@@ -6,24 +6,13 @@ import type { EnvironmentId, RoomSummary } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useState } from "react";
 
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { attachSidebarTree } from "../../lib/sidebarTree";
 import { cn } from "../../lib/utils";
 import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
-import {
-  resolveSidebarStageBackdropVariant,
-  useEnvironmentStageLabel,
-} from "../SidebarStageBackdrop";
-import {
-  buildGithubDiagnosticsIssueUrl,
-  installRecentRuntimeErrorCapture,
-  type GithubIssueUploadResponse,
-} from "../githubIssueReport";
-import { reportGithubIssueWithPreview } from "../../githubReportPreview";
 import { CreateBotDialog } from "../rooms/CreateBotDialog";
 import { roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
@@ -177,8 +166,6 @@ export function SidebarBotCardView(props: {
   readonly onNewBot?: (() => void) | undefined;
   /** The room on screen; its bots stay listed while their group or the section is collapsed. */
   readonly openRoomId?: string | null;
-  readonly buildReportUrl?: () => string;
-  readonly onUploadReport?: () => Promise<GithubIssueUploadResponse>;
   readonly loadError?: string | null;
   readonly onBackdrop?: boolean;
 }) {
@@ -261,8 +248,6 @@ export function SidebarBotCardView(props: {
       {list.first === "empty" ? (
         <SidebarBotsEmpty
           onNewBot={props.onNewBot}
-          buildReportUrl={props.buildReportUrl}
-          onUploadReport={props.onUploadReport}
           loadError={props.loadError}
           onBackdrop={onBackdrop}
         />
@@ -340,17 +325,7 @@ export function SidebarBotCardView(props: {
   );
 }
 
-function ConnectedSidebarBotCard({
-  environmentId,
-  serverVersion,
-  serverPlatform,
-  onBackdrop,
-}: {
-  environmentId: EnvironmentId;
-  serverVersion: string | null;
-  serverPlatform: string | null;
-  onBackdrop: boolean;
-}) {
+function ConnectedSidebarBotCard({ environmentId }: { environmentId: EnvironmentId }) {
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const [creating, setCreating] = useState(false);
@@ -361,8 +336,6 @@ function ConnectedSidebarBotCard({
   });
   const botsQuery = useEnvironmentQuery(roomEnvironment.bots({ environmentId, input: {} }));
   const listQuery = useEnvironmentQuery(roomEnvironment.list({ environmentId, input: {} }));
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
-  useEffect(() => installRecentRuntimeErrorCapture(), []);
   const rooms = listQuery.data?.rooms ?? NO_ROOMS;
   const watched = botMemberThreadIds(rooms);
   // A string signature: the sidebar re-renders only when a bot thread's work state changes.
@@ -402,23 +375,6 @@ function ConnectedSidebarBotCard({
       <SidebarBotCardView
         cards={cards}
         loadError={loadError}
-        onBackdrop={onBackdrop}
-        buildReportUrl={() =>
-          buildGithubDiagnosticsIssueUrl({
-            source: "sidebar-bot-card",
-            error: loadError,
-            serverVersion,
-            serverPlatform,
-          })
-        }
-        onUploadReport={() =>
-          reportGithubIssueWithPreview({
-            source: "sidebar-bot-card",
-            error: loadError,
-            serverVersion,
-            serverPlatform,
-          })
-        }
         onOpen={(card) => go(card.roomId)}
         onOpenAll={() => go(null)}
         onNewBot={canCreate ? () => setCreating(true) : undefined}
@@ -434,23 +390,11 @@ function ConnectedSidebarBotCard({
 export const SidebarBotCard = memo(function SidebarBotCard() {
   const labsEnabled = useRoomsLabsEnabled();
   const primaryEnvironment = usePrimaryEnvironment();
-  const stageLabel = useEnvironmentStageLabel();
-  const environmentIdentificationMode = useEnvironmentIdentificationMode();
   if (!labsEnabled || primaryEnvironment === null) return null;
-  const onBackdrop =
-    environmentIdentificationMode === "artwork" ||
-    resolveSidebarStageBackdropVariant(stageLabel, environmentIdentificationMode) !== null;
-  const serverInfo = primaryEnvironment.serverConfig?.environment;
-  const serverPlatform = serverInfo
-    ? `${serverInfo.platform.os}/${serverInfo.platform.arch}`
-    : null;
   return (
     <ConnectedSidebarBotCard
       key={primaryEnvironment.environmentId}
       environmentId={primaryEnvironment.environmentId}
-      serverVersion={serverInfo?.serverVersion ?? null}
-      serverPlatform={serverPlatform}
-      onBackdrop={onBackdrop}
     />
   );
 });

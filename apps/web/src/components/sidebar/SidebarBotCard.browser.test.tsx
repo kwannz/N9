@@ -64,7 +64,7 @@ describe("SidebarBotCardView", () => {
     expect(onOpenAll).toHaveBeenCalledOnce();
   });
 
-  it("offers to create a bot and to report an error when there are no bots", async () => {
+  it("offers to create a bot when there are no bots", async () => {
     setup();
     const onNewBot = vi.fn();
     await using screen = await render(
@@ -78,7 +78,6 @@ describe("SidebarBotCardView", () => {
     );
     const empty = screen.container.querySelector("[data-testid=sidebar-bot-card-empty]")!;
     expect(empty.textContent).toContain("Could not load bots");
-    expect(empty.querySelector("[data-testid=sidebar-report-github-button]")).not.toBeNull();
     await act(() => empty.querySelector<HTMLButtonElement>("button")!.click());
     expect(onNewBot).toHaveBeenCalledOnce();
   });

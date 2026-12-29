@@ -1,100 +1,20 @@
-// 职责：侧栏 Bots 分区的空态：无 Bot 或加载失败的提示、「Add bot」与「Report error to GitHub」按钮。
-// 边界：上报经 githubIssueReport.ts；新建对话框由调用方打开；不发 RPC。
-// 不变量：高度固定 4rem，与 index.css 中 data-sidebar-art="empty" 的裁切高度一致；上报中不能重复提交；
+// 职责：侧栏 Bots 分区的空态：无 Bot 或加载失败的提示与「Add bot」入口（报错上报已提升到顶部的 SidebarFunctionCard）。
+// 边界：新建对话框由调用方打开；不发 RPC。
+// 不变量：高度固定 4rem，与 index.css 中 data-sidebar-art="empty" 的裁切高度一致；
 // 图标折叠时隐藏；onBackdrop 时文字为纯白，底下的遮罩由 SidebarBotCard.tsx 绘制。
-import { T, useGT } from "gt-react";
-import { BugIcon, ExternalLinkIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { T } from "gt-react";
+import { PlusIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
-import { readLocalApi } from "../../localApi";
-import {
-  buildGithubDiagnosticsIssueUrl,
-  type GithubIssueUploadResponse,
-} from "../githubIssueReport";
 import { Button } from "../ui/button";
-import { toastManager } from "../ui/toast";
 
 export function SidebarBotsEmpty(props: {
   /** Undefined when this person may not create bots. */
   readonly onNewBot: (() => void) | undefined;
-  readonly buildReportUrl?: (() => string) | undefined;
-  readonly onUploadReport?: (() => Promise<GithubIssueUploadResponse>) | undefined;
   readonly loadError?: string | null | undefined;
   readonly onBackdrop: boolean;
 }) {
-  const gt = useGT();
   const { onBackdrop } = props;
-  const [isReporting, setIsReporting] = useState(false);
-  const getReportUrl =
-    props.buildReportUrl ??
-    (() => buildGithubDiagnosticsIssueUrl({ source: "sidebar-bot-card", error: props.loadError }));
-
-  const openUrl = (url: string) => {
-    const api = readLocalApi();
-    if (api) {
-      void api.shell.openExternal(url).catch(() => undefined);
-      return;
-    }
-    window.open(url, "_blank", "noopener,noreferrer");
-  };
-
-  const handleUploadReport = () => {
-    if (isReporting) return;
-    if (!props.onUploadReport) {
-      openUrl(getReportUrl());
-      return;
-    }
-    setIsReporting(true);
-    void props
-      .onUploadReport()
-      .then((result) => {
-        if (result.uploaded && result.issueUrl) {
-          const issueUrl = result.issueUrl;
-          toastManager.add({
-            type: "success",
-            title: gt`Issue uploaded to GitHub`,
-            description:
-              result.collectedServerFailures > 0
-                ? gt`Collected ${{ count: result.collectedServerFailures }} server failures and opened the issue.`
-                : gt`Diagnostics were collected and uploaded automatically.`,
-            actionProps: {
-              children: gt`View issue`,
-              onClick: () => openUrl(issueUrl),
-            },
-          });
-          return;
-        }
-        if (result.reason === "duplicate" && result.issueUrl) {
-          const issueUrl = result.issueUrl;
-          toastManager.add({
-            type: "info",
-            title: gt`Matching issue already uploaded`,
-            actionProps: {
-              children: gt`View issue`,
-              onClick: () => openUrl(issueUrl),
-            },
-          });
-          return;
-        }
-        // The user dismissed the pre-send preview; do nothing.
-        if (result.reason === "cancelled") {
-          return;
-        }
-        openUrl(result.fallbackUrl);
-        toastManager.add({
-          type: "warning",
-          title: gt`Opened pre-filled GitHub issue`,
-          description:
-            result.reason === "unauthenticated"
-              ? gt`GitHub CLI is not authenticated on this host. Review and submit in browser.`
-              : result.reason === "rate_limited"
-                ? gt`Upload rate limit reached. Review and submit in browser.`
-                : gt`Automatic upload is unavailable. Review and submit in browser.`,
-        });
-      })
-      .finally(() => setIsReporting(false));
-  };
 
   return (
     <div
@@ -133,32 +53,6 @@ export function SidebarBotsEmpty(props: {
           </Button>
         )}
       </div>
-      {onBackdrop ? (
-        <button
-          type="button"
-          disabled={isReporting}
-          data-testid="sidebar-report-github-button"
-          onClick={handleUploadReport}
-          className="inline-flex h-6 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 font-medium text-white text-xs outline-hidden ring-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-80 [&_svg]:size-3.5 [&_svg]:shrink-0"
-        >
-          <BugIcon />
-          {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
-          <ExternalLinkIcon />
-        </button>
-      ) : (
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={isReporting}
-          data-testid="sidebar-report-github-button"
-          onClick={handleUploadReport}
-        >
-          <BugIcon />
-          {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
-          <ExternalLinkIcon />
-        </Button>
-      )}
     </div>
   );
 }
