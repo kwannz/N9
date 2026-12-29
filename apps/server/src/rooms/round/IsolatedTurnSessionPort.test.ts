@@ -320,7 +320,7 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
   );
 
   it.effect(
-    "admits certified codex adapters for both reply_only and read_only_scoped isolated turns",
+    "admits certified codex adapters for reply_only and fails closed for read_only_scoped before openSession",
     () =>
       Effect.gen(function* () {
         const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-iso-codex-"));
@@ -358,35 +358,37 @@ describe("IsolatedTurnSessionPort fail-closed admission (GE-05 / GE-07)", () => 
           );
           assert.strictEqual(replyResult.text, '{"kind":"next_speaker","instanceId":"rmi:worker"}');
 
-          const scopedResult = yield* port.runIsolatedTurn(
-            makeRequest({
-              attemptKey: "rr:round-iso-codex:1:moderator_decision:rmi:mod:1",
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("codex"),
-                model: "gpt-5.4",
-              },
-              policy: {
-                mode: "read_only_scoped",
-                mcpAllowed: false,
-                allowedReadRoots: [subDir],
-              },
-              mountedReadRoots: [mountedDir],
-            }),
+          const scopedExit = yield* Effect.exit(
+            port.runIsolatedTurn(
+              makeRequest({
+                attemptKey: "rr:round-iso-codex:1:moderator_decision:rmi:mod:1",
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-5.4",
+                },
+                policy: {
+                  mode: "read_only_scoped",
+                  mcpAllowed: false,
+                  allowedReadRoots: [subDir],
+                },
+                mountedReadRoots: [mountedDir],
+              }),
+            ),
           );
-          assert.strictEqual(
-            scopedResult.text,
-            '{"kind":"next_speaker","instanceId":"rmi:worker"}',
-          );
+          assert.isTrue(Exit.isFailure(scopedExit));
+          if (Exit.isFailure(scopedExit) && scopedExit.cause.reasons[0]?._tag === "Fail") {
+            const err = scopedExit.cause.reasons[0].error;
+            const isUnsupportedDriver = Schema.is(IsolatedSessionUnsupportedDriverError);
+            assert.isTrue(isUnsupportedDriver(err));
+            if (isUnsupportedDriver(err)) {
+              assert.include(err.detail, "reply_only");
+            }
+          }
           assert.deepStrictEqual(seenPolicies, [
             {
               mode: "reply_only",
               mcpAllowed: false,
               allowedReadRoots: [],
-            },
-            {
-              mode: "read_only_scoped",
-              mcpAllowed: false,
-              allowedReadRoots: [NodeFS.realpathSync(subDir)],
             },
           ]);
         } finally {

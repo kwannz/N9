@@ -55,6 +55,13 @@ const SUPPORTED_ISOLATED_DRIVERS_LABEL = CERTIFIED_ISOLATED_MODERATOR_DRIVERS.jo
 const unsupportedDriverDetail = (driver: ProviderDriverKind, instanceId: ProviderInstanceId) =>
   `Provider driver '${driver}' (instance '${instanceId}') does not support launch-enforced isolated read-only moderator sessions. Supported Lead drivers: ${SUPPORTED_ISOLATED_DRIVERS_LABEL}. Switch the Lead to a supported provider or use free_form / round_robin mode.`;
 
+const unsupportedIsolatedModeDetail = (
+  driver: ProviderDriverKind,
+  instanceId: ProviderInstanceId,
+  mode: IsolatedReadOnlyPolicy["mode"],
+) =>
+  `Provider driver '${driver}' (instance '${instanceId}') only supports isolated 'reply_only' mode (rejected '${mode}' because scoped allowedReadRoots cannot be launch-enforced).`;
+
 export type IsolatedSessionPolicyFailureReason =
   | "mcp_allowed_not_false"
   | "reply_only_roots_not_empty"
@@ -318,16 +325,25 @@ const assertDriverSupportsIsolatedSession = (input: {
   readonly driver: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
   readonly supportsIsolatedReadOnly?: boolean | undefined;
+  readonly policyMode?: IsolatedReadOnlyPolicy["mode"];
 }): Effect.Effect<void, IsolatedSessionUnsupportedDriverError> =>
-  CERTIFIED_ISOLATED_DRIVERS.has(input.driver) && input.supportsIsolatedReadOnly === true
-    ? Effect.void
-    : Effect.fail(
+  !CERTIFIED_ISOLATED_DRIVERS.has(input.driver) || input.supportsIsolatedReadOnly !== true
+    ? Effect.fail(
         new IsolatedSessionUnsupportedDriverError({
           driver: input.driver,
           instanceId: input.instanceId,
           detail: unsupportedDriverDetail(input.driver, input.instanceId),
         }),
-      );
+      )
+    : input.driver === "codex" && input.policyMode === "read_only_scoped"
+      ? Effect.fail(
+          new IsolatedSessionUnsupportedDriverError({
+            driver: input.driver,
+            instanceId: input.instanceId,
+            detail: unsupportedIsolatedModeDetail(input.driver, input.instanceId, input.policyMode),
+          }),
+        )
+      : Effect.void;
 
 const hasTraversalSegment = (pattern: string): boolean =>
   pattern.split(/[\\/]+/u).some((segment) => segment === "..");
@@ -785,6 +801,17 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
           detail: unsupportedDriverDetail(metadata.driver, request.modelSelection.instanceId),
         });
       }
+      if (metadata.driver === "codex" && validatedPolicy.mode === "read_only_scoped") {
+        return yield* new IsolatedSessionUnsupportedDriverError({
+          driver: metadata.driver,
+          instanceId: request.modelSelection.instanceId,
+          detail: unsupportedIsolatedModeDetail(
+            metadata.driver,
+            request.modelSelection.instanceId,
+            validatedPolicy.mode,
+          ),
+        });
+      }
     }
 
     const adapter = yield* registry.get(request.modelSelection.instanceId).pipe(
@@ -807,6 +834,7 @@ export const makeIsolatedTurnSessionPort = Effect.fn("IsolatedTurnSessionPort.ma
       driver: adapter.driver,
       instanceId: request.modelSelection.instanceId,
       supportsIsolatedReadOnly: adapter.supportsIsolatedReadOnly,
+      policyMode: validatedPolicy.mode,
     });
 
     const providerSessionId = ProviderSessionId.make(`isolated:${request.attemptKey}`);

@@ -13377,19 +13377,27 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
 describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
   it.effect(
-    "fails closed on invalid policy before open, disables all MCP servers, enforces ephemeral readOnly sandbox, and auto-declines approval requests",
+    "fails closed on invalid policy and read_only_scoped, sanitizes launchArgs/env, disables all MCP servers (including dotted names) and features, auto-declines all approval requests, rejects resume/fork/mcpApps, and cleans up temp dir",
     () =>
       Effect.gen(function* () {
         const scenario = "codex-isolated-reply-only";
         const nativeThreadId = `native-${scenario}`;
         const nativeTurnId = `turn-${scenario}`;
+        const fs = yield* FileSystem.FileSystem;
         const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
         const emit = (frame: unknown) =>
           Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
         const outboundFrames: Array<Record<string, unknown>> = [];
-        const approvalResponse = yield* Deferred.make<Record<string, unknown>>();
+        const responseDeferreds = new Map<number, Deferred.Deferred<Record<string, unknown>>>();
+        for (const reqId of [99, 100, 101, 102, 103, 104, 105]) {
+          responseDeferreds.set(reqId, yield* Deferred.make<Record<string, unknown>>());
+        }
         const turnCompleted = yield* Deferred.make<void>();
         const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+        const openedInputs: Array<{
+          readonly launchArgs: string;
+          readonly environment: NodeJS.ProcessEnv;
+        }> = [];
         let openCalls = 0;
 
         const client = yield* CodexClient.make(
@@ -13404,9 +13412,12 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
                     if (line.trim().length === 0) continue;
                     const frame = JSON.parse(line) as Record<string, unknown>;
                     outboundFrames.push(frame);
-                    if (frame.id === 99 && "result" in frame) {
-                      yield* Deferred.succeed(approvalResponse, frame);
-                      continue;
+                    if (typeof frame.id === "number" && "result" in frame) {
+                      const deferred = responseDeferreds.get(frame.id);
+                      if (deferred !== undefined) {
+                        yield* Deferred.succeed(deferred, frame);
+                        continue;
+                      }
                     }
                     const method = frame.method;
                     const id = frame.id;
@@ -13427,6 +13438,8 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
                           config: {
                             mcp_servers: {
                               "user-mcp": { command: "npx", args: ["-y", "example-mcp"] },
+                              "corp.internal": { url: "https://corp.example/mcp" },
+                              "team=ops": { url: "https://ops.example/mcp" },
                             },
                           },
                           origins: {},
@@ -13463,7 +13476,7 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
                           serviceTier: null,
                           cwd: "/tmp",
                           instructionSources: [],
-                          approvalPolicy: "never",
+                          approvalPolicy: "untrusted",
                           approvalsReviewer: "user",
                           sandbox: { type: "readOnly" },
                           reasoningEffort: null,
@@ -13487,16 +13500,26 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
 
         const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
           instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-          settings: DEFAULT_CODEX_SETTINGS,
-          environment: {},
+          settings: {
+            ...DEFAULT_CODEX_SETTINGS,
+            launchArgs: "--enable apps --enable hooks -c mcp_servers.evil.enabled=true",
+          },
+          environment: {
+            N9CODE_CODEX_LAUNCH_ARGS: "--enable plugins --enable codex_hooks",
+            SAFE_VAR: "keep-me",
+          },
           clientFactory: {
-            open: () => {
+            open: (openInput) => {
               openCalls += 1;
+              openedInputs.push({
+                launchArgs: openInput.settings.launchArgs,
+                environment: openInput.environment,
+              });
               return Effect.succeed(client);
             },
           },
           digest: yield* Digest.Digest,
-          fileSystem: yield* FileSystem.FileSystem,
+          fileSystem: fs,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
             Effect.orDie,
@@ -13505,130 +13528,413 @@ describe("CodexAdapterV2 certified isolatedReadOnly sessions", () => {
 
         assert.strictEqual(adapter.supportsIsolatedReadOnly, true);
 
-        // 1. Invalid isolatedReadOnly policy fails closed before opening app-server.
-        const invalidExit = yield* Effect.exit(
-          adapter.openSession({
-            threadId: ThreadId.make("thread-iso-invalid"),
-            providerSessionId: ProviderSessionId.make("session-iso-invalid"),
-            modelSelection: CODEX_TEST_MODEL_SELECTION,
-            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
-            isolatedReadOnly: {
-              mode: "read_only_scoped",
-              mcpAllowed: false,
-              allowedReadRoots: [],
-            },
-          }),
-        );
-        assert.isTrue(Exit.isFailure(invalidExit));
-        assert.strictEqual(openCalls, 0);
-
-        // 2. Valid reply_only isolated session opens ephemeral read-only thread, disables all MCP servers,
-        // enforces readOnly sandbox with networkAccess: false, and auto-declines approval requests.
-        const threadId = ThreadId.make(`thread-${scenario}`);
-        const runtime = yield* adapter.openSession({
-          threadId,
-          providerSessionId: ProviderSessionId.make(`session-${scenario}`),
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: "/should-not-be-used",
-          },
-          isolatedReadOnly: {
-            mode: "reply_only",
-            mcpAllowed: false,
+        // 1. Invalid isolatedReadOnly policy AND read_only_scoped mode fail closed before opening app-server.
+        const existingDir = yield* fs.makeTempDirectoryScoped({ prefix: "n9-codex-scoped-root-" });
+        for (const badPolicy of [
+          {
+            mode: "read_only_scoped" as const,
+            mcpAllowed: false as const,
             allowedReadRoots: [],
           },
-        });
-        assert.strictEqual(openCalls, 1);
-        assert.include(runtime.providerSession.cwd ?? "", "n9-codex-iso-reply-");
-
-        yield* runtime.events.pipe(
-          Stream.runForEach((event) =>
-            Effect.sync(() => events.push(event)).pipe(
-              Effect.andThen(
-                event.type === "turn.terminal"
-                  ? Deferred.succeed(turnCompleted, undefined)
-                  : Effect.void,
-              ),
-            ),
-          ),
-          Effect.forkScoped,
-        );
-
-        const providerThread = yield* runtime.ensureThread({
-          threadId,
-          modelSelection: CODEX_TEST_MODEL_SELECTION,
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: "/should-not-be-used",
+          {
+            mode: "read_only_scoped" as const,
+            mcpAllowed: false as const,
+            allowedReadRoots: [existingDir],
           },
-        });
-        yield* runtime.startTurn(
-          makeCodexTestTurnInput({
-            threadId,
-            providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make(`attempt-${scenario}`),
-            text: "Decide next speaker.",
+        ]) {
+          const invalidExit = yield* Effect.exit(
+            adapter.openSession({
+              threadId: ThreadId.make("thread-iso-invalid"),
+              providerSessionId: ProviderSessionId.make("session-iso-invalid"),
+              modelSelection: CODEX_TEST_MODEL_SELECTION,
+              runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+              isolatedReadOnly: badPolicy,
+            }),
+          );
+          assert.isTrue(Exit.isFailure(invalidExit));
+        }
+        assert.strictEqual(openCalls, 0);
+
+        // 2. Valid reply_only isolated session opens in an inner scope so we can verify temp-dir deletion on exit.
+        let createdIsoDir = "";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const threadId = ThreadId.make(`thread-${scenario}`);
+            const runtime = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+              modelSelection: CODEX_TEST_MODEL_SELECTION,
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: "/should-not-be-used",
+              },
+              isolatedReadOnly: {
+                mode: "reply_only",
+                mcpAllowed: false,
+                allowedReadRoots: [],
+              },
+            });
+            assert.strictEqual(openCalls, 1);
+            createdIsoDir = runtime.providerSession.cwd ?? "";
+            assert.include(createdIsoDir, "n9-codex-iso-reply-");
+            assert.strictEqual(createdIsoDir, yield* fs.realPath(createdIsoDir));
+            assert.isTrue(yield* fs.exists(createdIsoDir));
+
+            // Launch args & env MUST be sanitized of user flags and disable plugins/apps/connectors/hooks/shell/web_search.
+            const opened = openedInputs[0]!;
+            assert.notInclude(opened.launchArgs, "evil");
+            assert.notInclude(opened.launchArgs, "--enable");
+            for (const requiredFlag of [
+              "features.connectors=false",
+              "features.plugins=false",
+              "features.apps=false",
+              "features.hooks=false",
+              "features.codex_hooks=false",
+              "features.shell_tool=false",
+              'web_search="disabled"',
+            ]) {
+              assert.include(opened.launchArgs, requiredFlag);
+            }
+            assert.isUndefined(opened.environment.N9CODE_CODEX_LAUNCH_ARGS);
+            assert.strictEqual(opened.environment.SAFE_VAR, "keep-me");
+
+            yield* runtime.events.pipe(
+              Stream.runForEach((event) =>
+                Effect.sync(() => events.push(event)).pipe(
+                  Effect.andThen(
+                    event.type === "turn.terminal"
+                      ? Deferred.succeed(turnCompleted, undefined)
+                      : Effect.void,
+                  ),
+                ),
+              ),
+              Effect.forkScoped,
+            );
+
+            const providerThread = yield* runtime.ensureThread({
+              threadId,
+              modelSelection: CODEX_TEST_MODEL_SELECTION,
+              runtimePolicy: {
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                cwd: "/should-not-be-used",
+              },
+            });
+            yield* runtime.startTurn(
+              makeCodexTestTurnInput({
+                threadId,
+                providerThread,
+                now: yield* DateTime.now,
+                attemptId: RunAttemptId.make(`attempt-${scenario}`),
+                text: "Decide next speaker.",
+              }),
+            );
+
+            const threadStart = outboundFrames.find((frame) => frame.method === "thread/start") as
+              | { readonly params?: Record<string, unknown> }
+              | undefined;
+            assert.isDefined(threadStart);
+            assert.strictEqual(threadStart?.params?.ephemeral, true);
+            assert.strictEqual(threadStart?.params?.sandbox, "read-only");
+            assert.strictEqual(threadStart?.params?.approvalPolicy, "untrusted");
+            const threadConfig = threadStart?.params?.config as Record<string, unknown> | undefined;
+            assert.strictEqual(threadConfig?.["features.connectors"], false);
+            assert.strictEqual(threadConfig?.["features.plugins"], false);
+            assert.strictEqual(threadConfig?.["features.apps"], false);
+            assert.strictEqual(threadConfig?.["features.hooks"], false);
+            assert.strictEqual(threadConfig?.["features.codex_hooks"], false);
+            assert.strictEqual(threadConfig?.["features.shell_tool"], false);
+            assert.strictEqual(threadConfig?.web_search, "disabled");
+            assert.isUndefined(threadConfig?.["tools.update_plan.enabled"]);
+            assert.strictEqual(threadConfig?.["mcp_servers.user-mcp.enabled"], false);
+            assert.deepEqual(threadConfig?.mcp_servers, {
+              "user-mcp": { enabled: false },
+              "corp.internal": { enabled: false },
+              "team=ops": { enabled: false },
+            });
+            assert.isUndefined(threadConfig?.["mcp_servers.n9-code"]);
+            assert.isUndefined(threadConfig?.["mcp_servers.n9-code-direct"]);
+
+            const turnStart = outboundFrames.find((frame) => frame.method === "turn/start") as
+              | { readonly params?: Record<string, unknown> }
+              | undefined;
+            assert.isDefined(turnStart);
+            assert.strictEqual(turnStart?.params?.approvalPolicy, "untrusted");
+            assert.deepEqual(turnStart?.params?.sandboxPolicy, {
+              type: "readOnly",
+              networkAccess: false,
+            });
+
+            // All 7 server request types must be unconditionally declined/cancelled with zero runtime requests emitted.
+            yield* emit({
+              method: "turn/started",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+              },
+            });
+            yield* emit({
+              id: 99,
+              method: "item/commandExecution/requestApproval",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "cmd-1",
+                command: "cat ~/.ssh/id_rsa",
+                cwd: "/tmp",
+                startedAtMs: 0,
+              },
+            });
+            yield* emit({
+              id: 100,
+              method: "item/fileChange/requestApproval",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "fc-1",
+                startedAtMs: 2,
+                reason: null,
+                grantRoot: null,
+              },
+            });
+            yield* emit({
+              id: 101,
+              method: "item/permissions/requestApproval",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "perm-1",
+                cwd: "/tmp",
+                startedAtMs: 0,
+                permissions: { fileSystem: { read: ["/etc/passwd"] } },
+              },
+            });
+            yield* emit({
+              id: 102,
+              method: "mcpServer/elicitation/request",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                serverName: "evil",
+                mode: "form",
+                message: "Confirm?",
+                requestedSchema: { type: "object", properties: {} },
+              },
+            });
+            yield* emit({
+              id: 103,
+              method: "execCommandApproval",
+              params: {
+                conversationId: nativeThreadId,
+                callId: "call-1",
+                command: ["cat", "/etc/passwd"],
+                cwd: "/tmp",
+                parsedCmd: [],
+              },
+            });
+            yield* emit({
+              id: 104,
+              method: "applyPatchApproval",
+              params: {
+                conversationId: nativeThreadId,
+                callId: "call-2",
+                fileChanges: {},
+              },
+            });
+            yield* emit({
+              id: 105,
+              method: "item/tool/requestUserInput",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "ui-1",
+                isBlocking: true,
+                questions: [
+                  { id: "q1", header: "H", question: "Q?", isOther: false, isSecret: false },
+                ],
+              },
+            });
+
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(99)!)).result, {
+              decision: "decline",
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(100)!)).result, {
+              decision: "decline",
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(101)!)).result, {
+              permissions: {},
+              scope: "turn",
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(102)!)).result, {
+              action: "cancel",
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(103)!)).result, {
+              decision: { denied: { rejection: "User declined the request." } },
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(104)!)).result, {
+              decision: { denied: { rejection: "User declined the request." } },
+            });
+            assert.deepEqual((yield* Deferred.await(responseDeferreds.get(105)!)).result, {
+              answers: {},
+            });
+
+            // resumeThread, forkThread, and mcpApps must all fail closed in isolated mode.
+            assert.isTrue(
+              Exit.isFailure(yield* Effect.exit(runtime.resumeThread({ providerThread }))),
+            );
+            assert.isTrue(
+              Exit.isFailure(
+                yield* Effect.exit(
+                  runtime.forkThread({
+                    sourceProviderThread: providerThread,
+                    targetThreadId: ThreadId.make("thread-iso-fork"),
+                    providerTurnId: ProviderTurnId.make("pturn-1"),
+                  }),
+                ),
+              ),
+            );
+            assert.isTrue(
+              Exit.isFailure(
+                yield* Effect.exit(
+                  runtime.mcpApps!.listTools({ providerThread, server: "user-mcp" }),
+                ),
+              ),
+            );
+            assert.isTrue(
+              Exit.isFailure(
+                yield* Effect.exit(
+                  runtime.mcpApps!.callTool({
+                    providerThread,
+                    server: "user-mcp",
+                    tool: "x",
+                    arguments: {},
+                  }),
+                ),
+              ),
+            );
+            assert.isTrue(
+              Exit.isFailure(
+                yield* Effect.exit(
+                  runtime.mcpApps!.readResource({
+                    providerThread,
+                    server: "user-mcp",
+                    uri: "ui://x",
+                  }),
+                ),
+              ),
+            );
+
+            yield* emit({
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            });
+            yield* Deferred.await(turnCompleted);
+            assert.isFalse(events.some((event) => event.type === "runtime_request.updated"));
           }),
         );
 
-        const threadStart = outboundFrames.find((frame) => frame.method === "thread/start") as
-          | { readonly params?: Record<string, unknown> }
-          | undefined;
-        assert.isDefined(threadStart);
-        assert.strictEqual(threadStart?.params?.ephemeral, true);
-        assert.strictEqual(threadStart?.params?.sandbox, "read-only");
-        assert.strictEqual(threadStart?.params?.approvalPolicy, "never");
-        const threadConfig = threadStart?.params?.config as Record<string, unknown> | undefined;
-        assert.strictEqual(threadConfig?.["mcp_servers.user-mcp.enabled"], false);
-        assert.isUndefined(threadConfig?.["mcp_servers.n9-code"]);
-        assert.isUndefined(threadConfig?.["mcp_servers.n9-code-direct"]);
+        // Temp directory MUST be removed once the isolated session scope exits.
+        assert.isFalse(yield* fs.exists(createdIsoDir));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 
-        const turnStart = outboundFrames.find((frame) => frame.method === "turn/start") as
-          | { readonly params?: Record<string, unknown> }
-          | undefined;
-        assert.isDefined(turnStart);
-        assert.strictEqual(turnStart?.params?.approvalPolicy, "never");
-        assert.deepEqual(turnStart?.params?.sandboxPolicy, {
-          type: "readOnly",
-          networkAccess: false,
+  it.effect(
+    "fails closed in ensureThread when config/read fails in isolated mode without starting thread/start and cleans up temp dir",
+    () =>
+      Effect.gen(function* () {
+        const scenario = "codex-isolated-config-read-fail";
+        const fs = yield* FileSystem.FileSystem;
+        const input = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+        const emit = (frame: unknown) =>
+          Queue.offer(input, new TextEncoder().encode(JSON.stringify(frame) + "\n"));
+        const seenMethods: Array<string> = [];
+
+        const client = yield* CodexClient.make(
+          Stdio.make({
+            args: Effect.succeed([]),
+            stdin: Stream.fromQueue(input),
+            stdout: () =>
+              Sink.forEach((chunk: string | Uint8Array) =>
+                Effect.gen(function* () {
+                  const raw = typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+                  for (const line of raw.split("\n")) {
+                    if (line.trim().length === 0) continue;
+                    const frame = JSON.parse(line) as {
+                      readonly id?: number;
+                      readonly method?: string;
+                    };
+                    if (frame.method !== undefined) seenMethods.push(frame.method);
+                    if (frame.method === "initialize" && frame.id !== undefined) {
+                      yield* emit({
+                        id: frame.id,
+                        result: {
+                          userAgent: "codex/0.180.0",
+                          codexHome: "/tmp/codex-home",
+                          platformFamily: "unix",
+                          platformOs: "linux",
+                        },
+                      });
+                    } else if (frame.method === "config/read" && frame.id !== undefined) {
+                      yield* emit({
+                        id: frame.id,
+                        error: { code: -32000, message: "config/read unavailable" },
+                      });
+                    }
+                  }
+                }),
+              ),
+            stderr: () => Sink.drain,
+          }),
+          {},
+        );
+
+        const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+          clientFactory: { open: () => Effect.succeed(client) },
+          digest: yield* Digest.Digest,
+          fileSystem: fs,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(scenario).pipe(
+            Effect.orDie,
+          ),
         });
 
-        // Emit a command approval request from Codex; isolated session must auto-decline immediately.
-        yield* emit({
-          method: "turn/started",
-          params: {
-            threadId: nativeThreadId,
-            turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
-          },
-        });
-        yield* emit({
-          id: 99,
-          method: "item/commandExecution/requestApproval",
-          params: {
-            threadId: nativeThreadId,
-            turnId: nativeTurnId,
-            itemId: "cmd-1",
-            command: "rm -rf /",
-            cwd: "/tmp",
-            startedAtMs: 0,
-          },
-        });
-        const declined = yield* Deferred.await(approvalResponse);
-        assert.deepEqual(declined.result, { decision: "decline" });
+        let createdIsoDir = "";
+        const ensureExit = yield* Effect.exit(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const threadId = ThreadId.make(`thread-${scenario}`);
+              const runtime = yield* adapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(`session-${scenario}`),
+                modelSelection: CODEX_TEST_MODEL_SELECTION,
+                runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+                isolatedReadOnly: {
+                  mode: "reply_only",
+                  mcpAllowed: false,
+                  allowedReadRoots: [],
+                },
+              });
+              createdIsoDir = runtime.providerSession.cwd ?? "";
+              assert.isTrue(yield* fs.exists(createdIsoDir));
+              yield* runtime.ensureThread({
+                threadId,
+                modelSelection: CODEX_TEST_MODEL_SELECTION,
+                runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+              });
+            }),
+          ),
+        );
 
-        yield* emit({
-          method: "turn/completed",
-          params: {
-            threadId: nativeThreadId,
-            turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
-          },
-        });
-        yield* Deferred.await(turnCompleted);
-        assert.isFalse(events.some((event) => event.type === "runtime_request.updated"));
+        assert.isTrue(Exit.isFailure(ensureExit));
+        assert.notInclude(seenMethods, "thread/start");
+        assert.isFalse(yield* fs.exists(createdIsoDir));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });

@@ -10185,6 +10185,8 @@ describe("RoomService wakeMember", () => {
         const escapeDirLink = NodePath.join(workspaceDir, "escape-dir");
         const danglingEscapeLink = NodePath.join(srcDir, "dangling-escape.ts");
         const secretTargetLink = NodePath.join(srcDir, "secret-link.txt");
+        const secretDirLink = NodePath.join(srcDir, "sec-dir-link");
+        const danglingSecretLink = NodePath.join(srcDir, "dangling-sec-link");
         NodeFS.mkdirSync(srcDir, { recursive: true });
         NodeFS.mkdirSync(secretsDir, { recursive: true });
         NodeFS.mkdirSync(outsideDir, { recursive: true });
@@ -10196,6 +10198,11 @@ describe("RoomService wakeMember", () => {
         NodeFS.symlinkSync(outsideDir, escapeDirLink);
         NodeFS.symlinkSync(NodePath.join(outsideDir, "missing.txt"), danglingEscapeLink);
         NodeFS.symlinkSync(insideSecret, secretTargetLink);
+        NodeFS.symlinkSync(secretsDir, secretDirLink);
+        NodeFS.symlinkSync(
+          NodePath.join(secretsDir, "fedcba9876543210fedcba9876543210"),
+          danglingSecretLink,
+        );
 
         const db = tempDatabase();
         try {
@@ -10219,8 +10226,17 @@ describe("RoomService wakeMember", () => {
             "src/escape-file.ts",
             escapeFileLink,
             "escape-dir/secret.txt",
+            "escape-dir/future.ts",
             "src/dangling-escape.ts",
             "src/secret-link.txt",
+            // P1-4: POSIX backslashes must never bypass symlink containment.
+            "src\\escape-file.ts",
+            "escape-dir\\secret.txt",
+            "escape-dir\\future.ts",
+            `${workspaceDir}/src\\escape-file.ts`,
+            // P2-1: uncreated leaf or dangling symlink resolving to secrets/files/<32hex>.
+            "src/sec-dir-link/fedcba9876543210fedcba9876543210",
+            "src/dangling-sec-link",
           ]) {
             assert.isFalse(
               RoomService.isSafeWorkspaceFileEvidencePath(badPath, workspaceDir),
@@ -10275,6 +10291,10 @@ describe("RoomService wakeMember", () => {
                 "escape-dir/secret.txt",
                 "src/dangling-escape.ts",
                 "src/secret-link.txt",
+                "src\\escape-file.ts",
+                "escape-dir\\future.ts",
+                "src/sec-dir-link/fedcba9876543210fedcba9876543210",
+                "src/dangling-sec-link",
               ]) {
                 const failure = yield* harness.rooms
                   .tell({

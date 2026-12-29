@@ -109,7 +109,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import {
-  canonicalizeExistingLocalPath,
+  canonicalizeWithExistingAncestor,
   isRealPathWithinRoot,
   isUncOrNetworkPath,
   joinPhysical,
@@ -817,6 +817,10 @@ export const isSafeWorkspaceFileEvidencePath = (
   const trimmedRoot = workspaceRoot.trim();
   if (trimmedRoot.length === 0 || trimmedRoot.includes("\0")) return false;
 
+  if (NodePath.sep === "/" && (trimmed.includes("\\") || trimmedRoot.includes("\\"))) {
+    return false;
+  }
+
   const normalized = trimmed.replaceAll("\\", "/");
   const normalizedRoot = trimmedRoot.replaceAll("\\", "/");
   if (
@@ -869,17 +873,28 @@ export const isSafeWorkspaceFileEvidencePath = (
   }
 
   if (NodePath.isAbsolute(trimmedRoot)) {
-    const candidatePath = isAbsolute ? trimmed : joinPhysical(trimmedRoot, trimmed);
-    if (!isRealPathWithinRoot(candidatePath, trimmedRoot)) {
+    const normalizedCandidate = NodePath.join(trimmedRoot, ...rel.split("/"));
+    const rawCandidate = isAbsolute ? normalized : joinPhysical(trimmedRoot, normalized);
+    if (
+      !isRealPathWithinRoot(normalizedCandidate, trimmedRoot) ||
+      !isRealPathWithinRoot(rawCandidate, trimmedRoot)
+    ) {
       return false;
     }
-    const canonicalRoot = canonicalizeExistingLocalPath(trimmedRoot);
-    const canonicalTarget = canonicalizeExistingLocalPath(candidatePath);
-    if (canonicalRoot !== null && canonicalTarget !== null) {
-      if (canonicalTarget === canonicalRoot) return false;
-      const canonicalRel = NodePath.relative(canonicalRoot, canonicalTarget).replaceAll("\\", "/");
+    const canonicalRoot = canonicalizeWithExistingAncestor(trimmedRoot);
+    const canonicalTarget = canonicalizeWithExistingAncestor(normalizedCandidate);
+    const canonicalRawTarget = canonicalizeWithExistingAncestor(rawCandidate);
+    if (canonicalRoot === null || canonicalTarget === null || canonicalRawTarget === null) {
+      return false;
+    }
+    for (const target of [canonicalTarget, canonicalRawTarget]) {
+      if (target === canonicalRoot) return false;
+      const canonicalRel = NodePath.relative(canonicalRoot, target).replaceAll("\\", "/");
       if (
         canonicalRel.length === 0 ||
+        canonicalRel === ".." ||
+        canonicalRel.startsWith("../") ||
+        NodePath.isAbsolute(canonicalRel) ||
         canonicalRel.startsWith("~") ||
         SECRETS_FILE_PATH_PATTERN.test(canonicalRel)
       ) {
