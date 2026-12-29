@@ -1,8 +1,18 @@
 // 职责：房间内文件链接预览路径安全校验与行选区引用格式化纯函数。
 // 边界：纯字符串与路径解析；不碰文件系统、DOM 或网络。
-// 不变量：拒绝空字节、secrets/files/<32hex> 路径、无绑定目录或任何跳出工作区根目录的 .. / 越界绝对路径。
+// 不变量：拒绝空字节、波浪号（~ / ~/...）、UNC/网络路径、驱动器相对路径、secrets/files/<32hex> 路径、无绑定目录或任何跳出工作区根目录的 .. / 越界绝对路径。
 
 const SECRETS_FILE_PATH_PATTERN = /(?:^|[\\/])secrets[\\/]files[\\/][0-9a-f]{32}(?:$|[\\/])/iu;
+const WINDOWS_DRIVE_ABSOLUTE_PATTERN = /^[a-zA-Z]:\//u;
+const WINDOWS_DRIVE_RELATIVE_PATTERN = /^[a-zA-Z]:(?!\/)/u;
+
+function isTildePath(normalized: string): boolean {
+  return normalized.startsWith("~");
+}
+
+function isUncOrNetworkLikePath(raw: string, normalized: string): boolean {
+  return raw.startsWith("\\\\") || normalized.startsWith("//");
+}
 
 function normalizeLexicalSegments(raw: string): ReadonlyArray<string> | null {
   const parts = raw.replaceAll("\\", "/").split("/");
@@ -30,26 +40,52 @@ export function resolveSafeRoomPreviewPath(
   const trimmed = rawPath.trim();
   if (trimmed.length === 0 || trimmed.includes("\0")) return null;
   if (SECRETS_FILE_PATH_PATTERN.test(trimmed)) return null;
-  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return null;
+  if (workspaceRoot === undefined) return null;
+  const trimmedRoot = workspaceRoot.trim();
+  if (trimmedRoot.length === 0 || trimmedRoot.includes("\0")) return null;
 
   const normalized = trimmed.replaceAll("\\", "/");
-  const isAbsolute = normalized.startsWith("/") || /^[a-zA-Z]:\//u.test(normalized);
-  if (isAbsolute) {
-    const rootSegments = normalizeLexicalSegments(workspaceRoot);
+  const normalizedRoot = trimmedRoot.replaceAll("\\", "/");
+  if (
+    isTildePath(normalized) ||
+    isTildePath(normalizedRoot) ||
+    isUncOrNetworkLikePath(trimmed, normalized) ||
+    isUncOrNetworkLikePath(trimmedRoot, normalizedRoot) ||
+    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalized) ||
+    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalizedRoot)
+  ) {
+    return null;
+  }
+
+  const isPosixAbsolute = normalized.startsWith("/");
+  const isWindowsAbsolute = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalized);
+  if (isPosixAbsolute || isWindowsAbsolute) {
+    const rootIsPosix = normalizedRoot.startsWith("/");
+    const rootIsWindows = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalizedRoot);
+    if (isPosixAbsolute !== rootIsPosix || isWindowsAbsolute !== rootIsWindows) return null;
+    if (
+      isWindowsAbsolute &&
+      normalized.slice(0, 3).toLowerCase() !== normalizedRoot.slice(0, 3).toLowerCase()
+    ) {
+      return null;
+    }
+    const rootSegments = normalizeLexicalSegments(normalizedRoot);
     const pathSegments = normalizeLexicalSegments(normalized);
     if (rootSegments === null || pathSegments === null) return null;
     if (pathSegments.length <= rootSegments.length) return null;
     for (let i = 0; i < rootSegments.length; i += 1) {
-      if (pathSegments[i] !== rootSegments[i]) return null;
+      const left = isWindowsAbsolute && i === 0 ? pathSegments[i]!.toLowerCase() : pathSegments[i];
+      const right = isWindowsAbsolute && i === 0 ? rootSegments[i]!.toLowerCase() : rootSegments[i];
+      if (left !== right) return null;
     }
     const rel = pathSegments.slice(rootSegments.length).join("/");
-    return SECRETS_FILE_PATH_PATTERN.test(rel) ? null : rel;
+    return rel.length === 0 || isTildePath(rel) || SECRETS_FILE_PATH_PATTERN.test(rel) ? null : rel;
   }
 
   const relativeSegments = normalizeLexicalSegments(normalized);
   if (relativeSegments === null || relativeSegments.length === 0) return null;
   const rel = relativeSegments.join("/");
-  return SECRETS_FILE_PATH_PATTERN.test(rel) ? null : rel;
+  return isTildePath(rel) || SECRETS_FILE_PATH_PATTERN.test(rel) ? null : rel;
 }
 
 export interface RoomFileQuoteSelection {

@@ -444,7 +444,7 @@ const resolvePhysicalPath = (targetPath: string): PhysicalPathResolution => {
   };
 };
 
-const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
+export const canonicalizeWithExistingAncestor = (targetPath: string): string | null => {
   const resolved = resolvePhysicalPath(targetPath);
   return resolved.kind === "resolved" &&
     !resolved.sawNonDir &&

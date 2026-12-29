@@ -16,8 +16,19 @@ describe("roomFilePath.logic", () => {
     );
   });
 
-  it("rejects null bytes, parent traversal, out-of-root paths, secrets/files, and missing root", () => {
+  it("rejects null bytes, tilde paths, UNC/network paths, parent traversal, out-of-root paths, secrets/files, and missing root", () => {
     expect(resolveSafeRoomPreviewPath("src/a\0.ts", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("~", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("~/.ssh/config", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("~\\.ssh\\id_rsa", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("~root/.bashrc", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("./~/.ssh/config", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("src/../~/.ssh/config", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("//fileserver/share/secret.ts", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("\\\\fileserver\\share\\secret.ts", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("C:secret.ts", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("C:/workspace/n9-app/src/index.ts", root)).toBeNull();
+    expect(resolveSafeRoomPreviewPath("src/index.ts", "~/workspace")).toBeNull();
     expect(resolveSafeRoomPreviewPath("../outside.ts", root)).toBeNull();
     expect(resolveSafeRoomPreviewPath("src/../../outside.ts", root)).toBeNull();
     expect(resolveSafeRoomPreviewPath("/etc/passwd", root)).toBeNull();
