@@ -105,7 +105,7 @@ export function AppRouteModal({
       }}
     >
       <DialogPrimitive.Portal>
-        <DialogBackdrop />
+        <DialogBackdrop variant="scrim" />
         <DialogPrimitive.Viewport
           style={
             {
