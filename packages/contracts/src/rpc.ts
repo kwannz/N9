@@ -1039,6 +1039,7 @@ export const WS_METHODS = {
   roomsRemoveBotNote: "rooms.removeBotNote",
   roomsUpdateMemberHeartbeat: "rooms.updateMemberHeartbeat",
   roomsRunHeartbeatNow: "rooms.runHeartbeatNow",
+  /** @deprecated Kept temporarily for backward compatibility with older clients. */
   roomsWakeMember: "rooms.wakeMember",
   issueTrackersList: "issueTrackers.list",
   issueTrackersConnect: "issueTrackers.connect",

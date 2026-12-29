@@ -54,15 +54,16 @@ const state = vi.hoisted(() => ({
   error: null as string | null,
 }));
 
-vi.mock(
-  import("../../state/server"),
-  () =>
-    ({
-      serverEnvironment: {
-        scheduledTasksLive: () => ({ __key: "scheduled-tasks" }),
-      },
-    }) as never,
-);
+vi.mock(import("../../state/server"), async (original) => {
+  const actual = await original<typeof import("../../state/server")>();
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      scheduledTasksLive: () => ({ __key: "scheduled-tasks" }),
+    },
+  } as never;
+});
 
 vi.mock(
   import("../../state/query"),
@@ -98,14 +99,14 @@ vi.mock(
     }) as never,
 );
 
-vi.mock(
-  import("../../hooks/useSettings"),
-  () =>
-    ({
-      useClientSettings: (selector?: (settings: { readonly timestampFormat: string }) => unknown) =>
-        selector?.({ timestampFormat: "relative" }),
-    }) as never,
-);
+vi.mock(import("../../hooks/useSettings"), async (original) => {
+  const actual = await original<typeof import("../../hooks/useSettings")>();
+  return {
+    ...actual,
+    useClientSettings: (selector?: (settings: { readonly timestampFormat: string }) => unknown) =>
+      selector?.({ timestampFormat: "relative" }),
+  } as never;
+});
 
 vi.mock(
   import("../../hooks/useRoomSnapshotRefresh"),
@@ -159,6 +160,28 @@ vi.mock(
             props.compact === true ? "w-80 max-w-full min-w-0 shrink-0" : "w-80 min-w-64 shrink-0"
           }
         />
+      ),
+    }) as never,
+);
+
+vi.mock(
+  import("./MemberSessionView"),
+  () =>
+    ({
+      MemberSessionView: (props: {
+        readonly memberId: string;
+        readonly threadId?: string | null | undefined;
+        readonly onClose?: (() => void) | undefined;
+      }) => (
+        <div
+          data-testid="drawer-member-session"
+          data-member={props.memberId}
+          data-thread={props.threadId ?? ""}
+        >
+          <button type="button" onClick={props.onClose}>
+            Close drawer mock
+          </button>
+        </div>
       ),
     }) as never,
 );
@@ -429,7 +452,7 @@ describe("RoomView permissions", () => {
     expect(page.getByRole("button", { name: "Open thread" }).elements()).toHaveLength(0);
   });
 
-  it("still renders links for real member threads", async () => {
+  it("opens the right-side member session drawer in place without navigating away", async () => {
     state.canOperate = true;
     state.canManage = true;
     configure(makeSummary(), [makeMember("thread:red")], [makeMessage("thread:red")]);
@@ -439,26 +462,80 @@ describe("RoomView permissions", () => {
         roomId={roomId}
         onAddMember={() => {}}
         onDeleted={() => {}}
-        compact
       />,
     );
     expect(screen).toBeDefined();
     expect(page.getByRole("button", { name: "Open member thread" }).elements()).not.toHaveLength(0);
-    const openThread = page.getByRole("button", { name: "Open thread" });
-    expect(openThread.elements()).not.toHaveLength(0);
+    const sessionButton = page.getByRole("button", { name: "Session" });
+    expect(sessionButton.elements()).not.toHaveLength(0);
     const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-    await userEvent.click(openThread);
-    await vi.waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({
-        to: "/rooms/$roomId",
-        params: { roomId },
-        search: {
-          env: environmentId,
-          member: RoomMemberId.make("rmi:red"),
-          thread: ThreadId.make("thread:red"),
-        },
-      }),
+    await userEvent.click(sessionButton);
+    await expect.element(page.getByTestId("room-member-session-drawer")).toBeVisible();
+    await expect
+      .element(page.getByTestId("drawer-member-session"))
+      .toHaveAttribute("data-member", "rmi:red");
+    await expect
+      .element(page.getByTestId("drawer-member-session"))
+      .toHaveAttribute("data-thread", "thread:red");
+    expect(navigate).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Escape}");
+    expect(page.getByTestId("room-member-session-drawer").elements()).toHaveLength(0);
+  });
+
+  it("renders WeChat-style left/right bubbles, @mention badges, collapsible run trace, and always-visible active roster strip", async () => {
+    state.canOperate = true;
+    state.canManage = true;
+    const humanMessage = {
+      type: "message",
+      order: 1,
+      eventSequence: 1,
+      messageId: MessageId.make("message:human-1"),
+      threadId: ThreadId.make("thread:host"),
+      role: "user",
+      author: { kind: "human", name: "You" },
+      text: "Hey @red please check `RoomView.tsx`",
+      createdAt: "2026-06-01T10:00:00.000Z",
+    } as RoomTimelineItem;
+    const botReply = {
+      ...makeMessage("thread:red", "Checked **RoomView** and notified @everyone."),
+      order: 2,
+      eventSequence: 2,
+      messageId: MessageId.make("message:bot-1"),
+      createdAt: "2026-06-01T10:01:00.000Z",
+      runSummary: {
+        runId: "run:1",
+        durationMs: 6_000,
+        toolCallCount: 2,
+        thinkingDurationMs: 2_000,
+        modifiedFiles: ["apps/web/src/components/rooms/RoomView.tsx"],
+      },
+    } as RoomTimelineItem;
+    configure(makeSummary(), [makeMember("thread:red")], [humanMessage, botReply]);
+    await using screen = await render(
+      <RoomView
+        environmentId={environmentId}
+        roomId={roomId}
+        onAddMember={() => {}}
+        onDeleted={() => {}}
+      />,
     );
+    expect(screen.container.querySelector('ul[aria-label="Room members"]')).not.toBeNull();
+    expect(
+      screen.container
+        .querySelector('[data-room-message-id="message:human-1"]')
+        ?.getAttribute("data-message-side"),
+    ).toBe("right");
+    expect(
+      screen.container
+        .querySelector('[data-room-message-id="message:bot-1"]')
+        ?.getAttribute("data-message-side"),
+    ).toBe("left");
+    expect(screen.container.querySelector('[data-room-mention="red"]')).not.toBeNull();
+    expect(screen.container.querySelector('[data-room-mention="everyone"]')).not.toBeNull();
+    await expect.element(page.getByTestId("room-run-trace")).toBeVisible();
+    expect(page.getByTestId("room-run-trace").element().textContent).toContain("Thought for 2s");
+    expect(page.getByTestId("room-run-trace").element().textContent).toContain("2 tool calls");
+    expect(page.getByTestId("room-run-trace").element().textContent).toContain("1 file modified");
   });
 
   it("reads router metadata from roomOrchestration", async () => {
@@ -654,7 +731,7 @@ describe("RoomView permissions", () => {
     const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
     expect(title.getBoundingClientRect().width).toBeGreaterThan(40);
-    expect(screen.container.querySelector('ul[aria-label="Room members"]')).toBeNull();
+    expect(screen.container.querySelector('ul[aria-label="Room members"]')).not.toBeNull();
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     expect(widthBefore).toBeGreaterThan(400);
@@ -709,7 +786,7 @@ describe("RoomView permissions", () => {
     expect(screen).toBeDefined();
     const title = page.getByRole("heading", { name: "N9-Test" }).element() as HTMLElement;
     expect(title.scrollWidth).toBeLessThanOrEqual(title.clientWidth + 1);
-    expect(screen.container.querySelector('ul[aria-label="Room members"]')).toBeNull();
+    expect(screen.container.querySelector('ul[aria-label="Room members"]')).not.toBeNull();
     const composer = page.getByTestId("room-composer").element();
     const widthBefore = composer.getBoundingClientRect().width;
     await userEvent.click(page.getByRole("button", { name: "Context" }));

@@ -18,7 +18,7 @@ import * as Effect from "effect/Effect";
 import * as fc from "fast-check";
 import * as Schema from "effect/Schema";
 
-import { projectRoomTimeline } from "./roomProjection.ts";
+import { projectRoomTimeline, summarizeRunWork } from "./roomProjection.ts";
 import { emptyRoomRouteState, roomDeliveryId } from "./roomRouter.ts";
 
 const roomId = RoomId.make("room:timeline");
@@ -675,5 +675,87 @@ describe("room projection of server-authored deliveries", () => {
       });
       assert.deepStrictEqual(items, []);
     }),
+  );
+
+  it.effect(
+    "summarizes lightweight run metrics and attaches runSummary to assistant messages",
+    () =>
+      Effect.sync(() => {
+        const summary = summarizeRunWork(
+          {
+            runId: "run:summary-1",
+            startedAt: "2026-01-01T00:01:00.000Z",
+            completedAt: "2026-01-01T00:01:08.000Z",
+          },
+          [
+            {
+              type: "reasoning",
+              startedAt: "2026-01-01T00:01:00.000Z",
+              completedAt: "2026-01-01T00:01:03.000Z",
+            },
+            { type: "command_execution" },
+            {
+              type: "file_change",
+              fileName: "apps/web/src/components/rooms/RoomView.tsx",
+              changePaths: [
+                "apps/web/src/components/rooms/RoomView.tsx",
+                "apps/web/src/components/rooms/RoomMessageBubble.tsx",
+              ],
+            },
+            { type: "file_search" },
+          ],
+        );
+        assert.deepStrictEqual(summary, {
+          runId: "run:summary-1",
+          durationMs: 8_000,
+          toolCallCount: 3,
+          thinkingDurationMs: 3_000,
+          modifiedFiles: [
+            "apps/web/src/components/rooms/RoomView.tsx",
+            "apps/web/src/components/rooms/RoomMessageBubble.tsx",
+          ],
+        });
+        assert.strictEqual(summarizeRunWork({ runId: "run:empty" }, []), null);
+
+        const items = projectRoomTimeline({
+          room: {
+            id: roomId,
+            name: "Timeline",
+            projectId: "project" as never,
+            folders: [],
+            hostThreadId: hostThread,
+            replyPolicy: "mentions",
+            handoffLimit: 3,
+            epoch: 0,
+            paused: false,
+            archivedAt: null,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          members,
+          state: emptyRoomRouteState(roomId, 3),
+          runIds: new Set(["run:summary-1"]),
+          runSummaries: new Map(summary === null ? [] : [[summary.runId, summary]]),
+          rows: [
+            {
+              eventSequence: 1,
+              message: message({
+                id: "assistant:with-summary",
+                threadId: redThread,
+                role: "assistant",
+                text: "Done refactoring.",
+                runId: "run:summary-1",
+                minute: 2,
+              }),
+            },
+          ],
+        });
+        assert.lengthOf(items, 1);
+        const item = items[0]!;
+        assert.strictEqual(item.type, "message");
+        if (item.type === "message") {
+          assert.deepStrictEqual(item.runSummary, summary);
+        }
+      }),
   );
 });

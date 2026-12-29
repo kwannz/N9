@@ -9,6 +9,7 @@ import {
   type RoomMember,
   type RoomMessageAuthor,
   type RoomTimelineItem,
+  type RoomTimelineRunSummary,
   type OrchestrationV2ConversationMessage,
   type ThreadId,
 } from "@n9tools/contracts";
@@ -40,6 +41,102 @@ export interface RoomPostRow {
   readonly createdAt: string;
 }
 
+/** Lightweight timing bounds for one run, used to summarize work without reading tool bodies. */
+export interface RoomRunTimingInput {
+  readonly runId: string;
+  readonly startedAt?: string | null | undefined;
+  readonly requestedAt?: string | null | undefined;
+  readonly completedAt?: string | null | undefined;
+}
+
+/** Narrow turn-item metadata extracted for run summaries; never includes tool stdout or diffs. */
+export interface RoomRunTurnItemMeta {
+  readonly type: string;
+  readonly startedAt?: string | null | undefined;
+  readonly completedAt?: string | null | undefined;
+  readonly fileName?: string | null | undefined;
+  readonly changePaths?: ReadonlyArray<string> | undefined;
+}
+
+const TOOL_TURN_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+]);
+
+const MAX_RUN_SUMMARY_MODIFIED_FILES = 50;
+
+function parseIsoMillis(value: string | null | undefined): number | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Aggregates run timing, tool count, thinking duration and modified file paths without raw output. */
+export function summarizeRunWork(
+  run: RoomRunTimingInput,
+  items: ReadonlyArray<RoomRunTurnItemMeta>,
+): RoomTimelineRunSummary | null {
+  const startMs = parseIsoMillis(run.startedAt) ?? parseIsoMillis(run.requestedAt);
+  const endMs = parseIsoMillis(run.completedAt);
+  const durationMs =
+    startMs !== null && endMs !== null && endMs >= startMs
+      ? Math.round(endMs - startMs)
+      : undefined;
+
+  let toolCallCount = 0;
+  let thinkingDurationMs = 0;
+  const modifiedFiles: string[] = [];
+  const seenFiles = new Set<string>();
+
+  const recordFile = (raw: string | null | undefined) => {
+    if (typeof raw !== "string") return;
+    const trimmed = raw.trim();
+    if (trimmed.length === 0 || seenFiles.has(trimmed)) return;
+    if (modifiedFiles.length >= MAX_RUN_SUMMARY_MODIFIED_FILES) return;
+    seenFiles.add(trimmed);
+    modifiedFiles.push(trimmed);
+  };
+
+  for (const item of items) {
+    if (item.type === "reasoning") {
+      const itemStart = parseIsoMillis(item.startedAt);
+      const itemEnd = parseIsoMillis(item.completedAt);
+      if (itemStart !== null && itemEnd !== null && itemEnd > itemStart) {
+        thinkingDurationMs += Math.round(itemEnd - itemStart);
+      }
+      continue;
+    }
+    if (TOOL_TURN_ITEM_TYPES.has(item.type)) {
+      toolCallCount += 1;
+      if (item.type === "file_change") {
+        recordFile(item.fileName);
+        for (const changePath of item.changePaths ?? []) recordFile(changePath);
+      }
+    }
+  }
+
+  if (
+    toolCallCount === 0 &&
+    thinkingDurationMs === 0 &&
+    modifiedFiles.length === 0 &&
+    durationMs === undefined
+  ) {
+    return null;
+  }
+
+  return {
+    runId: run.runId,
+    ...(durationMs === undefined ? {} : { durationMs }),
+    toolCallCount,
+    ...(thinkingDurationMs > 0 ? { thinkingDurationMs } : {}),
+    ...(modifiedFiles.length > 0 ? { modifiedFiles } : {}),
+  };
+}
+
 export interface RoomProjectionInput {
   readonly room: Room;
   readonly members: ReadonlyArray<RoomMember>;
@@ -52,6 +149,8 @@ export interface RoomProjectionInput {
   /** Bot delivery sources already emitted at or below the window cursor. */
   readonly seenBotSourceIds?: ReadonlySet<string>;
   readonly posts?: ReadonlyArray<RoomPostRow>;
+  /** Pre-aggregated per-run work summaries keyed by runId (no tool stdout). */
+  readonly runSummaries?: ReadonlyMap<string, RoomTimelineRunSummary>;
 }
 
 function roomStoppedNotice(handoffCount: number): string {
@@ -133,6 +232,8 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
         (member!.kind === "bot" && member!.botId !== null
           ? { kind: "bot", botId: member!.botId, name: member!.name }
           : { kind: "human", name: member!.name });
+      const runSummary =
+        message.runId === null ? undefined : input.runSummaries?.get(message.runId);
       items.push({
         type: "message",
         order: eventSequence,
@@ -143,6 +244,7 @@ export function projectRoomTimeline(input: RoomProjectionInput): ReadonlyArray<R
         author,
         text: message.text,
         createdAt: DateTime.formatIso(message.createdAt),
+        ...(runSummary === undefined ? {} : { runSummary }),
       });
       continue;
     }

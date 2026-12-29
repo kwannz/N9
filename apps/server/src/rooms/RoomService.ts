@@ -158,8 +158,10 @@ import {
 import {
   memberThreadIds,
   projectRoomTimeline,
+  summarizeRunWork,
   tailRoomTimeline,
   type RoomPostRow,
+  type RoomRunTurnItemMeta,
   type RoomTimelineRow,
 } from "./roomProjection.ts";
 import { deriveWorkLedger } from "./workLedger.ts";
@@ -678,7 +680,10 @@ export interface RoomServiceShape {
   readonly runHeartbeatNow: (
     input: RoomRunHeartbeatNowInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
-  /** Starts one wake turn in the member's thread, creating that thread when it has none yet. */
+  /**
+   * @deprecated Kept temporarily for backward compatibility with older clients; send a room or
+   * member message directly instead of waking a member.
+   */
   readonly wakeMember: (
     input: RoomWakeMemberInput,
   ) => Effect.Effect<RoomWakeMemberResult, RoomError>;
@@ -2267,6 +2272,90 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? { ceiling: rows[rows.length - 1]!.event_sequence }
         : {}),
     });
+    const assistantRunIds = [
+      ...new Set(
+        decoded.flatMap(({ message }) =>
+          message.role === "assistant" && !message.streaming && message.runId !== null
+            ? [message.runId]
+            : [],
+        ),
+      ),
+    ];
+    const runSummaries = new Map<string, import("@n9tools/contracts").RoomTimelineRunSummary>();
+    if (assistantRunIds.length > 0) {
+      const [runRows, turnItemRows] = yield* Effect.all([
+        sql<{
+          readonly run_id: string;
+          readonly requested_at: string;
+          readonly completed_at: string | null;
+          readonly started_at: string | null;
+        }>`
+          SELECT
+            run_id,
+            requested_at,
+            completed_at,
+            json_extract(payload_json, '$.startedAt') AS started_at
+          FROM orchestration_v2_projection_runs
+          WHERE run_id IN ${sql.in(assistantRunIds)}
+        `.pipe(Effect.mapError(toRoomError("read room run timings"))),
+        sql<{
+          readonly run_id: string;
+          readonly type: string;
+          readonly started_at: string | null;
+          readonly completed_at: string | null;
+          readonly file_name: string | null;
+          readonly changes_json: string | null;
+        }>`
+          SELECT
+            run_id,
+            type,
+            json_extract(payload_json, '$.startedAt') AS started_at,
+            json_extract(payload_json, '$.completedAt') AS completed_at,
+            json_extract(payload_json, '$.fileName') AS file_name,
+            json_extract(payload_json, '$.changes') AS changes_json
+          FROM orchestration_v2_projection_turn_items
+          WHERE run_id IN ${sql.in(assistantRunIds)}
+            AND type IN ('reasoning', 'command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool', 'subagent')
+          ORDER BY ordinal ASC
+        `.pipe(Effect.mapError(toRoomError("read room run item summaries"))),
+      ]);
+      const itemsByRun = new Map<string, Array<RoomRunTurnItemMeta>>();
+      for (const itemRow of turnItemRows) {
+        const changePaths: string[] = [];
+        if (itemRow.changes_json !== null) {
+          const parsedChanges = parseJson(itemRow.changes_json);
+          if (Array.isArray(parsedChanges)) {
+            for (const entry of parsedChanges) {
+              const path = recordOf(entry)?.path;
+              if (typeof path === "string" && path.trim().length > 0) changePaths.push(path);
+            }
+          }
+        }
+        const list = itemsByRun.get(itemRow.run_id) ?? [];
+        list.push({
+          type: itemRow.type,
+          startedAt: itemRow.started_at,
+          completedAt: itemRow.completed_at,
+          fileName: itemRow.file_name,
+          ...(changePaths.length > 0 ? { changePaths } : {}),
+        });
+        itemsByRun.set(itemRow.run_id, list);
+      }
+      const runById = new Map(runRows.map((row) => [row.run_id, row]));
+      for (const runId of assistantRunIds) {
+        const runRow = runById.get(runId);
+        const summarized = summarizeRunWork(
+          {
+            runId,
+            startedAt: runRow?.started_at ?? null,
+            requestedAt: runRow?.requested_at ?? null,
+            completedAt: runRow?.completed_at ?? null,
+          },
+          itemsByRun.get(runId) ?? [],
+        );
+        if (summarized !== null) runSummaries.set(runId, summarized);
+      }
+    }
     const items = projectRoomTimeline({
       room: loaded.room,
       members: loaded.members,
@@ -2276,6 +2365,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ringUtteranceNumbers,
       seenBotSourceIds,
       posts,
+      ...(runSummaries.size > 0 ? { runSummaries } : {}),
     });
     return {
       items,

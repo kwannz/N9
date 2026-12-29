@@ -468,7 +468,16 @@ export type RoomSummary = typeof RoomSummary.Type;
 export const RoomTimelineNoticeKind = Schema.Literals(["handoff_limit", "stopped", "ask_expired"]);
 export type RoomTimelineNoticeKind = typeof RoomTimelineNoticeKind.Type;
 
-const RoomTimelineMessage = Schema.Struct({
+export const RoomTimelineRunSummary = Schema.Struct({
+  runId: TrimmedNonEmptyString,
+  durationMs: Schema.optional(NonNegativeInt),
+  toolCallCount: NonNegativeInt,
+  thinkingDurationMs: Schema.optional(NonNegativeInt),
+  modifiedFiles: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type RoomTimelineRunSummary = typeof RoomTimelineRunSummary.Type;
+
+export const RoomTimelineMessage = Schema.Struct({
   type: Schema.Literal("message"),
   order: NonNegativeInt,
   /** The orchestration event sequence that first carried this message. */
@@ -482,7 +491,10 @@ const RoomTimelineMessage = Schema.Struct({
   utteranceNumber: Schema.optional(NonNegativeInt),
   /** False when the message's thread is synthetic (no real host thread to open). */
   openable: Schema.optional(Schema.Boolean),
+  /** Lightweight per-run work summary attached to completed assistant replies (no tool stdout). */
+  runSummary: Schema.optional(RoomTimelineRunSummary),
 });
+export type RoomTimelineMessage = typeof RoomTimelineMessage.Type;
 
 const RoomTimelineNotice = Schema.Struct({
   type: Schema.Literal("notice"),
@@ -796,7 +808,10 @@ export const RoomRunHeartbeatNowInput = Schema.Struct({
 });
 export type RoomRunHeartbeatNowInput = typeof RoomRunHeartbeatNowInput.Type;
 
-/** Starts one wake turn for a bot member, ensuring its thread exists first. */
+/**
+ * @deprecated Kept temporarily for backward compatibility with older clients; send a room or
+ * member message directly instead of waking a member.
+ */
 export const RoomWakeMemberInput = Schema.Struct({
   roomId: RoomId,
   memberId: RoomMemberId,

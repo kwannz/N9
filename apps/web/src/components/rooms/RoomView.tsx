@@ -1,7 +1,6 @@
-// 职责：一个房间的完整视图：成员名册与线程状态、合流时间线、待审批提议、上下文面板、停止/恢复与归档/还原/删除；并跳转到成员线程或消息。
+// 职责：一个房间的完整视图：顶部实时成员状态条、微信群聊风格合流时间线、流式工作态气泡、右侧成员会话抽屉、上下文面板、停止/恢复与归档/还原/删除。
 // 边界：只消费 rooms 的读模型与 stop/resume/archive/unarchive/delete/acceptPending/removeMemberInstance 命令；上下文面板自带读写命令。
-// 不变量：时间线按 mergeRoomTimeline 排序去重；被移除成员在撤回期内已从名册与候选中消失；仅当前 epoch 的提议可接受或忽略；
-//         已归档房间只读，只能还原或删除。
+// 不变量：时间线按 mergeRoomTimeline 排序去重；顶部成员状态条在主视图始终展示；点击成员明细在当前房间右侧抽屉展示不跳页；已归档房间只读。
 import {
   roomProjectBinding,
   type EnvironmentId,
@@ -20,7 +19,6 @@ import { Atom } from "effect/reactivity";
 import {
   mergeRoomTimelineIncrement,
   roomMemberThreadIds,
-  roomMemberThreadState,
   roomMountedFolders,
   roomOrchestration,
   roomThreadOpenable,
@@ -28,7 +26,6 @@ import {
   roomTimelineItemIdentity,
   roomTimelineSignature,
   type RoomInstanceMember,
-  type RoomMemberThreadState,
 } from "@n9tools/client-runtime/state/rooms";
 import type { AsyncResult } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
@@ -36,46 +33,39 @@ import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ArchiveRestoreIcon,
-  ArrowUpRightIcon,
-  BotIcon,
   FolderIcon,
-  HeartPulseIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   PlayIcon,
   PlusIcon,
   SquareIcon,
   Trash2Icon,
-  UserIcon,
 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
-import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
-import { useClientSettings } from "../../hooks/useSettings";
 import { ROOM_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CoyoteUndoBanner } from "../CoyoteUndoBanner";
-import { ImpactFrame } from "../ImpactFrame";
-import { RelativeTime } from "../RelativeTime";
 import { botTemplateEnvironment, fetchTimelineIncrement, roomEnvironment } from "./roomAtoms";
+import { buildTimelineRenderRows } from "./roomBubble.logic";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useDismissedRoomProposals } from "./roomDismissedProposals";
+import { RoomActiveRosterStrip } from "./RoomActiveRosterStrip";
+import { RoomComposer, type RoomComposerHandle } from "./RoomComposer";
 import { RoomContextPanel } from "./RoomContextPanel";
-import { roomMemberCurrentFolder } from "./roomContext.logic";
-import { RoomHandoffCapsule } from "./RoomHandoffCapsule";
+import { RoomLiveMemberBubbles } from "./RoomLiveMemberBubbles";
+import { RoomMemberSessionDrawer } from "./RoomMemberSessionDrawer";
+import { RoomMessageBubble } from "./RoomMessageBubble";
 import {
   failOptimisticRoomMessage,
   mergeRoomOptimisticMessages,
@@ -87,7 +77,6 @@ import {
   type OptimisticRoomMessage,
   type RoomCoyoteAction,
 } from "./roomTimeline.logic";
-import { RoomComposer } from "./RoomComposer";
 import { setThreadWorkspaceMode } from "../chat/workspaceModeStore";
 
 const HIGHLIGHT_MS = 1_400;
@@ -115,6 +104,11 @@ interface RoomTimelineWindow {
   readonly timelineUpdatedAt: number;
 }
 
+interface MemberSessionDrawerState {
+  readonly memberId: string;
+  readonly threadId: ThreadId | null;
+}
+
 const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; nonce: number }) =>
   item.type === "message"
     ? `message:${item.messageId}:${item.messageId === highlight.messageId ? highlight.nonce : 0}`
@@ -122,28 +116,13 @@ const timelineRowKey = (item: RoomTimelineItem, highlight: { messageId: string; 
       ? `proposal:${item.delivery.deliveryId}`
       : roomTimelineItemIdentity(item);
 
-type MemberStatus = "attention" | "working" | "idle" | "stalled" | "crashed";
-
 function groupEngineModeLabel(
   mode: "free_form" | "moderated" | "round_robin",
   resolve: ReturnType<typeof useMessages>,
 ): string {
-  if (mode === "moderated") return resolve(msg("Moderated"));
+  if (mode === "moderated") return resolve(msg("Coordinator-led"));
   if (mode === "round_robin") return resolve(msg("Round robin"));
   return resolve(msg("Free form"));
-}
-
-/** The server's health wins when it reports trouble; otherwise the live thread state is fresher. */
-function memberStatus(
-  member: RoomMember,
-  threadState: RoomMemberThreadState | null,
-): MemberStatus | null {
-  if (member.health === "stalled" || member.health === "crashed") return member.health;
-  if (member.health === "waiting") return "attention";
-  if (threadState !== null) {
-    return threadState.needsAttention ? "attention" : threadState.active ? "working" : "idle";
-  }
-  return member.health === undefined ? null : member.health;
 }
 
 export function RoomView(props: {
@@ -213,9 +192,13 @@ export function RoomView(props: {
   const [contextOpen, setContextOpen] = useState(
     () => props.openContextForMemberId !== undefined && props.openContextForMemberId !== null,
   );
-  const showMemberRoster = props.compact === true;
+  const [focusMemberId, setFocusMemberId] = useState<string | null>(
+    () => props.openContextForMemberId ?? null,
+  );
+  const [drawerSession, setDrawerSession] = useState<MemberSessionDrawerState | null>(null);
   const contextPanelId = useId();
   const roomHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const composerRef = useRef<RoomComposerHandle | null>(null);
   const [highlight, setHighlight] = useState<{
     readonly messageId: string;
     readonly nonce: number;
@@ -470,8 +453,6 @@ export function RoomView(props: {
       restorePin?.();
     });
   };
-  const threadTitle = (threadId: string) =>
-    snapshot?.threads.find((thread) => thread.id === threadId)?.title ?? null;
   const folderName = (projectId: ProjectId) =>
     snapshot?.projects.find((project) => project.id === projectId)?.title ??
     m(msg("Unavailable folder"));
@@ -488,10 +469,27 @@ export function RoomView(props: {
       .map((template) => [template.templateId, template.headVersion]),
   );
   const orchestration = roomOrchestration(room);
+  const moderatorInstanceId =
+    orchestration.mode === "group_engine" ? orchestration.moderatorInstanceId : null;
+  const mentionNames = visibleMembers
+    .filter((member) => member.kind === "bot")
+    .map((member) => member.name);
+  const persistedMessageIds = new Set(
+    visibleItems.flatMap((item) => (item.type === "message" ? [item.messageId] : [])),
+  );
+  const renderedRows = buildTimelineRenderRows(visibleItems);
   const memberName = (memberId: string) =>
     members.find((member) => member.memberId === memberId)?.name ?? memberId;
   const threadCanOpen = (threadId: string, openable?: boolean | undefined) =>
     roomThreadOpenable(threadId, room, openable);
+  const openMemberSessionDrawer = (memberId: string, threadId?: ThreadId | null) => {
+    if (props.hostPanelRef !== undefined && threadId != null && threadCanOpen(threadId)) {
+      useRightPanelStore.getState().openThread(props.hostPanelRef, threadId);
+      return;
+    }
+    if (compactLayout) setContextOpen(false);
+    setDrawerSession({ memberId, threadId: threadId ?? null });
+  };
   const openThread = (threadId: string) => {
     if (!threadCanOpen(threadId)) return;
     if (props.hostPanelRef !== undefined) {
@@ -503,15 +501,7 @@ export function RoomView(props: {
         candidate.kind === "bot" && roomMemberThreadIds(candidate).includes(threadId as ThreadId),
     );
     if (member !== undefined) {
-      void navigate({
-        to: "/rooms/$roomId",
-        params: { roomId: props.roomId },
-        search: {
-          env: props.environmentId,
-          member: member.memberId,
-          thread: threadId,
-        },
-      });
+      openMemberSessionDrawer(member.memberId, threadId as ThreadId);
       return;
     }
     // The thread may be the one behind this room, or remembered in another mode.
@@ -523,6 +513,9 @@ export function RoomView(props: {
       to: "/$environmentId/$threadId",
       params: { environmentId: props.environmentId, threadId: threadId as ThreadId },
     });
+  };
+  const insertMention = (name: string) => {
+    composerRef.current?.insertMention(name);
   };
   const jumpToMessage = (messageId: string) => {
     const element = scrollRef.current?.querySelector(`[data-room-message-id="${messageId}"]`);
@@ -609,7 +602,9 @@ export function RoomView(props: {
   const actionLabelClass = compactLayout ? "sr-only" : undefined;
   const replyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
-  const backgroundInert = compactLayout && contextOpen;
+  const backgroundInert = (compactLayout && contextOpen) || drawerSession !== null;
+  const currentSummary = { room, members, state };
+
   return (
     <div ref={roomRootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
@@ -854,76 +849,40 @@ export function RoomView(props: {
             </button>
           )}
         </div>
-        {showMemberRoster ? (
-          <ul
-            aria-label={gt`Room members`}
-            className={
-              props.compact
-                ? "flex min-w-0 flex-nowrap gap-1 overflow-x-auto pb-0.5"
-                : "flex min-w-0 flex-nowrap gap-1.5 overflow-x-auto pb-0.5"
-            }
-          >
-            {visibleMembers.map((member) => {
-              const folderThreads = member.threads
-                .filter((thread) => threadCanOpen(thread.threadId))
-                .map((thread) => ({
-                  threadId: thread.threadId,
-                  folder: folderName(thread.projectId),
-                }));
-              const primaryThreadId = threadCanOpen(member.threadId)
-                ? member.threadId
-                : (folderThreads[0]?.threadId ?? null);
-              const instanceId = member.instanceId;
-              return (
-                <li key={member.memberId} className="shrink-0">
-                  <MemberChip
-                    member={member}
-                    pinnedVersion={member.pinnedVersion}
-                    updateAvailable={
-                      (member.sourceBotId ?? null) === null &&
-                      member.templateId !== undefined &&
-                      member.pinnedVersion !== undefined &&
-                      (templateHeadById.get(member.templateId) ?? 0) > member.pinnedVersion
-                    }
-                    currentFolder={
-                      folderCount > 1 && member.kind === "bot"
-                        ? folderName(roomMemberCurrentFolder(member, room))
-                        : null
-                    }
-                    folderThreads={folderThreads}
-                    onOpenFolderThread={openThread}
-                    threadTitle={primaryThreadId === null ? null : threadTitle(primaryThreadId)}
-                    threadState={roomMemberThreadState(snapshot, member)}
-                    currentHost={
-                      props.compact === true &&
-                      props.hostPanelRef !== undefined &&
-                      member.threadId === props.hostPanelRef.threadId
-                    }
-                    onOpenThread={
-                      primaryThreadId === null ? null : () => openThread(primaryThreadId)
-                    }
-                    onRemove={
-                      member.kind === "bot" &&
-                      canRemoveMember &&
-                      !archived &&
-                      !legacyRoom &&
-                      instanceId !== undefined
-                        ? () =>
-                            armAction({
-                              kind: "removeMember",
-                              roomId: props.roomId,
-                              memberId: member.memberId,
-                              instanceId,
-                              name: member.name,
-                            })
-                        : null
-                    }
-                  />
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
+        <RoomActiveRosterStrip
+          environmentId={props.environmentId}
+          room={room}
+          members={visibleMembers}
+          snapshot={snapshot}
+          pending={state.pending}
+          templateHeadById={templateHeadById}
+          folderCount={folderCount}
+          folderName={folderName}
+          threadCanOpen={threadCanOpen}
+          compact={props.compact}
+          hostThreadId={props.hostPanelRef?.threadId}
+          canMention={canChange}
+          canRemoveMember={canRemoveMember}
+          archived={archived}
+          legacyRoom={legacyRoom}
+          onMention={insertMention}
+          onOpenMemberSession={openMemberSessionDrawer}
+          onOpenFolderThread={openThread}
+          onOpenMemberSettings={(memberId) => {
+            setFocusMemberId(memberId);
+            setContextOpen(true);
+          }}
+          onRemoveMember={(member: RoomMember) => {
+            if (member.instanceId === undefined) return;
+            armAction({
+              kind: "removeMember",
+              roomId: props.roomId,
+              memberId: member.memberId,
+              instanceId: member.instanceId,
+              name: member.name,
+            });
+          }}
+        />
         {pendingAction === null ? null : (
           <CoyoteUndoBanner graceMs={COYOTE_UNDO_GRACE_MS} onUndo={() => coyote.undo()}>
             {pendingAction.kind === "stop" ? (
@@ -957,8 +916,8 @@ export function RoomView(props: {
             ref={scrollRef}
             className={
               props.compact
-                ? "flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-3 py-2"
-                : "flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4"
+                ? "flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2"
+                : "flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-4"
             }
             onScroll={(event) => {
               const element = event.currentTarget;
@@ -968,14 +927,20 @@ export function RoomView(props: {
           >
             {visibleItems.length === 0 ? (
               <p className="py-10 text-center text-sm text-muted-foreground">
-                <T>No messages yet. Type @ to wake a member.</T>
+                <T>No messages yet. Type @ to mention a member.</T>
               </p>
             ) : (
-              visibleItems.map((item) => (
-                <TimelineRow
+              renderedRows.map(({ item, groupedWithPrevious, dateSeparatorIso }) => (
+                <RoomMessageBubble
                   key={timelineRowKey(item, highlight)}
+                  environmentId={props.environmentId}
+                  cwd={boundProject?.workspaceRoot}
                   item={item}
                   members={visibleMembers}
+                  mentionNames={mentionNames}
+                  moderatorInstanceId={moderatorInstanceId}
+                  groupedWithPrevious={groupedWithPrevious}
+                  dateSeparatorIso={dateSeparatorIso}
                   ignored={item.type === "proposal" && dismissed.has(item.delivery.deliveryId)}
                   highlighted={item.type === "message" && item.messageId === highlight.messageId}
                   impactNonce={
@@ -989,6 +954,8 @@ export function RoomView(props: {
                   }
                   canOpenThread={threadCanOpen}
                   onOpenThread={openThread}
+                  onOpenMemberSession={openMemberSessionDrawer}
+                  onMentionClick={canChange ? insertMention : undefined}
                   onAccept={(deliveryId) => void accept(deliveryId)}
                   onIgnore={(deliveryId) =>
                     dismissed.has(deliveryId) ? restore(deliveryId) : dismiss(deliveryId)
@@ -996,19 +963,30 @@ export function RoomView(props: {
                 />
               ))
             )}
+            <RoomLiveMemberBubbles
+              environmentId={props.environmentId}
+              cwd={boundProject?.workspaceRoot}
+              members={visibleMembers}
+              snapshot={snapshot}
+              moderatorInstanceId={moderatorInstanceId}
+              mentionNames={mentionNames}
+              persistedMessageIds={persistedMessageIds}
+              onOpenMemberSession={openMemberSessionDrawer}
+            />
             {proposalCount > 0 ? (
-              <Button
-                size="compact"
-                variant="ghost"
-                className="self-center"
-                onClick={() => setShowIgnored((shown) => !shown)}
-              >
-                {showIgnored ? (
-                  <T>Hide ignored proposals</T>
-                ) : (
-                  m(msg`Show ${{ count: proposalCount }} ignored proposals`)
-                )}
-              </Button>
+              <div className="mt-2 self-center">
+                <Button
+                  size="compact"
+                  variant="ghost"
+                  onClick={() => setShowIgnored((shown) => !shown)}
+                >
+                  {showIgnored ? (
+                    <T>Hide ignored proposals</T>
+                  ) : (
+                    m(msg`Show ${{ count: proposalCount }} ignored proposals`)
+                  )}
+                </Button>
+              </div>
             ) : null}
           </div>
           <RoomComposer
@@ -1021,6 +999,7 @@ export function RoomView(props: {
             archived={archived}
             legacy={legacyRoom}
             canPost={canChange}
+            composerRef={composerRef}
             onPostStart={startPost}
             onPostFailed={failPost}
             onPostSettled={settlePost}
@@ -1052,13 +1031,7 @@ export function RoomView(props: {
                   onClose={() => setContextOpen(false)}
                   onJumpToTimeline={jumpToMessage}
                   onOpenThread={openThread}
-                  onOpenMemberSession={(memberId) =>
-                    void navigate({
-                      to: "/rooms/$roomId",
-                      params: { roomId: props.roomId },
-                      search: { env: props.environmentId, member: memberId },
-                    })
-                  }
+                  onOpenMemberSession={(memberId) => openMemberSessionDrawer(memberId)}
                   onRemoveMember={
                     canRemoveMember && !archived && !legacyRoom
                       ? (member: RoomInstanceMember) =>
@@ -1071,7 +1044,7 @@ export function RoomView(props: {
                           })
                       : undefined
                   }
-                  focusMemberId={props.openContextForMemberId}
+                  focusMemberId={focusMemberId}
                 />
               </div>
             </div>
@@ -1088,13 +1061,7 @@ export function RoomView(props: {
               onClose={() => setContextOpen(false)}
               onJumpToTimeline={jumpToMessage}
               onOpenThread={openThread}
-              onOpenMemberSession={(memberId) =>
-                void navigate({
-                  to: "/rooms/$roomId",
-                  params: { roomId: props.roomId },
-                  search: { env: props.environmentId, member: memberId },
-                })
-              }
+              onOpenMemberSession={(memberId) => openMemberSessionDrawer(memberId)}
               onRemoveMember={
                 canRemoveMember && !archived && !legacyRoom
                   ? (member: RoomInstanceMember) =>
@@ -1107,315 +1074,30 @@ export function RoomView(props: {
                       })
                   : undefined
               }
-              focusMemberId={props.openContextForMemberId}
+              focusMemberId={focusMemberId}
             />
           )
         ) : null}
       </div>
-    </div>
-  );
-}
-
-function MemberChip(props: {
-  readonly member: RoomMember;
-  readonly pinnedVersion: number | undefined;
-  readonly updateAvailable: boolean;
-  /** The folder the bot works in now; null when the room has a single folder. */
-  readonly currentFolder: string | null;
-  readonly folderThreads: ReadonlyArray<{ readonly threadId: ThreadId; readonly folder: string }>;
-  readonly onOpenFolderThread: (threadId: ThreadId) => void;
-  readonly threadTitle: string | null;
-  readonly threadState: RoomMemberThreadState | null;
-  readonly currentHost?: boolean;
-  readonly onOpenThread: (() => void) | null;
-  readonly onRemove: (() => void) | null;
-}) {
-  const gt = useGT();
-  const m = useMessages();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
-  const lastActivity = useRelativeTimeState(props.member.lastActivityAt ?? null);
-  const status = memberStatus(props.member, props.threadState);
-  const statusLabel =
-    status === "attention"
-      ? gt`Needs attention`
-      : status === "working"
-        ? gt`Working now`
-        : status === "stalled"
-          ? gt`Stalled`
-          : status === "crashed"
-            ? gt`Crashed`
-            : gt`Idle`;
-  const statusDescription =
-    lastActivity.status === "relative"
-      ? m(msg`${{ status: statusLabel }} · last activity ${{ time: lastActivity.label }}`)
-      : statusLabel;
-  const nextHeartbeat =
-    props.member.heartbeat?.enabled === true && props.member.nextHeartbeatAt !== undefined
-      ? formatUpcomingTimestamp(props.member.nextHeartbeatAt, timestampFormat)
-      : null;
-  const label = (
-    <>
-      {props.member.kind === "bot" ? (
-        <BotIcon className="size-3 shrink-0" aria-hidden />
-      ) : (
-        <UserIcon className="size-3 shrink-0" aria-hidden />
-      )}
-      <span className="truncate font-medium">{props.member.name}</span>
-      {props.pinnedVersion === undefined ? null : (
-        <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-          {`v${props.pinnedVersion}`}
-        </span>
-      )}
-      {props.updateAvailable ? (
-        <span className="shrink-0 rounded-full bg-info/10 px-1.5 py-0.5 text-3xs text-info-foreground">
-          <T>Update available</T>
-        </span>
-      ) : null}
-      {props.currentFolder === null ? null : (
-        <span className="inline-flex max-w-32 shrink-0 items-center gap-0.5 text-muted-foreground">
-          <FolderIcon className="size-3 shrink-0" aria-hidden />
-          <span className="truncate" aria-hidden>
-            {props.currentFolder}
-          </span>
-          <span className="sr-only">{m(msg`Works in ${{ folder: props.currentFolder }}`)}</span>
-        </span>
-      )}
-      {status === null ? null : (
-        <SharedTooltipTrigger
-          label={statusDescription}
-          render={
-            <span
-              role="img"
-              className={cn(
-                "size-1.5 shrink-0 rounded-full",
-                (status === "attention" || status === "stalled") && "bg-warning",
-                status === "working" && "bg-info",
-                status === "idle" && "bg-muted-foreground/40",
-                status === "crashed" && "bg-destructive",
-              )}
-              aria-label={statusDescription}
-            />
+      {drawerSession === null ? null : (
+        <RoomMemberSessionDrawer
+          environmentId={props.environmentId}
+          roomId={props.roomId}
+          memberId={drawerSession.memberId}
+          threadId={drawerSession.threadId}
+          summary={currentSummary}
+          members={visibleMembers}
+          onSelectMember={(memberId, threadId) =>
+            setDrawerSession({ memberId, threadId: threadId ?? null })
           }
+          onSelectThread={(threadId) =>
+            setDrawerSession((current) =>
+              current === null ? null : { memberId: current.memberId, threadId },
+            )
+          }
+          onClose={() => setDrawerSession(null)}
         />
       )}
-      {status === "stalled" || status === "crashed" ? (
-        <span className={status === "crashed" ? "shrink-0 text-destructive" : "shrink-0"}>
-          {statusLabel}
-        </span>
-      ) : null}
-      {nextHeartbeat === null ? null : (
-        <SharedTooltipTrigger
-          label={m(msg`Next heartbeat ${{ time: nextHeartbeat }}`)}
-          render={
-            <span
-              role="img"
-              className="inline-flex shrink-0 items-center text-muted-foreground"
-              aria-label={m(msg`Next heartbeat ${{ time: nextHeartbeat }}`)}
-            />
-          }
-        >
-          <HeartPulseIcon className="size-3 shrink-0" aria-hidden />
-        </SharedTooltipTrigger>
-      )}
-      {props.threadTitle === null ? null : (
-        <span className="max-w-40 truncate text-muted-foreground">{props.threadTitle}</span>
-      )}
-    </>
-  );
-  if (props.currentHost === true) {
-    return (
-      <span
-        aria-current="true"
-        className="inline-flex max-w-64 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs"
-      >
-        <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
-        <span className="shrink-0 text-muted-foreground">
-          <T>Current thread</T>
-        </span>
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex max-w-64 items-center gap-1 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 text-xs">
-      {props.onOpenThread === null ? (
-        <span className="inline-flex min-w-0 items-center gap-1">{label}</span>
-      ) : (
-        <button
-          type="button"
-          className="inline-flex min-w-0 cursor-pointer items-center gap-1 text-start"
-          aria-label={gt`Open member thread`}
-          onClick={props.onOpenThread}
-        >
-          {label}
-        </button>
-      )}
-      {props.folderThreads.length > 1 ? (
-        <Menu>
-          <MenuTrigger
-            className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-            aria-label={gt`Open member thread`}
-          >
-            <ArrowUpRightIcon className="size-3" aria-hidden />
-          </MenuTrigger>
-          <MenuPopup align="start" side="bottom">
-            {props.folderThreads.map((thread) => (
-              <MenuItem
-                key={thread.threadId}
-                onClick={() => props.onOpenFolderThread(thread.threadId)}
-              >
-                <FolderIcon className="size-3.5" aria-hidden />
-                {m(msg`Open thread in ${{ folder: thread.folder }}`)}
-              </MenuItem>
-            ))}
-          </MenuPopup>
-        </Menu>
-      ) : props.onOpenThread === null ? null : (
-        <button
-          type="button"
-          className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-          aria-label={gt`Open member thread`}
-          onClick={props.onOpenThread}
-        >
-          <ArrowUpRightIcon className="size-3" aria-hidden />
-        </button>
-      )}
-      {props.onRemove === null ? null : (
-        <button
-          type="button"
-          className="cursor-pointer rounded-sm p-0.5 text-muted-foreground hover:text-destructive"
-          aria-label={gt`Remove member`}
-          onClick={props.onRemove}
-        >
-          <Trash2Icon className="size-3" aria-hidden />
-        </button>
-      )}
-    </span>
-  );
-}
-
-function TimelineRow(props: {
-  readonly item: RoomTimelineItem;
-  readonly members: ReadonlyArray<RoomMember>;
-  readonly ignored: boolean;
-  readonly highlighted: boolean;
-  readonly impactNonce: number;
-  readonly canAccept: boolean;
-  readonly memberName: (memberId: string) => string;
-  readonly canOpenThread: (threadId: string, openable?: boolean | undefined) => boolean;
-  readonly onOpenThread: (threadId: string) => void;
-  readonly onAccept: (deliveryId: MessageId) => void;
-  readonly onIgnore: (deliveryId: MessageId) => void;
-}) {
-  const m = useMessages();
-  const gt = useGT();
-  const { item } = props;
-  if (item.type === "notice") {
-    return (
-      <p className="self-center rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
-        {item.kind === "handoff_limit"
-          ? m(msg`Handed off ${{ count: item.handoffCount }} times. Reply to continue.`)
-          : item.kind === "ask_expired"
-            ? m(msg("A question expired without an answer."))
-            : m(msg("The room is stopped. Reply to continue."))}
-      </p>
-    );
-  }
-  if (item.type === "post") {
-    // A status post is information only: quieter than a message, with nothing to answer.
-    return (
-      <div className="flex flex-col gap-0.5 [content-visibility:auto]">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <BotIcon className="size-3.5" aria-hidden />
-          <span className="font-medium text-foreground">{item.author.name}</span>
-          <span>{gt`posted a status`}</span>
-          <RelativeTime timestamp={item.createdAt} />
-        </div>
-        <p className="max-w-prose whitespace-pre-wrap break-words text-xs text-muted-foreground">
-          {item.text}
-        </p>
-      </div>
-    );
-  }
-  if (item.type === "proposal") {
-    return (
-      <div
-        className={[
-          "rounded-lg border p-2.5 text-sm",
-          props.ignored
-            ? "border-border/60 bg-muted/30 opacity-70"
-            : "border-warning/40 bg-warning/10",
-        ].join(" ")}
-      >
-        <p className="font-medium">
-          {m(
-            msg`${{ from: item.delivery.author.name }} proposes a ${{ to: props.memberName(item.delivery.targetMemberId) }} request`,
-          )}
-        </p>
-        <p className="mt-1 whitespace-pre-wrap text-foreground/90">{item.delivery.text}</p>
-        {item.delivery.handoff === undefined ? null : (
-          <div className="mt-1.5">
-            <RoomHandoffCapsule handoff={item.delivery.handoff} />
-          </div>
-        )}
-        <div className="mt-2 flex items-center gap-1.5">
-          <Button
-            size="compact"
-            disabled={!props.canAccept}
-            onClick={() => props.onAccept(item.delivery.deliveryId)}
-          >
-            <T>Accept</T>
-          </Button>
-          <Button
-            size="compact"
-            variant="ghost"
-            onClick={() => props.onIgnore(item.delivery.deliveryId)}
-          >
-            {props.ignored ? <T>Restore</T> : <T>Ignore</T>}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-  const bot = item.author.kind === "bot";
-  return (
-    <div
-      data-room-message-id={item.messageId}
-      className={[
-        "relative flex flex-col gap-1 rounded-md [content-visibility:auto]",
-        props.highlighted
-          ? "bg-accent/40 ring-1 ring-ring/40 motion-safe:animate-impact-hitstop"
-          : "",
-      ].join(" ")}
-    >
-      <ImpactFrame nonce={props.highlighted ? props.impactNonce : 0} />
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        {bot ? (
-          <BotIcon className="size-3.5" aria-hidden />
-        ) : (
-          <UserIcon className="size-3.5" aria-hidden />
-        )}
-        <span className="font-medium text-foreground">{item.author.name}</span>
-        <RelativeTime timestamp={item.createdAt} />
-        {props.canOpenThread(item.threadId, item.openable) ? (
-          <button
-            type="button"
-            className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm text-muted-foreground hover:text-foreground"
-            onClick={() => props.onOpenThread(item.threadId)}
-          >
-            <T>Open thread</T>
-            <ArrowUpRightIcon className="size-3" aria-hidden />
-          </button>
-        ) : null}
-        <span className="sr-only">{gt`Room timeline message`}</span>
-      </div>
-      <p
-        className={[
-          "max-w-prose whitespace-pre-wrap break-words text-sm",
-          bot ? "text-muted-foreground" : "text-foreground",
-        ].join(" ")}
-      >
-        {item.text}
-      </p>
     </div>
   );
 }

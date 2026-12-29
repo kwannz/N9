@@ -13,20 +13,24 @@ import {
   PanelRightIcon,
   SettingsIcon,
   Trash2Icon,
+  UserIcon,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
 import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 import { BotMemoryEditor } from "./BotMemoryEditor";
 import { botEnvironment, roomEnvironment } from "./roomAtoms";
+import { memberAvatarInitial, memberAvatarTone } from "./roomBubble.logic";
 import { roomCommandFailure } from "./roomCommandResult";
 
 const ALWAYS_ALLOWED = Atom.make(true);
@@ -407,23 +411,78 @@ export function BotConversationView(props: {
             </div>
           </div>
         ) : null}
-        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
           {visibleMessages.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               <T>No messages yet.</T>
             </p>
           ) : (
-            visibleMessages.map((message) => (
-              <div
-                key={message.id}
-                className="rounded-md border border-border/60 bg-muted/20 px-3 py-2"
-              >
-                <span className="font-medium text-xs">
-                  {message.role === "user" ? m(msg("You")) : bot.name}
-                </span>
-                <p className="whitespace-pre-wrap break-words text-sm">{message.text}</p>
-              </div>
-            ))
+            visibleMessages.map((message) => {
+              const isUser = message.role === "user";
+              return (
+                <div
+                  key={message.id}
+                  data-message-side={isUser ? "right" : "left"}
+                  className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}
+                >
+                  <div
+                    className={cn(
+                      "flex min-w-0 items-start gap-2.5",
+                      isUser
+                        ? "max-w-[min(78%,42rem)] flex-row-reverse"
+                        : "max-w-[min(85%,48rem)] flex-row",
+                    )}
+                  >
+                    {isUser ? (
+                      <span
+                        aria-hidden
+                        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
+                      >
+                        <UserIcon className="size-4" />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full font-semibold text-xs",
+                          memberAvatarTone(bot.botId),
+                        )}
+                      >
+                        {memberAvatarInitial(bot.name)}
+                      </span>
+                    )}
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col gap-1",
+                        isUser ? "items-end" : "items-start",
+                      )}
+                    >
+                      <span className="font-medium text-muted-foreground text-xs">
+                        {isUser ? m(msg("You")) : bot.name}
+                      </span>
+                      <div
+                        className={cn(
+                          "min-w-0 max-w-full border px-3.5 py-2 text-foreground",
+                          isUser
+                            ? "rounded-2xl rounded-tr-sm border-primary/20 bg-primary/10"
+                            : "rounded-2xl rounded-tl-sm border-border/70 bg-card shadow-2xs",
+                        )}
+                      >
+                        <ChatMarkdown
+                          text={message.text}
+                          cwd={undefined}
+                          environmentId={props.environmentId}
+                          isStreaming={message.streaming === true}
+                          streamingId={message.id}
+                          mentionNames={[bot.name]}
+                          className="text-foreground"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
           )}
         </div>
         <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">

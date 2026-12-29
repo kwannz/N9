@@ -12,7 +12,14 @@ import {
   syncRoomEmptyMentionNoticeContext,
 } from "@n9tools/client-runtime/state/rooms";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
@@ -26,6 +33,10 @@ import {
 } from "./roomTimeline.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+export interface RoomComposerHandle {
+  readonly insertMention: (memberName: string) => void;
+}
+
 export function RoomComposer(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
@@ -38,6 +49,7 @@ export function RoomComposer(props: {
   readonly legacy?: boolean | undefined;
   /** 只读客户端看得到输入框但不能发送；服务端仍是最终裁决者。 */
   readonly canPost: boolean;
+  readonly composerRef?: RefObject<RoomComposerHandle | null> | undefined;
   /** 点击发送时先本地乐观上屏；返回的本地 id 用于失败回滚。 */
   readonly onPostStart: (text: string) => string;
   readonly onPostFailed: (localId: string) => void;
@@ -95,6 +107,26 @@ export function RoomComposer(props: {
       textarea.setSelectionRange(completed.caret, completed.caret);
     });
   };
+
+  useImperativeHandle(props.composerRef, () => ({
+    insertMention: (memberName: string) => {
+      const normalized = memberName.normalize("NFC").trim();
+      if (normalized.length === 0) return;
+      const prefix = draft.length > 0 && !/\s$/u.test(draft) ? " " : "";
+      const next = `${draft}${prefix}@${normalized} `;
+      setDraft(next);
+      setCaret(next.length);
+      setActiveIndex(0);
+      setClosedToken(null);
+      setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
+      requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (textarea === null) return;
+        textarea.focus();
+        textarea.setSelectionRange(next.length, next.length);
+      });
+    },
+  }));
 
   const send = async () => {
     const text = draft.trim();
