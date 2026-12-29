@@ -142,6 +142,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
     }),
   );
 
+  it.effect("reports whether environment flags allow product analytics", () =>
+    Effect.sync(() => {
+      assert.isTrue(AnalyticsService.isProductAnalyticsConfigured({}));
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({ N9CODE_TELEMETRY_ENABLED: "false" }),
+      );
+      assert.isFalse(AnalyticsService.isProductAnalyticsConfigured({ DO_NOT_TRACK: "1" }));
+      assert.isFalse(AnalyticsService.isProductAnalyticsConfigured({ CI: "true" }));
+      assert.isFalse(
+        AnalyticsService.isProductAnalyticsConfigured({
+          N9CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        }),
+      );
+    }),
+  );
+
   it.effect("every opt-out wins over the switch", () =>
     Effect.gen(function* () {
       const optOuts = [

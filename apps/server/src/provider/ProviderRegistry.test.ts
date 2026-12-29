@@ -3377,6 +3377,58 @@ it.layer(
 
     it.effect.each([
       {
+        name: "a custom endpoint offers it first",
+        settings: { model: "glm-5", env: { ANTHROPIC_BASE_URL: "https://hub.example" } },
+        expected: ["glm-5"],
+      },
+      {
+        name: "ANTHROPIC_MODEL still leads",
+        settings: {
+          model: "glm-5",
+          env: { ANTHROPIC_BASE_URL: "https://hub.example", ANTHROPIC_MODEL: "glm-5-air" },
+        },
+        expected: ["glm-5-air", "glm-5"],
+      },
+      {
+        name: "an alias is not a model",
+        settings: { model: "opus", env: { ANTHROPIC_BASE_URL: "https://hub.example" } },
+        expected: [],
+      },
+      { name: "Anthropic's own API ignores it", settings: { model: "glm-5" }, expected: [] },
+    ])("reads the model in Claude's settings file: $name", ({ settings, expected }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "n9-claude-model-" });
+        yield* fileSystem.writeFileString(
+          path.join(homePath, "settings.json"),
+          JSON.stringify(settings),
+        );
+        const claudeSettings = { ...defaultClaudeSettings, homePath };
+        const customSlugs = (provider: { readonly models: ServerProvider["models"] }) =>
+          provider.models.filter((model) => model.isCustom).map((model) => model.slug);
+        const status = yield* checkClaudeProviderStatus(claudeSettings, claudeCapabilities(), {
+          ANTHROPIC_BASE_URL: "",
+        });
+        assert.deepStrictEqual(customSlugs(status), expected);
+        const pending = yield* makePendingClaudeProvider(claudeSettings, undefined, {
+          ANTHROPIC_BASE_URL: "",
+        });
+        assert.deepStrictEqual(customSlugs(pending), expected);
+        if (expected.length > 0) assert.strictEqual(status.models[0]?.slug, expected[0]);
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
+
+    it.effect.each([
+      {
         settings: { env: { ANTHROPIC_BASE_URL: "https://hub.example.ts.net:8317" } },
         baseUrl: "https://api.anthropic.com",
         type: "customEndpoint",

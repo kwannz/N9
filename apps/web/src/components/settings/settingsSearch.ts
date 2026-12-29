@@ -77,6 +77,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
+  readonly productAnalyticsOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -94,6 +95,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasProductAnalyticsEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -1237,6 +1239,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Share usage data"),
     to: "/settings/maintenance",
     scope: "environment-defaults",
+    productAnalyticsOnly: true,
     searchTerms: [msg("telemetry analytics anonymous usage statistics privacy tracking opt in")],
   },
   {
@@ -1858,8 +1861,56 @@ export function getSettingsSearchTargetScope(targetId: string) {
         scope: item.scope ?? SETTINGS_CATEGORY_SCOPES[item.to],
         ...(item.requiresThreadAutoSettlement ? { requiresThreadAutoSettlement: true } : {}),
         ...(item.agentFeedbackOnly ? { agentFeedbackOnly: true } : {}),
+        ...(item.productAnalyticsOnly ? { productAnalyticsOnly: true } : {}),
       }
     : null;
+}
+
+interface ProductAnalyticsServerConfig {
+  readonly environment: {
+    readonly capabilities: {
+      readonly productAnalytics?: boolean | undefined;
+    };
+  };
+}
+
+interface ProductAnalyticsSearchEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
+  readonly serverConfig: ProductAnalyticsServerConfig | null;
+}
+
+/** Older servers do not say whether they send usage data, so only an explicit `false` hides the opt-out. */
+export function environmentMayShareUsageData(environment: {
+  readonly serverConfig: ProductAnalyticsServerConfig | null | undefined;
+}): boolean {
+  const serverConfig = environment.serverConfig;
+  return (
+    serverConfig !== null &&
+    serverConfig !== undefined &&
+    serverConfig.environment.capabilities.productAnalytics !== false
+  );
+}
+
+export function getProductAnalyticsSearchAvailability(
+  environments: readonly ProductAnalyticsSearchEnvironment[],
+  scope?: Pick<ResolvedSettingsScope, "kind" | "environmentIds">,
+) {
+  const eligibleEnvironmentIds = environments
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" && environmentMayShareUsageData(environment),
+    )
+    .map((environment) => environment.environmentId);
+  const eligible = new Set(eligibleEnvironmentIds);
+  const selectedIds = scope?.environmentIds ?? [];
+  return {
+    eligibleEnvironmentIds,
+    isTargetAvailable:
+      scope !== undefined &&
+      scope.kind !== "unavailable" &&
+      selectedIds.some((environmentId) => eligible.has(environmentId)),
+  };
 }
 
 interface AutoSettlementSearchEnvironment {
@@ -1951,6 +2002,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
+      (!item.productAnalyticsOnly || availability.hasProductAnalyticsEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),

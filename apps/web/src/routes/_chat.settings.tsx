@@ -24,6 +24,7 @@ import {
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
+  getProductAnalyticsSearchAvailability,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
@@ -75,9 +76,11 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
     : null;
   const targetAvailability =
     agentFeedbackAvailability ??
-    (searchTarget?.requiresThreadAutoSettlement
-      ? getThreadAutoSettlementSearchAvailability(environments, scope)
-      : null);
+    (searchTarget?.productAnalyticsOnly
+      ? getProductAnalyticsSearchAvailability(environments, scope)
+      : searchTarget?.requiresThreadAutoSettlement
+        ? getThreadAutoSettlementSearchAvailability(environments, scope)
+        : null);
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
