@@ -4650,6 +4650,133 @@ describe("rooms without a host thread first", () => {
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
   );
+
+  it.effect(
+    "disables enabled scheduled tasks targeting a deleted room without touching others",
+    () =>
+      Effect.gen(function* () {
+        const db = tempDatabase();
+        yield* withHarness(db.file, (harness) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            yield* insertProject(sql, projectId, "Rooms");
+            const deleted = yield* harness.rooms.createRoom({
+              name: "standup",
+              projectId,
+              replyPolicy: "all",
+              handoffLimit: 4,
+            });
+            const kept = yield* harness.rooms.createRoom({
+              name: "other",
+              projectId,
+              replyPolicy: "all",
+              handoffLimit: 4,
+            });
+            const before = "2026-12-14T11:00:00.000Z";
+            const next = "2026-12-14T12:05:00.000Z";
+            const deleteAt = "2026-12-14T12:00:00.000Z";
+            const insertTask = (row: {
+              readonly task_id: string;
+              readonly room_id: string | null;
+              readonly enabled: number;
+              readonly next_run_at: string | null;
+            }) =>
+              sql`INSERT INTO scheduled_tasks ${sql.insert({
+                task_id: row.task_id,
+                title: row.task_id,
+                prompt: "Check in",
+                enabled: row.enabled,
+                schedule_json: '{"type":"interval","everyMs":60000}',
+                project_id: projectId,
+                thread_id: null,
+                room_id: row.room_id,
+                workspace_strategy_json: '{"type":"root"}',
+                model_selection_json: JSON.stringify(model),
+                runtime_mode: "full-access",
+                interaction_mode: "default",
+                created_by: "user",
+                creation_source: "web",
+                created_at: before,
+                updated_at: before,
+                next_run_at: row.next_run_at,
+                last_run_at: null,
+                last_run_status: "never",
+                last_run_error: null,
+                run_count: 0,
+              })}`;
+
+            yield* insertTask({
+              task_id: "task:deleted-enabled",
+              room_id: deleted.room.id,
+              enabled: 1,
+              next_run_at: next,
+            });
+            yield* insertTask({
+              task_id: "task:deleted-disabled",
+              room_id: deleted.room.id,
+              enabled: 0,
+              next_run_at: null,
+            });
+            yield* insertTask({
+              task_id: "task:other-room",
+              room_id: kept.room.id,
+              enabled: 1,
+              next_run_at: next,
+            });
+            yield* insertTask({
+              task_id: "task:thread",
+              room_id: null,
+              enabled: 1,
+              next_run_at: next,
+            });
+
+            yield* TestClock.setTime(Date.parse(deleteAt));
+            yield* harness.rooms.deleteRoom(deleted.room.id);
+
+            const rows = yield* sql<{
+              readonly task_id: string;
+              readonly enabled: number;
+              readonly next_run_at: string | null;
+              readonly updated_at: string;
+            }>`
+            SELECT task_id, enabled, next_run_at, updated_at
+            FROM scheduled_tasks
+            ORDER BY task_id ASC
+          `;
+            assert.deepStrictEqual(
+              rows.map((row) => ({ ...row })),
+              [
+                {
+                  task_id: "task:deleted-disabled",
+                  enabled: 0,
+                  next_run_at: null,
+                  updated_at: before,
+                },
+                {
+                  task_id: "task:deleted-enabled",
+                  enabled: 0,
+                  next_run_at: null,
+                  updated_at: deleteAt,
+                },
+                {
+                  task_id: "task:other-room",
+                  enabled: 1,
+                  next_run_at: next,
+                  updated_at: before,
+                },
+                {
+                  task_id: "task:thread",
+                  enabled: 1,
+                  next_run_at: next,
+                  updated_at: before,
+                },
+              ],
+            );
+          }),
+        );
+        NodeFS.rmSync(db.dir, { recursive: true, force: true });
+      }),
+  );
 });
 
 describe("room heartbeats and ask deadlines", () => {
