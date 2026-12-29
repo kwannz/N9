@@ -107,7 +107,7 @@ import {
   decodeMarkdownLinkEscapes,
   renderCodexInlineDirectivesAsMarkdown,
 } from "../markdown/markdownText";
-import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
+import { matchInlineRoomMentions, renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
 import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
@@ -261,6 +261,7 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { resolveSafeRoomPreviewPath } from "./rooms/roomFilePath.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -308,8 +309,24 @@ interface ChatMarkdownProps {
   sourceControlMedia?: boolean | undefined;
   /** The change request's repository, when it can differ from the checkout at `cwd`. */
   sourceControlMediaRepository?: string | undefined;
+  /** Room member names highlighted as colored `@Name` inline badges outside code/links. */
+  mentionNames?: ReadonlyArray<string> | undefined;
+  onMentionClick?: ((name: string) => void) | undefined;
+  /**
+   * Optional custom file-preview opener used outside ChatView (e.g. RoomView / BotConversationView).
+   * When set, clicking a safe workspace file link/chip calls this instead of requiring `threadRef`.
+   */
+  onOpenFileInPanel?:
+    | ((target: {
+        readonly path: string;
+        readonly line?: number | undefined;
+        readonly endLine?: number | undefined;
+      }) => void)
+    | undefined;
   headingLevelOffset?: number | undefined;
 }
+
+const EMPTY_MENTION_NAMES: ReadonlyArray<string> = [];
 
 export interface ChatMarkdownContextReference {
   kind: string;
@@ -735,6 +752,9 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    mentionNames = EMPTY_MENTION_NAMES,
+    onMentionClick,
+    onOpenFileInPanel: customOpenFileInPanel,
   }: ChatMarkdownProps,
   streamingDocument: MarkdownStreamDocument | null,
 ) {
@@ -1123,6 +1143,30 @@ function useChatMarkdownState(
     );
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+    if (customOpenFileInPanel !== undefined) {
+      const emitSafe = (candidatePath: string) => {
+        const safePath = resolveSafeRoomPreviewPath(candidatePath, cwd);
+        if (safePath === null) return;
+        customOpenFileInPanel({
+          path: safePath,
+          ...(fileLinkMeta.line === undefined ? {} : { line: fileLinkMeta.line }),
+          ...(fileLinkMeta.endLine === undefined ? {} : { endLine: fileLinkMeta.endLine }),
+        });
+      };
+      if (
+        fileLinkMeta.workspaceLookupPath === null ||
+        !cwd ||
+        workspaceLinkLookupQuery(panelPath, cwd) === null
+      ) {
+        emitSafe(panelPath);
+        return;
+      }
+      void (async () => {
+        const match = await findWorkspaceFileMatch(fileLinkMeta);
+        emitSafe(match ?? panelPath);
+      })();
+      return;
+    }
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
@@ -1254,6 +1298,7 @@ function useChatMarkdownState(
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
         threadRef={threadRef}
+        hasCustomPanelOpener={customOpenFileInPanel !== undefined}
         onOpen={
           canOpenApp
             ? async () =>
@@ -1349,6 +1394,8 @@ function useChatMarkdownState(
     pullRequestsEnabled,
     issuesEnabled,
     skills,
+    mentionNames,
+    onMentionClick,
     threadRef,
     updateThreadPullRequestLink,
   };
@@ -1441,10 +1488,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return <div {...props}>{children}</div>;
   },
   p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, mentionNames, onMentionClick } = use(
+      ChatMarkdownRendererContext,
+    );
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          mentionNames,
+          onMentionClick,
+        )}
       </p>
     );
   },
@@ -1485,28 +1541,55 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   li: function MarkdownListItem({ node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, mentionNames, onMentionClick } = use(
+      ChatMarkdownRendererContext,
+    );
     // Resolve checkbox markers by offset to avoid rerendering list items on every streamed token.
     const isTaskItem = String(props.className ?? "").includes("task-list-item");
     return (
       <li {...props} data-list-item-offset={isTaskItem ? node?.position?.start.offset : undefined}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          mentionNames,
+          onMentionClick,
+        )}
       </li>
     );
   },
   th: function MarkdownTableHeaderCell({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, mentionNames, onMentionClick } = use(
+      ChatMarkdownRendererContext,
+    );
     return (
       <th {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          mentionNames,
+          onMentionClick,
+        )}
       </th>
     );
   },
   td: function MarkdownTableCell({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+    const { skills, threadRef, environmentId, mentionNames, onMentionClick } = use(
+      ChatMarkdownRendererContext,
+    );
     return (
       <td {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          mentionNames,
+          onMentionClick,
+        )}
       </td>
     );
   },
@@ -2344,15 +2427,20 @@ function hastClassName(node: HastElement): string | undefined {
 
 // Paragraphs and list items turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
-function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
+function hastTextHasChip(
+  node: HastElement,
+  skills: ReadonlyArray<ServerProviderSkill>,
+  mentionNames: ReadonlyArray<string>,
+): boolean {
   return node.children.some((child) =>
     child.type === "text"
       ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
-        collectComposerModelMentions(child.value).length > 0
+        collectComposerModelMentions(child.value).length > 0 ||
+        (mentionNames.length > 0 && matchInlineRoomMentions(child.value, mentionNames).length > 0)
       : child.type === "element" &&
         child.tagName !== "code" &&
         child.tagName !== "a" &&
-        hastTextHasChip(child, skills),
+        hastTextHasChip(child, skills, mentionNames),
   );
 }
 
@@ -2372,6 +2460,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     headingLevelOffset,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
+    mentionNames,
     onTaskListChange,
     skills,
   } = state;
@@ -2402,7 +2491,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         }
         case "p":
         case "li":
-          return hastTextHasChip(node, skills);
+          return hastTextHasChip(node, skills, mentionNames);
         default:
           return false;
       }

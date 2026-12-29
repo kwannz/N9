@@ -447,4 +447,55 @@ describe("room context block", () => {
       );
     }),
   );
+
+  it.effect("renders 1-line teammate persona summaries and collaboration rules within budget", () =>
+    Effect.sync(() => {
+      const rendered = renderRoomContextBlock(
+        input({
+          identity: {
+            ...baseIdentity,
+            members: [
+              { memberId: "human:host", name: "You", kind: "human" as const },
+              {
+                memberId: "bot:red",
+                name: "red",
+                kind: "bot" as const,
+                persona: "# Code Reviewer\nChecks invariants carefully.",
+                runtimeModeLimit: "approval-required",
+              },
+              {
+                memberId: "bot:blue",
+                name: "blue",
+                kind: "bot" as const,
+                persona: "Backend engineer focused on SQLite reliability and migrations.",
+                runtimeModeLimit: "full-access",
+              },
+            ],
+          },
+        }),
+      );
+      assert.include(rendered.fixedText, "Code Reviewer");
+      assert.include(rendered.fixedText, "Backend engineer focused on SQLite reliability");
+      assert.include(rendered.fixedText, "<room_collaboration_rules>");
+      assert.include(rendered.fixedText, "n9_room_post");
+      assert.include(rendered.fixedText, "n9_room_tell");
+      assert.isAtMost(rendered.fixedBytes, ROOM_CONTEXT_FIXED_BYTES);
+
+      // P2-2: group_engine rooms must not instruct members to invoke disabled ask/tell tools.
+      const groupRendered = renderRoomContextBlock(
+        input({
+          identity: {
+            ...baseIdentity,
+            orchestrationMode: "group_engine",
+          },
+        }),
+      );
+      assert.include(groupRendered.fixedText, "<room_collaboration_rules>");
+      assert.include(groupRendered.fixedText, "n9_room_post");
+      assert.include(groupRendered.fixedText, "n9_room_members");
+      assert.notInclude(groupRendered.fixedText, "n9_room_ask");
+      assert.notInclude(groupRendered.fixedText, "n9_room_tell");
+      assert.isAtMost(groupRendered.fixedBytes, ROOM_CONTEXT_FIXED_BYTES);
+    }),
+  );
 });

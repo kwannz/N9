@@ -36,7 +36,6 @@ import { useEffect, useState } from "react";
 
 import { isElectron } from "~/env";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { ROOMS_SIDEBAR_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
@@ -55,7 +54,6 @@ import { MemberSessionView } from "./MemberSessionView";
 import { RoomView } from "./RoomView";
 import { roomEnvironment } from "./roomAtoms";
 import { useRoomsLabsEnabled } from "./roomLabs";
-import { WakeMemberButton } from "./WakeMemberButton";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
@@ -137,8 +135,6 @@ function MemberNavItem(props: {
   readonly environmentId: EnvironmentIdType;
   readonly roomId: RoomId;
   readonly room: RoomSummary["room"];
-  readonly paused: boolean;
-  readonly pending: RoomSummary["state"]["pending"];
   readonly member: RoomInstanceMember;
   readonly selected: boolean;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
@@ -182,30 +178,6 @@ function MemberNavItem(props: {
         />
         <span className="shrink-0 text-3xs text-muted-foreground">{label}</span>
       </Link>
-      <WakeMemberButton
-        environmentId={props.environmentId}
-        roomId={props.roomId}
-        room={props.room}
-        paused={props.paused}
-        pending={props.pending}
-        member={props.member}
-        sessionStatus={state.status}
-        size="compact"
-        variant="ghost"
-        showHint
-        onWoken={(threadId) => {
-          props.onNavigate?.();
-          void navigate({
-            to: "/rooms/$roomId",
-            params: { roomId: props.roomId },
-            search: {
-              env: props.environmentId,
-              member: props.member.memberId,
-              ...(threadId === null ? {} : { thread: threadId }),
-            },
-          });
-        }}
-      />
       <Menu open={menuOpen} onOpenChange={setMenuOpen}>
         <MenuTrigger
           aria-label={gt`More actions for ${{ name: props.member.name }}`}
@@ -415,8 +387,6 @@ function RoomNavItem(props: {
                 environmentId={props.environmentId}
                 roomId={summary.room.id}
                 room={summary.room}
-                paused={summary.state.paused}
-                pending={summary.state.pending}
                 member={member}
                 selected={rowSelected && props.selectedMemberId === member.memberId}
                 snapshot={props.snapshot}
@@ -457,6 +427,7 @@ function RoomsSidebar(props: {
   readonly onDeleteRoom: (summary: RoomSummary) => void;
   readonly onRemoveMember: (roomId: RoomId, member: RoomInstanceMember) => void;
   readonly onNavigate?: (() => void) | undefined;
+  readonly fullWidth?: boolean | undefined;
   readonly wide: boolean;
 }) {
   const gt = useGT();
@@ -494,8 +465,12 @@ function RoomsSidebar(props: {
     <aside
       aria-label={gt`Rooms`}
       className={cn(
-        "flex min-h-0 shrink-0 flex-col border-e border-border/60 bg-background",
-        props.wide ? "w-64" : "h-full w-64 max-w-[85%] shadow-2xl",
+        "flex min-h-0 shrink-0 flex-col bg-background",
+        props.fullWidth === true
+          ? "w-full flex-1"
+          : props.wide
+            ? "w-64 border-e border-border/60"
+            : "h-full w-64 max-w-[85%] border-e border-border/60 shadow-2xl",
       )}
     >
       <div className="flex items-center gap-1.5 border-b border-border/60 px-3 py-2">
@@ -603,10 +578,8 @@ function ConnectedRooms(props: {
   readonly environmentId: EnvironmentIdType;
   readonly search: RoomsSearch;
   readonly routeRoomId: string | undefined;
-  readonly sidebarCompact: boolean;
   readonly sidebarOpen: boolean;
   readonly setSidebarOpen: (open: boolean) => void;
-  readonly showListWhenEmpty?: boolean | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -772,6 +745,7 @@ function ConnectedRooms(props: {
       void handleRemoveMember(roomId, member),
     onNavigate: () => props.setSidebarOpen(false),
   };
+  const showDirectoryList = props.routeRoomId === undefined;
   const main =
     listQuery.error !== null ? (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
@@ -796,33 +770,30 @@ function ConnectedRooms(props: {
         <p className="max-w-sm text-muted-foreground text-sm">
           <T>Pick another room from the list or create a new one.</T>
         </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            onClick={() => props.setSidebarOpen(true)}
+          >
+            <T>Browse rooms</T>
+          </Button>
+          <Button
+            type="button"
+            size="compact"
+            disabled={!canCreateRoom}
+            onClick={() => setCreatingRoomState(true)}
+          >
+            <PlusIcon aria-hidden />
+            <T>New room</T>
+          </Button>
+        </div>
       </div>
     ) : selectedRoom === null ? (
-      props.sidebarCompact && props.showListWhenEmpty === true ? (
-        <RoomsSidebar {...sidebarProps} wide={false} />
-      ) : (
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-          {rooms.length === 0 ? (
-            <>
-              <p className="font-medium">
-                <T>No N9 Bots rooms yet.</T>
-              </p>
-              <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Or create one and invite N9 Bots to work together.</T>
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="font-medium">
-                <T>Pick an N9 Bots room</T>
-              </p>
-              <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Or create one and invite N9 Bots to work together.</T>
-              </p>
-            </>
-          )}
-        </div>
-      )
+      <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
+        <RoomsSidebar {...sidebarProps} wide={false} fullWidth />
+      </div>
     ) : memberSettingsId !== null && memberSettingsMember !== null && selectedMemberId === null ? (
       <RoomView
         key={`${selectedRoom.room.id}:settings:${memberSettingsId}`}
@@ -877,9 +848,8 @@ function ConnectedRooms(props: {
     );
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
-      {props.sidebarCompact ? null : <RoomsSidebar {...sidebarProps} wide />}
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">{main}</main>
-      {props.sidebarCompact && props.sidebarOpen ? (
+      {!showDirectoryList && props.sidebarOpen ? (
         <div
           data-rooms-sidebar-overlay=""
           className="absolute inset-0 z-30 flex bg-background/40"
@@ -945,9 +915,6 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
   const params = useParams({ strict: false });
   const routeRoomId =
     props.roomId ?? (typeof params.roomId === "string" ? params.roomId : undefined);
-  const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
-    ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
-  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
@@ -994,9 +961,9 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
       {...workspaceAreaProps("rooms", 1)}
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
-          {sidebarCompact && environmentId !== null ? (
+          {routeRoomId !== undefined && environmentId !== null ? (
             <Button
               type="button"
               size="compact"
@@ -1040,34 +1007,17 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
           )}
         </WorkspacePageHeader>
         {environmentId === null ? (
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <aside
-              aria-label={gt`Rooms`}
-              className="flex min-h-0 w-64 shrink-0 flex-col border-e border-border/60"
-            >
-              <div className="border-b border-border/60 px-3 py-2 font-medium text-sm">
-                <T>Rooms</T>
-              </div>
-              <p className="p-2 text-muted-foreground text-sm">
-                {asked === null ? (
-                  <T>Connect an environment to use N9 Bots.</T>
-                ) : (
-                  <T>This environment is not connected.</T>
-                )}
-              </p>
-            </aside>
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-              <p className="font-medium">
-                {asked === null ? (
-                  <T>Connect an environment to use N9 Bots.</T>
-                ) : (
-                  <T>This environment is not connected.</T>
-                )}
-              </p>
-              <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Connect an environment in Settings to start using N9 Bots.</T>
-              </p>
-            </div>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+            <p className="font-medium">
+              {asked === null ? (
+                <T>Connect an environment to use N9 Bots.</T>
+              ) : (
+                <T>This environment is not connected.</T>
+              )}
+            </p>
+            <p className="max-w-sm text-muted-foreground text-sm">
+              <T>Connect an environment in Settings to start using N9 Bots.</T>
+            </p>
           </div>
         ) : (
           <ConnectedRooms
@@ -1075,7 +1025,6 @@ function RoomsSurface(props: { readonly roomId?: string | undefined }) {
             environmentId={environmentId}
             search={search}
             routeRoomId={routeRoomId}
-            sidebarCompact={sidebarCompact}
             sidebarOpen={sidebarOpen}
             setSidebarOpen={setSidebarOpen}
           />
@@ -1102,9 +1051,6 @@ export function EmbeddedRoomsPage(props: {
 }) {
   const gt = useGT();
   const labsEnabled = useRoomsLabsEnabled();
-  const [layoutRef, sidebarCompact] = useObservedWidth<HTMLDivElement>(
-    ROOMS_SIDEBAR_COMPACT_MAX_WIDTH,
-  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const connectedIds = useConnectedEnvironmentIds();
   const isConnected = connectedIds.includes(props.environmentId);
@@ -1125,8 +1071,8 @@ export function EmbeddedRoomsPage(props: {
     );
   }
   return (
-    <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-      {isConnected && sidebarCompact ? (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {isConnected && props.selectedRoomId !== undefined ? (
         <div className="flex shrink-0 items-center gap-2 border-b border-border/60 px-3 py-1.5">
           <Button
             type="button"
@@ -1161,10 +1107,8 @@ export function EmbeddedRoomsPage(props: {
             ...(props.projectId === null ? {} : { project: props.projectId }),
           }}
           routeRoomId={props.selectedRoomId}
-          sidebarCompact={sidebarCompact}
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
-          showListWhenEmpty
         />
       )}
     </div>

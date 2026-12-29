@@ -173,9 +173,11 @@ export function handoffLines(handoff: RoomTellHandoff | ParsedHandoff): Readonly
       ? entry
       : entry.kind === "file"
         ? `${entry.path} @ ${entry.commit}`
-        : entry.kind === "message"
-          ? `${entry.messageId} in ${entry.threadId}`
-          : entry.url,
+        : entry.kind === "workspace_file"
+          ? `${entry.path}${entry.line === undefined ? "" : `:${entry.line}`}`
+          : entry.kind === "message"
+            ? `${entry.messageId} in ${entry.threadId}`
+            : entry.url,
   );
   return [
     handoff.done,
