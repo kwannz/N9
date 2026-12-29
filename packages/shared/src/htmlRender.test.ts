@@ -62,6 +62,20 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+
+  it.each([
+    `<!doctype html><html><body><div title="<head>">x</div></body></html>`,
+    `<div title='<html><head>'>x</div>`,
+    `<div title=it's data-x="<head>">x</div>`,
+    `<div><head"foo">x</div>`,
+    `<div title="a><head>x`,
+    `<?foo <head title="a><div title="x>y">z</div>`,
+  ])("leaves tag names inside attribute values alone in %s", (html) => {
+    const injected = injectHtmlRenderBootstrap(html);
+    const content = html.slice(html.indexOf("<div"));
+    expect(injected.endsWith(content)).toBe(true);
+    expect(injected.indexOf('id="n9-theme"')).toBeLessThan(injected.indexOf("<div"));
+  });
 });
 
 describe("readHtmlRenderLinkRequest", () => {

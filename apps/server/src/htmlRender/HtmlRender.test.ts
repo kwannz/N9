@@ -61,9 +61,13 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
-        const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
-        expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
+      const image = `<img src="${png}">`;
+      const error = yield* htmlRender.prepare(image, false).pipe(Effect.flip);
+      expect(error._tag, image).toBe("HtmlRenderLocalImagesDeniedError");
+      // A path in text is only shown, also after an attribute value that looks like a tag.
+      const text = `<p title="<head>">"${png}"</p>`;
+      for (const localImages of [false, true]) {
+        expect(yield* htmlRender.prepare(text, localImages)).toContain(text);
       }
       yield* htmlRender.prepare(`<div title="Saved to '/n9-missing/a.png'"></div>`, false);
     }).pipe(Effect.provide(layerTest)),

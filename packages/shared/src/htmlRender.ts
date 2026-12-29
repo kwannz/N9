@@ -560,17 +560,43 @@ const blankNonMarkup = (html: string) => {
   return parts.join("");
 };
 
+// Reads tags as a browser does, in one pass, so `<head>` inside an attribute value is not a tag.
+function startTagEnd(markup: string, name: string): number | undefined {
+  // HTML whitespace is narrower than `\s`, and a value whose quote never closes runs to the end.
+  const tagName = /<(?:(\/?[a-z][^\t\n\f\r />]*)|[!?]|\/[^a-z>])/gi;
+  const attribute =
+    /[\t\n\f\r /]*[^\t\n\f\r />][^\t\n\f\r />=]*(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\t\n\f\r "'>][^\t\n\f\r >]*|(?=>|$)))?/y;
+  for (let tag = tagName.exec(markup); tag; tag = tagName.exec(markup)) {
+    if (tag[1] === undefined) {
+      // A doctype, `<?…` or `</1…` runs to the next `>`, quoted or not.
+      const end = markup.indexOf(">", tagName.lastIndex);
+      if (end === -1) return undefined;
+      tagName.lastIndex = end + 1;
+      continue;
+    }
+    let at = tagName.lastIndex;
+    attribute.lastIndex = at;
+    while (attribute.test(markup)) at = attribute.lastIndex;
+    while (/[\t\n\f\r /]/.test(markup.charAt(at))) at++;
+    // The document ends inside this tag, so nothing after it is a tag either.
+    if (markup[at] !== ">") return undefined;
+    if (tag[1].toLowerCase() === name) return at + 1;
+    tagName.lastIndex = at + 1;
+  }
+  return undefined;
+}
+
 export function injectHtmlRenderBootstrap(html: string): string {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
-  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
+  const headEnd = startTagEnd(scan, "head");
+  if (headEnd !== undefined) {
+    const at = headEnd;
     return html.slice(0, at) + markup + html.slice(at);
   }
-  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
+  const htmlEnd = startTagEnd(scan, "html");
+  if (htmlEnd !== undefined) {
+    const at = htmlEnd;
     return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
   }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
