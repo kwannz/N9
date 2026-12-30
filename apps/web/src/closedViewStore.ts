@@ -121,6 +121,17 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
+    case "extension":
+      return (
+        surface.id.startsWith("ext:") &&
+        typeof surface.extensionId === "string" &&
+        surface.extensionId.length > 0 &&
+        typeof surface.title === "string" &&
+        typeof surface.params === "object" &&
+        surface.params !== null &&
+        !Array.isArray(surface.params) &&
+        Object.values(surface.params).every((value) => typeof value === "string")
+      );
     default:
       return false;
   }

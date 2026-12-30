@@ -16488,7 +16488,6 @@
   "420495e182c8f41c": ["Message ", ["name"]],
   "6892b449c7da20f9": "Restore this Bot to send a message.",
   "97952d7f4317aa5e": "Send this Bot a message.",
-  "7faed4608c2e269c": "File preview",
   "90acc8a878607460": [
     "Delete ",
     ["name"],
@@ -16513,22 +16512,27 @@
     ["name"],
     "? Its shared memory and settings will be removed for good and cannot be restored."
   ],
+  "b535e1cabad4dbd8": "This connection cannot send messages to this Bot.",
   "18cbbfcdac8c0c40": "Bot settings",
   "349395f7847abccc": "More Bot actions",
   "c38689b2d7b96f9e": "Loading Bot…",
   "6b22e00a6ce2a886": "That Bot is not available.",
   "d6c8fad26b565faa": "Deleted",
-  "8a135e63b19b5636": "Settings",
   "9b0ffa17971c05e8": "Bot notes",
+  "8a135e63b19b5636": "Settings",
   "818e33a045d4d5e9": "More Bot actions",
   "4fc630d6b2bf647f": "Restore",
   "d283c9861e0bef80": "Delete permanently",
   "9276cb2fb401bb92": "Delete Bot",
   "fdf1e853ab05372b": "This Bot has been deleted. Restore it to send new messages.",
-  "aa0cafb15a8af211": "No messages yet.",
-  "0511e49eb98b9c05": "File preview",
-  "2f4ef70d15027bb0": "Notes",
-  "05385af216ab6232": "Back to notes",
+  "5221819052662aa3": [
+    "Start a conversation with ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "710bc841ba5c9621": "Sending your first message creates a conversation thread for this Bot.",
   "bf35effff3b9ed17": "An active template with this name already exists. Choose another name.",
   "cf02ac3c7c320035": "Creation mode",
   "26cd37b11c96283c": "The new Bot lives independently of rooms.",
@@ -16830,13 +16834,6 @@
   "1e2f84d010f3cbaf": "That member is not in this room.",
   "497d6fd5fba9db4d": "Back to room",
   "6703c5387cdf02d5": "Member settings",
-  "5221819052662aa3": [
-    "Start a conversation with ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "42c6ec76ff8e027a": "Sending your first message automatically initializes this member session.",
   "e348f9a8dfe562b6": "Upgrade member",
   "8bae0ea96d289ca3": "Review the three-way diff for this member instance against its pinned version.",
@@ -17024,10 +17021,12 @@
   "113ba0909ca4c919": "The pin board is full. Remove one first.",
   "9f20632581a1de90": "Pin",
   "bb2eceefd20d0422": "Read-only connection: pins cannot be changed here.",
+  "7faed4608c2e269c": "File preview",
   "7cbb077c92b90863": "Members",
   "4f59456655fc20c4": "Room context",
   "815af5404d58c8ac": "Room inspector tabs",
   "e5dfb1819167686f": "Member settings",
+  "0511e49eb98b9c05": "File preview",
   "e398ffac9e373fe3": "Context",
   "63e24637545e3d9d": "No bot members in this room yet.",
   "7c17e4fe787ba92a": "Mention",
@@ -24820,6 +24819,16 @@
   "eeb1387135b7fac1": "Timed out waiting for authenticated session after bootstrap.",
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",
+  "ebf27184a7061aab": "No Bot selected.",
+  "4ee5cb2a88138d68": "Extension panel unavailable",
+  "dc867e963a2b393d": [
+    "No panel is registered for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "79183ccad52902e4": "Terminal input",
   "44d5235a44eca3e1": "Terminal scrollback",
   "b10c32722fb81062": ["Slide ", ["number"]],

@@ -65,6 +65,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  PuzzleIcon,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -83,12 +84,17 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  getRightPanelExtension,
+  subscribeRightPanelExtensions,
+} from "~/harness/registries/rightPanelRegistry";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -738,6 +744,8 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    case "extension":
+      return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -855,6 +863,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "extension":
+      return <ExtensionSurfaceIcon extensionId={surface.extensionId} />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -864,6 +874,16 @@ function SurfaceIcon({
         <Smartphone className="size-3 shrink-0" />
       );
   }
+}
+
+function ExtensionSurfaceIcon(props: { readonly extensionId: string }) {
+  const extension = useSyncExternalStore(
+    subscribeRightPanelExtensions,
+    () => getRightPanelExtension(props.extensionId),
+    () => getRightPanelExtension(props.extensionId),
+  );
+  const Icon = extension?.icon ?? PuzzleIcon;
+  return <Icon className="size-3 shrink-0" />;
 }
 
 const SIDE_CHAT_STATE_LABELS = {

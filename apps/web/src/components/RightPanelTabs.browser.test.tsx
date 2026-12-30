@@ -8,6 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
+import { registerRightPanelExtension } from "~/harness/registries/rightPanelRegistry";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -227,5 +228,42 @@ describe("preview file tab context menu", () => {
     });
     const keptItems = showContextMenu.mock.calls[1]?.[0] as Array<{ id: string; label: string }>;
     expect(keptItems.some((item) => item.id === "keep-open")).toBe(false);
+  });
+});
+
+describe("extension right panel tabs", () => {
+  it("renders title and registered icon for kind: extension surfaces", async () => {
+    const extensionId = "test:tab-icon-extension";
+    const CustomIcon = ({ className }: { readonly className?: string }) => (
+      <svg data-testid="custom-extension-tab-icon" className={className} />
+    );
+    const dispose = registerRightPanelExtension({
+      id: extensionId,
+      title: "Memory",
+      icon: CustomIcon,
+      component: () => null,
+    });
+    using _cleanup = { [Symbol.dispose]: dispose };
+
+    const extSurface: RightPanelSurface = {
+      id: "ext:test:tab-icon-extension",
+      kind: "extension",
+      extensionId,
+      title: "Bot notes",
+      params: { botId: "bot:1" },
+    };
+
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(extSurface).props as RightPanelTabsProps)}
+        surfaces={[extSurface]}
+        activeSurfaceId={extSurface.id}
+      >
+        <div data-testid="ext-tab-body">body</div>
+      </RightPanelTabs>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Bot notes" })).toBeVisible();
+    await expect.element(screen.getByTestId("custom-extension-tab-icon")).toBeVisible();
   });
 });

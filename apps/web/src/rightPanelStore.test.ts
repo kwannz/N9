@@ -1069,4 +1069,104 @@ describe("rightPanelStore", () => {
       { numRuns: 100 },
     );
   });
+
+  it("opens, switches, updates, persists, migrates, and closes kind: extension surfaces", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "files");
+    store.openExtensionSurface(refA, {
+      id: "ext:harness:bot-memory:bot:scout",
+      extensionId: "harness:bot-memory",
+      title: "Bot notes",
+      params: { botId: "bot:scout", environmentId: "env-a" },
+    });
+
+    let state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("ext:harness:bot-memory:bot:scout");
+    expect(state.surfaces).toEqual([
+      { id: "files", kind: "files" },
+      {
+        id: "ext:harness:bot-memory:bot:scout",
+        kind: "extension",
+        extensionId: "harness:bot-memory",
+        title: "Bot notes",
+        params: { botId: "bot:scout", environmentId: "env-a" },
+      },
+    ]);
+
+    store.activateSurface(refA, "files");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("files");
+
+    store.openExtensionSurface(refA, {
+      id: "ext:harness:bot-memory:bot:scout",
+      extensionId: "harness:bot-memory",
+      title: "Scout notes",
+      params: { botId: "bot:scout", environmentId: "env-a", readOnly: "true" },
+    });
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.filter((surface) => surface.kind === "extension")).toHaveLength(1);
+    expect(state.activeSurfaceId).toBe("ext:harness:bot-memory:bot:scout");
+    expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe(
+      "extension",
+    );
+
+    await reloadRightPanelStore();
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toContainEqual({
+      id: "ext:harness:bot-memory:bot:scout",
+      kind: "extension",
+      extensionId: "harness:bot-memory",
+      title: "Scout notes",
+      params: { botId: "bot:scout", environmentId: "env-a", readOnly: "true" },
+    });
+    expect(state.activeSurfaceId).toBe("ext:harness:bot-memory:bot:scout");
+
+    store.closeSurface(refA, "ext:harness:bot-memory:bot:scout");
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual(["files"]);
+    expect(
+      useClosedViewStore
+        .getState()
+        .entries.some(
+          (entry) =>
+            entry.kind === "panel-tab" &&
+            entry.surface.kind === "extension" &&
+            entry.surface.extensionId === "harness:bot-memory",
+        ),
+    ).toBe(true);
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-a:thread-1": {
+          isOpen: true,
+          activeSurfaceId: "ext:valid",
+          surfaces: [
+            {
+              id: "ext:valid",
+              kind: "extension",
+              extensionId: "harness:bot-memory",
+              title: "Bot notes",
+              params: { botId: "bot:1", ignored: 123 },
+            },
+            {
+              id: "bad-prefix",
+              kind: "extension",
+              extensionId: "harness:bot-memory",
+              title: "Invalid",
+              params: {},
+            },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey["env-a:thread-1"]?.surfaces).toEqual([
+      {
+        id: "ext:valid",
+        kind: "extension",
+        extensionId: "harness:bot-memory",
+        title: "Bot notes",
+        params: { botId: "bot:1" },
+      },
+    ]);
+  });
 });
