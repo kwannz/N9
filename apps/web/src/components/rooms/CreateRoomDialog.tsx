@@ -4,7 +4,6 @@
 import {
   BotId,
   ROOM_DEFAULT_HANDOFF_LIMIT,
-  isCertifiedIsolatedModeratorDriver,
   type EnvironmentId,
   type ModelSelection,
   type ProjectId,
@@ -202,30 +201,12 @@ export function CreateRoomDialog(props: {
     error,
     errorKind,
   } = form;
-  const isBotUnsupportedAsModerator = (botId: string): boolean => {
-    const bot = activeBots.find((candidate) => candidate.botId === botId);
-    if (bot === undefined) return false;
-    const effectiveModel =
-      bot.overrides.defaultModel?.mode === "override"
-        ? bot.overrides.defaultModel.value
-        : bot.baseline.defaultModel;
-    const providerInstanceId = effectiveModel?.instanceId;
-    if (providerInstanceId === undefined) return false;
-    const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
-    return provider !== undefined && !isCertifiedIsolatedModeratorDriver(provider.driver);
-  };
-  const pickDefaultLeadBotId = (botIds: ReadonlyArray<string>): string | null =>
-    botIds.find((id) => !isBotUnsupportedAsModerator(id)) ?? botIds[0] ?? null;
   const effectiveLeadBotId =
     collaborationMode === "moderated"
       ? leadBotId !== null && selectedBotIds.includes(leadBotId)
         ? leadBotId
-        : pickDefaultLeadBotId(selectedBotIds)
+        : (selectedBotIds[0] ?? null)
       : null;
-  const effectiveLeadUnsupported =
-    collaborationMode === "moderated" &&
-    effectiveLeadBotId !== null &&
-    isBotUnsupportedAsModerator(effectiveLeadBotId);
   const toggleBotSelection = (botId: string) => {
     updateFormWith((current) => {
       const exists = current.selectedBotIds.includes(botId);
@@ -235,7 +216,7 @@ export function CreateRoomDialog(props: {
       const nextLead =
         current.leadBotId !== null && nextSelected.includes(current.leadBotId)
           ? current.leadBotId
-          : pickDefaultLeadBotId(nextSelected);
+          : (nextSelected[0] ?? null);
       return { selectedBotIds: nextSelected, leadBotId: nextLead };
     });
   };
@@ -947,14 +928,6 @@ export function CreateRoomDialog(props: {
                       </SelectPopup>
                     </Select>
                   </label>
-                ) : null}
-                {effectiveLeadUnsupported ? (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    <T>
-                      This bot's provider does not support isolated Coordinator-led mode. Choose a
-                      Claude or Codex Lead, or switch to Free form or Round robin.
-                    </T>
-                  </p>
                 ) : null}
               </fieldset>
             ) : null}

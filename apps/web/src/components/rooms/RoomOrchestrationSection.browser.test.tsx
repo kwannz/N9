@@ -10,20 +10,7 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<{ readonly environmentId: string; readonly input: unknown }>,
   canUpdate: true,
   managedPolicy: undefined as ManagedPolicySummary | undefined,
-  providers: [] as ReadonlyArray<unknown>,
 }));
-
-vi.mock(import("../../state/server"), async (original) => {
-  const actual = await original();
-  const { Atom: AtomModule } = await import("effect/reactivity");
-  return {
-    ...actual,
-    serverEnvironment: {
-      ...actual.serverEnvironment,
-      providersValueAtom: () => AtomModule.make(state.providers),
-    },
-  } as never;
-});
 
 vi.mock(
   import("./roomAtoms"),
@@ -437,75 +424,5 @@ describe("RoomOrchestrationSection", () => {
     await expect.element(fullAccess).toBeDisabled();
     await expect.element(page.getByText("Acme limits threads to Auto.")).toBeVisible();
     state.managedPolicy = undefined;
-  });
-
-  it("allows selecting a Codex moderator cleanly and shows guidance for unsupported providers", async () => {
-    state.calls = [];
-    state.canUpdate = true;
-    state.providers = [
-      { instanceId: "codex", driver: "codex", displayName: "Codex" },
-      { instanceId: "cursor", driver: "cursor", displayName: "Cursor" },
-    ];
-    const codexMember = {
-      ...red,
-      memberId: "rmi:codex" as never,
-      instanceId: "rmi:codex" as never,
-      name: "CodexLead",
-      defaultModel: { instanceId: "codex" as never, model: "gpt-5.4" },
-    };
-    const cursorMember = {
-      ...red,
-      memberId: "rmi:cursor" as never,
-      instanceId: "rmi:cursor" as never,
-      name: "CursorBot",
-      defaultModel: { instanceId: "cursor" as never, model: "cursor-fast" },
-    };
-    await using screen = await render(
-      <RoomOrchestrationSection
-        environmentId={environmentId}
-        room={{
-          id: roomId,
-          replyPolicy: "mentions",
-          handoffLimit: 8,
-          projectBinding: "project",
-          orchestration: {
-            mode: "group_engine",
-            engineMode: "moderated",
-            moderatorInstanceId: "rmi:cursor" as never,
-            maxTurnsPerRound: 4,
-          },
-        }}
-        members={[cursorMember as never, codexMember as never]}
-        canEdit
-      />,
-    );
-    expect(screen).toBeDefined();
-    await expect
-      .element(page.getByText(/does not support isolated Coordinator-led mode/i))
-      .toBeVisible();
-
-    await userEvent.click(page.getByRole("combobox", { name: "Moderator" }));
-    await expect.element(page.getByRole("option", { name: "CodexLead" })).toBeVisible();
-    await userEvent.click(page.getByRole("option", { name: "CodexLead" }));
-    await expect
-      .element(page.getByText(/does not support isolated Coordinator-led mode/i))
-      .not.toBeInTheDocument();
-
-    await userEvent.click(page.getByRole("button", { name: "Save orchestration" }));
-    await expect
-      .poll(() => state.calls[0])
-      .toEqual({
-        environmentId,
-        input: {
-          roomId,
-          orchestration: {
-            mode: "group_engine",
-            engineMode: "moderated",
-            moderatorInstanceId: "rmi:codex",
-            maxTurnsPerRound: 4,
-          },
-        },
-      });
-    state.providers = [];
   });
 });

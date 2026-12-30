@@ -104,16 +104,9 @@ import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import type { OrchestrationMessageContext } from "@n9tools/contracts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git and realpath containment.
+// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git.
 import * as NodeChildProcess from "node:child_process";
-import * as NodePath from "node:path";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import {
-  canonicalizeWithExistingAncestor,
-  isRealPathWithinRoot,
-  isUncOrNetworkPath,
-  joinPhysical,
-} from "./access/ThreadAccessPolicyPort.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -787,8 +780,6 @@ const threadRecordCheckError = (threadId: ThreadId) => (cause: unknown) => {
 };
 
 const SECRETS_FILE_PATH_PATTERN = /(?:^|[\\/])secrets[\\/]files[\\/][0-9a-f]{32}(?:$|[\\/])/iu;
-const WINDOWS_DRIVE_ABSOLUTE_PATTERN = /^[a-zA-Z]:\//u;
-const WINDOWS_DRIVE_RELATIVE_PATTERN = /^[a-zA-Z]:(?!\/)/u;
 
 const normalizeLexicalSegments = (raw: string): ReadonlyArray<string> | null => {
   const parts = raw.replaceAll("\\", "/").split("/");
@@ -805,105 +796,31 @@ const normalizeLexicalSegments = (raw: string): ReadonlyArray<string> | null => 
   return stack;
 };
 
-/** Validates a `workspace_file` handoff pointer stays inside the bound project root, including realpath/symlink checks. */
-export const isSafeWorkspaceFileEvidencePath = (
+/** Validates a `workspace_file` handoff pointer stays inside the bound project root. */
+const isSafeWorkspaceFileEvidencePath = (
   rawPath: string,
   workspaceRoot: string | undefined,
 ): boolean => {
-  const trimmed = rawPath.trim();
-  if (trimmed.length === 0 || rawPath.includes("\0")) return false;
-  if (SECRETS_FILE_PATH_PATTERN.test(trimmed)) return false;
-  if (workspaceRoot === undefined) return false;
-  const trimmedRoot = workspaceRoot.trim();
-  if (trimmedRoot.length === 0 || trimmedRoot.includes("\0")) return false;
-
-  if (NodePath.sep === "/" && (trimmed.includes("\\") || trimmedRoot.includes("\\"))) {
-    return false;
-  }
-
-  const normalized = trimmed.replaceAll("\\", "/");
-  const normalizedRoot = trimmedRoot.replaceAll("\\", "/");
-  if (
-    normalized.startsWith("~") ||
-    normalizedRoot.startsWith("~") ||
-    trimmed.startsWith("\\\\") ||
-    normalized.startsWith("//") ||
-    trimmedRoot.startsWith("\\\\") ||
-    normalizedRoot.startsWith("//") ||
-    isUncOrNetworkPath(trimmed) ||
-    isUncOrNetworkPath(trimmedRoot) ||
-    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalized) ||
-    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalizedRoot)
-  ) {
-    return false;
-  }
-
-  const isPosixAbsolute = normalized.startsWith("/");
-  const isWindowsAbsolute = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalized);
-  const isAbsolute = isPosixAbsolute || isWindowsAbsolute;
-  let rel: string;
+  if (rawPath.length === 0 || rawPath.includes("\0")) return false;
+  if (SECRETS_FILE_PATH_PATTERN.test(rawPath)) return false;
+  if (workspaceRoot === undefined || workspaceRoot.trim().length === 0) return false;
+  const normalized = rawPath.replaceAll("\\", "/");
+  const isAbsolute = normalized.startsWith("/") || /^[a-zA-Z]:\//u.test(normalized);
   if (isAbsolute) {
-    const rootIsPosix = normalizedRoot.startsWith("/");
-    const rootIsWindows = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalizedRoot);
-    if (isPosixAbsolute !== rootIsPosix || isWindowsAbsolute !== rootIsWindows) return false;
-    if (
-      isWindowsAbsolute &&
-      normalized.slice(0, 3).toLowerCase() !== normalizedRoot.slice(0, 3).toLowerCase()
-    ) {
-      return false;
-    }
-    const rootSegments = normalizeLexicalSegments(normalizedRoot);
+    const rootSegments = normalizeLexicalSegments(workspaceRoot);
     const pathSegments = normalizeLexicalSegments(normalized);
     if (rootSegments === null || pathSegments === null) return false;
     if (pathSegments.length <= rootSegments.length) return false;
     for (let i = 0; i < rootSegments.length; i += 1) {
-      const left = isWindowsAbsolute && i === 0 ? pathSegments[i]!.toLowerCase() : pathSegments[i];
-      const right = isWindowsAbsolute && i === 0 ? rootSegments[i]!.toLowerCase() : rootSegments[i];
-      if (left !== right) return false;
+      if (pathSegments[i] !== rootSegments[i]) return false;
     }
-    rel = pathSegments.slice(rootSegments.length).join("/");
-  } else {
-    const relativeSegments = normalizeLexicalSegments(normalized);
-    if (relativeSegments === null || relativeSegments.length === 0) return false;
-    rel = relativeSegments.join("/");
+    const rel = pathSegments.slice(rootSegments.length).join("/");
+    return rel.length > 0 && !SECRETS_FILE_PATH_PATTERN.test(rel);
   }
-
-  if (rel.length === 0 || rel.startsWith("~") || SECRETS_FILE_PATH_PATTERN.test(rel)) {
-    return false;
-  }
-
-  if (NodePath.isAbsolute(trimmedRoot)) {
-    const normalizedCandidate = NodePath.join(trimmedRoot, ...rel.split("/"));
-    const rawCandidate = isAbsolute ? normalized : joinPhysical(trimmedRoot, normalized);
-    if (
-      !isRealPathWithinRoot(normalizedCandidate, trimmedRoot) ||
-      !isRealPathWithinRoot(rawCandidate, trimmedRoot)
-    ) {
-      return false;
-    }
-    const canonicalRoot = canonicalizeWithExistingAncestor(trimmedRoot);
-    const canonicalTarget = canonicalizeWithExistingAncestor(normalizedCandidate);
-    const canonicalRawTarget = canonicalizeWithExistingAncestor(rawCandidate);
-    if (canonicalRoot === null || canonicalTarget === null || canonicalRawTarget === null) {
-      return false;
-    }
-    for (const target of [canonicalTarget, canonicalRawTarget]) {
-      if (target === canonicalRoot) return false;
-      const canonicalRel = NodePath.relative(canonicalRoot, target).replaceAll("\\", "/");
-      if (
-        canonicalRel.length === 0 ||
-        canonicalRel === ".." ||
-        canonicalRel.startsWith("../") ||
-        NodePath.isAbsolute(canonicalRel) ||
-        canonicalRel.startsWith("~") ||
-        SECRETS_FILE_PATH_PATTERN.test(canonicalRel)
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
+  const relativeSegments = normalizeLexicalSegments(normalized);
+  if (relativeSegments === null || relativeSegments.length === 0) return false;
+  const rel = relativeSegments.join("/");
+  return !SECRETS_FILE_PATH_PATTERN.test(rel);
 };
 
 /** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */

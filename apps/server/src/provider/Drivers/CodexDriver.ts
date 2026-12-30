@@ -274,7 +274,6 @@ export const CodexDriver: ProviderDriver<
       instanceId,
       driver: DRIVER_KIND,
       checksVersionAtHandshake: true,
-      supportsIsolatedReadOnly: true,
       getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
       loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts"),

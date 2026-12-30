@@ -254,7 +254,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     instanceId,
     driver: DRIVER,
     checksVersionAtHandshake: false,
-    supportsIsolatedReadOnly: true,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
     loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapterV2.ts"),
