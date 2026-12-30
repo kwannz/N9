@@ -4224,13 +4224,20 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   });
   yield* Effect.log(`[desktop-artifact] Bundled Claude Code ${bundledClaude.version}.`);
 
+  const repoEnv = loadRepoEnv({ repoRoot });
+  const hasMacProvisioningProfile = Boolean(repoEnv.N9CODE_MACOS_PROVISIONING_PROFILE?.trim());
   const configuredMacPasskeySigning =
-    options.platform === "mac" && options.signed
+    options.platform === "mac" && options.signed && hasMacProvisioningProfile
       ? yield* Effect.try({
-          try: () => resolveMacPasskeySigningConfiguration(loadRepoEnv({ repoRoot })),
+          try: () => resolveMacPasskeySigningConfiguration(repoEnv),
           catch: MacPasskeySigningConfigurationResolutionError.fromCause,
         })
       : undefined;
+  if (options.platform === "mac" && options.signed && !hasMacProvisioningProfile) {
+    yield* Effect.log(
+      "[desktop-artifact] macOS passkey entitlements skipped (N9CODE_MACOS_PROVISIONING_PROFILE not set).",
+    );
+  }
   const macPasskeySigning = configuredMacPasskeySigning
     ? {
         ...configuredMacPasskeySigning,

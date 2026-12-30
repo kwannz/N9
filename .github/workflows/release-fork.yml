@@ -3,7 +3,7 @@ name: Release fork update feed
 # 职责：仅由 vX.Y.Z 稳定 tag 触发的极简三架构单轨发版（macOS arm64 / Linux x64 / Windows x64）。
 # 边界：只用标准 GitHub-hosted runner，产出 Generic HTTPS 静态 Feed 目录（latest-release.json + latest*.yml + 三端产物 + v<ver>/SHA256SUMS），并发布为本仓库的 GitHub Release。
 # 桌面端更新源按 vars.N9CODE_DESKTOP_UPDATE_FEED_URL -> vars.N9_DOWNLOAD_BASE_URL -> 本仓库 GitHub Releases 解析，避免未配置 R2 时烘入未同步镜像地址。
-# 不变量：零 PAT（仅用 GITHUB_TOKEN）；Linux Desktop 仅 AppImage；macOS Desktop 无 CSC_LINK 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
+# 不变量：零 PAT（仅用 GITHUB_TOKEN）；Linux Desktop 仅 AppImage；macOS Desktop 缺 CSC_LINK/CSC_KEY_PASSWORD/APPLE_API_KEY* 时仅 ad-hoc 签名（Squirrel.Mac 自动替换需 Apple Developer ID 与公证，否则提示手动下载 DMG）。
 on:
   push:
     tags:
@@ -119,20 +119,83 @@ jobs:
           mkdir -p "release-resource-monitor/${{ matrix.resource_key }}"
           cp "native/resource-monitor/target/${{ matrix.rust_target }}/release/${binary}" "release-resource-monitor/${{ matrix.resource_key }}/${binary}"
 
+      - name: Prepare macOS signing credentials
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        run: |
+          set -euo pipefail
+          has_all() {
+            for value in "$@"; do
+              if [[ -z "$value" ]]; then
+                return 1
+              fi
+            done
+            return 0
+          }
+          if ! has_all "$CSC_LINK" "$CSC_KEY_PASSWORD" "$APPLE_API_KEY" "$APPLE_API_KEY_ID" "$APPLE_API_ISSUER"; then
+            echo "macOS signing disabled (missing one or more of CSC_LINK, CSC_KEY_PASSWORD, APPLE_API_KEY, APPLE_API_KEY_ID, APPLE_API_ISSUER)."
+            exit 0
+          fi
+
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY" > "$key_path")
+          echo "N9CODE_APPLE_API_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+
+          keychain="$RUNNER_TEMP/n9-cli-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          cert_path="$RUNNER_TEMP/n9-cli-signing.p12"
+          (umask 077 && printf '%s' "$CSC_LINK" | base64 --decode > "$cert_path")
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No Developer ID Application identity found in CSC_LINK." >&2
+            exit 1
+          fi
+          echo "::add-mask::$keychain_password"
+          echo "N9CODE_CLI_MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+          if [[ -n "${MACOS_PROVISIONING_PROFILE:-}" ]]; then
+            if [[ -z "${APPLE_TEAM_ID:-}" ]]; then
+              echo "::error::MACOS_PROVISIONING_PROFILE is set, but APPLE_TEAM_ID variable is missing." >&2
+              exit 1
+            fi
+            profile_path="$RUNNER_TEMP/n9code.provisionprofile"
+            (umask 077 && printf '%s' "$MACOS_PROVISIONING_PROFILE" | base64 --decode > "$profile_path")
+            security cms -D -i "$profile_path" >/dev/null
+            echo "N9CODE_MACOS_PROVISIONING_PROFILE=$profile_path" >> "$GITHUB_ENV"
+          fi
+          echo "N9CODE_MAC_SIGNING_READY=true" >> "$GITHUB_ENV"
+          echo "macOS signing and notarization enabled."
+
       - name: Build desktop artifact
         shell: bash
         env:
           N9CODE_DESKTOP_UPDATE_FEED_URL: ${{ vars.N9CODE_DESKTOP_UPDATE_FEED_URL || vars.N9_DOWNLOAD_BASE_URL || format('https://github.com/{0}/releases/latest/download', github.repository) }}
           N9CODE_DESKTOP_UNTRUSTED_BUNDLE: "false"
           N9CODE_TELEMETRY_CHANNEL: stable
-          # Without CSC_LINK / notarization secrets macOS Desktop is ad-hoc signed only; Squirrel.Mac
+          # Without full signing & notarization secrets macOS Desktop is ad-hoc signed only; Squirrel.Mac
           # refuses automatic replacement, so macOS Desktop users reinstall from the new DMG manually.
-          # Server boot-service and Linux AppImage update automatically without a commercial certificate.
           CSC_LINK: ${{ secrets.CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY: ${{ env.N9CODE_APPLE_API_KEY_PATH }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          N9CODE_APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          N9CODE_MACOS_PROVISIONING_PROFILE: ${{ env.N9CODE_MACOS_PROVISIONING_PROFILE }}
+          N9CODE_CLERK_PASSKEY_RP_DOMAINS: ${{ vars.CLERK_PASSKEY_RP_DOMAINS }}
         run: |
           set -euo pipefail
           args=(
@@ -142,13 +205,13 @@ jobs:
             --build-version "${{ needs.validate.outputs.version }}"
             --verbose
           )
-          if [[ "${{ matrix.platform }}" == "mac" && -n "${CSC_LINK:-}" && -n "${CSC_KEY_PASSWORD:-}" ]]; then
+          if [[ "${{ matrix.platform }}" == "mac" && "${N9CODE_MAC_SIGNING_READY:-}" == "true" ]]; then
             args+=(--signed)
           elif [[ "${{ matrix.platform }}" == "mac" ]]; then
-            echo "macOS signing disabled (CSC_LINK missing): desktop auto-install requires Apple Developer ID and notarization."
-          fi
-          if [[ "${{ matrix.platform }}" != "mac" || -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
-            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+            echo "macOS signing disabled: desktop auto-install requires Apple Developer ID and notarization."
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER N9CODE_APPLE_TEAM_ID N9CODE_MACOS_PROVISIONING_PROFILE N9CODE_CLERK_PASSKEY_RP_DOMAINS
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER N9CODE_APPLE_TEAM_ID N9CODE_MACOS_PROVISIONING_PROFILE N9CODE_CLERK_PASSKEY_RP_DOMAINS
           fi
           vp run dist:desktop:artifact "${args[@]}"
 
@@ -166,8 +229,14 @@ jobs:
         shell: bash
         env:
           N9CODE_TELEMETRY_CHANNEL: stable
+          APPLE_API_KEY: ${{ env.N9CODE_APPLE_API_KEY_PATH }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euo pipefail
+          if [[ "${{ matrix.platform }}" != "mac" || "${N9CODE_MAC_SIGNING_READY:-}" != "true" ]]; then
+            unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER N9CODE_CLI_MAC_SIGN_IDENTITY
+          fi
           if [[ "${{ matrix.platform }}" == "win" ]]; then
             # build-exe unpacks Node.js with `tar`; Git's GNU tar reads "C:" as a remote host, Windows' bsdtar does not.
             bsdtar_dir="$(cygpath -u "$RUNNER_TEMP")/bsdtar"
@@ -182,6 +251,16 @@ jobs:
             --version "${{ needs.validate.outputs.version }}" \
             --resource-monitor-dir "release-resource-monitor/${{ matrix.resource_key }}" \
             --output-dir release-cli
+
+      - name: Clean up macOS signing credentials
+        if: always() && matrix.platform == 'mac'
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/n9-cli-signing.keychain-db" >/dev/null 2>&1 || true
+          rm -f \
+            "$RUNNER_TEMP"/AuthKey_*.p8 \
+            "$RUNNER_TEMP/n9-cli-signing.p12" \
+            "$RUNNER_TEMP/n9code.provisionprofile"
 
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -293,7 +372,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.validate.outputs.tag }}
           VERSION: ${{ needs.validate.outputs.version }}
-          MAC_SIGNED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' }}
+          MAC_SIGNED: ${{ secrets.CSC_LINK != '' && secrets.CSC_KEY_PASSWORD != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER != '' }}
         run: |
           set -euo pipefail
           shopt -s nullglob
