@@ -27,18 +27,24 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
 });
 
 it.each([
-  [undefined, "com.n9tools.n9"],
-  ["production", "com.n9tools.n9"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
-  ]);
-});
+  [undefined, "com.berserkapi.n9", "com.n9tools.n9"],
+  ["production", "com.berserkapi.n9", "com.n9tools.n9"],
+])(
+  "keeps the iOS and Android identifiers for APP_VARIANT=%j",
+  async (value, iosIdentifier, androidIdentifier) => {
+    const config = await loadConfig(value);
+    expect(config.ios?.bundleIdentifier).toBe(iosIdentifier);
+    expect(config.android?.package).toBe(androidIdentifier);
+    const host = new URL(DEFAULT_HOSTED_APP_URL).host;
+    expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
+    expect(config.ios?.associatedDomains).toContain(`webcredentials:${host}`);
+    expect(config.ios?.associatedDomains).toContain("applinks:platform.berserkapi.com");
+    expect(config.ios?.associatedDomains).toContain("webcredentials:platform.berserkapi.com");
+    expect(config.android?.intentFilters?.[0]?.data).toEqual([
+      { scheme: "https", host, pathPrefix: "/threads/" },
+    ]);
+  },
+);
 
 it.each([
   ["development", "n9-dev"],

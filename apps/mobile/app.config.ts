@@ -75,7 +75,7 @@ const VARIANT_CONFIG = {
   development: {
     appName: "N9 Dev",
     scheme: ["n9-dev", "n9code-dev"],
-    iosBundleIdentifier: "com.n9tools.n9.dev",
+    iosBundleIdentifier: "com.berserkapi.n9.dev",
     androidPackage: "com.n9tools.n9.dev",
     relyingParty: "clerk.n9.berserkapi.com",
     assets: DEVELOPMENT_ASSETS,
@@ -83,7 +83,7 @@ const VARIANT_CONFIG = {
   preview: {
     appName: "N9 Preview",
     scheme: ["n9-preview", "n9code-preview"],
-    iosBundleIdentifier: "com.n9tools.n9.preview",
+    iosBundleIdentifier: "com.berserkapi.n9.preview",
     androidPackage: "com.n9tools.n9.preview",
     relyingParty: "clerk.n9.berserkapi.com",
     assets: PREVIEW_ASSETS,
@@ -91,7 +91,7 @@ const VARIANT_CONFIG = {
   production: {
     appName: "N9",
     scheme: ["n9", "n9code"],
-    iosBundleIdentifier: "com.n9tools.n9",
+    iosBundleIdentifier: "com.berserkapi.n9",
     androidPackage: "com.n9tools.n9",
     relyingParty: "clerk.n9.berserkapi.com",
     assets: RELEASE_ASSETS,
@@ -112,8 +112,9 @@ function resolveAppVariant(value: string | undefined): AppVariant {
 }
 
 const variant = VARIANT_CONFIG[APP_VARIANT];
-// Web links open the app only once this host serves association files for the owner's signing identity.
+// Web links open the app only once these hosts serve association files for the owner's signing identity.
 const HOSTED_APP_HOST = "n9.berserkapi.com";
+const BERSERK_PLATFORM_HOST = "platform.berserkapi.com";
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -267,6 +268,9 @@ const config: ExpoConfig = {
       `applinks:${variant.relyingParty}`,
       `webcredentials:${variant.relyingParty}`,
       `applinks:${HOSTED_APP_HOST}`,
+      `webcredentials:${HOSTED_APP_HOST}`,
+      `applinks:${BERSERK_PLATFORM_HOST}`,
+      `webcredentials:${BERSERK_PLATFORM_HOST}`,
     ],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.iosBundleIdentifier}`],
