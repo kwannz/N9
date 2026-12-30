@@ -1,7 +1,15 @@
 // 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、摘要增量与指针），并做字节预算裁剪。
 // 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事、置顶与摘要。
 // 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I40、I41）。
-import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@n9tools/contracts";
+import {
+  ROOM_ACTIVE_TASK_STATUSES,
+  type RoomBotNote,
+  type RoomDecision,
+  type RoomPin,
+  type RoomTask,
+  type RoomWorkItem,
+  type RoomWorkLedger,
+} from "@n9tools/contracts";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
 
@@ -89,6 +97,10 @@ export interface RoomContextBlockInput {
   readonly pins?: ReadonlyArray<RoomPin>;
   /** The deterministic rolling summary through its watermark, if one has been generated yet. */
   readonly summary?: RoomContextSummary | null;
+  /** Active room tasks (planned/working/waiting_member/waiting_owner/blocked) from the task ledger. */
+  readonly activeTasks?: ReadonlyArray<RoomTask>;
+  /** Open Needs-you decisions awaiting an answer from the task ledger. */
+  readonly openDecisions?: ReadonlyArray<RoomDecision>;
   /** Every message id in the room timeline; pointers or conclusions outside it are dropped. */
   readonly roomMessageIds: ReadonlySet<string>;
   readonly budget?: RoomContextBudget;
@@ -138,7 +150,7 @@ export function compareText(left: string, right: string): number {
  */
 export function escapeEnvelopeBody(text: string): string {
   return text.replace(
-    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)))/giu,
+    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)|open_decisions|active_tasks))/giu,
     "&lt;",
   );
 }
@@ -236,6 +248,56 @@ function renderPin(pin: RoomPin): string {
   return [
     `- pin by ${escapeContextText(pin.author.name)} (${pin.author.kind}):`,
     roomDataEnvelope({ kind: "pin", author: pin.author.name, text: pin.text }),
+  ].join("\n");
+}
+
+function renderActiveTask(identity: RoomContextIdentity, task: RoomTask, short = false): string {
+  const owner =
+    task.ownerMemberId === null
+      ? "unassigned"
+      : escapeContextText(memberName(identity, task.ownerMemberId));
+  const lease =
+    task.leaseOwner === null
+      ? ""
+      : `; lease=${escapeContextText(memberName(identity, task.leaseOwner))}`;
+  const author =
+    task.ownerMemberId === null ? identity.roomName : memberName(identity, task.ownerMemberId);
+  const bodyLines = [
+    `title: ${task.title}`,
+    `done_means: ${task.doneMeans}`,
+    ...(task.blockerReason !== null && task.blockerReason.trim().length > 0
+      ? [`blocker: ${task.blockerReason}`]
+      : []),
+  ];
+  const rawBody = bodyLines.join("\n");
+  const body = short ? shortenContextText(rawBody, SHORT_WORK_BYTES) : rawBody;
+  return [
+    `- task ${escapeContextText(task.taskId)} [${task.status}, v${task.version}, owner=${owner}${lease}]:`,
+    roomDataEnvelope({ kind: "task", author, text: body }),
+  ].join("\n");
+}
+
+function renderOpenDecision(
+  identity: RoomContextIdentity,
+  decision: RoomDecision,
+  short = false,
+): string {
+  const asker =
+    decision.askerMemberId === null
+      ? identity.roomName
+      : memberName(identity, decision.askerMemberId);
+  const taskSuffix = decision.taskId === null ? "" : `, task=${escapeContextText(decision.taskId)}`;
+  const optionLines = decision.options.map(
+    (option, index) => `${index === decision.recommendedIndex ? "*" : "-"} [${index}] ${option}`,
+  );
+  const rawBody = [
+    `question: ${decision.question}`,
+    ...(optionLines.length > 0 ? ["options:", ...optionLines] : []),
+  ].join("\n");
+  const body = short ? shortenContextText(rawBody, SHORT_WORK_BYTES) : rawBody;
+  return [
+    `- decision ${escapeContextText(decision.decisionId)} [open, asker=${escapeContextText(asker)}${taskSuffix}]:`,
+    roomDataEnvelope({ kind: "decision", author: asker, text: body }),
   ].join("\n");
 }
 
@@ -351,7 +413,15 @@ function renderFixed(
   ].join("\n");
 }
 
-type IncrementalSection = "unfinished" | "pins" | "notes" | "bot_memory" | "pointers" | "summary";
+type IncrementalSection =
+  | "open_decisions"
+  | "active_tasks"
+  | "unfinished"
+  | "pins"
+  | "notes"
+  | "bot_memory"
+  | "pointers"
+  | "summary";
 
 interface IncrementalUnit {
   readonly section: IncrementalSection;
@@ -365,6 +435,8 @@ const SHORT_WORK_BYTES = 800;
 
 /** Render order is fixed; priority only decides what survives the byte budget (summary early). */
 const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, string]> = [
+  ["open_decisions", "<open_decisions>", "</open_decisions>"],
+  ["active_tasks", "<active_tasks>", "</active_tasks>"],
   ["unfinished", "<unfinished_work>", "</unfinished_work>"],
   ["pins", "<room_pins>", "</room_pins>"],
   ["notes", "<bot_notes>", "</bot_notes>"],
@@ -375,6 +447,31 @@ const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, 
 
 function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<IncrementalUnit> {
   const { identity, ledger } = input;
+  const openDecisions = (input.openDecisions ?? [])
+    .filter((decision) => decision.status === "open")
+    .toSorted(
+      (left, right) =>
+        compareText(left.createdAt, right.createdAt) ||
+        compareText(left.decisionId, right.decisionId),
+    )
+    .map((decision) => ({
+      section: "open_decisions" as const,
+      priority: 0,
+      text: renderOpenDecision(identity, decision, false),
+      short: renderOpenDecision(identity, decision, true),
+    }));
+  const activeTasks = (input.activeTasks ?? [])
+    .filter((task) => ROOM_ACTIVE_TASK_STATUSES.has(task.status))
+    .toSorted(
+      (left, right) =>
+        compareText(left.createdAt, right.createdAt) || compareText(left.taskId, right.taskId),
+    )
+    .map((task) => ({
+      section: "active_tasks" as const,
+      priority: 1,
+      text: renderActiveTask(identity, task, false),
+      short: renderActiveTask(identity, task, true),
+    }));
   // The ledger is room-wide; a rendered block must only claim the reader's own unfinished work.
   const ownItems =
     identity.memberId === undefined
@@ -432,7 +529,16 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
       priority: 5,
       text: renderPointer(pointer),
     }));
-  return [...unfinished, ...summary, ...pins, ...notes, ...botMemory, ...pointers];
+  return [
+    ...openDecisions,
+    ...activeTasks,
+    ...unfinished,
+    ...summary,
+    ...pins,
+    ...notes,
+    ...botMemory,
+    ...pointers,
+  ];
 }
 
 function renderIncremental(units: ReadonlyArray<IncrementalUnit>, droppedItems: number): string {

@@ -74,6 +74,9 @@ import {
   type OrchestrationProjectShell,
   type ProviderOptionDescriptor,
   type ServerProvider,
+  NonNegativeInt,
+  PositiveInt,
+  TrimmedNonEmptyString,
   UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@n9tools/contracts";
@@ -207,6 +210,8 @@ import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManag
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
+import * as RoomTaskLedgerService from "./rooms/kernel/RoomTaskLedgerService.ts";
+import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as IssueTrackerConnections from "./issue/IssueTrackerConnections.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -7430,6 +7435,13 @@ const roomTags = [
   WS_METHODS.roomsRebuildSummary,
   WS_METHODS.roomsRotateMemberSession,
   WS_METHODS.roomsWakeMember,
+  WS_METHODS.roomsTasksList,
+  WS_METHODS.roomsTasksCreate,
+  WS_METHODS.roomsTasksUpdate,
+  WS_METHODS.roomsTasksClaim,
+  WS_METHODS.roomsDecisionsList,
+  WS_METHODS.roomsDecisionsCreate,
+  WS_METHODS.roomsDecisionsAnswer,
 ] as const;
 const roomRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
@@ -7621,6 +7633,180 @@ it.effect("routes rooms.wakeMember behind operate scope", () =>
     });
     assert.deepEqual(calls, [{ operation: "wakeMember", roomId, memberId }]);
   }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
+);
+
+it.effect(
+  "round-trips rooms.tasks.* and rooms.decisions.* over WS RPC with scope enforcement",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-12-29T12:00:00.000Z";
+      const roomId = RoomId.make("room:ws-ledger");
+      const memberId = RoomMemberId.make("rmi:ws-ledger-bot");
+
+      yield* sql`
+      INSERT INTO bot_templates (template_id, name, name_key, head_version, created_at, updated_at)
+      VALUES ('tpl:ws-ledger', 'WS Ledger Bot', 'ws-ledger-bot', 1, ${now}, ${now})
+    `;
+      yield* sql`
+      INSERT INTO bot_template_versions (template_id, version, spec_json, content_hash, created_at)
+      VALUES (
+        'tpl:ws-ledger',
+        1,
+        '{"name":"WS Bot","persona":"test","defaultModel":{"instanceId":"n9","model":"deepseek-chat"},"runtimeModeLimit":"full-access"}',
+        'digest-ws-ledger',
+        ${now}
+      )
+    `;
+      yield* sql`
+      INSERT INTO rooms (
+        room_id, name, host_thread_id, human_name, reply_policy, handoff_limit,
+        runtime_mode_ceiling, orchestration_json, epoch, route_generation, metadata_version,
+        paused, archived_at, project_binding, created_at, updated_at
+      ) VALUES (
+        ${roomId},
+        'WS Ledger Room',
+        'thread:ws-ledger-host',
+        'Owner',
+        'mentions',
+        4,
+        'full-access',
+        '{"mode":"router","replyPolicy":"mentions","handoffLimit":4}',
+        0, 0, 0, 0, NULL, 'project', ${now}, ${now}
+      )
+    `;
+      yield* sql`
+      INSERT INTO room_member_instances (
+        instance_id, room_id, template_id, pinned_version, status, display_name,
+        baseline_json, overrides_json, folder_access_json, capabilities_json,
+        current_thread_id, joined_at, created_at, updated_at
+      ) VALUES (
+        ${memberId},
+        ${roomId},
+        'tpl:ws-ledger',
+        1,
+        'active',
+        'WS Bot',
+        '{"name":"WS Bot","persona":"test","defaultModel":{"instanceId":"n9","model":"deepseek-chat"},"runtimeModeLimit":"full-access"}',
+        '{}',
+        '{"kind":"all_mounted"}',
+        '["room.read_timeline"]',
+        'thread:ws-ledger-bot',
+        ${now}, ${now}, ${now}
+      )
+    `;
+
+      const ledgerLayer = RoomTaskLedgerService.layer.pipe(
+        Layer.provide(Layer.merge(Layer.succeed(SqlClient.SqlClient, sql), RoomWriteLock.layer)),
+      );
+      const makeLedgerClient = Effect.fn("test.makeLedgerClient")(function* (
+        scopes: ReadonlyArray<AuthEnvironmentScope>,
+      ) {
+        return yield* RpcTest.makeClient(roomRpcs).pipe(
+          Effect.provide(
+            layerWsRpc(
+              {
+                sessionId: AuthSessionId.make("room-ledger-ws"),
+                subject: "room-ledger-ws",
+                method: "browser-session-cookie",
+                scopes: [...scopes],
+              },
+              {},
+              yield* ServerBrowser.ServerBrowser,
+              () => Effect.void,
+              { secretReferences: true },
+            ).pipe(
+              Layer.provide(Layer.merge(roomRpcServices([]), ledgerLayer)),
+              Layer.merge(RpcAuthorization.layer(scopes)),
+            ),
+          ),
+        );
+      });
+
+      // Read scope allows list RPCs but rejects write RPCs.
+      const readClient = yield* makeLedgerClient([AuthOrchestrationReadScope]);
+      const initialTasks = yield* readClient[WS_METHODS.roomsTasksList]({ roomId });
+      assert.deepStrictEqual(initialTasks.tasks, []);
+      const initialDecisions = yield* readClient[WS_METHODS.roomsDecisionsList]({ roomId });
+      assert.deepStrictEqual(initialDecisions.decisions, []);
+      const refusedCreate = yield* readClient[WS_METHODS.roomsTasksCreate]({
+        roomId,
+        title: TrimmedNonEmptyString.make("Unauthorized"),
+        doneMeans: TrimmedNonEmptyString.make("Should fail"),
+      }).pipe(Effect.flip);
+      assert.strictEqual(refusedCreate._tag, "EnvironmentAuthorizationError");
+
+      // Operate + Read scope executes the full task & decision lifecycle over WS RPC.
+      const client = yield* makeLedgerClient([
+        AuthOrchestrationReadScope,
+        AuthOrchestrationOperateScope,
+      ]);
+      const created = yield* client[WS_METHODS.roomsTasksCreate]({
+        roomId,
+        title: TrimmedNonEmptyString.make("Ship WS RPCs"),
+        doneMeans: TrimmedNonEmptyString.make("Round-trip verified"),
+      });
+      assert.strictEqual(created.task.version, 1);
+
+      const claimed = yield* client[WS_METHODS.roomsTasksClaim]({
+        roomId,
+        taskId: created.task.taskId,
+        expectedVersion: PositiveInt.make(1),
+        memberId,
+        leaseSeconds: 300,
+      });
+      assert.strictEqual(claimed.task.version, 2);
+      assert.strictEqual(claimed.task.leaseOwner, memberId);
+
+      // Stale CAS update surfaces RoomTaskLedgerError with VERSION_CONFLICT over the wire.
+      const casConflict = yield* client[WS_METHODS.roomsTasksUpdate]({
+        roomId,
+        taskId: created.task.taskId,
+        expectedVersion: PositiveInt.make(1),
+        status: "done",
+      }).pipe(Effect.flip);
+      assert.strictEqual(casConflict._tag, "RoomTaskLedgerError");
+      if (casConflict._tag === "RoomTaskLedgerError") {
+        assert.strictEqual(casConflict.code, "VERSION_CONFLICT");
+        assert.strictEqual(casConflict.currentVersion, 2);
+        assert.isDefined(casConflict.howToFix);
+      }
+
+      const updated = yield* client[WS_METHODS.roomsTasksUpdate]({
+        roomId,
+        taskId: created.task.taskId,
+        expectedVersion: PositiveInt.make(2),
+        deliverableSummary: "WS handlers wired",
+      });
+      assert.strictEqual(updated.task.version, 3);
+
+      const decision = yield* client[WS_METHODS.roomsDecisionsCreate]({
+        roomId,
+        taskId: created.task.taskId,
+        askerMemberId: memberId,
+        question: TrimmedNonEmptyString.make("Ready for Phase 2B?"),
+        options: [TrimmedNonEmptyString.make("Yes"), TrimmedNonEmptyString.make("Wait")],
+        recommendedIndex: NonNegativeInt.make(0),
+      });
+      assert.strictEqual(decision.decision.status, "open");
+      assert.strictEqual(decision.task?.status, "waiting_owner");
+
+      const answered = yield* client[WS_METHODS.roomsDecisionsAnswer]({
+        roomId,
+        decisionId: decision.decision.decisionId,
+        selectedOptionIndex: NonNegativeInt.make(0),
+        answerText: "Yes, ship it",
+      });
+      assert.strictEqual(answered.decision.status, "answered");
+      assert.strictEqual(answered.task?.status, "working");
+
+      const listedTasks = yield* client[WS_METHODS.roomsTasksList]({ roomId, includeEvents: true });
+      assert.strictEqual(listedTasks.tasks.length, 1);
+      assert.strictEqual(listedTasks.latestSeq, 5);
+      const listedDecisions = yield* client[WS_METHODS.roomsDecisionsList]({ roomId });
+      assert.strictEqual(listedDecisions.decisions.length, 1);
+      assert.strictEqual(listedDecisions.decisions[0]?.status, "answered");
+    }).pipe(Effect.provide(layerRoomRpcTest), Effect.scoped),
 );
 
 const omittableShellTags = [

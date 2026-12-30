@@ -322,17 +322,7 @@ describe("F023/F024 dispatch schema", () => {
         const executed = yield* runHarnessMigrations();
         assert.deepEqual(
           executed.map(([, name]) => name),
-          [
-            "H024_RoomDispatchUpgrade",
-            "H025_RoomDispatchLiveNormalize",
-            "H026_BotLifecycle",
-            "H027_ActiveShellIndexCovering",
-            "H028_RoomProjectBinding",
-            "H029_RoomRuntimeModeCeilingBackfill",
-            "H030_MemberModelSyncAndWakeProgress",
-            "H031_RoomPendingModeRaise",
-            "H032_BotBerserkClaudeInstances",
-          ],
+          harnessMigrationManifest.filter(([id]) => id >= 24).map(([, name]) => name),
         );
         const columns = yield* sql<{ readonly name: string }>`
         PRAGMA table_info(room_dispatch_attempts)
@@ -552,7 +542,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           forkLedger.map((row) => Number(row.migration_id)),
-          [24, 25, 26, 27, 28, 29, 30, 31, 32],
+          harnessMigrationManifest.filter(([id]) => id >= 24).map(([id]) => id),
         );
         assert.deepEqual(yield* capture, fresh);
         const rows = yield* sql<{ readonly dispatch_id: string; readonly live: number }>`
@@ -589,15 +579,7 @@ describe("F023/F024 dispatch schema", () => {
         const sql = yield* SqlClient.SqlClient;
         yield* runMigrations({ toMigrationInclusive: BUILD_MIGRATION_HEAD - 1 });
         const entriesBeforeF025 = harnessMigrations.filter(
-          ([name]) =>
-            name !== "H025_RoomDispatchLiveNormalize" &&
-            name !== "H026_BotLifecycle" &&
-            name !== "H027_ActiveShellIndexCovering" &&
-            name !== "H028_RoomProjectBinding" &&
-            name !== "H029_RoomRuntimeModeCeilingBackfill" &&
-            name !== "H030_MemberModelSyncAndWakeProgress" &&
-            name !== "H031_RoomPendingModeRaise" &&
-            name !== "H032_BotBerserkClaudeInstances",
+          ([name]) => Number(name.slice(1, 4)) <= 24,
         );
         assert.deepEqual(
           entriesBeforeF025.map(([name]) => name),
@@ -672,7 +654,7 @@ describe("F023/F024 dispatch schema", () => {
         `;
         assert.deepEqual(
           ledgerAfter.map((row) => Number(row.migration_id)),
-          [24, 25, 26, 27, 28, 29, 30, 31, 32],
+          harnessMigrationManifest.filter(([id]) => id >= 24).map(([id]) => id),
         );
         const normalized = yield* readLives;
         yield* F025_RoomDispatchLiveNormalize;
