@@ -70,21 +70,6 @@ import {
   RoomWorkLedger,
 } from "./room.ts";
 import {
-  ROOM_TASK_LEDGER_WS_METHODS,
-  RoomDecisionAnswerInput,
-  RoomDecisionCreateInput,
-  RoomDecisionListInput,
-  RoomDecisionListResult,
-  RoomDecisionMutationResult,
-  RoomTaskClaimInput,
-  RoomTaskCreateInput,
-  RoomTaskLedgerError,
-  RoomTaskListInput,
-  RoomTaskListResult,
-  RoomTaskMutationResult,
-  RoomTaskUpdateInput,
-} from "./roomTaskLedger.ts";
-import {
   RoomAddBotMemberInput,
   RoomAddMemberNoteInput,
   RoomInstanceNote,
@@ -1010,7 +995,6 @@ export const WS_METHODS = {
   ...BOT_TEMPLATE_WS_METHODS,
   ...BOT_WS_METHODS,
   ...DISPATCH_WS_METHODS,
-  ...ROOM_TASK_LEDGER_WS_METHODS,
 
   roomsListBots: "rooms.listBots",
   roomsCreateBot: "rooms.createBot",
@@ -2430,48 +2414,6 @@ const WsRoomsTimelineRpc = Rpc.make(WS_METHODS.roomsTimeline, {
   payload: RoomTimelineInput,
   success: RoomTimeline,
   error: RoomError,
-});
-
-const WsRoomsTasksListRpc = Rpc.make(WS_METHODS.roomsTasksList, {
-  payload: RoomTaskListInput,
-  success: RoomTaskListResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsTasksCreateRpc = Rpc.make(WS_METHODS.roomsTasksCreate, {
-  payload: RoomTaskCreateInput,
-  success: RoomTaskMutationResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsTasksUpdateRpc = Rpc.make(WS_METHODS.roomsTasksUpdate, {
-  payload: RoomTaskUpdateInput,
-  success: RoomTaskMutationResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsTasksClaimRpc = Rpc.make(WS_METHODS.roomsTasksClaim, {
-  payload: RoomTaskClaimInput,
-  success: RoomTaskMutationResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsDecisionsListRpc = Rpc.make(WS_METHODS.roomsDecisionsList, {
-  payload: RoomDecisionListInput,
-  success: RoomDecisionListResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsDecisionsCreateRpc = Rpc.make(WS_METHODS.roomsDecisionsCreate, {
-  payload: RoomDecisionCreateInput,
-  success: RoomDecisionMutationResult,
-  error: RoomTaskLedgerError,
-});
-
-const WsRoomsDecisionsAnswerRpc = Rpc.make(WS_METHODS.roomsDecisionsAnswer, {
-  payload: RoomDecisionAnswerInput,
-  success: RoomDecisionMutationResult,
-  error: RoomTaskLedgerError,
 });
 
 /**
@@ -4011,13 +3953,6 @@ const WsRpcGroupRaw = RpcGroup.make(
   WsRoomsDeleteRpc,
   WsRoomsAcceptPendingRpc,
   WsRoomsTimelineRpc,
-  WsRoomsTasksListRpc,
-  WsRoomsTasksCreateRpc,
-  WsRoomsTasksUpdateRpc,
-  WsRoomsTasksClaimRpc,
-  WsRoomsDecisionsListRpc,
-  WsRoomsDecisionsCreateRpc,
-  WsRoomsDecisionsAnswerRpc,
   WsRoomsContextRpc,
   WsRoomsRebuildSummaryRpc,
   WsRoomsRotateMemberSessionRpc,

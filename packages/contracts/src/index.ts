@@ -49,7 +49,6 @@ export * from "./orchestrationDispatch.ts";
 export * from "./orchestrationProject.ts";
 export * from "./orchestrationV2.ts";
 export * from "./room.ts";
-export * from "./roomTaskLedger.ts";
 export * from "./botTemplate.ts";
 export * from "./bot.ts";
 export * from "./roomAccess.ts";

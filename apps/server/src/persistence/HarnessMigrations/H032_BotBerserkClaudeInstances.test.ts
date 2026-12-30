@@ -7,7 +7,7 @@ import * as NodeSqliteClient from "@n9tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { harnessMigrationManifest, runHarnessMigrations } from "../HarnessMigrations.ts";
+import { runHarnessMigrations } from "../HarnessMigrations.ts";
 import { runMigrations } from "../Migrations.ts";
 import { applyF032BotBerserkClaudeInstances } from "./H032_BotBerserkClaudeInstances.ts";
 
@@ -127,7 +127,7 @@ describe("F032 Bot Berserk instance migration", () => {
       const executed = yield* runHarnessMigrations();
       assert.deepStrictEqual(
         executed.map(([, name]) => name),
-        harnessMigrationManifest.filter(([id]) => id >= 32).map(([, name]) => name),
+        ["H032_BotBerserkClaudeInstances"],
       );
 
       const read = Effect.gen(function* () {

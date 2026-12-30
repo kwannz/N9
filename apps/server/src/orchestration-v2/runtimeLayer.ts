@@ -70,7 +70,6 @@ import * as DispatchService from "../dispatch/DispatchService.ts";
 import * as RoomMemberService from "../rooms/RoomMemberService.ts";
 import { reconcileRoomRuntimeModes } from "../rooms/RoomRuntimeModeReconciler.ts";
 import * as RoomService from "../rooms/RoomService.ts";
-import * as RoomTaskLedgerService from "../rooms/kernel/RoomTaskLedgerService.ts";
 import * as RoomWriteLock from "../rooms/RoomWriteLock.ts";
 import * as IsolatedTurnSessionPort from "../rooms/round/IsolatedTurnSessionPort.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -519,7 +518,6 @@ const layerRoomRouter = Layer.effectDiscard(
 ).pipe(
   Layer.provideMerge(RoomService.layer),
   Layer.provideMerge(RoomMemberService.layer),
-  Layer.provideMerge(RoomTaskLedgerService.layer),
   Layer.provideMerge(layerRoomSharedInfrastructure),
   Layer.provide(layerManagedProjectFoldersProvided),
   Layer.provideMerge(RoomAccessPolicy.layer),

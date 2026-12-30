@@ -75,7 +75,6 @@ export const harnessMigrations: ReadonlyArray<HarnessMigration> = [
     "H032_BotBerserkClaudeInstances",
     () => import("./HarnessMigrations/H032_BotBerserkClaudeInstances.ts"),
   ],
-  ["H033_RoomTaskLedger", () => import("./HarnessMigrations/H033_RoomTaskLedger.ts")],
 ];
 
 const harnessMigrationId = (name: string): number => {

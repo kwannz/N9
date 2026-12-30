@@ -548,41 +548,6 @@ export const ROOM_ACTIONS = {
     destructive: false,
     allowBotCaller: false,
   },
-  "rooms.tasks.list": {
-    requiredScopes: [AuthOrchestrationReadScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.create": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.update": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.claim": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.list": {
-    requiredScopes: [AuthOrchestrationReadScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.create": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.answer": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
   "dispatch.bind": {
     requiredScopes: [AuthOrchestrationOperateScope],
     destructive: false,
