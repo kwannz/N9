@@ -147,6 +147,14 @@ const CONTEXT_HUB_TOOLS = new Set([
   "skill_search",
   "skill_get",
 ]);
+const ROOM_TASK_LEDGER_TOOLS = new Set([
+  "n9_room_task_list",
+  "n9_room_task_create",
+  "n9_room_task_update",
+  "n9_room_task_claim",
+  "n9_room_decision_ask",
+  "n9_room_decision_list",
+]);
 
 const failClosedTombstoned = () => Effect.succeed({ kind: "tombstoned" as const });
 
@@ -637,6 +645,10 @@ export const checkRoomToolCall = Effect.fn("mcp.roomAccessGate.checkRoomToolCall
   }
   if (CONTEXT_HUB_TOOLS.has(name)) {
     // Context Hub tools bind to the caller's live room principal, not a tool argument.
+    return undefined;
+  }
+  if (ROOM_TASK_LEDGER_TOOLS.has(name)) {
+    // Room task ledger tools bind to the caller's live room principal in all orchestration modes.
     return undefined;
   }
   if (DISPATCH_TOOLS.has(name)) {
