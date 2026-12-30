@@ -237,6 +237,7 @@ import {
   utf8Bytes,
   type RoomContextPointer,
 } from "./roomContextBlock.ts";
+import { readRoomContextLedgerProjection } from "./kernel/roomTaskLedgerStore.ts";
 import {
   appendRoomPin,
   checkRoomPinCapacity,
@@ -3096,6 +3097,9 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         };
       }),
     );
+    const ledgerProjection = yield* readRoomContextLedgerProjection(sql, loaded.room.id).pipe(
+      Effect.orElseSucceed(() => ({ activeTasks: [], openDecisions: [] })),
+    );
     return renderRoomContextBlock({
       identity: {
         roomId: loaded.room.id,
@@ -3121,6 +3125,8 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       pointers,
       pins,
       summary: summary === null ? null : { text: summary.text, watermark: summary.watermark },
+      activeTasks: ledgerProjection.activeTasks,
+      openDecisions: ledgerProjection.openDecisions,
       roomMessageIds,
     });
   });
