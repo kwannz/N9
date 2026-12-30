@@ -1,8 +1,8 @@
-// 职责：`/rooms/$roomId` 房间内容窗口的路由入口。
+// 职责：`/rooms/$roomId` 群聊三栏工作台路由入口。
 import { createFileRoute } from "@tanstack/react-router";
 
-import { RoomContentPage } from "../components/rooms/RoomsPage";
+import { OrcaGroupWorkbenchRoutePage } from "../components/bot-workbench/OrcaWorkbenchShell";
 
 export const Route = createFileRoute("/_chat/rooms/$roomId")({
-  component: RoomContentPage,
+  component: OrcaGroupWorkbenchRoutePage,
 });

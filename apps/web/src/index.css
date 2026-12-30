@@ -258,6 +258,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
+  --color-agent-question: var(--agent-question);
+  --color-agent-question-text: var(--agent-question-text);
+  --color-agent-working: var(--agent-working);
+  --color-agent-working-text: var(--agent-working-text);
+  --color-question-option-border: var(--question-option-border);
+  --color-sidebar-section-divider: var(--sidebar-section-divider);
   --color-error-foreground: var(--error-foreground);
   --color-tool-error-icon: var(--tool-error-icon);
   --color-error: var(--error);
@@ -1278,6 +1284,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
   --warning: var(--color-amber-500);
   --warning-foreground: var(--color-amber-700);
   --warning-surface: color-mix(in srgb, var(--warning) 8%, transparent);
+  --agent-question: var(--color-orange-600);
+  --agent-question-text: var(--color-orange-700);
+  --agent-working: var(--color-yellow-500);
+  --agent-working-text: var(--color-yellow-700);
+  --question-option-border: color-mix(in srgb, var(--color-orange-600) 28%, var(--border));
+  --sidebar-section-divider: #d4d4d8;
   --update: var(--primary);
   --update-foreground: var(--primary);
   /* Keep every sidebar primitive on the same light surface hierarchy, including
@@ -1333,6 +1345,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(n9-mobil
     --success-foreground: var(--color-emerald-400);
     --warning-foreground: var(--color-amber-400);
     --warning-surface: color-mix(in srgb, var(--warning) 16%, transparent);
+    --agent-question: var(--color-orange-500);
+    --agent-question-text: var(--color-orange-300);
+    --agent-working: var(--color-yellow-500);
+    --agent-working-text: var(--color-yellow-300);
+    --question-option-border: color-mix(in srgb, var(--color-orange-500) 35%, var(--border));
+    --sidebar-section-divider: rgb(255 255 255 / 14%);
     --update-foreground: var(--color-blue-400);
     --sidebar: var(--card);
     --sidebar-control-surface: var(--muted);

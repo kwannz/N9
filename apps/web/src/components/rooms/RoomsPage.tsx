@@ -1089,11 +1089,6 @@ export function RoomsPage() {
   return <RoomsSurface />;
 }
 
-export function RoomContentPage() {
-  const { roomId } = useParams({ from: "/_chat/rooms/$roomId" });
-  return <RoomsSurface roomId={roomId} />;
-}
-
 /** Embedded Rooms workspace bridged from WorkspaceModeHost's AgentBot mode without nested SidebarInset. */
 export function EmbeddedRoomsPage(props: {
   readonly environmentId: EnvironmentIdType;

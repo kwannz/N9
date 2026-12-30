@@ -1,8 +1,8 @@
-// 职责：`/bots/$botId` 独立 Bot 会话窗口的默认子路由入口。
+// 职责：`/bots/$botId` 独立 Bot 三栏工作台默认子路由入口。
 import { createFileRoute } from "@tanstack/react-router";
 
-import { BotContentPage } from "../components/rooms/BotsPage";
+import { OrcaBotWorkbenchRoutePage } from "../components/bot-workbench/OrcaWorkbenchShell";
 
 export const Route = createFileRoute("/_chat/bots/$botId/")({
-  component: BotContentPage,
+  component: OrcaBotWorkbenchRoutePage,
 });

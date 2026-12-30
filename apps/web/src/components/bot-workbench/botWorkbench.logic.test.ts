@@ -1,0 +1,369 @@
+import {
+  BotId,
+  BotTemplateId,
+  BotTemplateVersionNumber,
+  MessageId,
+  ProjectId,
+  ProviderInstanceId,
+  RoomId,
+  RoomMemberId,
+  ThreadId,
+  type Bot,
+  type RoomSummary,
+  type RoomWorkLedger,
+} from "@n9tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { botAvatarToneClass } from "./OrcaBotAvatar";
+import {
+  filterWorkbenchItems,
+  formatShortRelativeAge,
+  groupWorkbenchItems,
+  sortWorkbenchSidebarRows,
+  workbenchItemGroupOf,
+  workbenchItemsNeedingOwner,
+  type WorkbenchItem,
+  type WorkbenchSidebarRowModel,
+} from "./types";
+import {
+  buildOrcaSidebarRows,
+  projectBotWorkbenchData,
+  projectGroupWorkbenchData,
+} from "./useOrcaWorkbenchData";
+
+const NOW = Date.UTC(2026, 6, 10, 12, 0, 0);
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+function makeItem(overrides: Partial<WorkbenchItem> & { readonly uid: string }): WorkbenchItem {
+  return {
+    number: 1,
+    ownerBotId: "bot:alpha",
+    ownerName: "Alpha",
+    roomId: null,
+    title: "Check build",
+    description: null,
+    doneMeans: null,
+    status: "working",
+    chatTitle: "Alpha",
+    chatKind: "home",
+    question: null,
+    wait: null,
+    closeNote: null,
+    snoozedUntil: null,
+    links: [],
+    lastEventId: "ev:1",
+    othersLastEventId: "ev:1",
+    lastActivityAt: NOW - 60_000,
+    createdAt: NOW - 120_000,
+    updatedAt: NOW - 60_000,
+    closedAt: null,
+    source: "work_ledger",
+    ...overrides,
+  };
+}
+
+function makeBot(overrides: Partial<Bot> & { readonly botId: string; readonly name: string }): Bot {
+  return {
+    status: "active",
+    templateId: BotTemplateId.make("tpl:1"),
+    pinnedVersion: BotTemplateVersionNumber.make(1),
+    baseline: {
+      persona: "# Heading\nReviews PRs and watches CI.",
+      defaultModel: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5.4",
+      },
+      runtimeModeLimit: "full-access",
+      allowMcp: true,
+      skills: [],
+      seedNotes: [],
+    },
+    overrides: {},
+    standaloneThreadId: null,
+    createdAt: "2026-07-10T10:00:00.000Z",
+    updatedAt: "2026-07-10T11:30:00.000Z",
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+function makeRoomSummary(overrides: {
+  readonly id: string;
+  readonly name: string;
+  readonly archivedAt?: string | null;
+  readonly paused?: boolean;
+  readonly pending?: RoomSummary["state"]["pending"];
+  readonly openAsks?: RoomSummary["state"]["openAsks"];
+  readonly members?: RoomSummary["members"];
+}): RoomSummary {
+  const roomId = RoomId.make(overrides.id);
+  return {
+    room: {
+      id: roomId,
+      name: overrides.name,
+      projectId: ProjectId.make("proj:1"),
+      folders: [ProjectId.make("proj:1")],
+      hostThreadId: ThreadId.make("thread:host"),
+      replyPolicy: "mentions",
+      handoffLimit: 8,
+      epoch: 1,
+      paused: overrides.paused ?? false,
+      archivedAt: overrides.archivedAt ?? null,
+      createdAt: "2026-07-10T09:00:00.000Z",
+      updatedAt: "2026-07-10T11:45:00.000Z",
+    },
+    members: overrides.members ?? [
+      {
+        roomId,
+        memberId: RoomMemberId.make("mem:alpha"),
+        kind: "bot",
+        botId: BotId.make("bot:alpha"),
+        sourceBotId: BotId.make("bot:alpha"),
+        threadId: ThreadId.make("thread:alpha"),
+        threads: [],
+        name: "Alpha",
+        joinedAt: "2026-07-10T09:00:00.000Z",
+      },
+    ],
+    state: {
+      roomId,
+      epoch: 1,
+      lastSequence: 1,
+      humanUtteranceCount: 0,
+      handoffCount: 0,
+      handoffLimit: 8,
+      paused: overrides.paused ?? false,
+      stopReason: null,
+      watermarks: {},
+      pending: overrides.pending ?? [],
+      openAsks: overrides.openAsks ?? [],
+      humanUtterances: [],
+    },
+  };
+}
+
+describe("bot-workbench pure logic", () => {
+  it("groups items across all 7 Orca buckets and counts active needs_you items", () => {
+    const items: WorkbenchItem[] = [
+      makeItem({ uid: "a", number: 1, status: "needs_you", lastActivityAt: NOW - 30_000 }),
+      makeItem({ uid: "b", number: 2, status: "working", lastActivityAt: NOW - 60_000 }),
+      makeItem({ uid: "c", number: 3, status: "waiting", lastActivityAt: NOW - 90_000 }),
+      makeItem({ uid: "d", number: 4, status: "planned", lastActivityAt: NOW - 120_000 }),
+      makeItem({
+        uid: "e",
+        number: 5,
+        status: "needs_you",
+        snoozedUntil: NOW + DAY_MS,
+        lastActivityAt: NOW - 10_000,
+      }),
+      makeItem({
+        uid: "f",
+        number: 6,
+        status: "needs_you",
+        lastActivityAt: NOW - 10 * DAY_MS,
+      }),
+      makeItem({ uid: "g", number: 7, status: "done", closedAt: NOW - 5_000 }),
+      makeItem({ uid: "h", number: 8, status: "canceled", closedAt: NOW - 2_000 }),
+    ];
+
+    expect(workbenchItemGroupOf(items[4]!, 7, NOW)).toBe("snoozed");
+    expect(workbenchItemGroupOf(items[5]!, 7, NOW)).toBe("stale");
+    expect(workbenchItemsNeedingOwner(items, 7, NOW)).toBe(1);
+
+    const grouped = groupWorkbenchItems(items, 7, NOW);
+    expect(grouped.needs_you.map((i) => i.uid)).toEqual(["a"]);
+    expect(grouped.working.map((i) => i.uid)).toEqual(["b"]);
+    expect(grouped.waiting.map((i) => i.uid)).toEqual(["c"]);
+    expect(grouped.planned.map((i) => i.uid)).toEqual(["d"]);
+    expect(grouped.snoozed.map((i) => i.uid)).toEqual(["e"]);
+    expect(grouped.stale.map((i) => i.uid)).toEqual(["f"]);
+    expect(grouped.closed.map((i) => i.uid)).toEqual(["h", "g"]);
+  });
+
+  it("filters items by needsYou and member botIds", () => {
+    const items = [
+      makeItem({ uid: "1", ownerBotId: "bot:alpha", status: "needs_you" }),
+      makeItem({ uid: "2", ownerBotId: "bot:beta", status: "needs_you" }),
+      makeItem({ uid: "3", ownerBotId: "bot:alpha", status: "working" }),
+    ];
+    expect(
+      filterWorkbenchItems(items, { botIds: ["bot:alpha"], needsYou: true }).map((i) => i.uid),
+    ).toEqual(["1"]);
+    expect(
+      filterWorkbenchItems(items, { botIds: ["bot:beta"], needsYou: false }).map((i) => i.uid),
+    ).toEqual(["2"]);
+  });
+
+  it("builds and sorts unified sidebar rows for active bots and groups", () => {
+    const alpha = makeBot({ botId: "bot:alpha", name: "Alpha" });
+    const beta = makeBot({ botId: "bot:beta", name: "Beta" });
+    const deleted = makeBot({ botId: "bot:gone", name: "Deleted", status: "deleted" });
+    const activeRoom = makeRoomSummary({ id: "room:1", name: "Release Squad" });
+    const pausedRoom = makeRoomSummary({
+      id: "room:2",
+      name: "Paused Room",
+      paused: true,
+      members: [
+        {
+          roomId: RoomId.make("room:2"),
+          memberId: RoomMemberId.make("mem:beta"),
+          kind: "bot",
+          botId: BotId.make("bot:beta"),
+          sourceBotId: BotId.make("bot:beta"),
+          threadId: ThreadId.make("thread:beta-idle"),
+          threads: [],
+          name: "Beta",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+      ],
+    });
+    const archivedRoom = makeRoomSummary({
+      id: "room:3",
+      name: "Archived Room",
+      archivedAt: "2026-07-01T00:00:00.000Z",
+    });
+
+    const rows = buildOrcaSidebarRows({
+      bots: [alpha, beta, deleted],
+      rooms: [activeRoom, pausedRoom, archivedRoom],
+      live: new Map([["thread:alpha", "attention"]]),
+      fallbackNow: NOW,
+    });
+
+    expect(rows.map((r) => r.key)).toEqual([
+      "group:room:1",
+      "bot:bot:alpha",
+      "bot:bot:beta",
+      "group:room:2",
+    ]);
+    expect(rows[0]?.memberAvatars?.map((m) => m.name)).toEqual(["Alpha"]);
+    expect(rows[1]?.status).toBe("attention");
+    expect(rows[3]?.status).toBe("paused");
+  });
+
+  it("sorts sidebar rows by attention > working > idle > paused and formats relative age", () => {
+    const sample: WorkbenchSidebarRowModel[] = [
+      {
+        key: "bot:idle",
+        kind: "bot",
+        id: "idle",
+        name: "Idle",
+        avatar: null,
+        status: "idle",
+        needsYouCount: 0,
+        unread: false,
+        previewLine: "",
+        ageAt: NOW - 5_000,
+      },
+      {
+        key: "bot:attn",
+        kind: "bot",
+        id: "attn",
+        name: "Attn",
+        avatar: null,
+        status: "attention",
+        needsYouCount: 1,
+        unread: true,
+        previewLine: "",
+        ageAt: NOW - 600_000,
+      },
+      {
+        key: "group:work",
+        kind: "group",
+        id: "work",
+        name: "Work",
+        avatar: null,
+        status: "working",
+        needsYouCount: 0,
+        unread: false,
+        previewLine: "",
+        ageAt: NOW - 120_000,
+      },
+    ];
+    expect(sortWorkbenchSidebarRows(sample).map((r) => r.key)).toEqual([
+      "bot:attn",
+      "group:work",
+      "bot:idle",
+    ]);
+    expect(formatShortRelativeAge(NOW - 30_000, NOW)).toBe("now");
+    expect(formatShortRelativeAge(NOW - 5 * 60_000, NOW)).toBe("5m");
+    expect(formatShortRelativeAge(NOW - 3 * 3600_000, NOW)).toBe("3h");
+    expect(formatShortRelativeAge(NOW - 4 * DAY_MS, NOW)).toBe("4d");
+    expect(botAvatarToneClass("bot:alpha")).toBe(botAvatarToneClass("bot:alpha"));
+  });
+
+  it("projects room proposals and work ledger items into Needs-you asks and Items", () => {
+    const summary = makeRoomSummary({
+      id: "room:1",
+      name: "Core",
+      pending: [
+        {
+          deliveryId: MessageId.make("del:1"),
+          sequence: 1,
+          sourceKey: "src:1",
+          sourceMessageId: MessageId.make("msg:1"),
+          targetMemberId: RoomMemberId.make("mem:alpha"),
+          kind: "tell",
+          text: "Ship release candidate?",
+          author: { kind: "bot", botId: BotId.make("bot:beta"), name: "Beta" },
+          runtimeModeCeiling: "full-access",
+          status: "proposal",
+          epoch: 1,
+          createdAt: "2026-07-10T11:50:00.000Z",
+        },
+      ],
+    });
+    const ledger: RoomWorkLedger = {
+      items: [
+        {
+          kind: "owe_answer",
+          memberId: RoomMemberId.make("mem:alpha"),
+          counterpartMemberId: RoomMemberId.make("mem:alpha"),
+          workId: "w:1",
+          summary: "Confirm migration plan",
+          createdAt: "2026-07-10T11:55:00.000Z",
+        },
+        {
+          kind: "await_answer",
+          memberId: RoomMemberId.make("mem:alpha"),
+          counterpartMemberId: RoomMemberId.make("mem:alpha"),
+          workId: "w:2",
+          summary: "Waiting for CI run",
+          createdAt: "2026-07-10T11:40:00.000Z",
+        },
+        {
+          kind: "received_handoff",
+          memberId: RoomMemberId.make("mem:alpha"),
+          counterpartMemberId: RoomMemberId.make("mem:alpha"),
+          workId: "w:3",
+          summary: "Review patch",
+          createdAt: "2026-07-10T11:30:00.000Z",
+        },
+      ],
+    };
+
+    const groupProjected = projectGroupWorkbenchData({
+      summary,
+      ledger,
+      snapshot: null,
+      now: NOW,
+    });
+    expect(groupProjected.asks).toHaveLength(1);
+    expect(groupProjected.asks[0]?.kind).toBe("proposal");
+    expect(groupProjected.items.map((item) => item.status)).toEqual([
+      "needs_you",
+      "waiting",
+      "working",
+    ]);
+
+    const bot = makeBot({ botId: "bot:alpha", name: "Alpha" });
+    const botProjected = projectBotWorkbenchData({
+      bot,
+      rooms: [summary],
+      snapshot: null,
+      now: NOW,
+    });
+    expect(botProjected.asks).toHaveLength(1);
+    expect(botProjected.asks[0]?.detail).toBe("Ship release candidate?");
+  });
+});

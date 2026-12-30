@@ -549,8 +549,3 @@ export function BotContentPage() {
   const { botId } = useParams({ from: "/_chat/bots/$botId" });
   return <BotsSurface botId={botId} view="chat" />;
 }
-
-export function BotSettingsPage() {
-  const { botId } = useParams({ from: "/_chat/bots/$botId/settings" });
-  return <BotsSurface botId={botId} view="settings" />;
-}

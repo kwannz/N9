@@ -266,7 +266,7 @@ import {
 import { SidebarThreadGroup, useSidebarOutlines } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { setThreadWorkspaceMode } from "./chat/workspaceModeStore";
-import { SidebarBotCard } from "./sidebar/SidebarBotCard";
+import { OrcaBotsSidebarSlot } from "./bot-workbench/OrcaBotsSidebarSection";
 import { SidebarFunctionCard } from "./sidebar/SidebarFunctionCard";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -3696,7 +3696,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarFunctionCard />
-      <SidebarBotCard />
+      <OrcaBotsSidebarSlot />
       <SidebarContent
         ref={sidebarContentRef}
         className="min-h-full"
