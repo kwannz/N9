@@ -8,21 +8,11 @@ import { RoomGroupEngineMode, RoomMemberInstanceId } from "./roomAccess.ts";
 
 export { RoomGroupEngineMode };
 
-export const ModeratorDecisionSpeakerTarget = Schema.Struct({
-  instanceId: RoomMemberInstanceId,
-  instruction: Schema.optional(Schema.String),
-});
-export type ModeratorDecisionSpeakerTarget = typeof ModeratorDecisionSpeakerTarget.Type;
-
 export const ModeratorDecision = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("next_speaker"),
     instanceId: RoomMemberInstanceId,
     instruction: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("next_speakers"),
-    speakers: Schema.Array(ModeratorDecisionSpeakerTarget).check(Schema.isMinLength(1)),
   }),
   Schema.Struct({
     kind: Schema.Literal("conclude"),

@@ -1,5 +1,5 @@
-// 职责：房间成员会话页（/rooms/$roomId?env=...&member=... 或右侧成员抽屉）：合并成员工作状态头、线程 transcript 与直接对话 composer。
-// 边界：复用现有 ChatView 线程渲染与普通用户 turn 通道；未初始化线程的成员可直接发首条消息自动建线程并投递。
+// 职责：房间成员会话页（/rooms/$roomId?env=...&member=...）：合并成员工作状态头、线程 transcript 与直接对话 composer。
+// 边界：复用现有 ChatView 线程渲染与普通用户 turn 通道；不写入房间公共时间线，不请求 pending 线程。
 import {
   roomProjectBinding,
   type EnvironmentId,
@@ -17,28 +17,22 @@ import {
   type RoomMemberWorkStatus,
 } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { XIcon } from "lucide-react";
-import { useState, type KeyboardEvent } from "react";
+import { msg, T, useGT, useMessages } from "gt-react";
 
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { cn } from "../../lib/utils";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import ChatView from "../ChatView";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { Textarea } from "../ui/textarea";
 import { botTemplateEnvironment, roomEnvironment } from "./roomAtoms";
-import { roomCommandFailure } from "./roomCommandResult";
 import { roomMemberCurrentFolder } from "./roomContext.logic";
-
-const ALWAYS_ALLOWED = Atom.make(true);
+import { isRecentWokenThread } from "./memberWake";
+import { WakeMemberButton } from "./WakeMemberButton";
 
 function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof useGT>): string {
   switch (status) {
@@ -59,42 +53,22 @@ function workStatusLabel(status: RoomMemberWorkStatus, gt: ReturnType<typeof use
   }
 }
 
-function buildFirstMemberMessage(memberName: string, rawText: string): string {
-  const trimmed = rawText.trim();
-  const escaped = memberName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const mentionPattern = new RegExp(`(^|\\s)@${escaped}(?=\\s|[.,;:!?，。；：！？]|$)`, "iu");
-  return mentionPattern.test(trimmed) ? trimmed : `@${memberName} ${trimmed}`;
-}
-
 export function MemberSessionView(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
   readonly memberId: string;
   readonly initialSummary?: RoomSummary | undefined;
   readonly threadId?: string | null | undefined;
-  /** True when mounted inside RoomMemberSessionDrawer over the room timeline. */
-  readonly inDrawer?: boolean | undefined;
-  /** Closes the containing drawer without navigating away from /rooms/$roomId. */
-  readonly onClose?: (() => void) | undefined;
-  /** Updates the selected folder thread in-place when inside a drawer. */
-  readonly onSelectThread?: ((threadId: string) => void) | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
-  const [firstDraft, setFirstDraft] = useState("");
-  const [firstSending, setFirstSending] = useState(false);
-  const [firstError, setFirstError] = useState<string | null>(null);
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const templatesQuery = useEnvironmentQuery(
     botTemplateEnvironment.list({ environmentId: props.environmentId, input: {} }),
-  );
-  const postMessage = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
-  const canPost = useAtomValue(
-    roomEnvironment.postMessage?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
 
   const summary = summaryQuery.data ?? props.initialSummary ?? null;
@@ -146,25 +120,19 @@ export function MemberSessionView(props: {
         <p className="font-medium">
           <T>That member is not in this room.</T>
         </p>
-        {props.onClose === undefined ? (
-          <Button
-            size="compact"
-            variant="outline"
-            render={
-              <Link
-                to="/rooms/$roomId"
-                params={{ roomId: props.roomId }}
-                search={{ env: props.environmentId }}
-              />
-            }
-          >
-            <T>Back to room</T>
-          </Button>
-        ) : (
-          <Button size="compact" variant="outline" onClick={props.onClose}>
-            <T>Close</T>
-          </Button>
-        )}
+        <Button
+          size="compact"
+          variant="outline"
+          render={
+            <Link
+              to="/rooms/$roomId"
+              params={{ roomId: props.roomId }}
+              search={{ env: props.environmentId }}
+            />
+          }
+        >
+          <T>Back to room</T>
+        </Button>
       </div>
     );
   }
@@ -183,7 +151,18 @@ export function MemberSessionView(props: {
       ? (props.threadId as RoomMember["threadId"])
       : null;
   const requestedThreadId =
-    routeThreadId !== null && memberThreadIdSet.has(routeThreadId) ? routeThreadId : null;
+    routeThreadId !== null &&
+    (memberThreadIdSet.has(routeThreadId) ||
+      isRecentWokenThread(
+        {
+          environmentId: props.environmentId,
+          roomId: props.roomId,
+          memberId: props.memberId,
+        },
+        routeThreadId,
+      ))
+      ? routeThreadId
+      : null;
   const threadOptions: Array<{
     readonly threadId: RoomMember["threadId"];
     readonly label: string;
@@ -249,47 +228,23 @@ export function MemberSessionView(props: {
           ? gt`This room is stopped. Resume it to send direct messages.`
           : null;
 
-  const sendFirstMessage = async () => {
-    const trimmed = firstDraft.trim();
-    if (trimmed.length === 0 || firstSending || disabledReason !== null || !canPost) return;
-    setFirstSending(true);
-    setFirstError(null);
-    const result = await postMessage({
-      environmentId: props.environmentId,
-      input: {
-        roomId: props.roomId,
-        text: buildFirstMemberMessage(member.name, trimmed),
-      },
-    });
-    setFirstSending(false);
-    const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setFirstError(failure);
-      return;
-    }
-    setFirstDraft("");
-    summaryQuery.refresh();
-  };
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex min-w-0 flex-col gap-2 border-b border-border/60 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2">
-          {props.inDrawer === true ? null : (
-            <Button
-              size="compact"
-              variant="ghost"
-              render={
-                <Link
-                  to="/rooms/$roomId"
-                  params={{ roomId: props.roomId }}
-                  search={{ env: props.environmentId }}
-                />
-              }
-            >
-              <T>Back to room</T>
-            </Button>
-          )}
+          <Button
+            size="compact"
+            variant="ghost"
+            render={
+              <Link
+                to="/rooms/$roomId"
+                params={{ roomId: props.roomId }}
+                search={{ env: props.environmentId }}
+              />
+            }
+          >
+            <T>Back to room</T>
+          </Button>
           <span className="flex min-w-0 flex-1 items-center gap-2">
             <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 font-semibold text-primary text-xs">
               {member.name.slice(0, 1).toUpperCase()}
@@ -316,10 +271,6 @@ export function MemberSessionView(props: {
               value={activeThreadId ?? ""}
               onValueChange={(value) => {
                 if (typeof value !== "string" || value === activeThreadId) return;
-                if (props.onSelectThread !== undefined) {
-                  props.onSelectThread(value);
-                  return;
-                }
                 void navigate({
                   to: "/rooms/$roomId",
                   params: { roomId: props.roomId },
@@ -369,6 +320,31 @@ export function MemberSessionView(props: {
               <T>Open full thread</T>
             </Button>
           )}
+          {member.kind === "bot" ? (
+            <WakeMemberButton
+              environmentId={props.environmentId}
+              roomId={props.roomId}
+              room={room}
+              paused={summary.state.paused}
+              pending={summary.state.pending}
+              member={member}
+              sessionStatus={activeSession.status}
+              showHint
+              onWoken={(threadId) => {
+                if (threadId === null) return;
+                void navigate({
+                  to: "/rooms/$roomId",
+                  params: { roomId: props.roomId },
+                  search: {
+                    env: props.environmentId,
+                    member: props.memberId,
+                    thread: threadId,
+                  },
+                  replace: true,
+                });
+              }}
+            />
+          ) : null}
           {(member.sourceBotId ?? null) !== null ? (
             <Button
               size="compact"
@@ -397,18 +373,6 @@ export function MemberSessionView(props: {
           >
             <T>Member settings</T>
           </Button>
-          {props.onClose === undefined ? null : (
-            <Button
-              type="button"
-              size="icon-sm"
-              variant="ghost"
-              aria-label={gt`Close member session`}
-              title={gt`Close member session`}
-              onClick={props.onClose}
-            >
-              <XIcon aria-hidden />
-            </Button>
-          )}
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>
@@ -436,62 +400,27 @@ export function MemberSessionView(props: {
         </div>
       </div>
       {activeThreadId === null ? (
-        <div data-testid="member-initial-composer" className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {disabledReason === null ? null : (
-            <p
-              role="status"
-              className="border-b border-border/60 px-4 py-2 text-xs text-muted-foreground"
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+          <p className="max-w-sm text-muted-foreground text-sm">
+            <T>
+              This member has not started work yet. Wake it to start its first session, or go back
+              to the room and @mention it (or @everyone).
+            </T>
+          </p>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              size="compact"
+              variant="outline"
+              render={
+                <Link
+                  to="/rooms/$roomId"
+                  params={{ roomId: props.roomId }}
+                  search={{ env: props.environmentId }}
+                />
+              }
             >
-              {disabledReason}
-            </p>
-          )}
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-            <p className="font-medium text-sm">
-              <T>
-                Start a conversation with <Var>{member.name}</Var>
-              </T>
-            </p>
-            <p className="max-w-sm text-muted-foreground text-xs">
-              <T>Sending your first message automatically initializes this member session.</T>
-            </p>
-          </div>
-          <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
-            {firstError === null ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {firstError}
-              </p>
-            )}
-            <div className="flex min-w-0 items-end gap-2">
-              <Textarea
-                className="min-w-0 flex-1"
-                rows={2}
-                value={firstDraft}
-                disabled={firstSending || disabledReason !== null || !canPost}
-                aria-label={gt`Message ${{ name: member.name }}`}
-                placeholder={
-                  disabledReason ?? gt`Send your first message to ${{ name: member.name }}…`
-                }
-                onChange={(event) => setFirstDraft(event.currentTarget.value)}
-                onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    void sendFirstMessage();
-                  }
-                }}
-              />
-              <Button
-                size="sm"
-                onClick={() => void sendFirstMessage()}
-                disabled={
-                  firstSending ||
-                  disabledReason !== null ||
-                  !canPost ||
-                  firstDraft.trim().length === 0
-                }
-              >
-                <T>Send</T>
-              </Button>
-            </div>
+              <T>Back to room</T>
+            </Button>
           </div>
         </div>
       ) : (

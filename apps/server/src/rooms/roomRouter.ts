@@ -308,10 +308,6 @@ export function applyBotDelivery(
     readonly projectId?: ProjectId | undefined;
     /** A bot handing work to itself in another folder; the caller decides when that is allowed. */
     readonly allowSelf?: boolean;
-    /** When true, handoffs within `roomRuntimeModeCeiling` do not downgrade to a proposal. */
-    readonly allowHandoffWithinCeiling?: boolean;
-    /** Room-wide runtime mode ceiling evaluated when `allowHandoffWithinCeiling` is true. */
-    readonly roomRuntimeModeCeiling?: RuntimeMode;
     /** When an ask expires unanswered. */
     readonly deadlineAt?: string | undefined;
   },
@@ -337,19 +333,7 @@ export function applyBotDelivery(
   ) {
     return { state, refusal: "duplicate" };
   }
-  // I7 boundary: an `approval-required` member can never silently elevate to a broader target
-  // without human approval, even when `allowHandoffWithinCeiling` is enabled.
-  const canElevateWithinCeiling =
-    input.allowHandoffWithinCeiling === true &&
-    input.roomRuntimeModeCeiling !== undefined &&
-    input.authorRuntimeMode !== "approval-required";
-  const effectiveCeiling = canElevateWithinCeiling
-    ? input.roomRuntimeModeCeiling
-    : input.authorRuntimeMode;
-  const proposal =
-    isRuntimeModeAbove(input.target.runtimeMode, effectiveCeiling) ||
-    (input.roomRuntimeModeCeiling !== undefined &&
-      isRuntimeModeAbove(input.target.runtimeMode, input.roomRuntimeModeCeiling));
+  const proposal = isRuntimeModeAbove(input.target.runtimeMode, input.authorRuntimeMode);
   // 提案也是待办事项；无界堆积会把路由状态撑爆。只拒绝这一条，房间里其他成员照常工作。
   if (memberQueueFull(state, input.target.memberId)) return { state, refusal: "busy" };
   // 未完成集合是活的账本；不能像发言历史那样静默丢弃最老项（I38）。到上限就暂停。
@@ -377,7 +361,7 @@ export function applyBotDelivery(
     ...(input.handoff === undefined ? {} : { handoff: input.handoff }),
     author: input.author,
     senderMemberId: input.authorMemberId,
-    runtimeModeCeiling: effectiveCeiling,
+    runtimeModeCeiling: input.authorRuntimeMode,
     status: proposal ? "proposal" : "pending",
     epoch: state.epoch,
     createdAt: input.createdAt,
@@ -446,8 +430,6 @@ export function applyAnswer(
     readonly answerText: string;
     readonly envelopeText: string;
     readonly createdAt: string;
-    readonly allowHandoffWithinCeiling?: boolean;
-    readonly roomRuntimeModeCeiling?: RuntimeMode;
   },
 ): RoomRouteResult {
   const ask = state.openAsks.find(
@@ -480,17 +462,7 @@ export function applyAnswer(
   ) {
     return { state: withoutAsk, refusal: "duplicate" };
   }
-  const canElevateWithinCeiling =
-    input.allowHandoffWithinCeiling === true &&
-    input.roomRuntimeModeCeiling !== undefined &&
-    input.authorRuntimeMode !== "approval-required";
-  const effectiveCeiling = canElevateWithinCeiling
-    ? input.roomRuntimeModeCeiling
-    : input.authorRuntimeMode;
-  const proposal =
-    isRuntimeModeAbove(input.asker.runtimeMode, effectiveCeiling) ||
-    (input.roomRuntimeModeCeiling !== undefined &&
-      isRuntimeModeAbove(input.asker.runtimeMode, input.roomRuntimeModeCeiling));
+  const proposal = isRuntimeModeAbove(input.asker.runtimeMode, input.authorRuntimeMode);
   const entry: RoomPendingDelivery = {
     deliveryId,
     sequence: state.lastSequence + 1,
@@ -503,7 +475,7 @@ export function applyAnswer(
     author: input.author,
     // 回答者是这条投递的作者：排队期间它被降级时，派发复核必须能查到作者现权（I7）。
     senderMemberId: input.targetMemberId,
-    runtimeModeCeiling: effectiveCeiling,
+    runtimeModeCeiling: input.authorRuntimeMode,
     status: proposal ? "proposal" : "pending",
     epoch: state.epoch,
     createdAt: input.createdAt,
@@ -695,27 +667,8 @@ export function requiresProposal(
   entry: RoomPendingDelivery,
   targetMode: RuntimeMode,
   authorMode: RuntimeMode | null,
-  options?: {
-    readonly allowHandoffWithinCeiling?: boolean;
-    readonly roomRuntimeModeCeiling?: RuntimeMode;
-  },
 ): boolean {
   if (entry.kind === "human" || entry.runtimeModeCeiling === null) return false;
-  if (
-    options?.roomRuntimeModeCeiling !== undefined &&
-    isRuntimeModeAbove(targetMode, options.roomRuntimeModeCeiling)
-  ) {
-    return true;
-  }
-  if (authorMode === "approval-required" && isRuntimeModeAbove(targetMode, "approval-required")) {
-    return true;
-  }
-  if (options?.allowHandoffWithinCeiling === true && options.roomRuntimeModeCeiling !== undefined) {
-    const ceiling = isRuntimeModeAbove(entry.runtimeModeCeiling, options.roomRuntimeModeCeiling)
-      ? options.roomRuntimeModeCeiling
-      : entry.runtimeModeCeiling;
-    return isRuntimeModeAbove(targetMode, ceiling);
-  }
   const ceiling =
     authorMode !== null && isRuntimeModeAbove(entry.runtimeModeCeiling, authorMode)
       ? authorMode

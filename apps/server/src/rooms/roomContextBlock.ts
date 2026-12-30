@@ -28,7 +28,6 @@ export interface RoomContextFolder {
 export interface RoomContextIdentity {
   readonly roomId: string;
   readonly roomName: string;
-  readonly orchestrationMode?: "router" | "group_engine";
   readonly replyPolicy: string;
   readonly handoffLimit: number;
   readonly epoch: number;
@@ -271,45 +270,10 @@ function renderFolders(identity: RoomContextIdentity, shown: number): ReadonlyAr
   ];
 }
 
-const ROSTER_PERSONA_SUMMARY_BYTES = 120;
-
-const ROUTER_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
-  "<room_collaboration_rules>",
-  "Use n9_room_post to share brief progress updates in the room.",
-  "Use n9_room_ask to request an answer from a teammate by name.",
-  "Use n9_room_tell to hand off work (workspace_file evidence or empty evidence is allowed).",
-  "Do not rely on plain-text @mentions to wake teammates; use room tools or finish your turn.",
-  "</room_collaboration_rules>",
-];
-
-const GROUP_ENGINE_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
-  "<room_collaboration_rules>",
-  "Use n9_room_post to share brief progress updates in the room and n9_room_members to inspect teammates.",
-  "When your turn is done, write your concise response and finish your turn so the coordinator or round engine schedules the next step.",
-  "Do not rely on plain-text @mentions to wake teammates.",
-  "</room_collaboration_rules>",
-];
-
-/** Extracts the first meaningful line of a bot's persona for the teammate roster (max 120 bytes). */
-function firstPersonaSummary(persona: string | undefined): string | null {
-  if (persona === undefined) return null;
-  for (const rawLine of persona.split(/\r?\n/u)) {
-    const cleaned = rawLine
-      .trim()
-      .replace(/^(?:#{1,6}\s+|[-*•>]\s+)/u, "")
-      .trim();
-    if (cleaned.length > 0) {
-      return shortenContextText(cleaned, ROSTER_PERSONA_SUMMARY_BYTES);
-    }
-  }
-  return null;
-}
-
 function renderFixed(
   identity: RoomContextIdentity,
   shownFolders = identity.folders?.length ?? 0,
   shownMembers = identity.members.length,
-  includeCollaborationRules = true,
 ): string {
   const roster = identity.members
     .toSorted(
@@ -322,9 +286,7 @@ function renderFixed(
         member.kind === "bot" && member.runtimeModeLimit !== undefined
           ? `, mode limit ${member.runtimeModeLimit}`
           : "";
-      const summary = member.kind === "bot" ? firstPersonaSummary(member.persona) : null;
-      const suffix = summary === null ? "" : `: ${escapeContextText(summary)}`;
-      return `- ${escapeContextText(member.name)} (${member.memberId}, ${member.kind}${limit})${suffix}`;
+      return `- ${escapeContextText(member.name)} (${member.memberId}, ${member.kind}${limit})`;
     });
   return [
     "<room_context>",
@@ -341,11 +303,6 @@ function renderFixed(
       ? [`- +${identity.members.length - roster.length} more; n9_room_members lists everyone`]
       : []),
     "</room_roster>",
-    ...(includeCollaborationRules
-      ? identity.orchestrationMode === "group_engine"
-        ? GROUP_ENGINE_COLLABORATION_RULES_LINES
-        : ROUTER_COLLABORATION_RULES_LINES
-      : []),
     ...renderFolders(identity, shownFolders),
     "</room_context>",
   ].join("\n");
@@ -521,11 +478,9 @@ function renderFixedWithinBudget(input: RoomContextIdentity, maxBytes: number): 
     if (utf8Bytes(candidate) <= maxBytes) return candidate;
     keep -= Math.max(1, Math.floor((utf8Bytes(candidate) - maxBytes) / 4));
   }
-  const minimal = renderFixed({ ...identity, persona: "", members: [] }, shown, 0, true);
-  if (utf8Bytes(minimal) <= maxBytes) return minimal;
-  const bare = renderFixed({ ...identity, persona: "", members: [] }, shown, 0, false);
+  const minimal = renderFixed({ ...identity, persona: "", members: [] }, shown);
   // An absurd budget below even the skeleton yields no block rather than a split envelope.
-  return utf8Bytes(bare) <= maxBytes ? bare : "";
+  return utf8Bytes(minimal) <= maxBytes ? minimal : "";
 }
 
 /** The frozen identity slice of the fixed part, inclusive of its wrapper tags. */

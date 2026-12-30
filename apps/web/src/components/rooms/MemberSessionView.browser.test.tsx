@@ -1,4 +1,4 @@
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小查询/线程替身验证成员会话页的状态头、无 Wake 锁死首条发送与链接目标。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小查询/线程替身验证成员会话页的状态头、空态与链接目标。
 import {
   BotId,
   BotTemplateId,
@@ -20,11 +20,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 const state = vi.hoisted(() => ({
   links: [] as Array<unknown>,
   navigations: [] as Array<unknown>,
-  postCalls: [] as Array<{ readonly command: string; readonly value: unknown }>,
+  wakeCalls: [] as Array<{ readonly command: string; readonly value: unknown }>,
   snapshot: null as unknown,
   summary: null as unknown,
   templates: [] as ReadonlyArray<unknown>,
-  postFailure: null as string | null,
+  wakeFailure: null as string | null,
 }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => {
@@ -117,8 +117,8 @@ vi.mock(
     ({
       roomEnvironment: {
         get: (input: unknown) => ({ __key: "get", input }),
-        postMessage: {
-          __key: "postMessage",
+        wakeMember: {
+          __key: "wakeMember",
           permissionAtom: () => Atom.make(true),
         },
       },
@@ -128,18 +128,17 @@ vi.mock(
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { readonly __key?: string }) =>
     (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
-      state.postCalls.push({ command: command.__key ?? "unknown", value });
-      if (state.postFailure !== null) {
+      state.wakeCalls.push({ command: command.__key ?? "unknown", value });
+      if (state.wakeFailure !== null) {
         return Promise.resolve(
-          AsyncResult.failure(Cause.fail(new Error(state.postFailure) as never)),
+          AsyncResult.failure(Cause.fail(new Error(state.wakeFailure) as never)),
         );
       }
       return Promise.resolve(
         AsyncResult.success({
-          utteranceNumber: 1,
-          recipients: [memberId],
-          queued: [],
-          paused: false,
+          roomId,
+          memberId,
+          threadId: ThreadId.make("thread:woken"),
         }),
       );
     }) as never,
@@ -148,6 +147,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 import "~/index.css";
 import { render } from "../../../test/render";
 import { MemberSessionView } from "./MemberSessionView";
+import { isRecentWokenThread, rememberWokenThread, WOKEN_THREAD_TTL_MS } from "./memberWake";
 
 const environmentId = EnvironmentId.make("env");
 const roomId = RoomId.make("room:1");
@@ -216,7 +216,7 @@ function makeSummary(overrides: Partial<RoomSummary> = {}): RoomSummary {
 }
 
 describe("MemberSessionView", () => {
-  it("shows the member status header without Wake button and links to the full thread and settings", async () => {
+  it("shows the member status header and links to the full thread and settings", async () => {
     state.links = [];
     state.summary = makeSummary();
     state.snapshot = {
@@ -239,7 +239,6 @@ describe("MemberSessionView", () => {
     await using _screen = await render(
       <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
     );
-    expect(page.getByRole("button", { name: "Wake" }).elements()).toHaveLength(0);
     expect(page.getByRole("status")).toHaveTextContent("Working");
     expect(page.getByText("Latest run: running")).toBeVisible();
     expect(page.getByText("game")).toBeVisible();
@@ -362,10 +361,9 @@ describe("MemberSessionView", () => {
 });
 
 describe("MemberSessionView states", () => {
-  it("renders a usable first-message composer for a pending member with no Wake lockout", async () => {
+  it("shows the not-started state and wakes a pending member without a thread", async () => {
     state.links = [];
-    state.postCalls = [];
-    state.postFailure = null;
+    state.wakeCalls = [];
     state.summary = makeSummary({
       members: [makeMember({ threadId: ThreadId.make("pending:rmi:scout") })],
     });
@@ -373,25 +371,23 @@ describe("MemberSessionView states", () => {
     await using _screen = await render(
       <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
     );
-    expect(page.getByRole("button", { name: "Wake" }).elements()).toHaveLength(0);
-    await expect.element(page.getByTestId("member-initial-composer")).toBeVisible();
-    const input = page.getByRole("textbox", { name: "Message Scout" });
-    await userEvent.type(input, "Check the sidebar layout");
-    await userEvent.click(page.getByRole("button", { name: "Send" }));
+    expect(page.getByText(/This member has not started work yet/)).toBeVisible();
+    expect(page.getByTestId("chat-view").elements()).toHaveLength(0);
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
     await expect
-      .poll(() => state.postCalls)
+      .poll(() => state.wakeCalls)
       .toEqual([
         {
-          command: "postMessage",
+          command: "wakeMember",
           value: {
             environmentId,
-            input: { roomId, text: "@Scout Check the sidebar layout" },
+            input: { roomId, memberId, commandId: expect.any(String) },
           },
         },
       ]);
   });
 
-  it("disables the initial composer for a pending member while the room is archived", async () => {
+  it("disables waking a pending member while the room is archived", async () => {
     state.links = [];
     const base = makeSummary();
     state.summary = makeSummary({
@@ -402,9 +398,9 @@ describe("MemberSessionView states", () => {
     await using _screen = await render(
       <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
     );
-    await expect.element(page.getByRole("textbox", { name: "Message Scout" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Wake" })).toBeDisabled();
     await expect
-      .element(page.getByText("This room is archived. Direct messages are disabled."))
+      .element(page.getByText("This room is archived. Restore it before waking a member."))
       .toBeVisible();
   });
 
@@ -496,5 +492,244 @@ describe("MemberSessionView states", () => {
     );
     await expect.element(page.getByText("Failed")).toBeVisible();
     await expect.element(page.getByText("boom")).toBeVisible();
+  });
+  it("offers Wake in the header for an existing idle thread with a commandId", async () => {
+    state.links = [];
+    state.wakeCalls = [];
+    state.wakeFailure = null;
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [{ id: ProjectId.make("project:home"), title: "game" }],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    await using _screen = await render(
+      <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+    );
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-thread", "thread:scout");
+    const wake = page.getByRole("button", { name: "Wake" });
+    await expect.element(wake).toBeEnabled();
+    await userEvent.click(wake);
+    await expect
+      .poll(() => state.wakeCalls)
+      .toEqual([
+        {
+          command: "wakeMember",
+          value: {
+            environmentId,
+            input: { roomId, memberId, commandId: expect.any(String) },
+          },
+        },
+      ]);
+  });
+
+  it("disables Wake with visible reasons for working, stalled, and waiting members", async () => {
+    const cases = [
+      {
+        health: undefined,
+        snapshotStatus: "running",
+        reason: "This member is already running. Wait for it to finish before waking it.",
+      },
+      {
+        health: "stalled" as const,
+        snapshotStatus: "idle",
+        reason: "This member's run is stalled. Wait for it to finish or stop it before waking it.",
+      },
+      {
+        health: "waiting" as const,
+        snapshotStatus: "waiting",
+        reason:
+          "This member is waiting for your attention. Respond in its thread before waking it.",
+      },
+    ];
+    for (const testCase of cases) {
+      state.summary = makeSummary({
+        members: [makeMember(testCase.health === undefined ? {} : { health: testCase.health })],
+      });
+      state.snapshot = {
+        projects: [],
+        threads: [
+          {
+            id: ThreadId.make("thread:scout"),
+            status: testCase.snapshotStatus,
+            activeRunId: null,
+            itemCount: 1,
+            visibleItemCount: 1,
+            pendingRuntimeRequest:
+              testCase.health === "waiting" ? { id: "request:1", kind: "approval" } : null,
+            hasActionableProposedPlan: false,
+            lastError: null,
+          },
+        ],
+        archivedThreads: [],
+      };
+      await using _screen = await render(
+        <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+      );
+      await expect.element(page.getByRole("button", { name: "Wake" })).toBeDisabled();
+      await expect.element(page.getByText(testCase.reason)).toBeVisible();
+    }
+  });
+
+  it("accepts a woken thread recorded by the Wake button before the room refresh includes it", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, null);
+    {
+      await using _first = await render(
+        <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+      );
+      await userEvent.click(page.getByRole("button", { name: "Wake" }));
+      await expect
+        .poll(() => state.navigations)
+        .toContainEqual({
+          to: "/rooms/$roomId",
+          params: { roomId },
+          search: { env: environmentId, member: memberId, thread: "thread:woken" },
+          replace: true,
+        });
+      expect(isRecentWokenThread(scope, "thread:woken")).toBe(true);
+    }
+    {
+      await using _screen = await render(
+        <MemberSessionView
+          environmentId={environmentId}
+          roomId={roomId}
+          memberId={memberId}
+          threadId="thread:woken"
+        />,
+      );
+      await expect
+        .element(page.getByTestId("chat-view"))
+        .toHaveAttribute("data-thread", "thread:woken");
+      expect(page.getByText(/This member has not started work yet/).elements()).toHaveLength(0);
+    }
+    rememberWokenThread(scope, null);
+  });
+
+  it("ignores a foreign route thread parameter", async () => {
+    state.links = [];
+    state.navigations = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, null);
+    await using _screen = await render(
+      <MemberSessionView
+        environmentId={environmentId}
+        roomId={roomId}
+        memberId={memberId}
+        threadId="thread:foreign"
+      />,
+    );
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-thread", "thread:scout");
+  });
+
+  it("ignores an expired remembered wake thread", async () => {
+    state.links = [];
+    state.summary = makeSummary();
+    state.snapshot = {
+      projects: [],
+      threads: [
+        {
+          id: ThreadId.make("thread:scout"),
+          status: "idle",
+          activeRunId: null,
+          itemCount: 0,
+          visibleItemCount: 0,
+          pendingRuntimeRequest: null,
+          hasActionableProposedPlan: false,
+          lastError: null,
+        },
+      ],
+      archivedThreads: [],
+    };
+    const scope = { environmentId, roomId, memberId };
+    rememberWokenThread(scope, "thread:woken", 1_000_000_000_000 - WOKEN_THREAD_TTL_MS - 1);
+    await using _screen = await render(
+      <MemberSessionView
+        environmentId={environmentId}
+        roomId={roomId}
+        memberId={memberId}
+        threadId="thread:woken"
+      />,
+    );
+    await expect
+      .element(page.getByTestId("chat-view"))
+      .toHaveAttribute("data-thread", "thread:scout");
+    rememberWokenThread(scope, null);
+  });
+  it("reuses the same commandId when retrying a failed wake", async () => {
+    state.links = [];
+    state.wakeCalls = [];
+    state.wakeFailure = "This member is already running. Wait for it to finish before waking it.";
+    state.summary = makeSummary();
+    state.snapshot = { projects: [], threads: [], archivedThreads: [] };
+    await using _screen = await render(
+      <MemberSessionView environmentId={environmentId} roomId={roomId} memberId={memberId} />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("This member is already running. Wait for it to finish before waking it.");
+    state.wakeFailure = null;
+    await userEvent.click(page.getByRole("button", { name: "Wake" }));
+    await expect.poll(() => state.wakeCalls.length).toBe(2);
+    const first = state.wakeCalls[0]?.value as {
+      readonly input?: { readonly commandId?: unknown };
+    };
+    const second = state.wakeCalls[1]?.value as {
+      readonly input?: { readonly commandId?: unknown };
+    };
+    expect(typeof first.input?.commandId).toBe("string");
+    expect(second.input?.commandId).toBe(first.input?.commandId);
   });
 });

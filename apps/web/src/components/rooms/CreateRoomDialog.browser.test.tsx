@@ -76,16 +76,8 @@ vi.mock(
   import("./roomAtoms"),
   () =>
     ({
-      botEnvironment: {
-        list: () => null,
-      },
       roomEnvironment: {
         create: { __key: "createRoom", permissionAtom: () => Atom.make(true) } as never,
-        addBotMember: { __key: "addBotMember", permissionAtom: () => Atom.make(true) } as never,
-        updateOrchestration: {
-          __key: "updateOrchestration",
-          permissionAtom: () => Atom.make(true),
-        } as never,
       },
     }) as never,
 );
@@ -275,12 +267,6 @@ describe("CreateRoomDialog folders", () => {
         replyPolicy: "mentions",
         handoffLimit: 8,
         runtimeModeCeiling: "full-access",
-        orchestration: {
-          mode: "group_engine",
-          engineMode: "moderated",
-          moderatorInstanceId: null,
-          maxTurnsPerRound: 4,
-        },
       },
     });
     expect(onCreated).toHaveBeenCalledWith("room:new");
@@ -403,12 +389,6 @@ describe("CreateRoomDialog folders", () => {
           model: "deepseek-reasoner",
         },
         runtimeModeCeiling: "full-access",
-        orchestration: {
-          mode: "group_engine",
-          engineMode: "moderated",
-          moderatorInstanceId: null,
-          maxTurnsPerRound: 4,
-        },
       },
     });
     expect(onCreated).toHaveBeenCalledWith("room:new");
@@ -484,12 +464,6 @@ describe("CreateRoomDialog folders", () => {
         replyPolicy: "mentions",
         handoffLimit: 8,
         runtimeModeCeiling: "full-access",
-        orchestration: {
-          mode: "group_engine",
-          engineMode: "moderated",
-          moderatorInstanceId: null,
-          maxTurnsPerRound: 4,
-        },
       },
     });
   });
@@ -1004,41 +978,6 @@ describe("CreateRoomDialog folders", () => {
       input: {
         name: "managed room",
         runtimeModeCeiling: "auto",
-      },
-    });
-  });
-
-  it("defaults collaboration mode to Coordinator-led and allows switching to Free form or Round robin", async () => {
-    setup();
-    await using _screen = await render(
-      <CreateRoomDialog
-        environmentId={environmentId}
-        open
-        onOpenChange={() => {}}
-        onCreated={vi.fn()}
-        defaultProjectId={home}
-      />,
-    );
-    await expect
-      .element(page.getByRole("radio", { name: /Coordinator-led/ }))
-      .toHaveAttribute("aria-checked", "true");
-    await userEvent.click(page.getByRole("radio", { name: /Free form/ }));
-    await expect
-      .element(page.getByRole("radio", { name: /Free form/ }))
-      .toHaveAttribute("aria-checked", "true");
-    await userEvent.type(page.getByRole("textbox", { name: "Name" }), "free room");
-    await userEvent.click(page.getByRole("button", { name: "Create room" }));
-    await expect.poll(() => state.calls.length).toBe(1);
-    expect(state.calls[0]).toMatchObject({
-      environmentId,
-      input: {
-        name: "free room",
-        orchestration: {
-          mode: "group_engine",
-          engineMode: "free_form",
-          moderatorInstanceId: null,
-          maxTurnsPerRound: 4,
-        },
       },
     });
   });

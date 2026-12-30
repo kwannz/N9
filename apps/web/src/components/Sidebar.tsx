@@ -3695,6 +3695,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
+      <SidebarFunctionCard />
       <SidebarBotCard />
       <SidebarContent
         ref={sidebarContentRef}
@@ -4479,7 +4480,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFunctionCard />
       <SidebarChromeFooter />
       {groupDialog ? (
         <SidebarGroupDialog

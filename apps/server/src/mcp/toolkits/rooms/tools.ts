@@ -51,7 +51,7 @@ const RoomAskTool = Tool.make("n9_room_ask", {
 const RoomTellTool = Tool.make("n9_room_tell", {
   ...shared,
   description:
-    "Hand work to another bot in this room so it owns the next step: a structured handoff (done, evidence, open questions, next step and an optional pin for the room board), without waiting for a reply. It wakes the target. Evidence may reference a committed file, an uncommitted workspace_file inside the bound project, a room message, a PR, a URL, or be an empty array for research/planning handoffs. For a progress note that hands nothing over use n9_room_post. Name the room and the target bot explicitly.",
+    "Hand work to another bot in this room so it owns the next step: a structured handoff (done, evidence, open questions, next step and an optional pin for the room board), without waiting for a reply. It wakes the target. Evidence is a file with a full commit, a room message, a PR or a URL; uncommitted changes do not count. For a progress note that hands nothing over use n9_room_post. Name the room and the target bot explicitly.",
   parameters: RoomTellInput,
 })
   .annotate(Tool.Title, "Hand off to a bot in the room")

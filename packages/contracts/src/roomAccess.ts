@@ -61,14 +61,12 @@ export const RoomOrchestrationPolicy = Schema.Union([
     mode: Schema.Literal("router"),
     replyPolicy: RoomReplyPolicy,
     handoffLimit: NonNegativeInt,
-    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     mode: Schema.Literal("group_engine"),
     engineMode: RoomGroupEngineMode,
     moderatorInstanceId: Schema.NullOr(RoomMemberInstanceId),
     maxTurnsPerRound: Schema.Int.check(Schema.isGreaterThan(0)),
-    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type RoomOrchestrationPolicy = typeof RoomOrchestrationPolicy.Type;

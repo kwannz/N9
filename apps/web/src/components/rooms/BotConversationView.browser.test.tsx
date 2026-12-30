@@ -52,28 +52,20 @@ vi.mock(import("../../state/query"), async () => {
           refresh: () => refresh((version) => version + 1),
         };
       }
-      return {
-        data: null,
-        dataUpdatedAt: 0,
-        error: null,
-        failure: null,
-        isPending: false,
-        isSuccess: false,
-        refresh: () => {},
-      };
+      return null;
     },
   } as never;
 });
 
-vi.mock(import("../../state/threads"), async (original) => {
-  const actual = await original<typeof import("../../state/threads")>();
-  return {
-    ...actual,
-    useEnvironmentThread: () => ({
-      data: Option.some({ messages: state.messages }),
-    }),
-  } as never;
-});
+vi.mock(
+  import("../../state/threads"),
+  () =>
+    ({
+      useEnvironmentThread: () => ({
+        data: Option.some({ messages: state.messages }),
+      }),
+    }) as never,
+);
 
 vi.mock(
   import("../../state/use-atom-command"),
