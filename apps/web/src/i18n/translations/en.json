@@ -9814,6 +9814,7 @@
   "fdf1e853ab05372b": "This Bot has been deleted. Restore it to send new messages.",
   "4fc630d6b2bf647f": "Restore",
   "d283c9861e0bef80": "Delete permanently",
+  "d762b44b9dfa697e": "Loading conversation…",
   "88fbe3be451ccb7c": "Send a message to start a standalone conversation with this Bot.",
   "653405e4ed498d9f": "Send",
   "a88a5f313dac798f": "Saved",
@@ -9842,13 +9843,15 @@
   "b3606a2129b720e9": "Describe this bot's role, tone, and working rules.",
   "4d10f1e1463e7ae2": "All bots reply",
   "531487e8f5f34a22": "Mentions only",
+  "4b4347a583a51a97": "Needs you",
+  "5a06944b3cd8eb05": "Stalled",
+  "e3b81518c461e175": "Crashed",
   "8a135e63b19b5636": "Settings",
   "066217798e6896ad": "Agent",
   "8257030da7a4ad4e": "Model",
   "9b3b7278cc412477": "Template version",
   "bf0ef8887a15d380": "Soul & persona",
   "6d49999f19231b80": "Reset",
-  "09cc0b4b5cb9b64b": "Memory",
   "bba2563b254829c8": "Session & lifecycle",
   "a7fb2da6ddae4530": "Rotate session",
   "86c54caa41c9988f": "Start a fresh standalone thread",
@@ -9901,7 +9904,6 @@
     ["name"],
     "? Its timeline and Context Hub data are removed permanently. Member threads remain as read-only archived records."
   ],
-  "4b4347a583a51a97": "Needs you",
   "43e6d5b948742ed5": "Group",
   "4eb9f15722252eaf": "Bot",
   "049f6c91ce9c384b": "Open group",
@@ -9916,11 +9918,33 @@
   "ce7f28ab3bc955b1": "All rooms",
   "15803be23a4fc975": "New bot",
   "f890146a188a88d1": "New group",
+  "b71743d57e4927d2": "Could not load bots",
+  "a0e5bc8dc7b2772e": "Could not load groups",
   "ffafa8d0226aa99e": "Could not load bots or groups",
   "cad024a65fd40460": "No matching bots or groups",
   "79f733459d35e434": "No bots or groups yet",
   "bff2dc11e4280cf7": "Resize bots and projects",
+  "e9476900a798567a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " member"],
+        "other": [["count"], " members"]
+      }
+    ]
+  ],
   "0592c3b61007932a": "Dismiss proposal",
+  "0ad531ed190b47ef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dismissed proposal"],
+        "other": [["count"], " dismissed proposals"]
+      }
+    ]
+  ],
   "5448ec6afe267f5f": "Loading group conversation…",
   "9e0e71048f2e77ca": "Archived",
   "7cda14a9e8aaefb0": "Stopped",
@@ -9930,6 +9954,7 @@
   "1b7c524fccf06537": "Needs you",
   "ada7b9a4d96959d2": "Thread",
   "f1e5c1be1ac92361": "Approve",
+  "e689af74c966195d": "Restore dismissed",
   "75dce4d8be3c28ea": ["From ", ["name"]],
   "9f6c523d5c8281ea": "In progress",
   "a9aa3cec035efa0b": "Planned",
@@ -9955,6 +9980,7 @@
   "8baf8bea22ea7642": "Approval required",
   "5845feb285bdf266": "No items match the current filter.",
   "f934884df328a97d": "Nothing waiting right now. Active asks, approvals, and work items appear here.",
+  "43c5fbd02c6f330a": "Show less",
   "2ad222b59ea764a4": "Filter items",
   "18cbbfcdac8c0c40": "Bot settings",
   "cbc8c349c33c0b8b": "More",
@@ -9963,7 +9989,6 @@
   "664b5c0abb459e25": "Group settings",
   "47b06e8357ad55b4": "Group members",
   "512c0fd8ae5f4b68": "Archived",
-  "86a54b5fcb1e78e9": [["count"], " members"],
   "c85644c8d8640aec": "Clear filter",
   "7a45f4d694c9e893": "Hide activity panel",
   "d58354968f85ac26": "Show activity panel",
@@ -9972,8 +9997,6 @@
   "40e87b26054f143d": "Close panel",
   "fdb07d6509f37d90": "Bot",
   "5e4ba6ce03a0548c": "Group",
-  "5a06944b3cd8eb05": "Stalled",
-  "e3b81518c461e175": "Crashed",
   "d2e6b7d28e9fe31f": "N9 Bots are off",
   "fd093b56fdbfe9a0": "Turn on N9 Bots in Labs to open N9 Bots from the command palette.",
   "96a93da2b0cbb58c": "Open Labs",
@@ -9984,6 +10007,12 @@
   "6b22e00a6ce2a886": "That Bot is not available.",
   "223fe9c104e60927": "Loading group…",
   "72c2235c86a2fd52": "That group is not available.",
+  "b4dfcfbb70c36e55": "now",
+  "2fb4d09698782f15": [["count"], "m"],
+  "d574e2beb4c9b59c": [["count"], "h"],
+  "1b88a1782ea39b62": [["count"], "d"],
+  "251b464f0f978160": [["count"], "mo"],
+  "081bf30db5596976": [["count"], "y"],
   "e8bd59f9c478b05f": [
     "Delete \"",
     ["name"],
@@ -11419,7 +11448,6 @@
   "565b650dec361f06": "No omitted pointers.",
   "8cc04e96ff928195": "Context controls",
   "b4410fc03e2aab41": "This connection cannot change thread context.",
-  "43c5fbd02c6f330a": "Show less",
   "28d123ab4d64cf98": [
     "Show ",
     {
@@ -16754,6 +16782,7 @@
   "5ce68b21e213b3ae": "Review in thread",
   "f5b10ff70104d5c9": "Open room",
   "17043b43784fd295": "Identity & Model",
+  "09cc0b4b5cb9b64b": "Memory",
   "43ae612a56df5861": "Rooms & Sessions",
   "7cdc418795f896ee": "Version & Danger Zone",
   "5661be98bd32e0cf": "Read-only connection: Bot settings cannot be changed here.",
@@ -23363,7 +23392,6 @@
   "0f8bf9c96f5dc5c4": [["count"], " active"],
   "30f8f507f5f5e6e8": ["Open room ", ["name"]],
   "ceb4fab9b4b0ae2e": "Bots and rooms",
-  "b71743d57e4927d2": "Could not load bots",
   "fead2da31d774527": "No bots yet",
   "f05f8990250a96a0": [
     "All bots (+",

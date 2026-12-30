@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -353,7 +353,13 @@ export function OrcaGroupPanelHeader(props: {
             ? gt`${{ count: props.needsYouCount }} need you`
             : props.workingCount > 0
               ? gt`${{ count: props.workingCount }} working`
-              : gt`${{ count: props.members.length }} members`;
+              : gt`${plural(
+                  { count: props.members.length },
+                  {
+                    one: part`${{ count: props.members.length }} member`,
+                    other: part`${{ count: props.members.length }} members`,
+                  },
+                )}`;
 
   return (
     <div className="sticky top-0 z-10 flex items-center gap-2.5 bg-background px-2 pt-1 pb-2 @max-[284px]:gap-1.5">
@@ -362,7 +368,12 @@ export function OrcaGroupPanelHeader(props: {
           aria-label={membersLabel}
           className="flex shrink-0 cursor-pointer items-center justify-center rounded-full p-0.5 outline-hidden ring-ring transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
         >
-          <OrcaGroupFaces members={props.members} fallbackName={props.name} slot={36} />
+          <OrcaGroupFaces
+            members={props.members}
+            fallbackName={props.name}
+            slot={36}
+            ringClassName="ring-background"
+          />
         </MenuTrigger>
         <MenuPopup align="start">
           <MenuGroupLabel>

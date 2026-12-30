@@ -19,7 +19,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { memo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -29,8 +29,7 @@ import { usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BotCreateDialog } from "../rooms/BotCreateDialog";
-import { CreateRoomDialog } from "../rooms/CreateRoomDialog";
+import { openBotCreateDialog } from "../rooms/botCreateDialogStore";
 import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { safeDecodeURIComponent } from "../sidebar/sidebarBotCards.logic";
@@ -51,10 +50,17 @@ import { OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
 import { OrcaBotsSidebarSplit } from "./OrcaBotsSidebarSplit";
 import {
   formatShortRelativeAge,
+  useLiveMinuteNow,
   type WorkbenchSidebarRowModel,
   type WorkbenchSidebarRowStatus,
 } from "./types";
 import { useOrcaSidebarData } from "./useOrcaWorkbenchData";
+
+const LazyCreateRoomDialog = lazy(() =>
+  import("../rooms/CreateRoomDialog").then((module) => ({
+    default: module.CreateRoomDialog,
+  })),
+);
 
 const EXPANDED_STORAGE_KEY = "n9code:orca-sidebar-bots-expanded";
 const ALWAYS_ALLOWED = Atom.make(true);
@@ -88,8 +94,9 @@ function OrcaBotsSidebarRowView(props: {
   readonly canDelete?: boolean | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { row } = props;
-  const age = formatShortRelativeAge(row.ageAt, props.now);
+  const age = formatShortRelativeAge(row.ageAt, props.now, m);
   const cornerClass = statusCornerClass(row.status);
   const statusText = statusBadgeLabel(row.status, gt);
 
@@ -98,13 +105,14 @@ function OrcaBotsSidebarRowView(props: {
       data-testid={`orca-sidebar-row-${row.key}`}
       data-bot-status={row.status}
       className={cn(
-        "group/bot-row relative flex min-w-0 items-center rounded-lg pr-1 pl-1.25 py-1.25 transition-colors",
+        "group/bot-row relative flex min-w-0 items-center rounded-lg py-1.25 pr-1 pl-1.25 transition-colors",
         props.isActive
           ? "bg-sidebar-row-active text-sidebar-foreground"
           : "text-sidebar-foreground hover:bg-sidebar-row-hover",
         row.status === "paused" && "opacity-65",
       )}
       onContextMenu={(event) => {
+        if (event.currentTarget.closest('[data-collapsible="icon"]') !== null) return;
         event.preventDefault();
         props.onMenuOpenChange(true);
       }}
@@ -120,14 +128,19 @@ function OrcaBotsSidebarRowView(props: {
                   : gt`Open group ${{ name: row.name }}`
               }
               aria-current={props.isActive ? "page" : undefined}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
               onClick={() => props.onOpen(row)}
             />
           }
         >
           <span className="relative flex shrink-0">
             {row.kind === "group" ? (
-              <OrcaGroupFaces members={row.memberAvatars ?? []} fallbackName={row.name} slot={32} />
+              <OrcaGroupFaces
+                members={row.memberAvatars ?? []}
+                fallbackName={row.name}
+                slot={32}
+                ringClassName="ring-sidebar"
+              />
             ) : (
               <OrcaBotAvatar id={row.id} name={row.name} avatar={row.avatar} />
             )}
@@ -179,6 +192,7 @@ function OrcaBotsSidebarRowView(props: {
                   members={row.memberAvatars ?? []}
                   fallbackName={row.name}
                   slot={32}
+                  ringClassName="ring-popover"
                 />
               ) : (
                 <OrcaBotAvatar id={row.id} name={row.name} avatar={row.avatar} />
@@ -283,14 +297,15 @@ export function OrcaBotsSidebarSectionView(props: {
   readonly canArchiveGroup?: boolean | undefined;
   readonly canDeleteBot?: boolean | undefined;
   readonly canDeleteGroup?: boolean | undefined;
+  readonly botsFailed?: boolean | undefined;
+  readonly roomsFailed?: boolean | undefined;
   readonly failed?: boolean | undefined;
   readonly now?: number | undefined;
 }) {
   const gt = useGT();
   const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
-  const [mountedNow] = useState(() => Date.now());
+  const now = useLiveMinuteNow(props.now);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const now = props.now ?? mountedNow;
   const normalizedQuery = props.searchQuery.trim().toLowerCase();
 
   const filteredRows = props.rows.filter((row) => {
@@ -306,6 +321,9 @@ export function OrcaBotsSidebarSectionView(props: {
 
   const attentionCount = props.rows.reduce((sum, row) => sum + row.needsYouCount, 0);
   const hasFilter = props.filter !== "all";
+  const anyFailed =
+    props.failed === true || props.botsFailed === true || props.roomsFailed === true;
+  const searchVisible = props.expanded && props.searchOpen;
 
   return (
     <section
@@ -318,7 +336,13 @@ export function OrcaBotsSidebarSectionView(props: {
           type="button"
           aria-expanded={props.expanded}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm py-0.5 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={props.onToggleExpanded}
+          onClick={() => {
+            if (props.expanded && props.searchOpen) {
+              props.onSearchOpenChange(false);
+              props.onSearchQueryChange("");
+            }
+            props.onToggleExpanded();
+          }}
         >
           <span className="truncate font-semibold text-xs text-sidebar-muted-foreground select-none">
             <T>Bots</T>
@@ -352,12 +376,12 @@ export function OrcaBotsSidebarSectionView(props: {
             label={gt`Search bots and groups`}
             render={
               <Button
-                variant={props.searchOpen ? "secondary" : "ghost"}
+                variant={searchVisible ? "secondary" : "ghost"}
                 size="icon-xs"
                 aria-label={gt`Search bots and groups`}
-                aria-pressed={props.searchOpen}
+                aria-pressed={searchVisible}
                 onClick={() => {
-                  const next = !props.searchOpen;
+                  const next = !searchVisible;
                   props.onSearchOpenChange(next);
                   if (!next) {
                     props.onSearchQueryChange("");
@@ -466,7 +490,7 @@ export function OrcaBotsSidebarSectionView(props: {
         </div>
       </div>
 
-      {props.expanded && props.searchOpen ? (
+      {searchVisible ? (
         <div
           data-bot-sidebar-search={filteredRows.length <= 1 ? "single-row" : "multiple-rows"}
           className="mb-1 flex shrink-0 items-center gap-1 px-1 group-data-[collapsible=icon]:hidden"
@@ -508,6 +532,20 @@ export function OrcaBotsSidebarSectionView(props: {
           !props.expanded && "hidden group-data-[collapsible=icon]:flex",
         )}
       >
+        {anyFailed && filteredRows.length > 0 ? (
+          <p
+            role="alert"
+            className="px-2 py-1 text-xs text-destructive group-data-[collapsible=icon]:hidden"
+          >
+            {props.botsFailed === true && props.roomsFailed !== true ? (
+              <T>Could not load bots</T>
+            ) : props.roomsFailed === true && props.botsFailed !== true ? (
+              <T>Could not load groups</T>
+            ) : (
+              <T>Could not load bots or groups</T>
+            )}
+          </p>
+        ) : null}
         {filteredRows.map((row) => (
           <OrcaBotsSidebarRowView
             key={row.key}
@@ -525,9 +563,21 @@ export function OrcaBotsSidebarSectionView(props: {
           />
         ))}
         {filteredRows.length === 0 ? (
-          <p className="px-2 py-1.5 text-xs text-sidebar-muted-foreground group-data-[collapsible=icon]:hidden">
-            {props.failed === true ? (
-              <T>Could not load bots or groups</T>
+          <p
+            role={anyFailed ? "alert" : undefined}
+            className={cn(
+              "px-2 py-1.5 text-xs group-data-[collapsible=icon]:hidden",
+              anyFailed ? "text-destructive" : "text-sidebar-muted-foreground",
+            )}
+          >
+            {anyFailed ? (
+              props.botsFailed === true && props.roomsFailed !== true ? (
+                <T>Could not load bots</T>
+              ) : props.roomsFailed === true && props.botsFailed !== true ? (
+                <T>Could not load groups</T>
+              ) : (
+                <T>Could not load bots or groups</T>
+              )
             ) : normalizedQuery.length > 0 || hasFilter ? (
               <T>No matching bots or groups</T>
             ) : (
@@ -550,7 +600,6 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [filter, setFilter] = useState<SidebarRowFilter>("all");
-  const [createBotOpen, setCreateBotOpen] = useState(false);
   const [createGroupOpen, setCreateGroupOpen] = useState(false);
 
   const activeRoute = useLocation({
@@ -662,7 +711,7 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
 
   return (
     <>
-      <OrcaBotsSidebarSplit collapsed={!expanded}>
+      <OrcaBotsSidebarSplit collapsed={!expanded} searchActive={expanded && searchOpen}>
         <OrcaBotsSidebarSectionView
           rows={rows}
           expanded={expanded}
@@ -674,13 +723,14 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
           onSearchQueryChange={setSearchQuery}
           filter={filter}
           onFilterChange={setFilter}
-          failed={botsFailed && roomsFailed}
+          botsFailed={botsFailed}
+          roomsFailed={roomsFailed}
           canCreateBot={canCreateBot}
           canCreateGroup={canCreateGroup}
           canArchiveGroup={canArchiveGroup}
           canDeleteBot={canDeleteBot}
           canDeleteGroup={canDeleteGroup}
-          onCreateBot={() => setCreateBotOpen(true)}
+          onCreateBot={() => openBotCreateDialog(props.environmentId)}
           onCreateGroup={() => setCreateGroupOpen(true)}
           onOpenAllBots={() => {
             leaveMobileSidebar();
@@ -706,26 +756,20 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
           onDeleteRow={(row) => void handleDeleteRow(row)}
         />
       </OrcaBotsSidebarSplit>
-      <BotCreateDialog
-        environmentId={props.environmentId}
-        open={createBotOpen}
-        onOpenChange={setCreateBotOpen}
-        onCreated={(bot) => {
-          setCreateBotOpen(false);
-          leaveMobileSidebar();
-          void navigate({ to: "/bots/$botId", params: { botId: bot.botId }, search });
-        }}
-      />
-      <CreateRoomDialog
-        environmentId={props.environmentId}
-        open={createGroupOpen}
-        onOpenChange={setCreateGroupOpen}
-        onCreated={(roomId) => {
-          setCreateGroupOpen(false);
-          leaveMobileSidebar();
-          void navigate({ to: "/rooms/$roomId", params: { roomId }, search });
-        }}
-      />
+      {createGroupOpen ? (
+        <Suspense fallback={null}>
+          <LazyCreateRoomDialog
+            environmentId={props.environmentId}
+            open
+            onOpenChange={setCreateGroupOpen}
+            onCreated={(roomId) => {
+              setCreateGroupOpen(false);
+              leaveMobileSidebar();
+              void navigate({ to: "/rooms/$roomId", params: { roomId }, search });
+            }}
+          />
+        </Suspense>
+      ) : null}
     </>
   );
 }

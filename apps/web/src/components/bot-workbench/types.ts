@@ -1,4 +1,8 @@
 import type { Bot, RoomId, RuntimeMode } from "@n9tools/contracts";
+import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
+
+import { m, type MessageResolver } from "../../i18n/messages";
 
 export type WorkbenchSelection =
   | { readonly kind: "bot"; readonly botId: string; readonly subview: "chat" | "settings" }
@@ -94,6 +98,8 @@ export interface WorkbenchNeedAsk {
   readonly detail: string;
   readonly code?: string | null;
   readonly itemNumber?: number | null;
+  /** Optional navigation/inspect action when clicking the row title (never executes approval). */
+  readonly onInspect?: () => void;
   readonly primaryAction?: {
     readonly actionKind: "open" | "approve";
     readonly onRun: () => void | Promise<void>;
@@ -139,6 +145,42 @@ export const WORKBENCH_ITEM_NO_FILTER: WorkbenchItemFilter = {
 export type WorkbenchItemGroups = Record<WorkbenchItemGroupId, WorkbenchItem[]>;
 
 const MS_PER_DAY = 24 * 60 * 60 * 1_000;
+const MINUTE_TICK_MS = 60_000;
+
+let sharedMinuteNow = Math.floor(Date.now() / MINUTE_TICK_MS) * MINUTE_TICK_MS;
+const minuteListeners = new Set<() => void>();
+let minuteInterval: ReturnType<typeof setInterval> | null = null;
+
+function subscribeMinuteNow(listener: () => void): () => void {
+  minuteListeners.add(listener);
+  if (minuteInterval === null) {
+    minuteInterval = setInterval(() => {
+      sharedMinuteNow = Date.now();
+      for (const notify of minuteListeners) notify();
+    }, MINUTE_TICK_MS);
+  }
+  return () => {
+    minuteListeners.delete(listener);
+    if (minuteListeners.size === 0 && minuteInterval !== null) {
+      clearInterval(minuteInterval);
+      minuteInterval = null;
+    }
+  };
+}
+
+function getMinuteNowSnapshot(): number {
+  return sharedMinuteNow;
+}
+
+/** Shared 60s clock so relative timestamps and stale thresholds advance on long-lived tabs. */
+export function useLiveMinuteNow(overrideNow?: number): number {
+  const liveNow = useSyncExternalStore(
+    subscribeMinuteNow,
+    getMinuteNowSnapshot,
+    getMinuteNowSnapshot,
+  );
+  return overrideNow ?? liveNow;
+}
 
 export function isWorkbenchItemFilterOn(filter: WorkbenchItemFilter): boolean {
   return filter.botIds !== null || filter.needsYou;
@@ -175,12 +217,19 @@ export function workbenchItemGroupOf(
 export function filterWorkbenchItems(
   items: readonly WorkbenchItem[],
   filter: WorkbenchItemFilter,
+  options?: { readonly staleDays?: number | null; readonly now?: number },
 ): WorkbenchItem[] {
-  return items.filter(
-    (item) =>
-      (filter.botIds === null || filter.botIds.includes(item.ownerBotId)) &&
-      (!filter.needsYou || item.status === "needs_you"),
-  );
+  const staleDays =
+    options?.staleDays === undefined ? WORKBENCH_ITEM_DEFAULT_STALE_DAYS : options.staleDays;
+  const now = options?.now;
+  return items.filter((item) => {
+    if (filter.botIds !== null && !filter.botIds.includes(item.ownerBotId)) return false;
+    if (!filter.needsYou) return true;
+    if (now !== undefined) {
+      return workbenchItemGroupOf(item, staleDays, now) === "needs_you";
+    }
+    return item.status === "needs_you";
+  });
 }
 
 export function groupWorkbenchItems(
@@ -246,19 +295,30 @@ export function sortWorkbenchSidebarRows(
     .map((entry) => entry.row);
 }
 
-export function formatShortRelativeAge(timestampMs: number | null, now: number): string | null {
+export function formatShortRelativeAge(
+  timestampMs: number | null,
+  now: number,
+  resolve: MessageResolver = m,
+): string | null {
   if (timestampMs === null || !Number.isFinite(timestampMs)) return null;
   const diffSec = Math.max(0, Math.floor((now - timestampMs) / 1_000));
-  if (diffSec < 60) return "now";
+  if (diffSec < 60)
+    return resolve(msg({ context: "compact relative time, less than a minute" })`now`);
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m`;
+  if (diffMin < 60)
+    return resolve(msg({ context: "compact relative minutes" })`${{ count: diffMin }}m`);
   const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h`;
+  if (diffHours < 24)
+    return resolve(msg({ context: "compact relative hours" })`${{ count: diffHours }}h`);
   const diffDays = Math.floor(diffHours / 24);
-  if (diffDays < 30) return `${diffDays}d`;
+  if (diffDays < 30)
+    return resolve(msg({ context: "compact relative days" })`${{ count: diffDays }}d`);
   const diffMonths = Math.floor(diffDays / 30);
-  if (diffMonths < 12) return `${diffMonths}mo`;
-  return `${Math.floor(diffMonths / 12)}y`;
+  if (diffMonths < 12)
+    return resolve(msg({ context: "compact relative months" })`${{ count: diffMonths }}mo`);
+  return resolve(
+    msg({ context: "compact relative years" })`${{ count: Math.floor(diffMonths / 12) }}y`,
+  );
 }
 
 export function resolveBotEffectivePersona(bot: Pick<Bot, "baseline" | "overrides">): string {

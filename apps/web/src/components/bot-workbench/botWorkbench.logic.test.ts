@@ -7,14 +7,19 @@ import {
   ProviderInstanceId,
   RoomId,
   RoomMemberId,
+  RuntimeRequestId,
   ThreadId,
   type Bot,
+  type OrchestrationV2ShellSnapshot,
   type RoomSummary,
   type RoomWorkLedger,
 } from "@n9tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { botAvatarToneClass } from "./OrcaBotAvatar";
+import { clampSidebarBotsHeight, computeMaxSidebarBotsHeight } from "./OrcaBotsSidebarSplit";
+import { clampWorkbenchRightWidth } from "./OrcaWorkbenchShell";
 import {
   filterWorkbenchItems,
   formatShortRelativeAge,
@@ -180,18 +185,62 @@ describe("bot-workbench pure logic", () => {
     expect(grouped.closed.map((i) => i.uid)).toEqual(["h", "g"]);
   });
 
-  it("filters items by needsYou and member botIds", () => {
+  it("filters items by needsYou (excluding snoozed/stale) and member botIds", () => {
     const items = [
-      makeItem({ uid: "1", ownerBotId: "bot:alpha", status: "needs_you" }),
-      makeItem({ uid: "2", ownerBotId: "bot:beta", status: "needs_you" }),
+      makeItem({
+        uid: "1",
+        ownerBotId: "bot:alpha",
+        status: "needs_you",
+        lastActivityAt: NOW - 1_000,
+      }),
+      makeItem({
+        uid: "2",
+        ownerBotId: "bot:beta",
+        status: "needs_you",
+        lastActivityAt: NOW - 1_000,
+      }),
       makeItem({ uid: "3", ownerBotId: "bot:alpha", status: "working" }),
+      makeItem({
+        uid: "4",
+        ownerBotId: "bot:alpha",
+        status: "needs_you",
+        snoozedUntil: NOW + DAY_MS,
+      }),
+      makeItem({
+        uid: "5",
+        ownerBotId: "bot:alpha",
+        status: "needs_you",
+        lastActivityAt: NOW - 10 * DAY_MS,
+      }),
     ];
     expect(
-      filterWorkbenchItems(items, { botIds: ["bot:alpha"], needsYou: true }).map((i) => i.uid),
+      filterWorkbenchItems(
+        items,
+        { botIds: ["bot:alpha"], needsYou: true },
+        { staleDays: 7, now: NOW },
+      ).map((i) => i.uid),
     ).toEqual(["1"]);
     expect(
       filterWorkbenchItems(items, { botIds: ["bot:beta"], needsYou: false }).map((i) => i.uid),
     ).toEqual(["2"]);
+  });
+
+  it("computes and clamps sidebar split height and right panel width against container floors", () => {
+    // 720px sidebar with 200px of fixed siblings reserves 120px for Projects -> max 400px.
+    const maxSplit = computeMaxSidebarBotsHeight({
+      parentHeight: 720,
+      fixedSiblingsHeight: 200,
+    });
+    expect(maxSplit).toBe(400);
+    expect(clampSidebarBotsHeight(-50, maxSplit)).toBe(88);
+    expect(clampSidebarBotsHeight(99999, maxSplit)).toBe(400);
+    expect(clampSidebarBotsHeight(Number.NaN, maxSplit)).toBe(88);
+
+    // 840px workbench leaves 320px for center -> right panel capped at 520px instead of 560px.
+    expect(clampWorkbenchRightWidth(560, 840)).toBe(520);
+    expect(clampWorkbenchRightWidth(560, 1200)).toBe(560);
+    expect(clampWorkbenchRightWidth(100, 1200)).toBe(220);
+    expect(clampWorkbenchRightWidth(Number.NaN, 1200)).toBe(340);
   });
 
   it("builds and sorts unified sidebar rows for active bots and groups", () => {
@@ -292,7 +341,8 @@ describe("bot-workbench pure logic", () => {
     expect(botAvatarToneClass("bot:alpha")).toBe(botAvatarToneClass("bot:alpha"));
   });
 
-  it("projects room proposals and work ledger items into Needs-you asks and Items", () => {
+  it("deduplicates threads with pendingRuntimeRequest and respects dismissedProposals", () => {
+    const threadId = ThreadId.make("thread:alpha");
     const summary = makeRoomSummary({
       id: "room:1",
       name: "Core",
@@ -342,28 +392,64 @@ describe("bot-workbench pure logic", () => {
       ],
     };
 
+    const threadWithApproval = {
+      id: threadId,
+      title: "Approve shell command",
+      status: "running",
+      activityRunStatus: "waiting",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("req:1"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW - 10_000),
+      },
+      createdAt: DateTime.makeUnsafe(NOW - 60_000),
+      updatedAt: DateTime.makeUnsafe(NOW - 10_000),
+    } as unknown as OrchestrationV2ShellSnapshot["threads"][number];
+
+    const snapshot = {
+      threads: [threadWithApproval],
+      archivedThreads: [],
+    } as unknown as OrchestrationV2ShellSnapshot;
+
     const groupProjected = projectGroupWorkbenchData({
       summary,
       ledger,
-      snapshot: null,
+      snapshot,
       now: NOW,
     });
-    expect(groupProjected.asks).toHaveLength(1);
-    expect(groupProjected.asks[0]?.kind).toBe("proposal");
+    expect(groupProjected.asks.map((a) => a.key)).toEqual([
+      "proposal:del:1",
+      `thread-req:${threadId}`,
+    ]);
+    // Thread waiting on pendingRuntimeRequest must NOT duplicate into items or inflate workingCount.
+    expect(groupProjected.workingCount).toBe(0);
     expect(groupProjected.items.map((item) => item.status)).toEqual([
       "needs_you",
       "waiting",
       "working",
     ]);
 
-    const bot = makeBot({ botId: "bot:alpha", name: "Alpha" });
+    const groupWithDismissed = projectGroupWorkbenchData({
+      summary,
+      ledger,
+      snapshot,
+      dismissedProposals: new Set(["del:1"]),
+      now: NOW,
+    });
+    expect(groupWithDismissed.asks.map((a) => a.key)).toEqual([`thread-req:${threadId}`]);
+
+    const bot = makeBot({ botId: "bot:alpha", name: "Alpha", standaloneThreadId: threadId });
     const botProjected = projectBotWorkbenchData({
       bot,
       rooms: [summary],
-      snapshot: null,
+      snapshot,
       now: NOW,
     });
-    expect(botProjected.asks).toHaveLength(1);
-    expect(botProjected.asks[0]?.detail).toBe("Ship release candidate?");
+    expect(botProjected.asks.map((a) => a.key)).toEqual([
+      `thread-req:${threadId}`,
+      "proposal:room:1:del:1",
+    ]);
+    expect(botProjected.workingCount).toBe(0);
+    expect(botProjected.items).toHaveLength(0);
   });
 });

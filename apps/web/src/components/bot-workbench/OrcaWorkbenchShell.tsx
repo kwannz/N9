@@ -16,13 +16,20 @@ import {
   Trash2Icon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 
 import { isElectron } from "~/env";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
-import { useObservedWidth } from "../../hooks/useObservedWidth";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { observeResize } from "../../lib/observeResize";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import { useEnvironmentQuery } from "../../state/query";
@@ -32,6 +39,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
 import { MemberSessionView } from "../rooms/MemberSessionView";
 import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
+import { useDismissedRoomProposals } from "../rooms/roomDismissedProposals";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
 import { MenuItem, MenuSeparator } from "../ui/menu";
@@ -52,6 +60,7 @@ import {
   WORKBENCH_ITEM_DEFAULT_STALE_DAYS,
   WORKBENCH_ITEM_NO_FILTER,
   resolveBotEffectiveAvatar,
+  useLiveMinuteNow,
   workbenchItemsNeedingOwner,
   type WorkbenchItemFilter,
   type WorkbenchItemLink,
@@ -69,13 +78,25 @@ const RIGHT_OPEN_STORAGE_KEY = "n9code:orca-workbench-right-open";
 const WORKBENCH_RIGHT_DEFAULT_WIDTH = 340;
 const WORKBENCH_RIGHT_MIN_WIDTH = 220;
 const WORKBENCH_RIGHT_MAX_WIDTH = 560;
+const WORKBENCH_CENTER_MIN_WIDTH = 320;
 const WORKBENCH_COMPACT_BREAKPOINT = 820;
+const DRAG_MOVE_THRESHOLD_PX = 2;
 const ALWAYS_ALLOWED = Atom.make(true);
 
-function clampRightWidth(width: number): number {
-  return Math.max(
-    WORKBENCH_RIGHT_MIN_WIDTH,
-    Math.min(WORKBENCH_RIGHT_MAX_WIDTH, Math.round(width)),
+export function clampWorkbenchRightWidth(width: number, containerWidth?: number): number {
+  const maxByContainer =
+    containerWidth !== undefined && Number.isFinite(containerWidth) && containerWidth > 0
+      ? Math.max(WORKBENCH_RIGHT_MIN_WIDTH, Math.floor(containerWidth - WORKBENCH_CENTER_MIN_WIDTH))
+      : WORKBENCH_RIGHT_MAX_WIDTH;
+  const upperBound = Math.min(WORKBENCH_RIGHT_MAX_WIDTH, maxByContainer);
+  if (!Number.isFinite(width)) return Math.min(WORKBENCH_RIGHT_DEFAULT_WIDTH, upperBound);
+  return Math.max(WORKBENCH_RIGHT_MIN_WIDTH, Math.min(upperBound, Math.round(width)));
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
   );
 }
 
@@ -84,37 +105,78 @@ export function OrcaWorkbenchShell(props: {
   readonly center: ReactNode;
   readonly rightPanel: ReactNode;
   readonly defaultRightOpen?: boolean;
+  /** Opens the compact drawer immediately when landing directly on Settings or Member settings. */
+  readonly initialCompactDrawerOpen?: boolean;
+  readonly drawerSyncKey?: string;
 }) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
-  const [rootRef, compact] = useObservedWidth<HTMLDivElement>(WORKBENCH_COMPACT_BREAKPOINT);
+  const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState<number>(1200);
+  const compact = containerWidth < WORKBENCH_COMPACT_BREAKPOINT;
+
   const [savedRightWidth, setSavedRightWidth] = useLocalStorage(
     RIGHT_WIDTH_STORAGE_KEY,
     WORKBENCH_RIGHT_DEFAULT_WIDTH,
-    Schema.Number,
+    Schema.Finite,
   );
   const [rightOpen, setRightOpen] = useLocalStorage(
     RIGHT_OPEN_STORAGE_KEY,
     props.defaultRightOpen ?? true,
     Schema.Boolean,
   );
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const syncKey = `${props.drawerSyncKey ?? "default"}:${props.initialCompactDrawerOpen === true ? "open" : "closed"}`;
+  const [drawerState, setDrawerState] = useState<{
+    readonly key: string;
+    readonly open: boolean;
+  }>(() => ({
+    key: syncKey,
+    open: props.initialCompactDrawerOpen === true,
+  }));
+  const drawerOpen =
+    drawerState.key === syncKey ? drawerState.open : props.initialCompactDrawerOpen === true;
+  const setDrawerOpen = (next: boolean) => {
+    setDrawerState({ key: syncKey, open: next });
+  };
+
+  const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const drawerPanelRef = useRef<HTMLElement | null>(null);
   const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
   const dragSessionRef = useRef<{
     readonly startX: number;
     readonly startWidth: number;
     latestWidth: number;
+    moved: boolean;
   } | null>(null);
 
   const isResizing = draggingWidth !== null;
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks right panel horizontal drag across the owner window and commits width on mouseup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- measures container width so right panel clamps to containerWidth - 320 and switches to compact drawer below 820px
+  useLayoutEffect(() => {
+    if (rootElement === null) return;
+    const apply = (width: number) => {
+      if (width <= 0) return;
+      const rounded = Math.round(width);
+      setContainerWidth((current) => (current === rounded ? current : rounded));
+    };
+    apply(rootElement.getBoundingClientRect().width);
+    return observeResize(rootElement, (entries) => {
+      const entry = entries[entries.length - 1];
+      if (entry !== undefined) apply(entry.contentRect.width);
+    });
+  }, [rootElement]);
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks right panel horizontal drag across the owner window and persists width only when dragged
   useEffect(() => {
     if (!isResizing) return;
     const onMouseMove = (event: globalThis.MouseEvent) => {
       const session = dragSessionRef.current;
       if (session === null) return;
-      const next = clampRightWidth(session.startWidth + (session.startX - event.clientX));
+      const deltaX = session.startX - event.clientX;
+      if (Math.abs(deltaX) >= DRAG_MOVE_THRESHOLD_PX) {
+        session.moved = true;
+      }
+      const next = clampWorkbenchRightWidth(session.startWidth + deltaX, containerWidth);
       session.latestWidth = next;
       setDraggingWidth(next);
     };
@@ -122,7 +184,7 @@ export function OrcaWorkbenchShell(props: {
       const session = dragSessionRef.current;
       dragSessionRef.current = null;
       setDraggingWidth(null);
-      if (session !== null) {
+      if (session !== null && session.moved) {
         setSavedRightWidth(session.latestWidth);
       }
     };
@@ -132,27 +194,73 @@ export function OrcaWorkbenchShell(props: {
       ownerWindow.removeEventListener("mousemove", onMouseMove);
       ownerWindow.removeEventListener("mouseup", onMouseUp);
     };
-  }, [isResizing, ownerWindow, setSavedRightWidth]);
+  }, [containerWidth, isResizing, ownerWindow, setSavedRightWidth]);
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- closes the compact right-panel drawer when pressing Escape
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the compact modal drawer on open, traps Tab, handles Escape outside inputs/composing, and restores focus on close
   useEffect(() => {
     if (!compact || !drawerOpen) return;
+    const panel = drawerPanelRef.current;
+    if (panel === null) return;
+    const doc = panel.ownerDocument;
+    const previousFocus = doc.activeElement;
+    panel.focus();
+
+    const focusableElements = () => [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key === "Escape") {
+        if (isEditableElement(event.target)) return;
         event.preventDefault();
-        setDrawerOpen(false);
+        setDrawerState({ key: syncKey, open: false });
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = doc.activeElement;
+      if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
+    // Register in bubble phase so inner panes (detail/settings) can consume Escape first.
     ownerWindow.addEventListener("keydown", onKeyDown);
-    return () => ownerWindow.removeEventListener("keydown", onKeyDown);
-  }, [compact, drawerOpen, ownerWindow]);
+    return () => {
+      ownerWindow.removeEventListener("keydown", onKeyDown);
+      if (
+        previousFocus !== null &&
+        isElementOfAnyWindow(previousFocus) &&
+        previousFocus.isConnected &&
+        "focus" in previousFocus &&
+        typeof previousFocus.focus === "function"
+      ) {
+        previousFocus.focus();
+      } else {
+        toggleButtonRef.current?.focus();
+      }
+    };
+  }, [compact, drawerOpen, ownerWindow, syncKey]);
 
-  const effectiveWidth = clampRightWidth(draggingWidth ?? savedRightWidth);
+  const effectiveWidth = clampWorkbenchRightWidth(draggingWidth ?? savedRightWidth, containerWidth);
   const panelShown = compact ? drawerOpen : rightOpen;
 
   const handleTogglePanel = () => {
     if (compact) {
-      setDrawerOpen((open) => !open);
+      setDrawerOpen(!drawerOpen);
     } else {
       setRightOpen(!rightOpen);
     }
@@ -171,6 +279,7 @@ export function OrcaWorkbenchShell(props: {
       startX: event.clientX,
       startWidth: effectiveWidth,
       latestWidth: effectiveWidth,
+      moved: false,
     };
     setDraggingWidth(effectiveWidth);
   };
@@ -181,15 +290,16 @@ export function OrcaWorkbenchShell(props: {
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
       <div
-        ref={rootRef}
+        ref={setRootElement}
         data-testid="orca-workbench-shell"
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <WorkspacePageHeader electron={isElectron} className="border-b border-border/60">
-          <span className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">
+          <h1 className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">
             {props.title}
-          </span>
+          </h1>
           <Button
+            ref={toggleButtonRef}
             size="icon-sm"
             variant="ghost"
             aria-label={panelShown ? gt`Hide activity panel` : gt`Show activity panel`}
@@ -205,9 +315,12 @@ export function OrcaWorkbenchShell(props: {
         </WorkspacePageHeader>
 
         <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col sm:min-w-[320px]">
+          <div
+            inert={compact && drawerOpen}
+            className="flex min-h-0 min-w-0 flex-1 flex-col sm:min-w-[320px]"
+          >
             {props.center}
-          </main>
+          </div>
 
           {!compact && rightOpen ? (
             <>
@@ -225,10 +338,14 @@ export function OrcaWorkbenchShell(props: {
                 onKeyDown={(event) => {
                   if (event.key === "ArrowLeft") {
                     event.preventDefault();
-                    setSavedRightWidth(clampRightWidth(effectiveWidth + 16));
+                    setSavedRightWidth(
+                      clampWorkbenchRightWidth(effectiveWidth + 16, containerWidth),
+                    );
                   } else if (event.key === "ArrowRight") {
                     event.preventDefault();
-                    setSavedRightWidth(clampRightWidth(effectiveWidth - 16));
+                    setSavedRightWidth(
+                      clampWorkbenchRightWidth(effectiveWidth - 16, containerWidth),
+                    );
                   }
                 }}
               />
@@ -249,11 +366,13 @@ export function OrcaWorkbenchShell(props: {
               onClick={() => setDrawerOpen(false)}
             >
               <aside
+                ref={drawerPanelRef}
                 role="dialog"
                 aria-modal="true"
                 aria-label={gt`Activity and items`}
+                tabIndex={-1}
                 data-testid="orca-workbench-right-drawer"
-                className="@container flex h-full w-[340px] max-w-[92%] flex-col overflow-hidden border-s border-border bg-background shadow-2xl"
+                className="@container flex h-full w-[340px] max-w-[92%] flex-col overflow-hidden border-s border-border bg-background shadow-2xl outline-none"
                 onClick={(event) => event.stopPropagation()}
               >
                 <div className="flex shrink-0 items-center justify-end border-b border-border/60 px-2 py-1">
@@ -325,6 +444,9 @@ function ConnectedBotWorkbench(props: {
   const gt = useGT();
   const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
+  const now = useLiveMinuteNow();
+  const { dismissed } = useDismissedRoomProposals();
+
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -332,9 +454,10 @@ function ConnectedBotWorkbench(props: {
     roomEnvironment.list({ environmentId: props.environmentId, input: {} }),
   );
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
-  const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
-  const rotateSession = useAtomCommand(botEnvironment.rotateSession, { reportFailure: false });
-  const removeBot = useAtomCommand(botEnvironment.remove, { reportFailure: false });
+  // Keep global failure reporting enabled on commands without a dedicated inline error surface.
+  const acceptPending = useAtomCommand(roomEnvironment.acceptPending);
+  const rotateSession = useAtomCommand(botEnvironment.rotateSession);
+  const removeBot = useAtomCommand(botEnvironment.remove);
 
   const canRotate = useAtomValue(
     botEnvironment.rotateSession.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
@@ -343,7 +466,6 @@ function ConnectedBotWorkbench(props: {
     botEnvironment.remove.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
 
-  const [mountedNow] = useState(() => Date.now());
   const scopeKey = `${props.environmentId}:${props.botId}:${props.initialRightView}`;
   const [panelState, setPanelState] = useState<{
     readonly scope: string;
@@ -379,6 +501,18 @@ function ConnectedBotWorkbench(props: {
       ...patch,
       scope: scopeKey,
     });
+  };
+
+  const handleCloseSettings = () => {
+    if (props.initialRightView === "settings") {
+      void navigate({
+        to: "/bots/$botId",
+        params: { botId: props.botId },
+        search: { env: props.environmentId },
+      });
+      return;
+    }
+    updatePanel({ mode: "items" });
   };
 
   const bot = botQuery.data;
@@ -435,6 +569,14 @@ function ConnectedBotWorkbench(props: {
     });
   };
 
+  const openRoom = (roomId: RoomId) => {
+    void navigate({
+      to: "/rooms/$roomId",
+      params: { roomId },
+      search: { env: props.environmentId },
+    });
+  };
+
   const handleOpenLink = (link: WorkbenchItemLink) => {
     if (link.kind === "thread") {
       openThread(link.ref as ThreadId);
@@ -447,14 +589,19 @@ function ConnectedBotWorkbench(props: {
     bot,
     rooms,
     snapshot,
+    dismissedProposals: dismissed,
     onOpenThread: openThread,
+    onOpenRoom: openRoom,
     onApproveProposal: async (roomId, deliveryId) => {
-      await acceptPending({
+      const result = await acceptPending({
         environmentId: props.environmentId,
         input: { roomId, deliveryId: MessageId.make(deliveryId) },
       });
-      roomsQuery.refresh();
+      if (result._tag === "Success") {
+        roomsQuery.refresh();
+      }
     },
+    now,
   });
 
   const selectedItem =
@@ -464,7 +611,7 @@ function ConnectedBotWorkbench(props: {
 
   const needsYouCount =
     projected.asks.length +
-    workbenchItemsNeedingOwner(projected.items, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, mountedNow);
+    workbenchItemsNeedingOwner(projected.items, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, now);
 
   const handleSoftDelete = async () => {
     if (!canRemove) return;
@@ -491,8 +638,10 @@ function ConnectedBotWorkbench(props: {
         environmentId={props.environmentId}
         bot={bot}
         activeRoomCount={activeRoomCount}
-        onBack={() => updatePanel({ mode: "items" })}
+        onBack={handleCloseSettings}
+        onSoftDeleted={() => roomsQuery.refresh()}
         onDeletedHard={() => {
+          roomsQuery.refresh();
           void navigate({
             to: "/bots",
             search: { env: props.environmentId },
@@ -554,6 +703,7 @@ function ConnectedBotWorkbench(props: {
         />
         <div className="mt-2 flex flex-col gap-3.5">
           <OrcaItemsList
+            scopeKey={scopeKey}
             asks={projected.asks}
             items={projected.items}
             filter={current.filter}
@@ -567,11 +717,15 @@ function ConnectedBotWorkbench(props: {
     <OrcaWorkbenchShell
       title={bot.name}
       defaultRightOpen
+      initialCompactDrawerOpen={props.initialRightView === "settings"}
+      drawerSyncKey={scopeKey}
       center={
         <OrcaBotChatPane
+          key={`${props.environmentId}:${bot.botId}`}
           environmentId={props.environmentId}
           bot={bot}
           onDeletedHard={() => {
+            roomsQuery.refresh();
             void navigate({
               to: "/bots",
               search: { env: props.environmentId },
@@ -590,11 +744,14 @@ function ConnectedGroupWorkbench(props: {
   readonly roomId: RoomId;
   readonly memberId: string | undefined;
   readonly threadId: string | undefined;
+  readonly memberSettingsId: string | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
+  const now = useLiveMinuteNow();
+  const { dismissed } = useDismissedRoomProposals();
 
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
@@ -609,12 +766,13 @@ function ConnectedGroupWorkbench(props: {
   const ledger = useOrcaGroupContextLedger(props.environmentId, props.roomId);
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
 
-  const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
-  const stopRoom = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
-  const resumeRoom = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
-  const archiveRoom = useAtomCommand(roomEnvironment.archive, { reportFailure: false });
-  const unarchiveRoom = useAtomCommand(roomEnvironment.unarchive, { reportFailure: false });
-  const deleteRoom = useAtomCommand(roomEnvironment.delete, { reportFailure: false });
+  // Keep global failure reporting enabled on commands without a dedicated inline error surface.
+  const acceptPending = useAtomCommand(roomEnvironment.acceptPending);
+  const stopRoom = useAtomCommand(roomEnvironment.stop);
+  const resumeRoom = useAtomCommand(roomEnvironment.resume);
+  const archiveRoom = useAtomCommand(roomEnvironment.archive);
+  const unarchiveRoom = useAtomCommand(roomEnvironment.unarchive);
+  const deleteRoom = useAtomCommand(roomEnvironment.delete);
 
   const canOperate = useAtomValue(
     roomEnvironment.postMessage.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
@@ -632,9 +790,10 @@ function ConnectedGroupWorkbench(props: {
     roomEnvironment.delete.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
 
-  const [mountedNow] = useState(() => Date.now());
+  const initialMode: "items" | "settings" =
+    props.memberSettingsId !== undefined ? "settings" : "items";
   const [addMemberOpen, setAddMemberOpen] = useState(false);
-  const scopeKey = `${props.environmentId}:${props.roomId}`;
+  const scopeKey = `${props.environmentId}:${props.roomId}:${props.memberSettingsId ?? ""}`;
   const [panelState, setPanelState] = useState<{
     readonly scope: string;
     readonly mode: "items" | "settings";
@@ -642,7 +801,7 @@ function ConnectedGroupWorkbench(props: {
     readonly filter: WorkbenchItemFilter;
   }>(() => ({
     scope: scopeKey,
-    mode: "items",
+    mode: initialMode,
     selectedItemUid: null,
     filter: WORKBENCH_ITEM_NO_FILTER,
   }));
@@ -652,7 +811,7 @@ function ConnectedGroupWorkbench(props: {
       ? panelState
       : {
           scope: scopeKey,
-          mode: "items" as const,
+          mode: initialMode,
           selectedItemUid: null,
           filter: WORKBENCH_ITEM_NO_FILTER,
         };
@@ -665,6 +824,19 @@ function ConnectedGroupWorkbench(props: {
     }>,
   ) => {
     setPanelState({ ...current, ...patch, scope: scopeKey });
+  };
+
+  const handleCloseGroupSettings = () => {
+    if (props.memberSettingsId !== undefined) {
+      void navigate({
+        to: "/rooms/$roomId",
+        params: { roomId: props.roomId },
+        search: { env: props.environmentId },
+        replace: true,
+      });
+      return;
+    }
+    updatePanel({ mode: "items" });
   };
 
   const summary = summaryQuery.data;
@@ -725,14 +897,18 @@ function ConnectedGroupWorkbench(props: {
     summary,
     ledger,
     snapshot,
+    dismissedProposals: dismissed,
     onOpenThread: openThread,
     onApproveProposal: async (deliveryId) => {
-      await acceptPending({
+      const result = await acceptPending({
         environmentId: props.environmentId,
         input: { roomId: props.roomId, deliveryId: MessageId.make(deliveryId) },
       });
-      summaryQuery.refresh();
+      if (result._tag === "Success") {
+        summaryQuery.refresh();
+      }
     },
+    now,
   });
 
   const headerMembers: OrcaGroupHeaderMember[] = members.map((member) => {
@@ -774,7 +950,7 @@ function ConnectedGroupWorkbench(props: {
 
   const needsYouCount =
     projected.asks.length +
-    workbenchItemsNeedingOwner(projected.items, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, mountedNow);
+    workbenchItemsNeedingOwner(projected.items, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, now);
 
   const handleTogglePause = async () => {
     if (!canOperate || archived) return;
@@ -843,11 +1019,12 @@ function ConnectedGroupWorkbench(props: {
     current.mode === "settings" ? (
       <OrcaGroupSettingsPanel
         summary={summary}
+        highlightMemberId={props.memberSettingsId}
         canOperate={canOperate}
         canAddMember={canInstantiate}
         canArchive={archived ? canUnarchive : canArchive}
         canDelete={canDelete}
-        onBack={() => updatePanel({ mode: "items" })}
+        onBack={handleCloseGroupSettings}
         onAddMember={() => setAddMemberOpen(true)}
         onOpenMember={handleSelectMember}
         onTogglePause={() => void handleTogglePause()}
@@ -932,6 +1109,7 @@ function ConnectedGroupWorkbench(props: {
         />
         <div className="mt-2 flex flex-col gap-3.5">
           <OrcaItemsList
+            scopeKey={scopeKey}
             asks={projected.asks}
             items={projected.items}
             filter={current.filter}
@@ -947,9 +1125,12 @@ function ConnectedGroupWorkbench(props: {
       <OrcaWorkbenchShell
         title={summary.room.name}
         defaultRightOpen
+        initialCompactDrawerOpen={props.memberSettingsId !== undefined}
+        drawerSyncKey={scopeKey}
         center={
           props.memberId !== undefined ? (
             <MemberSessionView
+              key={`${props.environmentId}:${props.roomId}:${props.memberId}`}
               environmentId={props.environmentId}
               roomId={props.roomId}
               memberId={props.memberId}
@@ -958,6 +1139,7 @@ function ConnectedGroupWorkbench(props: {
             />
           ) : (
             <OrcaGroupChatPane
+              key={`${props.environmentId}:${props.roomId}`}
               environmentId={props.environmentId}
               roomId={props.roomId}
               summary={summary}
@@ -1018,6 +1200,7 @@ export function OrcaGroupWorkbenchRoutePage() {
       roomId={RoomId.make(params.roomId)}
       memberId={search.member}
       threadId={search.thread}
+      memberSettingsId={search.memberSettings}
     />
   );
 }

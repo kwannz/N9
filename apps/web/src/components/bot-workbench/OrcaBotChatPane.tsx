@@ -1,6 +1,7 @@
 import type { Bot, EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
@@ -11,6 +12,7 @@ import { ComposerHandleContext } from "../../composerHandleContext";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
+import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import ChatView from "../ChatView";
@@ -24,16 +26,21 @@ import { resolveBotEffectiveAvatar, resolveBotEffectivePersona } from "./types";
 
 const ALWAYS_ALLOWED = Atom.make(true);
 
-interface FirstMessageState {
+interface BotChatLocalState {
   readonly draft: string;
   readonly sending: boolean;
+  readonly lifecycleBusy: boolean;
   readonly error: string | null;
+  /** Thread ID returned by bots.sendMessage before bots.get finishes refreshing. */
+  readonly pendingThreadId: ThreadId | null;
 }
 
-const EMPTY_STATE: FirstMessageState = {
+const EMPTY_STATE: BotChatLocalState = {
   draft: "",
   sending: false,
+  lifecycleBusy: false,
   error: null,
+  pendingThreadId: null,
 };
 
 export function OrcaBotChatPane(props: {
@@ -64,91 +71,126 @@ export function OrcaBotChatPane(props: {
   const scopeKey = `${props.environmentId}\u0000${bot.botId}`;
   const [stored, setStored] = useState<{
     readonly scope: string;
-    readonly state: FirstMessageState;
+    readonly state: BotChatLocalState;
   }>(() => ({ scope: scopeKey, state: EMPTY_STATE }));
-  const [lifecycleBusy, setLifecycleBusy] = useState(false);
   const local = stored.scope === scopeKey ? stored.state : EMPTY_STATE;
   const activeScopeRef = useRef(scopeKey);
+  const inFlightSendScopeRef = useRef<string | null>(null);
+  const inFlightLifecycleScopeRef = useRef<string | null>(null);
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores late async send completions after switching bots
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks current bot scope so late async completions from another bot are ignored
   useEffect(() => {
     activeScopeRef.current = scopeKey;
   }, [scopeKey]);
 
-  const updateLocal = (patch: Partial<FirstMessageState>) => {
+  const updateLocal = (patch: Partial<BotChatLocalState>) => {
     setStored((current) => {
       const base = current.scope === scopeKey ? current.state : EMPTY_STATE;
       return { scope: scopeKey, state: { ...base, ...patch } };
     });
   };
 
+  const activeThreadId = (bot.standaloneThreadId ?? local.pendingThreadId) as ThreadId | null;
+  const threadState = useEnvironmentThread(props.environmentId, activeThreadId);
+  const threadHydrated = Option.isSome(threadState.data);
+  const threadLoadError = Option.getOrNull(threadState.error);
+
   const handleFirstSend = async () => {
     const text = local.draft.trim();
-    if (text.length === 0 || local.sending || !canSend || isDeleted) return;
+    if (
+      text.length === 0 ||
+      local.sending ||
+      inFlightSendScopeRef.current === scopeKey ||
+      !canSend ||
+      isDeleted
+    ) {
+      return;
+    }
     const submitScope = scopeKey;
+    inFlightSendScopeRef.current = submitScope;
     updateLocal({ sending: true, error: null });
     const result = await sendMessage({
       environmentId: props.environmentId,
       input: { botId: bot.botId, text },
     });
+    if (inFlightSendScopeRef.current === submitScope) {
+      inFlightSendScopeRef.current = null;
+    }
     if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
       updateLocal({ sending: false, error: failure });
       return;
     }
-    updateLocal({ sending: false, draft: "" });
+    const createdThreadId = result._tag === "Success" ? result.value.threadId : null;
+    updateLocal({
+      sending: false,
+      draft: "",
+      pendingThreadId: createdThreadId,
+    });
   };
 
   const handleRestore = async () => {
-    if (!canRestore || lifecycleBusy) return;
-    setLifecycleBusy(true);
-    updateLocal({ error: null });
+    if (!canRestore || local.lifecycleBusy || inFlightLifecycleScopeRef.current === scopeKey) {
+      return;
+    }
+    const submitScope = scopeKey;
+    inFlightLifecycleScopeRef.current = submitScope;
+    updateLocal({ lifecycleBusy: true, error: null });
     const result = await restoreBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId },
     });
-    setLifecycleBusy(false);
+    if (inFlightLifecycleScopeRef.current === submitScope) {
+      inFlightLifecycleScopeRef.current = null;
+    }
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) updateLocal({ error: failure });
+    updateLocal({ lifecycleBusy: false, error: failure });
   };
 
   const handleHardDelete = async () => {
-    if (!canRemove || lifecycleBusy) return;
+    if (!canRemove || local.lifecycleBusy || inFlightLifecycleScopeRef.current === scopeKey) {
+      return;
+    }
+    const submitScope = scopeKey;
     const confirmed = await (requestConfirmDialog(
       gt`Permanently delete ${{ name: bot.name }}? Its shared memory and settings will be removed for good and cannot be restored.`,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setLifecycleBusy(true);
-    updateLocal({ error: null });
+    if (!confirmed || activeScopeRef.current !== submitScope) return;
+    inFlightLifecycleScopeRef.current = submitScope;
+    updateLocal({ lifecycleBusy: true, error: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "hard" },
     });
-    setLifecycleBusy(false);
+    if (inFlightLifecycleScopeRef.current === submitScope) {
+      inFlightLifecycleScopeRef.current = null;
+    }
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      updateLocal({ error: failure });
+      updateLocal({ lifecycleBusy: false, error: failure });
       return;
     }
+    updateLocal({ lifecycleBusy: false, error: null });
     props.onDeletedHard();
   };
 
-  const standaloneThreadId = bot.standaloneThreadId as ThreadId | null;
   const openFullThread = () => {
-    if (standaloneThreadId === null) return;
+    if (activeThreadId === null) return;
     void navigate({
       to: "/$environmentId/$threadId",
-      params: { environmentId: props.environmentId, threadId: standaloneThreadId },
+      params: { environmentId: props.environmentId, threadId: activeThreadId },
     });
   };
   const embeddedPanel: SideChatParentPanel | undefined =
-    standaloneThreadId === null
+    activeThreadId === null
       ? undefined
       : {
-          hostRef: scopeThreadRef(props.environmentId, standaloneThreadId),
+          hostRef: scopeThreadRef(props.environmentId, activeThreadId),
           openToolDiff: openFullThread,
           runShellCommand: openFullThread,
         };
@@ -173,7 +215,7 @@ export function OrcaBotChatPane(props: {
           <div className="flex items-center gap-1.5">
             <Button
               size="compact"
-              disabled={!canRestore || lifecycleBusy}
+              disabled={!canRestore || local.lifecycleBusy}
               onClick={() => void handleRestore()}
             >
               <ArchiveRestoreIcon aria-hidden="true" />
@@ -182,7 +224,7 @@ export function OrcaBotChatPane(props: {
             <Button
               size="compact"
               variant="destructive-outline"
-              disabled={!canRemove || lifecycleBusy}
+              disabled={!canRemove || local.lifecycleBusy}
               onClick={() => void handleHardDelete()}
             >
               <Trash2Icon aria-hidden="true" />
@@ -192,21 +234,49 @@ export function OrcaBotChatPane(props: {
         </div>
       ) : null}
 
-      {standaloneThreadId !== null ? (
-        <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <BackgroundThreadContext value>
-            <ComposerHandleContext value={null}>
-              <ChatView
-                environmentId={props.environmentId}
-                threadId={standaloneThreadId}
-                routeKind="server"
-                embedded={embeddedPanel}
-                reserveTitleBarControlInset={false}
-                composerDisabledReason={disabledReason}
-              />
-            </ComposerHandleContext>
-          </BackgroundThreadContext>
+      {local.error === null ? null : (
+        <div
+          role="alert"
+          data-testid="bot-chat-error-banner"
+          className="border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive"
+        >
+          {local.error}
         </div>
+      )}
+
+      {activeThreadId !== null ? (
+        threadHydrated ? (
+          <div data-side-chat-pane className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <BackgroundThreadContext value>
+              <ComposerHandleContext value={null}>
+                <ChatView
+                  key={`${props.environmentId}:${activeThreadId}`}
+                  environmentId={props.environmentId}
+                  threadId={activeThreadId}
+                  routeKind="server"
+                  embedded={embeddedPanel}
+                  reserveTitleBarControlInset={false}
+                  composerDisabledReason={disabledReason}
+                />
+              </ComposerHandleContext>
+            </BackgroundThreadContext>
+          </div>
+        ) : (
+          <div
+            data-testid="bot-chat-hydrating"
+            className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center"
+          >
+            {threadLoadError !== null ? (
+              <p role="alert" className="max-w-sm text-destructive text-sm">
+                {String(threadLoadError)}
+              </p>
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                <T>Loading conversation…</T>
+              </p>
+            )}
+          </div>
+        )
       ) : (
         <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-4 py-6">
           <div className="mx-auto my-auto flex w-full max-w-[var(--chat-content-max-width)] flex-col items-center gap-3 text-center">
@@ -227,11 +297,6 @@ export function OrcaBotChatPane(props: {
           </div>
 
           <div className="mx-auto flex w-full max-w-[var(--chat-content-max-width)] flex-col gap-2 pt-4">
-            {local.error === null ? null : (
-              <p role="alert" className="text-xs text-destructive">
-                {local.error}
-              </p>
-            )}
             <div className="flex min-w-0 items-end gap-2">
               <Textarea
                 className="min-w-0 flex-1"

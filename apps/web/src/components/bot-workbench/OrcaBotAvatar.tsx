@@ -104,10 +104,12 @@ export function OrcaGroupFaces(props: {
   readonly members: readonly WorkbenchSidebarMemberFace[];
   readonly fallbackName: string;
   readonly slot?: number;
+  readonly ringClassName?: string;
   readonly className?: string;
 }) {
   const slot = props.slot ?? 32;
   const scale = slot / 32;
+  const ringClass = props.ringClassName ?? "ring-sidebar";
   if (props.members.length === 0) {
     return (
       <OrcaBotAvatar
@@ -138,7 +140,7 @@ export function OrcaGroupFaces(props: {
             id={member.id}
             name={member.name}
             avatar={member.avatar}
-            className="absolute rounded-full ring-2 ring-sidebar"
+            className={cn("absolute rounded-full ring-2", ringClass)}
             style={{
               left: box.x * scale,
               top: box.y * scale,
@@ -151,7 +153,10 @@ export function OrcaGroupFaces(props: {
       })}
       {hasOverflow ? (
         <span
-          className="absolute inline-flex items-center justify-center rounded-full border border-border/60 bg-muted font-medium text-muted-foreground ring-2 ring-sidebar select-none"
+          className={cn(
+            "absolute inline-flex items-center justify-center rounded-full border border-border/60 bg-muted font-medium text-muted-foreground ring-2 select-none",
+            ringClass,
+          )}
           style={{
             left: layout[2]!.x * scale,
             top: layout[2]!.y * scale,

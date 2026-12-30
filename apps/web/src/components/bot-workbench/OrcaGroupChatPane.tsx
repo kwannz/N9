@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ShellSnapshot,
   type RoomId,
   type RoomMember,
+  type RoomMessageAuthor,
   type RoomSummary,
   type RoomTimeline,
   type RoomTimelineItem,
@@ -20,12 +21,13 @@ import {
 } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react";
+import { part, plural, T, useGT } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
   PlayIcon,
   PlusIcon,
+  RotateCcwIcon,
   ShieldIcon,
   SquareIcon,
   XIcon,
@@ -86,16 +88,30 @@ function memberLiveStatus(
   return "idle";
 }
 
-function authorMemberId(author: {
-  readonly kind: string;
-  readonly name: string;
-  readonly botId?: string | undefined;
-  readonly instanceId?: string | undefined;
-}): string {
+function authorMemberId(author: RoomMessageAuthor): string {
   if (author.kind === "bot") {
-    return author.instanceId ?? author.botId ?? author.name;
+    if ("instanceId" in author && author.instanceId !== undefined) return author.instanceId;
+    if (author.botId !== undefined) return author.botId;
   }
   return author.name;
+}
+
+function resolveAuthorMember(
+  author: RoomMessageAuthor,
+  members: readonly RoomMember[],
+): RoomMember | undefined {
+  if (author.kind !== "bot") return undefined;
+  if ("instanceId" in author && author.instanceId !== undefined) {
+    const byInstance = members.find((member) => member.instanceId === author.instanceId);
+    if (byInstance !== undefined) return byInstance;
+  }
+  if (author.botId !== undefined) {
+    const byBotId = members.find(
+      (member) => member.sourceBotId === author.botId || member.botId === author.botId,
+    );
+    if (byBotId !== undefined) return byBotId;
+  }
+  return members.find((member) => member.name === author.name);
 }
 
 export function OrcaGroupChatPane(props: {
@@ -128,7 +144,7 @@ export function OrcaGroupChatPane(props: {
     roomEnvironment.instantiateMember.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
 
-  const { dismissed, dismiss } = useDismissedRoomProposals();
+  const { dismissed, dismiss, restore } = useDismissedRoomProposals();
   const [optimisticPosts, setOptimisticPosts] = useState<readonly OptimisticRoomMessage[]>([]);
   const [acceptedProposals, setAcceptedProposals] = useState<ReadonlySet<string>>(() => new Set());
   const [actionError, setActionError] = useState<string | null>(null);
@@ -267,11 +283,15 @@ export function OrcaGroupChatPane(props: {
   const replyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
 
-  const visibleProposals = displayItems.filter(
-    (item) =>
-      item.type === "proposal" &&
-      !dismissed.has(item.delivery.deliveryId) &&
-      !acceptedProposals.has(item.delivery.deliveryId),
+  const activeProposalItems = displayItems.filter(
+    (item): item is RoomTimelineItem & { readonly type: "proposal" } =>
+      item.type === "proposal" && !acceptedProposals.has(item.delivery.deliveryId),
+  );
+  const visibleProposals = activeProposalItems.filter(
+    (item) => !dismissed.has(item.delivery.deliveryId),
+  );
+  const dismissedProposals = activeProposalItems.filter((item) =>
+    dismissed.has(item.delivery.deliveryId),
   );
   const transcriptItems = displayItems.filter((item) => item.type !== "proposal");
 
@@ -359,7 +379,6 @@ export function OrcaGroupChatPane(props: {
     );
   };
 
-  const memberByName = new Map(members.map((member) => [member.name, member]));
   const workingMembers = botMembers.filter((member) => {
     const status = memberLiveStatus(member, snapshot);
     return status === "working" || status === "attention";
@@ -367,9 +386,8 @@ export function OrcaGroupChatPane(props: {
 
   return (
     <div data-testid="orca-group-chat-pane" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="truncate font-semibold text-sm text-foreground">{room.name}</h1>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {archived ? (
             <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-3xs font-medium text-muted-foreground">
               <T>Archived</T>
@@ -383,7 +401,17 @@ export function OrcaGroupChatPane(props: {
               <span className="size-1.5 rounded-full bg-agent-working" aria-hidden="true" />
               {gt`${{ count: workingMembers.length }} working`}
             </span>
-          ) : null}
+          ) : (
+            <span className="truncate">
+              {gt`${plural(
+                { count: botMembers.length },
+                {
+                  one: part`${{ count: botMembers.length }} member`,
+                  other: part`${{ count: botMembers.length }} members`,
+                },
+              )}`}
+            </span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {!archived && !legacyRoom ? (
@@ -505,7 +533,7 @@ export function OrcaGroupChatPane(props: {
               }
 
               if (item.type === "message") {
-                const member = memberByName.get(item.author.name);
+                const member = resolveAuthorMember(item.author, members);
                 const liveStatus =
                   member === undefined ? "idle" : memberLiveStatus(member, snapshot);
                 const openable = item.openable !== false && roomThreadOpenable(item.threadId, room);
@@ -572,13 +600,12 @@ export function OrcaGroupChatPane(props: {
         </div>
       </div>
 
-      {visibleProposals.length > 0 ? (
+      {visibleProposals.length > 0 || dismissedProposals.length > 0 ? (
         <div
           data-testid="orca-group-approval-dock"
           className="mx-auto mb-1 flex w-full max-w-[var(--chat-content-max-width)] shrink-0 flex-col gap-1.5 px-4"
         >
           {visibleProposals.map((item) => {
-            if (item.type !== "proposal") return null;
             const targetName =
               members.find((m) => m.memberId === item.delivery.targetMemberId)?.name ??
               item.delivery.targetMemberId;
@@ -624,6 +651,34 @@ export function OrcaGroupChatPane(props: {
               </div>
             );
           })}
+          {dismissedProposals.length > 0 ? (
+            <div
+              data-testid="orca-dismissed-proposals-bar"
+              className="flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.03] px-3 py-1.5 text-xs text-muted-foreground"
+            >
+              <span>
+                {gt`${plural(
+                  { count: dismissedProposals.length },
+                  {
+                    one: part`${{ count: dismissedProposals.length }} dismissed proposal`,
+                    other: part`${{ count: dismissedProposals.length }} dismissed proposals`,
+                  },
+                )}`}
+              </span>
+              <Button
+                size="micro"
+                variant="ghost"
+                onClick={() => {
+                  for (const item of dismissedProposals) {
+                    restore(item.delivery.deliveryId);
+                  }
+                }}
+              >
+                <RotateCcwIcon aria-hidden="true" />
+                <T>Restore dismissed</T>
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

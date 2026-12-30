@@ -1,9 +1,18 @@
+import {
+  BotId,
+  ProjectId,
+  RoomId,
+  RoomMemberId,
+  ThreadId,
+  type RoomSummary,
+} from "@n9tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { SidebarProvider } from "../ui/sidebar";
+import { OrcaGroupSettingsPanel } from "./OrcaBotSettingsPanel";
 import { OrcaBotsSidebarSectionView } from "./OrcaBotsSidebarSection";
 import { OrcaItemDetailPane } from "./OrcaItemDetailPane";
 import { OrcaItemsList } from "./OrcaItemsList";
@@ -48,6 +57,7 @@ function makeItem(number: number, overrides: Partial<WorkbenchItem> = {}): Workb
 
 function SidebarHarness(props: {
   readonly rows: readonly WorkbenchSidebarRowModel[];
+  readonly botsFailed?: boolean;
   readonly onOpenRow: (row: WorkbenchSidebarRowModel) => void;
 }) {
   const [expanded, setExpanded] = useState(true);
@@ -66,6 +76,7 @@ function SidebarHarness(props: {
       onSearchQueryChange={setSearchQuery}
       filter={filter}
       onFilterChange={setFilter}
+      botsFailed={props.botsFailed}
       onOpenRow={props.onOpenRow}
       now={NOW}
     />
@@ -92,7 +103,7 @@ function ItemsDetailHarness(props: {
 }
 
 describe("Orca bot-workbench UI", () => {
-  it("renders mixed Bots and Groups in the sidebar and filters via inline search", async () => {
+  it("renders mixed Bots and Groups, resets search on collapse, and surfaces single-side query errors", async () => {
     const onOpenRow = vi.fn();
     const rows: WorkbenchSidebarRowModel[] = [
       {
@@ -137,11 +148,23 @@ describe("Orca bot-workbench UI", () => {
     await expect.element(screen.getByText("Release Crew")).toBeVisible();
     await expect.element(screen.getByText("Alpha Reviewer")).not.toBeInTheDocument();
 
+    // Collapsing Bots clears inline search so the search toggle stays synced.
+    await userEvent.click(screen.getByRole("button", { name: /Bots/ }));
+    await expect.element(screen.getByRole("searchbox")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Bots/ }));
+    await expect.element(screen.getByText("Alpha Reviewer")).toBeVisible();
+
     await userEvent.click(screen.getByRole("button", { name: "Open group Release Crew" }));
     expect(onOpenRow).toHaveBeenCalledWith(rows[1]);
+
+    // Single-side botsFailed surfaces an error alert instead of "No bots or groups yet".
+    await using errScreen = await render(
+      <SidebarHarness rows={[]} botsFailed onOpenRow={onOpenRow} />,
+    );
+    await expect.element(errScreen.getByRole("alert")).toHaveTextContent("Could not load bots");
   });
 
-  it("caps groups at 5 rows, expands with Show more, and navigates to detail pane with Escape back", async () => {
+  it("does not approve proposals on title click, supports Show more/less, and returns from detail on Escape", async () => {
     const onApprove = vi.fn();
     const asks: WorkbenchNeedAsk[] = [
       {
@@ -165,16 +188,24 @@ describe("Orca bot-workbench UI", () => {
 
     await using screen = await render(<ItemsDetailHarness asks={asks} items={items} />);
 
-    await expect.element(screen.getByText("Beta → Alpha")).toBeVisible();
+    // Clicking the proposal title previews without triggering approval.
+    await userEvent.click(screen.getByText("Beta → Alpha"));
+    expect(onApprove).not.toHaveBeenCalled();
+
+    // Explicit Approve button triggers approval.
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(onApprove).toHaveBeenCalledTimes(1);
+
     await expect.element(screen.getByText("Build step 5")).toBeVisible();
     await expect.element(screen.getByText("Build step 6")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
     await expect.element(screen.getByText("Build step 6")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
-    expect(onApprove).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+    await expect.element(screen.getByText("Build step 6")).not.toBeInTheDocument();
 
+    await userEvent.click(screen.getByRole("button", { name: "Show 1 more" }));
     await userEvent.click(screen.getByText("Build step 6"));
     await expect.element(screen.getByTestId("orca-item-detail-pane")).toBeVisible();
     await expect.element(screen.getByText("Description for task 6")).toBeVisible();
@@ -183,7 +214,7 @@ describe("Orca bot-workbench UI", () => {
     await expect.element(screen.getByTestId("orca-items-list")).toBeVisible();
   });
 
-  it("renders three-column shell with toggleable right panel", async () => {
+  it("renders three-column shell on desktop and accessible auto-opening drawer on compact widths", async () => {
     const container = document.createElement("div");
     container.style.width = "1000px";
     container.style.height = "700px";
@@ -209,5 +240,113 @@ describe("Orca bot-workbench UI", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show activity panel" }));
     await expect.element(screen.getByTestId("orca-workbench-right-panel")).toBeVisible();
     container.remove();
+
+    // Compact width (<820px) with initialCompactDrawerOpen opens the modal drawer and ignores Escape in inputs.
+    const compactContainer = document.createElement("div");
+    compactContainer.style.width = "600px";
+    compactContainer.style.height = "700px";
+    document.body.append(compactContainer);
+    await using compactScreen = await render(
+      <SidebarProvider>
+        <OrcaWorkbenchShell
+          title="Alpha Reviewer"
+          center={<div>Compact center</div>}
+          rightPanel={<input aria-label="Settings input" />}
+          initialCompactDrawerOpen
+          drawerSyncKey="bot:alpha:settings"
+        />
+      </SidebarProvider>,
+      { container: compactContainer },
+    );
+
+    await expect.element(compactScreen.getByTestId("orca-workbench-right-drawer")).toBeVisible();
+    const input = compactScreen.getByRole("textbox", { name: "Settings input" });
+    await userEvent.click(input);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(compactScreen.getByTestId("orca-workbench-right-drawer")).toBeVisible();
+
+    await userEvent.click(compactScreen.getByRole("button", { name: "Close panel" }));
+    await expect
+      .element(compactScreen.getByTestId("orca-workbench-right-drawer"))
+      .not.toBeInTheDocument();
+    compactContainer.remove();
+  });
+
+  it("ignores Escape inside editable inputs in OrcaGroupSettingsPanel", async () => {
+    const onBack = vi.fn();
+    const roomId = RoomId.make("room:1");
+    const summary: RoomSummary = {
+      room: {
+        id: roomId,
+        name: "Core",
+        projectId: ProjectId.make("proj:1"),
+        folders: [ProjectId.make("proj:1")],
+        hostThreadId: ThreadId.make("thread:host"),
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+        epoch: 1,
+        paused: false,
+        archivedAt: null,
+        createdAt: "2026-07-10T09:00:00.000Z",
+        updatedAt: "2026-07-10T11:45:00.000Z",
+      },
+      members: [
+        {
+          roomId,
+          memberId: RoomMemberId.make("mem:alpha"),
+          kind: "bot",
+          botId: BotId.make("bot:alpha"),
+          sourceBotId: BotId.make("bot:alpha"),
+          threadId: ThreadId.make("thread:alpha"),
+          threads: [],
+          name: "Alpha",
+          health: "waiting",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+      ],
+      state: {
+        roomId,
+        epoch: 1,
+        lastSequence: 1,
+        humanUtteranceCount: 0,
+        handoffCount: 0,
+        handoffLimit: 8,
+        paused: false,
+        stopReason: null,
+        watermarks: {},
+        pending: [],
+        openAsks: [],
+        humanUtterances: [],
+      },
+    };
+
+    await using screen = await render(
+      <div>
+        <input aria-label="External composer" />
+        <OrcaGroupSettingsPanel
+          summary={summary}
+          canOperate
+          canAddMember
+          canArchive
+          canDelete
+          onBack={onBack}
+          onAddMember={() => {}}
+          onOpenMember={() => {}}
+          onTogglePause={() => {}}
+          onToggleArchive={() => {}}
+          onDeleteRoom={() => {}}
+        />
+      </div>,
+    );
+
+    // Health enum "waiting" is translated to "Needs you" rather than leaked raw.
+    await expect.element(screen.getByText("Needs you")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("textbox", { name: "External composer" }));
+    await userEvent.keyboard("{Escape}");
+    expect(onBack).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(onBack).toHaveBeenCalledTimes(1);
   });
 });

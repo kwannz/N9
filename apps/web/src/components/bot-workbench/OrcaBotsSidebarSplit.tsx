@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -10,6 +11,7 @@ import {
 } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { observeResize } from "../../lib/observeResize";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 
@@ -17,11 +19,30 @@ const SIDEBAR_BOTS_MIN_HEIGHT = 88;
 const SIDEBAR_PROJECTS_MIN_LIST_HEIGHT = 120;
 const BOTS_HEIGHT_STORAGE_KEY = "n9code:orca-sidebar-bots-height";
 const KEYBOARD_STEP_PX = 8;
-const NULLABLE_NUMBER_SCHEMA = Schema.NullOr(Schema.Number);
+const DRAG_MOVE_THRESHOLD_PX = 2;
+const NULLABLE_FINITE_SCHEMA = Schema.NullOr(Schema.Finite);
 
-function clampSplitHeight(candidate: number, maxAvailable: number): number {
-  const ceiling = Math.max(SIDEBAR_BOTS_MIN_HEIGHT, maxAvailable);
+export function clampSidebarBotsHeight(candidate: number, maxAvailable: number): number {
+  const ceiling = Math.max(SIDEBAR_BOTS_MIN_HEIGHT, Math.floor(maxAvailable));
+  if (!Number.isFinite(candidate)) return SIDEBAR_BOTS_MIN_HEIGHT;
   return Math.max(SIDEBAR_BOTS_MIN_HEIGHT, Math.min(ceiling, Math.round(candidate)));
+}
+
+/**
+ * Computes the maximum height the Bots split may take while reserving space for every fixed
+ * sibling (chrome header, function card, Projects fixedHeader, footer) and at least 120px for
+ * the scrollable Projects list.
+ */
+export function computeMaxSidebarBotsHeight(input: {
+  readonly parentHeight: number;
+  readonly fixedSiblingsHeight: number;
+  readonly minProjectsListHeight?: number;
+}): number {
+  const reserve = input.minProjectsListHeight ?? SIDEBAR_PROJECTS_MIN_LIST_HEIGHT;
+  return Math.max(
+    SIDEBAR_BOTS_MIN_HEIGHT,
+    Math.floor(input.parentHeight - input.fixedSiblingsHeight - reserve),
+  );
 }
 
 function measureMaxSplitHeight(section: HTMLElement | null): number {
@@ -29,11 +50,21 @@ function measureMaxSplitHeight(section: HTMLElement | null): number {
   if (parent === null || parent === undefined) return 420;
   const parentHeight = parent.clientHeight;
   if (parentHeight <= 0) return 420;
-  return Math.max(SIDEBAR_BOTS_MIN_HEIGHT, parentHeight - SIDEBAR_PROJECTS_MIN_LIST_HEIGHT);
+  let fixedSiblingsHeight = 0;
+  for (const child of parent.children) {
+    if (child === section || !(child instanceof HTMLElement)) continue;
+    const isProjectsScrollArea =
+      child.dataset.slot === "scroll-area" ||
+      child.querySelector('[data-slot="scroll-area-viewport"]') !== null;
+    if (isProjectsScrollArea) continue;
+    fixedSiblingsHeight += child.offsetHeight;
+  }
+  return computeMaxSidebarBotsHeight({ parentHeight, fixedSiblingsHeight });
 }
 
 export function OrcaBotsSidebarSplit(props: {
   readonly collapsed: boolean;
+  readonly searchActive?: boolean;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -41,37 +72,73 @@ export function OrcaBotsSidebarSplit(props: {
   const [savedHeight, setSavedHeight] = useLocalStorage(
     BOTS_HEIGHT_STORAGE_KEY,
     null,
-    NULLABLE_NUMBER_SCHEMA,
+    NULLABLE_FINITE_SCHEMA,
   );
   const [draggingHeight, setDraggingHeight] = useState<number | null>(null);
+  const [maxAvailableHeight, setMaxAvailableHeight] = useState<number | null>(null);
+  const [searchHoldHeight, setSearchHoldHeight] = useState<number | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragSessionRef = useRef<{
     readonly startY: number;
     readonly startHeight: number;
     latestHeight: number;
+    moved: boolean;
   } | null>(null);
 
   const isResizing = draggingHeight !== null;
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks pointer drag across the owner window and commits the final split height on mouseup
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- observes parent sidebar resize so persisted height is always clamped to preserve >=120px for Projects
+  useLayoutEffect(() => {
+    const section = containerRef.current;
+    const parent = section?.parentElement;
+    if (section === null || parent === null || parent === undefined) return;
+    const update = () => {
+      const next = measureMaxSplitHeight(section);
+      setMaxAvailableHeight((current) => (current === next ? current : next));
+    };
+    update();
+    return observeResize(parent, update);
+  }, []);
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- holds the current height while inline search is open so filtering rows does not shift Projects below
+  useLayoutEffect(() => {
+    if (props.searchActive !== true || props.collapsed) {
+      // oxlint-disable-next-line react/set-state-in-effect -- releases the search height hold when search closes or section collapses
+      setSearchHoldHeight(null);
+      return;
+    }
+    const section = containerRef.current;
+    if (section === null) return;
+    const measured = section.offsetHeight;
+    if (measured > 0) {
+      setSearchHoldHeight(measured);
+    }
+  }, [props.searchActive, props.collapsed]);
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks pointer drag across the owner window and commits the final split height only when dragged
   useEffect(() => {
     if (!isResizing) return;
     const onMouseMove = (event: globalThis.MouseEvent) => {
       const session = dragSessionRef.current;
       if (session === null) return;
+      const deltaY = event.clientY - session.startY;
+      if (Math.abs(deltaY) >= DRAG_MOVE_THRESHOLD_PX) {
+        session.moved = true;
+      }
       const maxHeight = measureMaxSplitHeight(containerRef.current);
-      const next = clampSplitHeight(
-        session.startHeight + (event.clientY - session.startY),
-        maxHeight,
-      );
+      const next = clampSidebarBotsHeight(session.startHeight + deltaY, maxHeight);
       session.latestHeight = next;
+      setMaxAvailableHeight(maxHeight);
       setDraggingHeight(next);
+      if (props.searchActive === true) {
+        setSearchHoldHeight(next);
+      }
     };
     const onMouseUp = () => {
       const session = dragSessionRef.current;
       dragSessionRef.current = null;
       setDraggingHeight(null);
-      if (session !== null) {
+      if (session !== null && session.moved) {
         setSavedHeight(session.latestHeight);
       }
     };
@@ -81,9 +148,23 @@ export function OrcaBotsSidebarSplit(props: {
       ownerWindow.removeEventListener("mousemove", onMouseMove);
       ownerWindow.removeEventListener("mouseup", onMouseUp);
     };
-  }, [isResizing, ownerWindow, setSavedHeight]);
+  }, [isResizing, ownerWindow, props.searchActive, setSavedHeight]);
 
-  const effectiveHeight = draggingHeight ?? savedHeight;
+  const rawHeight = draggingHeight ?? savedHeight;
+  const clampedHeight =
+    rawHeight === null
+      ? null
+      : clampSidebarBotsHeight(
+          rawHeight,
+          maxAvailableHeight ?? Math.max(SIDEBAR_BOTS_MIN_HEIGHT, rawHeight),
+        );
+  const clampedHoldHeight =
+    searchHoldHeight === null
+      ? null
+      : clampSidebarBotsHeight(
+          searchHoldHeight,
+          maxAvailableHeight ?? Math.max(SIDEBAR_BOTS_MIN_HEIGHT, searchHoldHeight),
+        );
 
   const handleMouseDown = (event: MouseEvent<HTMLDivElement>) => {
     if (event.detail >= 2) {
@@ -101,6 +182,7 @@ export function OrcaBotsSidebarSplit(props: {
       startY: event.clientY,
       startHeight,
       latestHeight: startHeight,
+      moved: false,
     };
     setDraggingHeight(startHeight);
   };
@@ -110,11 +192,24 @@ export function OrcaBotsSidebarSplit(props: {
     event.preventDefault();
     const section = containerRef.current;
     if (section === null) return;
-    const current = effectiveHeight ?? section.offsetHeight;
+    const current = clampedHeight ?? section.offsetHeight;
     const delta = event.key === "ArrowDown" ? KEYBOARD_STEP_PX : -KEYBOARD_STEP_PX;
-    const next = clampSplitHeight(current + delta, measureMaxSplitHeight(section));
+    const maxHeight = measureMaxSplitHeight(section);
+    const next = clampSidebarBotsHeight(current + delta, maxHeight);
+    setMaxAvailableHeight(maxHeight);
     setSavedHeight(next);
   };
+
+  const splitStyle = props.collapsed
+    ? undefined
+    : {
+        ...(clampedHeight !== null
+          ? { maxHeight: `${clampedHeight}px` }
+          : maxAvailableHeight !== null
+            ? { maxHeight: `min(40%, ${maxAvailableHeight}px)` }
+            : {}),
+        ...(clampedHoldHeight !== null ? { height: `${clampedHoldHeight}px` } : {}),
+      };
 
   return (
     <div
@@ -122,13 +217,9 @@ export function OrcaBotsSidebarSplit(props: {
       data-sidebar-bots-split=""
       className={cn(
         "relative z-10 flex min-h-12 shrink-0 flex-col border-b border-sidebar-section-divider pb-1.5 group-data-[collapsible=icon]:border-b-0 group-data-[collapsible=icon]:pb-0",
-        effectiveHeight === null && !props.collapsed && "max-h-[40%]",
+        clampedHeight === null && maxAvailableHeight === null && !props.collapsed && "max-h-[40%]",
       )}
-      style={
-        !props.collapsed && effectiveHeight !== null
-          ? { maxHeight: `${effectiveHeight}px` }
-          : undefined
-      }
+      style={splitStyle}
     >
       {props.children}
       {props.collapsed ? null : (
@@ -136,7 +227,7 @@ export function OrcaBotsSidebarSplit(props: {
           role="separator"
           tabIndex={0}
           aria-orientation="horizontal"
-          aria-valuenow={effectiveHeight ?? SIDEBAR_BOTS_MIN_HEIGHT}
+          aria-valuenow={clampedHeight ?? SIDEBAR_BOTS_MIN_HEIGHT}
           aria-label={gt`Resize bots and projects`}
           data-sidebar-bots-resize-handle=""
           className={cn(

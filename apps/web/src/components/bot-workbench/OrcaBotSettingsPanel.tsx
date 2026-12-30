@@ -1,4 +1,9 @@
-import { type Bot, type EnvironmentId, type RoomSummary } from "@n9tools/contracts";
+import {
+  type Bot,
+  type EnvironmentId,
+  type RoomMemberHealth,
+  type RoomSummary,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
@@ -18,7 +23,7 @@ import {
   Trash2Icon,
   UsersIcon,
 } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -47,6 +52,32 @@ const INSET_GROUP_CLASS = cn(
   "[&>*+*]:before:right-0 [&>*+*]:before:left-3 [&>*+*]:before:border-t [&>*+*]:before:border-border [&>*+*]:before:content-['']",
   "[&>[data-row-icon]+[data-row-icon]]:before:left-[38px]",
 );
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+  );
+}
+
+function memberHealthLabel(
+  health: RoomMemberHealth | undefined,
+  gt: ReturnType<typeof useGT>,
+): string {
+  switch (health) {
+    case "working":
+      return gt`Working`;
+    case "waiting":
+      return gt`Needs you`;
+    case "stalled":
+      return gt`Stalled`;
+    case "crashed":
+      return gt`Crashed`;
+    case "idle":
+    case undefined:
+      return gt`Idle`;
+  }
+}
 
 function SettingsInsetGroup(props: {
   readonly title?: ReactNode;
@@ -81,6 +112,7 @@ function SettingsInsetRow(props: {
   readonly end?: ReactNode;
   readonly onOpen?: () => void;
   readonly muted?: boolean;
+  readonly highlighted?: boolean;
 }) {
   const content = (
     <>
@@ -117,7 +149,11 @@ function SettingsInsetRow(props: {
       <button
         type="button"
         data-row-icon={props.icon ? "" : undefined}
-        className="flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 py-1.5 pr-2.5 pl-3 text-start outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60"
+        data-highlighted={props.highlighted === true ? "" : undefined}
+        className={cn(
+          "flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 py-1.5 pr-2.5 pl-3 text-start outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60",
+          props.highlighted === true && "bg-accent/70",
+        )}
         onClick={props.onOpen}
       >
         {content}
@@ -137,11 +173,33 @@ function SettingsInsetRow(props: {
   );
 }
 
+interface BotSettingsScopeState {
+  readonly nameDraft: string | null;
+  readonly personaDraft: string | null;
+  /** Optimistically committed values held until bots.get returns matching server data. */
+  readonly committedName: string | null;
+  readonly committedPersona: string | null;
+  readonly busy: boolean;
+  readonly notice: string | null;
+  readonly error: string | null;
+}
+
+const EMPTY_SETTINGS_STATE: BotSettingsScopeState = {
+  nameDraft: null,
+  personaDraft: null,
+  committedName: null,
+  committedPersona: null,
+  busy: false,
+  notice: null,
+  error: null,
+};
+
 export function OrcaBotSettingsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly activeRoomCount: number;
   readonly onBack: () => void;
+  readonly onSoftDeleted?: () => void;
   readonly onDeletedHard: () => void;
 }) {
   const gt = useGT();
@@ -169,33 +227,46 @@ export function OrcaBotSettingsPanel(props: {
   const restoreBot = useAtomCommand(botEnvironment.restore, { reportFailure: false });
 
   const scopeKey = `${props.environmentId}:${bot.botId}`;
-  const [draftState, setDraftState] = useState<{
+  const [stored, setStored] = useState<{
     readonly scope: string;
-    readonly name: string;
-    readonly persona: string;
-  } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+    readonly state: BotSettingsScopeState;
+  }>(() => ({ scope: scopeKey, state: EMPTY_SETTINGS_STATE }));
+  const local = stored.scope === scopeKey ? stored.state : EMPTY_SETTINGS_STATE;
+  const activeScopeRef = useRef(scopeKey);
 
-  const draftName = draftState?.scope === scopeKey ? draftState.name : bot.name;
-  const draftPersona = draftState?.scope === scopeKey ? draftState.persona : savedPersona;
-  const nameDirty = draftName.trim() !== bot.name;
-  const personaDirty = draftPersona !== savedPersona;
-  const dirty = nameDirty || personaDirty;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks current bot scope so async mutations ignore stale responses after switching bots
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+
+  const updateLocal = (patch: Partial<BotSettingsScopeState>) => {
+    setStored((current) => {
+      const base = current.scope === scopeKey ? current.state : EMPTY_SETTINGS_STATE;
+      return { scope: scopeKey, state: { ...base, ...patch } };
+    });
+  };
+
+  const effectiveServerName =
+    local.committedName !== null && local.committedName !== bot.name
+      ? local.committedName
+      : bot.name;
+  const effectiveServerPersona =
+    local.committedPersona !== null && local.committedPersona !== savedPersona
+      ? local.committedPersona
+      : savedPersona;
+
+  const draftName = local.nameDraft ?? effectiveServerName;
+  const draftPersona = local.personaDraft ?? effectiveServerPersona;
+  const nameValid = draftName.trim().length > 0;
+  const nameDirty = local.nameDraft !== null && draftName.trim() !== effectiveServerName;
+  const personaDirty = local.personaDraft !== null && draftPersona !== effectiveServerPersona;
 
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- handles Escape keyboard return from the in-place bot settings panel
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key !== "Escape") return;
-      const target = event.target;
-      if (
-        target instanceof HTMLElement &&
-        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isEditableTarget(event.target)) return;
       event.preventDefault();
       onBack();
     };
@@ -203,13 +274,17 @@ export function OrcaBotSettingsPanel(props: {
     return () => ownerWindow.removeEventListener("keydown", onKeyDown);
   }, [ownerWindow, onBack]);
 
-  const saveChanges = async () => {
+  const saveChanges = async (section: "name" | "persona") => {
+    const saveName = section === "name" ? nameDirty : nameDirty && nameValid;
+    const savePersona = section === "persona" ? personaDirty : personaDirty;
+    if (!canUpdate || isDeleted || local.busy) return;
+    if (saveName && !nameValid) return;
+    if (!saveName && !savePersona) return;
+
     const trimmedName = draftName.trim();
-    if (!canUpdate || isDeleted || busy || trimmedName.length === 0 || !dirty) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
-    const nextOverrides = personaDirty
+    const submitScope = scopeKey;
+    updateLocal({ busy: true, error: null, notice: null });
+    const nextOverrides = savePersona
       ? {
           ...bot.overrides,
           persona:
@@ -222,40 +297,45 @@ export function OrcaBotSettingsPanel(props: {
       environmentId: props.environmentId,
       input: {
         botId: bot.botId,
-        ...(nameDirty ? { name: trimmedName } : {}),
+        ...(saveName ? { name: trimmedName } : {}),
         ...(nextOverrides === undefined ? {} : { overrides: nextOverrides }),
       },
     });
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      setError(failure);
+      updateLocal({ busy: false, error: failure });
       return;
     }
-    setDraftState(null);
-    setNotice(gt`Saved`);
+    updateLocal({
+      busy: false,
+      notice: gt`Saved`,
+      error: null,
+      ...(saveName ? { nameDraft: null, committedName: trimmedName } : {}),
+      ...(savePersona ? { personaDraft: null, committedPersona: draftPersona } : {}),
+    });
   };
 
   const handleRotate = async () => {
-    if (!canRotate || isDeleted || busy) return;
-    setBusy(true);
-    setError(null);
-    setNotice(null);
+    if (!canRotate || isDeleted || local.busy) return;
+    const submitScope = scopeKey;
+    updateLocal({ busy: true, error: null, notice: null });
     const result = await rotateSession({
       environmentId: props.environmentId,
       input: { botId: bot.botId },
     });
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      setError(failure);
+      updateLocal({ busy: false, error: failure });
       return;
     }
-    setNotice(gt`Session rotated`);
+    updateLocal({ busy: false, notice: gt`Session rotated`, error: null });
   };
 
   const handleSoftDelete = async () => {
-    if (!canRemove || busy) return;
+    if (!canRemove || local.busy) return;
+    const submitScope = scopeKey;
     const confirmMessage =
       props.activeRoomCount > 0
         ? gt`Delete ${{ name: bot.name }}? Active runs will be stopped and this Bot will be removed from ${plural({ count: props.activeRoomCount }, { one: part`${{ count: props.activeRoomCount }} active room`, other: part`${{ count: props.activeRoomCount }} active rooms` })}. You can restore it later from the deleted Bots view.`
@@ -265,51 +345,56 @@ export function OrcaBotSettingsPanel(props: {
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
+    if (!confirmed || activeScopeRef.current !== submitScope) return;
+    updateLocal({ busy: true, error: null, notice: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "soft", removeFromRooms: true },
     });
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) setError(failure);
+    if (failure !== null) {
+      updateLocal({ busy: false, error: failure });
+      return;
+    }
+    updateLocal({ busy: false, error: null });
+    props.onSoftDeleted?.();
   };
 
   const handleRestore = async () => {
-    if (!canRestore || busy) return;
-    setBusy(true);
-    setError(null);
+    if (!canRestore || local.busy) return;
+    const submitScope = scopeKey;
+    updateLocal({ busy: true, error: null, notice: null });
     const result = await restoreBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId },
     });
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) setError(failure);
+    updateLocal({ busy: false, error: failure });
   };
 
   const handleHardDelete = async () => {
-    if (!canRemove || busy) return;
+    if (!canRemove || local.busy) return;
+    const submitScope = scopeKey;
     const confirmed = await (requestConfirmDialog(
       gt`Permanently delete ${{ name: bot.name }}? Its shared memory and settings will be removed for good and cannot be restored.`,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setBusy(true);
-    setError(null);
+    if (!confirmed || activeScopeRef.current !== submitScope) return;
+    updateLocal({ busy: true, error: null, notice: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "hard" },
     });
-    setBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      setError(failure);
+      updateLocal({ busy: false, error: failure });
       return;
     }
+    updateLocal({ busy: false, error: null });
     props.onDeletedHard();
   };
 
@@ -319,15 +404,15 @@ export function OrcaBotSettingsPanel(props: {
       className="@container/settings-view flex min-h-0 flex-1 flex-col"
     >
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border px-3">
-        <Button size="icon-xs" variant="ghost" aria-label={gt`Back`} onClick={props.onBack}>
+        <Button size="icon-xs" variant="ghost" aria-label={gt`Back`} onClick={onBack}>
           <ArrowLeftIcon aria-hidden="true" />
         </Button>
         <button
           type="button"
           className="min-w-0 cursor-pointer truncate font-medium text-xs text-muted-foreground hover:text-foreground"
-          onClick={props.onBack}
+          onClick={onBack}
         >
-          {bot.name}
+          {effectiveServerName}
         </button>
         <span className="shrink-0 text-xs text-muted-foreground @max-[300px]/settings-view:hidden">
           /
@@ -338,20 +423,20 @@ export function OrcaBotSettingsPanel(props: {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col gap-4.5 overflow-y-auto px-3 pt-3.5 pb-6">
-        {error === null ? null : (
+        {local.error === null ? null : (
           <p
             role="alert"
             className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive"
           >
-            {error}
+            {local.error}
           </p>
         )}
-        {notice === null ? null : (
+        {local.notice === null ? null : (
           <p
             role="status"
             className="rounded-md bg-success/10 px-3 py-2 text-xs text-success-foreground"
           >
-            {notice}
+            {local.notice}
           </p>
         )}
 
@@ -359,40 +444,35 @@ export function OrcaBotSettingsPanel(props: {
           <div className="flex items-center gap-2.5">
             <OrcaBotAvatar
               id={bot.botId}
-              name={draftName || bot.name}
+              name={draftName || effectiveServerName}
               avatar={resolveBotEffectiveAvatar(bot)}
               className="size-8 rounded-lg text-xs"
             />
             <Input
               size="compact"
               value={draftName}
-              disabled={!canUpdate || isDeleted || busy}
+              disabled={!canUpdate || isDeleted || local.busy}
               aria-label={gt`Bot name`}
               className="min-w-0 flex-1"
               onChange={(event) => {
-                setNotice(null);
-                setDraftState({
-                  scope: scopeKey,
-                  name: event.currentTarget.value,
-                  persona: draftPersona,
-                });
+                updateLocal({ nameDraft: event.currentTarget.value, notice: null });
               }}
             />
           </div>
-          {dirty ? (
+          {nameDirty || (local.nameDraft !== null && !nameValid) ? (
             <div className="flex items-center justify-end gap-1.5">
               <Button
                 size="compact"
                 variant="ghost"
-                disabled={busy}
-                onClick={() => setDraftState(null)}
+                disabled={local.busy}
+                onClick={() => updateLocal({ nameDraft: null })}
               >
                 <T>Cancel</T>
               </Button>
               <Button
                 size="compact"
-                disabled={!canUpdate || isDeleted || busy || draftName.trim().length === 0}
-                onClick={() => void saveChanges()}
+                disabled={!canUpdate || isDeleted || local.busy || !nameValid}
+                onClick={() => void saveChanges("name")}
               >
                 <T>Save</T>
               </Button>
@@ -424,16 +504,11 @@ export function OrcaBotSettingsPanel(props: {
               size="sm"
               rows={4}
               value={draftPersona}
-              disabled={!canUpdate || isDeleted || busy}
+              disabled={!canUpdate || isDeleted || local.busy}
               aria-label={gt`Persona`}
               placeholder={gt`Describe this bot's role, tone, and working rules.`}
               onChange={(event) => {
-                setNotice(null);
-                setDraftState({
-                  scope: scopeKey,
-                  name: draftName,
-                  persona: event.currentTarget.value,
-                });
+                updateLocal({ personaDraft: event.currentTarget.value, notice: null });
               }}
             />
             {personaDirty ? (
@@ -441,15 +516,15 @@ export function OrcaBotSettingsPanel(props: {
                 <Button
                   size="compact"
                   variant="ghost"
-                  disabled={busy}
-                  onClick={() => setDraftState(null)}
+                  disabled={local.busy}
+                  onClick={() => updateLocal({ personaDraft: null })}
                 >
                   <T>Reset</T>
                 </Button>
                 <Button
                   size="compact"
-                  disabled={!canUpdate || isDeleted || busy}
-                  onClick={() => void saveChanges()}
+                  disabled={!canUpdate || isDeleted || local.busy}
+                  onClick={() => void saveChanges("persona")}
                 >
                   <T>Save</T>
                 </Button>
@@ -458,15 +533,13 @@ export function OrcaBotSettingsPanel(props: {
           </div>
         </SettingsInsetGroup>
 
-        <SettingsInsetGroup title={<T>Memory</T>}>
-          <div className="p-3">
-            <BotMemoryEditor
-              environmentId={props.environmentId}
-              botId={bot.botId}
-              readOnly={isDeleted}
-            />
-          </div>
-        </SettingsInsetGroup>
+        <div className="overflow-hidden rounded-lg bg-foreground/[0.035] p-3">
+          <BotMemoryEditor
+            environmentId={props.environmentId}
+            botId={bot.botId}
+            readOnly={isDeleted}
+          />
+        </div>
 
         <SettingsInsetGroup title={<T>Session & lifecycle</T>}>
           <SettingsInsetRow
@@ -477,7 +550,7 @@ export function OrcaBotSettingsPanel(props: {
               <Button
                 size="compact"
                 variant="outline"
-                disabled={!canRotate || isDeleted || busy}
+                disabled={!canRotate || isDeleted || local.busy}
                 onClick={() => void handleRotate()}
               >
                 <T>Rotate</T>
@@ -492,7 +565,7 @@ export function OrcaBotSettingsPanel(props: {
                 end={
                   <Button
                     size="compact"
-                    disabled={!canRestore || busy}
+                    disabled={!canRestore || local.busy}
                     onClick={() => void handleRestore()}
                   >
                     <T>Restore</T>
@@ -506,7 +579,7 @@ export function OrcaBotSettingsPanel(props: {
                   <Button
                     size="compact"
                     variant="destructive-outline"
-                    disabled={!canRemove || busy}
+                    disabled={!canRemove || local.busy}
                     onClick={() => void handleHardDelete()}
                   >
                     <T>Delete</T>
@@ -522,7 +595,7 @@ export function OrcaBotSettingsPanel(props: {
                 <Button
                   size="compact"
                   variant="destructive-outline"
-                  disabled={!canRemove || busy}
+                  disabled={!canRemove || local.busy}
                   onClick={() => void handleSoftDelete()}
                 >
                   <T>Delete</T>
@@ -538,6 +611,7 @@ export function OrcaBotSettingsPanel(props: {
 
 export function OrcaGroupSettingsPanel(props: {
   readonly summary: RoomSummary;
+  readonly highlightMemberId?: string | undefined;
   readonly canOperate: boolean;
   readonly canAddMember: boolean;
   readonly canArchive: boolean;
@@ -555,11 +629,12 @@ export function OrcaGroupSettingsPanel(props: {
   const members = activeRoomBotMembers(summary.members);
   const archived = summary.room.archivedAt !== null;
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- handles Escape keyboard return from the in-place group settings panel
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- handles Escape keyboard return from the in-place group settings panel while ignoring editable fields
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key !== "Escape") return;
+      if (isEditableTarget(event.target)) return;
       event.preventDefault();
       onBack();
     };
@@ -573,13 +648,13 @@ export function OrcaGroupSettingsPanel(props: {
       className="@container/settings-view flex min-h-0 flex-1 flex-col"
     >
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border px-3">
-        <Button size="icon-xs" variant="ghost" aria-label={gt`Back`} onClick={props.onBack}>
+        <Button size="icon-xs" variant="ghost" aria-label={gt`Back`} onClick={onBack}>
           <ArrowLeftIcon aria-hidden="true" />
         </Button>
         <button
           type="button"
           className="min-w-0 cursor-pointer truncate font-medium text-xs text-muted-foreground hover:text-foreground"
-          onClick={props.onBack}
+          onClick={onBack}
         >
           {summary.room.name}
         </button>
@@ -635,7 +710,8 @@ export function OrcaGroupSettingsPanel(props: {
                   />
                 }
                 title={member.name}
-                value={member.health ?? gt`Idle`}
+                value={memberHealthLabel(member.health, gt)}
+                highlighted={props.highlightMemberId === member.memberId}
                 onOpen={() =>
                   props.onOpenMember(member.memberId, member.sourceBotId ?? member.botId)
                 }

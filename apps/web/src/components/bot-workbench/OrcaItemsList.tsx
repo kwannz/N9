@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { CircleHelpIcon, ShieldIcon } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 
@@ -17,6 +17,7 @@ import {
   formatShortRelativeAge,
   groupWorkbenchItems,
   isWorkbenchItemFilterOn,
+  useLiveMinuteNow,
   type WorkbenchItem,
   type WorkbenchItemFilter,
   type WorkbenchItemGroupId,
@@ -45,6 +46,7 @@ function groupLabel(groupId: WorkbenchItemGroupId, gt: ReturnType<typeof useGT>)
 function OrcaNeedAskRow(props: { readonly ask: WorkbenchNeedAsk }) {
   const gt = useGT();
   const [busy, setBusy] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const { ask } = props;
   const Icon = ask.kind === "question" ? CircleHelpIcon : ShieldIcon;
 
@@ -55,6 +57,27 @@ function OrcaNeedAskRow(props: { readonly ask: WorkbenchNeedAsk }) {
     setBusy(false);
   };
 
+  const handleRowClick = () => {
+    // Clicking a proposal title inspects/previews only; approval requires the explicit Approve button.
+    if (ask.kind === "proposal") {
+      if (ask.onInspect !== undefined) {
+        ask.onInspect();
+      } else {
+        setPreviewOpen((open) => !open);
+      }
+      return;
+    }
+    if (ask.onInspect !== undefined) {
+      ask.onInspect();
+      return;
+    }
+    if (ask.primaryAction?.actionKind === "open") {
+      void runPrimary();
+    } else {
+      setPreviewOpen((open) => !open);
+    }
+  };
+
   return (
     <div
       data-testid={`orca-need-row-${ask.key}`}
@@ -63,13 +86,14 @@ function OrcaNeedAskRow(props: { readonly ask: WorkbenchNeedAsk }) {
       <span className="flex h-5 w-4 shrink-0 items-center justify-center text-agent-question">
         <Icon className="size-3" aria-hidden="true" />
       </span>
-      <PreviewCard>
+      <PreviewCard open={previewOpen} onOpenChange={setPreviewOpen}>
         <PreviewCardTrigger
           render={
             <button
               type="button"
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-start outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm"
-              onClick={() => void runPrimary()}
+              disabled={busy}
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-sm text-start outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+              onClick={handleRowClick}
             />
           }
         >
@@ -117,9 +141,10 @@ function OrcaItemRow(props: {
   readonly onOpen: (item: WorkbenchItem) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { item } = props;
   const closed = item.status === "done" || item.status === "canceled";
-  const age = formatShortRelativeAge(item.lastActivityAt, props.now);
+  const age = formatShortRelativeAge(item.lastActivityAt, props.now, m);
   const question = !props.stale && item.status === "needs_you" ? item.question : null;
   const wait = item.status === "waiting" ? item.wait : null;
   const hasPreview = question !== null || wait !== null || item.description !== null;
@@ -128,7 +153,7 @@ function OrcaItemRow(props: {
     <button
       type="button"
       data-bot-item-open=""
-      className="flex min-w-0 flex-1 cursor-pointer items-start text-start outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring rounded-sm"
+      className="flex min-w-0 flex-1 cursor-pointer items-start rounded-sm text-start outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       onClick={() => props.onOpen(item)}
     >
       <span
@@ -213,7 +238,14 @@ function OrcaItemRow(props: {
   );
 }
 
+interface ItemsListUiState {
+  readonly scope: string;
+  readonly foldedOverrides: Readonly<Record<string, boolean>>;
+  readonly expandedGroups: Readonly<Record<string, boolean>>;
+}
+
 export function OrcaItemsList(props: {
+  readonly scopeKey?: string;
   readonly asks: readonly WorkbenchNeedAsk[];
   readonly items: readonly WorkbenchItem[];
   readonly filter: WorkbenchItemFilter;
@@ -222,17 +254,25 @@ export function OrcaItemsList(props: {
   readonly now?: number | undefined;
 }) {
   const gt = useGT();
-  const [mountedNow] = useState(() => Date.now());
-  const now = props.now ?? mountedNow;
-  const [foldedOverrides, setFoldedOverrides] = useState<Readonly<Record<string, boolean>>>({});
-  const [expandedGroups, setExpandedGroups] = useState<Readonly<Record<string, boolean>>>({});
+  const now = useLiveMinuteNow(props.now);
+  const scope = props.scopeKey ?? "default";
+  const [uiState, setUiState] = useState<ItemsListUiState>(() => ({
+    scope,
+    foldedOverrides: {},
+    expandedGroups: {},
+  }));
+  const activeUi =
+    uiState.scope === scope ? uiState : { scope, foldedOverrides: {}, expandedGroups: {} };
 
   const filteredAsks =
     props.filter.botIds === null
       ? props.asks
       : props.asks.filter((ask) => ask.botId !== null && props.filter.botIds!.includes(ask.botId));
 
-  const filteredItems = filterWorkbenchItems(props.items, props.filter);
+  const filteredItems = filterWorkbenchItems(props.items, props.filter, {
+    staleDays: WORKBENCH_ITEM_DEFAULT_STALE_DAYS,
+    now,
+  });
   const grouped = groupWorkbenchItems(filteredItems, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, now);
 
   const maxNumber = filteredItems.reduce((max, item) => Math.max(max, item.number), 1);
@@ -240,13 +280,31 @@ export function OrcaItemsList(props: {
   const listStyle = { "--orca-item-number-chars": numberChars } as CSSProperties;
 
   const isGroupOpen = (groupId: WorkbenchItemGroupId): boolean => {
-    const override = foldedOverrides[groupId];
+    const override = activeUi.foldedOverrides[groupId];
     if (override !== undefined) return override;
     return !WORKBENCH_ITEM_GROUPS_FOLDED_BY_DEFAULT.has(groupId);
   };
 
   const setGroupOpen = (groupId: WorkbenchItemGroupId, open: boolean) => {
-    setFoldedOverrides((current) => ({ ...current, [groupId]: open }));
+    setUiState((current) => {
+      const base =
+        current.scope === scope ? current : { scope, foldedOverrides: {}, expandedGroups: {} };
+      return {
+        ...base,
+        foldedOverrides: { ...base.foldedOverrides, [groupId]: open },
+      };
+    });
+  };
+
+  const setGroupExpanded = (groupId: WorkbenchItemGroupId, expanded: boolean) => {
+    setUiState((current) => {
+      const base =
+        current.scope === scope ? current : { scope, foldedOverrides: {}, expandedGroups: {} };
+      return {
+        ...base,
+        expandedGroups: { ...base.expandedGroups, [groupId]: expanded },
+      };
+    });
   };
 
   const hasAnyContent =
@@ -277,9 +335,10 @@ export function OrcaItemsList(props: {
         if (totalCount === 0) return null;
 
         const open = isGroupOpen(groupId);
-        const expanded = expandedGroups[groupId] === true;
+        const expanded = activeUi.expandedGroups[groupId] === true;
         const visibleRows = expanded ? rows : rows.slice(0, WORKBENCH_ITEM_GROUP_ROWS);
         const hiddenCount = rows.length - visibleRows.length;
+        const canCollapseExpanded = expanded && rows.length > WORKBENCH_ITEM_GROUP_ROWS;
 
         return (
           <OrcaPanelSection
@@ -315,9 +374,17 @@ export function OrcaItemsList(props: {
                 <button
                   type="button"
                   className="mt-0.5 cursor-pointer self-start rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-                  onClick={() => setExpandedGroups((current) => ({ ...current, [groupId]: true }))}
+                  onClick={() => setGroupExpanded(groupId, true)}
                 >
                   {gt`Show ${{ count: hiddenCount }} more`}
+                </button>
+              ) : canCollapseExpanded ? (
+                <button
+                  type="button"
+                  className="mt-0.5 cursor-pointer self-start rounded-sm px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                  onClick={() => setGroupExpanded(groupId, false)}
+                >
+                  <T>Show less</T>
                 </button>
               ) : null}
             </div>

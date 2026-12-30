@@ -1,12 +1,17 @@
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, Link2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { Button } from "../ui/button";
 import { OrcaBotAvatar } from "./OrcaBotAvatar";
 import { OrcaItemStatusIcon } from "./OrcaItemStatusIcon";
-import { formatShortRelativeAge, type WorkbenchItem, type WorkbenchItemLink } from "./types";
+import {
+  formatShortRelativeAge,
+  useLiveMinuteNow,
+  type WorkbenchItem,
+  type WorkbenchItemLink,
+} from "./types";
 
 function statusLabel(status: WorkbenchItem["status"], gt: ReturnType<typeof useGT>): string {
   switch (status) {
@@ -33,16 +38,16 @@ export function OrcaItemDetailPane(props: {
   readonly now?: number | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const ownerWindow = useOwnerWindow();
-  const [mountedNow] = useState(() => Date.now());
-  const now = props.now ?? mountedNow;
+  const now = useLiveMinuteNow(props.now);
   const { item, onBack } = props;
-  const age = formatShortRelativeAge(item.lastActivityAt, now);
+  const age = formatShortRelativeAge(item.lastActivityAt, now, m);
 
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- handles Escape keyboard return from the in-place item detail pane
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       if (event.key !== "Escape") return;
       const target = event.target;
       if (

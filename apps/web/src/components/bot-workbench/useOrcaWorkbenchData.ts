@@ -260,7 +260,9 @@ export function projectBotWorkbenchData(input: {
   readonly bot: Bot;
   readonly rooms: readonly RoomSummary[];
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly dismissedProposals?: ReadonlySet<string>;
   readonly onOpenThread?: (threadId: ThreadId) => void;
+  readonly onOpenRoom?: (roomId: RoomId) => void;
   readonly onApproveProposal?: (roomId: RoomId, deliveryId: string) => void | Promise<void>;
   readonly now?: number;
 }): {
@@ -285,14 +287,6 @@ export function projectBotWorkbenchData(input: {
     seenThreads.add(threadId);
     const thread = input.snapshot?.threads.find((candidate) => candidate.id === threadId);
     if (thread === undefined) return;
-    const links: WorkbenchItemLink[] = [
-      {
-        kind: "thread",
-        ref: thread.id,
-        label: thread.title,
-        state: thread.pendingRuntimeRequest != null ? "working" : "open",
-      },
-    ];
     if (thread.pendingRuntimeRequest != null) {
       const request = thread.pendingRuntimeRequest;
       asks.push({
@@ -305,13 +299,24 @@ export function projectBotWorkbenchData(input: {
         ...(input.onOpenThread === undefined
           ? {}
           : {
+              onInspect: () => input.onOpenThread?.(thread.id),
               primaryAction: {
                 actionKind: "open",
                 onRun: () => input.onOpenThread?.(thread.id),
               },
             }),
       });
+      return;
     }
+
+    const links: WorkbenchItemLink[] = [
+      {
+        kind: "thread",
+        ref: thread.id,
+        label: thread.title,
+        state: "working",
+      },
+    ];
     const threadState = roomMemberThreadState(
       { threads: [thread], archivedThreads: [] },
       { memberId: RoomMemberId.make(input.bot.botId), threadId: thread.id },
@@ -371,6 +376,7 @@ export function projectBotWorkbenchData(input: {
     for (const pending of summary.state.pending) {
       if (pending.status !== "proposal" || pending.epoch !== summary.room.epoch) continue;
       if (!matchedMemberIds.has(pending.targetMemberId)) continue;
+      if (input.dismissedProposals?.has(pending.deliveryId) === true) continue;
       asks.push({
         key: `proposal:${summary.room.id}:${pending.deliveryId}`,
         kind: "proposal",
@@ -378,6 +384,9 @@ export function projectBotWorkbenchData(input: {
         roomId: summary.room.id,
         title: `${pending.author.name} → ${input.bot.name}`,
         detail: pending.text,
+        ...(input.onOpenRoom === undefined
+          ? {}
+          : { onInspect: () => input.onOpenRoom?.(summary.room.id) }),
         ...(input.onApproveProposal === undefined
           ? {}
           : {
@@ -439,6 +448,7 @@ export function projectGroupWorkbenchData(input: {
   readonly summary: RoomSummary;
   readonly ledger: RoomWorkLedger | null;
   readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly dismissedProposals?: ReadonlySet<string>;
   readonly onOpenThread?: (threadId: ThreadId) => void;
   readonly onApproveProposal?: (deliveryId: string) => void | Promise<void>;
   readonly now?: number;
@@ -457,6 +467,7 @@ export function projectGroupWorkbenchData(input: {
 
   for (const pending of input.summary.state.pending) {
     if (pending.status !== "proposal" || pending.epoch !== input.summary.room.epoch) continue;
+    if (input.dismissedProposals?.has(pending.deliveryId) === true) continue;
     const target = memberById.get(pending.targetMemberId);
     if (target === undefined) continue;
     asks.push({
@@ -485,10 +496,6 @@ export function projectGroupWorkbenchData(input: {
       seenThreads.add(threadId);
       const thread = input.snapshot?.threads.find((candidate) => candidate.id === threadId);
       if (thread === undefined) continue;
-      const threadState = roomMemberThreadState(
-        { threads: [thread], archivedThreads: [] },
-        { memberId: member.memberId, threadId: thread.id },
-      );
       if (thread.pendingRuntimeRequest != null) {
         const request = thread.pendingRuntimeRequest;
         asks.push({
@@ -501,13 +508,20 @@ export function projectGroupWorkbenchData(input: {
           ...(input.onOpenThread === undefined
             ? {}
             : {
+                onInspect: () => input.onOpenThread?.(thread.id),
                 primaryAction: {
                   actionKind: "open",
                   onRun: () => input.onOpenThread?.(thread.id),
                 },
               }),
         });
+        continue;
       }
+
+      const threadState = roomMemberThreadState(
+        { threads: [thread], archivedThreads: [] },
+        { memberId: member.memberId, threadId: thread.id },
+      );
       if (threadState?.active) {
         workingCount += 1;
         const updatedAt = parseTimestampMs(thread.updatedAt, now);
