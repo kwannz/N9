@@ -1,4 +1,5 @@
 import { registerBotMemoryPanel } from "./inspector/BotMemoryPanel";
+import { registerRoomTaskLedgerPanel } from "./inspector/RoomTaskLedgerPanel";
 
 /**
  * Registers built-in Harness UI extensions. Safe to call repeatedly across HMR
@@ -6,4 +7,5 @@ import { registerBotMemoryPanel } from "./inspector/BotMemoryPanel";
  */
 export function registerDefaultHarnessExtensions(): void {
   registerBotMemoryPanel();
+  registerRoomTaskLedgerPanel();
 }
