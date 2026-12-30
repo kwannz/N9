@@ -58,22 +58,6 @@ const assertAllUpgradedTablesExist = Effect.gen(function* () {
   assert.isTrue(tables.has("bots"));
   assert.isTrue(tables.has("room_member_pending_model_sync"));
   assert.isTrue(tables.has("room_member_pending_mode_raise"));
-  // Harness H033 task ledger and Needs-you decision tables
-  assert.isTrue(tables.has("room_events"));
-  assert.isTrue(tables.has("room_tasks"));
-  assert.isTrue(tables.has("room_decisions"));
-
-  const indexes = new Set(
-    (yield* sql<{ readonly name: string }>`
-      SELECT name FROM sqlite_master WHERE type = 'index'
-    `).map((row) => row.name),
-  );
-  assert.isTrue(indexes.has("idx_room_events_room_idempotency"));
-  assert.isTrue(indexes.has("idx_room_events_room_task"));
-  assert.isTrue(indexes.has("idx_room_tasks_room_status_updated"));
-  assert.isTrue(indexes.has("idx_room_tasks_room_owner"));
-  assert.isTrue(indexes.has("idx_room_decisions_room_status_updated"));
-  assert.isTrue(indexes.has("idx_room_decisions_room_task"));
 
   const taskCols = new Set(
     (yield* sql<{ readonly name: string }>`
@@ -325,17 +309,17 @@ describe("dual-ledger harness migrations", () => {
           assert.instanceOf(error, Error);
           if (error instanceof Error) {
             assert.isTrue(error.message.startsWith("Harness 迁移账本"), error.message);
-            assert.include(error.message, "H033_RoomTaskLedger");
+            assert.include(error.message, "H032_BotBerserkClaudeInstances");
             assert.include(error.message, "N9CODE_HOME");
           }
         }
       }
 
       // Future entry in harness_sql_migrations.
-      yield* sql`INSERT INTO harness_sql_migrations (migration_id, name) VALUES (34, 'H034_Future')`;
+      yield* sql`INSERT INTO harness_sql_migrations (migration_id, name) VALUES (33, 'H033_Future')`;
       const futureExit = yield* Effect.exit(runMigrations());
       assert.isTrue(Exit.isFailure(futureExit));
-      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id = 34`;
+      yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id = 33`;
 
       // Hole in harness_sql_migrations.
       yield* sql`DELETE FROM harness_sql_migrations WHERE migration_id = 20`;
@@ -355,31 +339,5 @@ describe("dual-ledger harness migrations", () => {
       yield* checkHarnessMigrations();
       assert.isFalse(yield* hasPendingHarnessMigrations());
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect(
-    "H033_RoomTaskLedger is idempotent on rerun and stays isolated from fork_sql_migrations",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations();
-        const forkBefore = yield* readLedger(FORK_MIGRATIONS_TABLE);
-        const harnessBefore = yield* readLedger(HARNESS_MIGRATIONS_TABLE);
-        assert.isFalse(forkBefore.some(([, name]) => name.includes("RoomTaskLedger")));
-        assert.isTrue(
-          harnessBefore.some(([id, name]) => id === 33 && name === "H033_RoomTaskLedger"),
-        );
-
-        // Re-running H033 DDL directly must succeed without disturbing existing data or ledgers.
-        const { default: runH033 } = yield* Effect.promise(
-          () => import("./HarnessMigrations/H033_RoomTaskLedger.ts"),
-        );
-        yield* runH033;
-        yield* runH033;
-
-        assert.deepStrictEqual(yield* readLedger(FORK_MIGRATIONS_TABLE), forkBefore);
-        assert.deepStrictEqual(yield* readLedger(HARNESS_MIGRATIONS_TABLE), harnessBefore);
-        assert.deepStrictEqual(yield* sql`PRAGMA foreign_key_check`, []);
-      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 });

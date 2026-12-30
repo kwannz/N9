@@ -1,7 +1,6 @@
 // 职责：侧栏 Bot 卡片纯逻辑的属性测试与见证用例。
 // 边界：只测 sidebarBotCards.logic.ts，不渲染组件。
 // 不变量：签名往返无损且与线程顺序无关；排序 attention > working > idle 且同级保持输入顺序；归档房间不计数。
-import { RoomId } from "@n9tools/contracts";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -10,8 +9,8 @@ import {
   botMemberThreadIds,
   liveThreadSignature,
   parseLiveThreadSignature,
+  rowsWithActive,
   safeDecodeURIComponent,
-  sidebarArchivedRoomRows,
   sidebarBotCards,
 } from "./sidebarBotCards.logic";
 
@@ -204,37 +203,11 @@ describe("botDescription", () => {
   });
 });
 
-describe("sidebarArchivedRoomRows", () => {
-  it("lists only archived rooms ordered most-recently-archived first", () => {
-    const rooms = [
-      {
-        room: { id: RoomId.make("room:open"), name: "Open", archivedAt: null },
-        members: [],
-        state: { paused: false },
-      },
-      {
-        room: {
-          id: RoomId.make("room:old"),
-          name: "Old",
-          archivedAt: "2026-01-01T00:00:00.000Z",
-        },
-        members: [],
-        state: { paused: true },
-      },
-      {
-        room: {
-          id: RoomId.make("room:newer"),
-          name: "Newer",
-          archivedAt: "2026-01-05T00:00:00.000Z",
-        },
-        members: [],
-        state: { paused: true },
-      },
-    ];
-    expect(sidebarArchivedRoomRows(rooms)).toEqual([
-      { roomId: "room:newer", name: "Newer", status: "idle", paused: true, archived: true },
-      { roomId: "room:old", name: "Old", status: "idle", paused: true, archived: true },
-    ]);
+describe("rowsWithActive", () => {
+  it("keeps the open row in view without growing the list", () => {
+    const rows = ["a", "b", "c", "d"];
+    expect(rowsWithActive(rows, 3, (row) => row === "d")).toEqual(["a", "b", "d"]);
+    expect(rowsWithActive(rows, 3, (row) => row === "b")).toEqual(["a", "b", "c"]);
   });
 });
 

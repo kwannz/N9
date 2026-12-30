@@ -366,9 +366,8 @@ import * as BotService from "./bots/BotService.ts";
 import { authorizeRoomAction, CurrentCaller } from "./rooms/access/RoomManagementGuard.ts";
 import * as RoomMemberService from "./rooms/RoomMemberService.ts";
 import * as RoomService from "./rooms/RoomService.ts";
-import * as RoomTaskLedgerService from "./rooms/kernel/RoomTaskLedgerService.ts";
 import * as DispatchService from "./dispatch/DispatchService.ts";
-import { DispatchError, RoomTaskLedgerError } from "@n9tools/contracts";
+import { DispatchError } from "@n9tools/contracts";
 import * as RoomWriteLock from "./rooms/RoomWriteLock.ts";
 import * as IsolatedTurnSessionPort from "./rooms/round/IsolatedTurnSessionPort.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -2332,9 +2331,6 @@ export const layerWsRpc = (
       const threadIssues = yield* ThreadIssueService.ThreadIssueService;
       const rooms = yield* RoomService.RoomService;
       const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
-      const roomTaskLedgerOption = yield* Effect.serviceOption(
-        RoomTaskLedgerService.RoomTaskLedgerService,
-      );
       const dispatchServiceOption = yield* Effect.serviceOption(DispatchService.DispatchService);
       const botTemplatesOption = yield* Effect.serviceOption(BotTemplateService.BotTemplateService);
       const botsOption = yield* Effect.serviceOption(BotService.BotService);
@@ -2389,28 +2385,6 @@ export const layerWsRpc = (
                 }),
               )
             : run(roomMembersOption.value),
-        );
-      const withRoomTaskLedger = <A>(
-        action: import("@n9tools/contracts").RoomActionName,
-        run: (
-          service: RoomTaskLedgerService.RoomTaskLedgerService["Service"],
-        ) => Effect.Effect<A, RoomTaskLedgerError>,
-      ): Effect.Effect<A, RoomTaskLedgerError> =>
-        authorizeRoomAction(action).pipe(
-          Effect.mapError(
-            (err) => new RoomTaskLedgerError({ code: "FORBIDDEN", message: err.message }),
-          ),
-          Effect.andThen(
-            Option.isNone(roomTaskLedgerOption)
-              ? Effect.fail(
-                  new RoomTaskLedgerError({
-                    code: "INTERNAL",
-                    message: "RoomTaskLedgerService is not available on this server.",
-                  }),
-                )
-              : run(roomTaskLedgerOption.value),
-          ),
-          Effect.provideService(CurrentCaller, wsCaller),
         );
       const withDispatchAction = <A>(
         action: import("@n9tools/contracts").RoomActionName,
@@ -3512,20 +3486,6 @@ export const layerWsRpc = (
           withRoomAction("rooms.acceptPending", () => rooms.acceptPending(input)),
         [WS_METHODS.roomsTimeline]: (input) =>
           withRoomAction("rooms.timeline", () => rooms.timeline(input)),
-        [WS_METHODS.roomsTasksList]: (input) =>
-          withRoomTaskLedger("rooms.tasks.list", (service) => service.listTasks(input)),
-        [WS_METHODS.roomsTasksCreate]: (input) =>
-          withRoomTaskLedger("rooms.tasks.create", (service) => service.createTask(input)),
-        [WS_METHODS.roomsTasksUpdate]: (input) =>
-          withRoomTaskLedger("rooms.tasks.update", (service) => service.updateTask(input)),
-        [WS_METHODS.roomsTasksClaim]: (input) =>
-          withRoomTaskLedger("rooms.tasks.claim", (service) => service.claimTask(input)),
-        [WS_METHODS.roomsDecisionsList]: (input) =>
-          withRoomTaskLedger("rooms.decisions.list", (service) => service.listDecisions(input)),
-        [WS_METHODS.roomsDecisionsCreate]: (input) =>
-          withRoomTaskLedger("rooms.decisions.create", (service) => service.createDecision(input)),
-        [WS_METHODS.roomsDecisionsAnswer]: (input) =>
-          withRoomTaskLedger("rooms.decisions.answer", (service) => service.answerDecision(input)),
         [WS_METHODS.roomsContext]: (input) =>
           withRoomAction("rooms.context", () => rooms.context(input.roomId)),
         [WS_METHODS.roomsRebuildSummary]: (input) =>
@@ -6050,9 +6010,6 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const rooms = yield* RoomService.RoomService;
     const roomMembersOption = yield* Effect.serviceOption(RoomMemberService.RoomMemberService);
-    const roomTaskLedgerOption = yield* Effect.serviceOption(
-      RoomTaskLedgerService.RoomTaskLedgerService,
-    );
     const roomWriteLockOption = yield* Effect.serviceOption(RoomWriteLock.RoomWriteLock);
     const isolatedTurnSessionsOption = yield* Effect.serviceOption(
       IsolatedTurnSessionPort.IsolatedTurnSessionPort,
@@ -6089,16 +6046,6 @@ export const layer = Layer.unwrap(
                   ),
                 )
               : roomMembersBaseDeps,
-          ),
-        );
-    const roomTaskLedgerLayer = Option.isSome(roomTaskLedgerOption)
-      ? Layer.succeed(RoomTaskLedgerService.RoomTaskLedgerService, roomTaskLedgerOption.value)
-      : RoomTaskLedgerService.layer.pipe(
-          Layer.provide(
-            Layer.merge(
-              Layer.succeed(SqlClient.SqlClient, sql),
-              Layer.succeed(RoomWriteLock.RoomWriteLock, sharedRoomWriteLock),
-            ),
           ),
         );
     return HttpRouter.add(
@@ -6222,11 +6169,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),
               Layer.provide(Layer.succeed(ThreadIssueService.ThreadIssueService, threadIssues)),
               Layer.provide(
-                Layer.mergeAll(
-                  Layer.succeed(RoomService.RoomService, rooms),
-                  roomMembersLayer,
-                  roomTaskLedgerLayer,
-                ),
+                Layer.merge(Layer.succeed(RoomService.RoomService, rooms), roomMembersLayer),
               ),
               Layer.provide(
                 Layer.merge(

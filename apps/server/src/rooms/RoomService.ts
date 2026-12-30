@@ -104,16 +104,9 @@ import * as KeyedLock from "@n9tools/shared/KeyedLock";
 import type { OrchestrationMessageContext } from "@n9tools/contracts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git and realpath containment.
+// oxlint-disable effecttsgo/node-builtin-import -- handoff evidence checks run git.
 import * as NodeChildProcess from "node:child_process";
-import * as NodePath from "node:path";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import {
-  canonicalizeWithExistingAncestor,
-  isRealPathWithinRoot,
-  isUncOrNetworkPath,
-  joinPhysical,
-} from "./access/ThreadAccessPolicyPort.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -165,10 +158,8 @@ import {
 import {
   memberThreadIds,
   projectRoomTimeline,
-  summarizeRunWork,
   tailRoomTimeline,
   type RoomPostRow,
-  type RoomRunTurnItemMeta,
   type RoomTimelineRow,
 } from "./roomProjection.ts";
 import { deriveWorkLedger } from "./workLedger.ts";
@@ -237,7 +228,6 @@ import {
   utf8Bytes,
   type RoomContextPointer,
 } from "./roomContextBlock.ts";
-import { readRoomContextLedgerProjection } from "./kernel/roomTaskLedgerStore.ts";
 import {
   appendRoomPin,
   checkRoomPinCapacity,
@@ -688,10 +678,7 @@ export interface RoomServiceShape {
   readonly runHeartbeatNow: (
     input: RoomRunHeartbeatNowInput,
   ) => Effect.Effect<RoomSummary, RoomError>;
-  /**
-   * @deprecated Kept temporarily for backward compatibility with older clients; send a room or
-   * member message directly instead of waking a member.
-   */
+  /** Starts one wake turn in the member's thread, creating that thread when it has none yet. */
   readonly wakeMember: (
     input: RoomWakeMemberInput,
   ) => Effect.Effect<RoomWakeMemberResult, RoomError>;
@@ -787,145 +774,19 @@ const threadRecordCheckError = (threadId: ThreadId) => (cause: unknown) => {
   });
 };
 
-const SECRETS_FILE_PATH_PATTERN = /(?:^|[\\/])secrets[\\/]files[\\/][0-9a-f]{32}(?:$|[\\/])/iu;
-const WINDOWS_DRIVE_ABSOLUTE_PATTERN = /^[a-zA-Z]:\//u;
-const WINDOWS_DRIVE_RELATIVE_PATTERN = /^[a-zA-Z]:(?!\/)/u;
-
-const normalizeLexicalSegments = (raw: string): ReadonlyArray<string> | null => {
-  const parts = raw.replaceAll("\\", "/").split("/");
-  const stack: Array<string> = [];
-  for (const part of parts) {
-    if (part === "" || part === ".") continue;
-    if (part === "..") {
-      if (stack.length === 0) return null;
-      stack.pop();
-      continue;
-    }
-    stack.push(part);
-  }
-  return stack;
-};
-
-/** Validates a `workspace_file` handoff pointer stays inside the bound project root, including realpath/symlink checks. */
-export const isSafeWorkspaceFileEvidencePath = (
-  rawPath: string,
-  workspaceRoot: string | undefined,
-): boolean => {
-  const trimmed = rawPath.trim();
-  if (trimmed.length === 0 || rawPath.includes("\0")) return false;
-  if (SECRETS_FILE_PATH_PATTERN.test(trimmed)) return false;
-  if (workspaceRoot === undefined) return false;
-  const trimmedRoot = workspaceRoot.trim();
-  if (trimmedRoot.length === 0 || trimmedRoot.includes("\0")) return false;
-
-  if (NodePath.sep === "/" && (trimmed.includes("\\") || trimmedRoot.includes("\\"))) {
-    return false;
-  }
-
-  const normalized = trimmed.replaceAll("\\", "/");
-  const normalizedRoot = trimmedRoot.replaceAll("\\", "/");
-  if (
-    normalized.startsWith("~") ||
-    normalizedRoot.startsWith("~") ||
-    trimmed.startsWith("\\\\") ||
-    normalized.startsWith("//") ||
-    trimmedRoot.startsWith("\\\\") ||
-    normalizedRoot.startsWith("//") ||
-    isUncOrNetworkPath(trimmed) ||
-    isUncOrNetworkPath(trimmedRoot) ||
-    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalized) ||
-    WINDOWS_DRIVE_RELATIVE_PATTERN.test(normalizedRoot)
-  ) {
-    return false;
-  }
-
-  const isPosixAbsolute = normalized.startsWith("/");
-  const isWindowsAbsolute = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalized);
-  const isAbsolute = isPosixAbsolute || isWindowsAbsolute;
-  let rel: string;
-  if (isAbsolute) {
-    const rootIsPosix = normalizedRoot.startsWith("/");
-    const rootIsWindows = WINDOWS_DRIVE_ABSOLUTE_PATTERN.test(normalizedRoot);
-    if (isPosixAbsolute !== rootIsPosix || isWindowsAbsolute !== rootIsWindows) return false;
-    if (
-      isWindowsAbsolute &&
-      normalized.slice(0, 3).toLowerCase() !== normalizedRoot.slice(0, 3).toLowerCase()
-    ) {
-      return false;
-    }
-    const rootSegments = normalizeLexicalSegments(normalizedRoot);
-    const pathSegments = normalizeLexicalSegments(normalized);
-    if (rootSegments === null || pathSegments === null) return false;
-    if (pathSegments.length <= rootSegments.length) return false;
-    for (let i = 0; i < rootSegments.length; i += 1) {
-      const left = isWindowsAbsolute && i === 0 ? pathSegments[i]!.toLowerCase() : pathSegments[i];
-      const right = isWindowsAbsolute && i === 0 ? rootSegments[i]!.toLowerCase() : rootSegments[i];
-      if (left !== right) return false;
-    }
-    rel = pathSegments.slice(rootSegments.length).join("/");
-  } else {
-    const relativeSegments = normalizeLexicalSegments(normalized);
-    if (relativeSegments === null || relativeSegments.length === 0) return false;
-    rel = relativeSegments.join("/");
-  }
-
-  if (rel.length === 0 || rel.startsWith("~") || SECRETS_FILE_PATH_PATTERN.test(rel)) {
-    return false;
-  }
-
-  if (NodePath.isAbsolute(trimmedRoot)) {
-    const normalizedCandidate = NodePath.join(trimmedRoot, ...rel.split("/"));
-    const rawCandidate = isAbsolute ? normalized : joinPhysical(trimmedRoot, normalized);
-    if (
-      !isRealPathWithinRoot(normalizedCandidate, trimmedRoot) ||
-      !isRealPathWithinRoot(rawCandidate, trimmedRoot)
-    ) {
-      return false;
-    }
-    const canonicalRoot = canonicalizeWithExistingAncestor(trimmedRoot);
-    const canonicalTarget = canonicalizeWithExistingAncestor(normalizedCandidate);
-    const canonicalRawTarget = canonicalizeWithExistingAncestor(rawCandidate);
-    if (canonicalRoot === null || canonicalTarget === null || canonicalRawTarget === null) {
-      return false;
-    }
-    for (const target of [canonicalTarget, canonicalRawTarget]) {
-      if (target === canonicalRoot) return false;
-      const canonicalRel = NodePath.relative(canonicalRoot, target).replaceAll("\\", "/");
-      if (
-        canonicalRel.length === 0 ||
-        canonicalRel === ".." ||
-        canonicalRel.startsWith("../") ||
-        NodePath.isAbsolute(canonicalRel) ||
-        canonicalRel.startsWith("~") ||
-        SECRETS_FILE_PATH_PATTERN.test(canonicalRel)
-      ) {
-        return false;
-      }
-    }
-  }
-
-  return true;
-};
-
 /** 移交单的确定性正文：时间线与上下文块都读这一份，结构化字段另存在条目上。 */
 const handoffText = (handoff: RoomTellHandoff): string =>
   [
     `Done: ${handoff.done}`,
-    `Evidence: ${
-      handoff.evidence.length === 0
-        ? "None."
-        : handoff.evidence
-            .map((evidence) =>
-              evidence.kind === "file"
-                ? `${evidence.path} @ ${evidence.commit}`
-                : evidence.kind === "workspace_file"
-                  ? `${evidence.path}${evidence.line === undefined ? "" : `:${evidence.line}`}`
-                  : evidence.kind === "message"
-                    ? `message ${evidence.messageId} in ${evidence.threadId}`
-                    : evidence.url,
-            )
-            .join("; ")
-    }`,
+    `Evidence: ${handoff.evidence
+      .map((evidence) =>
+        evidence.kind === "file"
+          ? `${evidence.path} @ ${evidence.commit}`
+          : evidence.kind === "message"
+            ? `message ${evidence.messageId} in ${evidence.threadId}`
+            : evidence.url,
+      )
+      .join("; ")}`,
     `Open questions: ${handoff.openQuestions.length === 0 ? "None." : handoff.openQuestions.join("; ")}`,
     `Next step: ${handoff.nextStep}`,
     ...(handoff.pin === undefined ? [] : [`Pin: ${handoff.pin}`]),
@@ -1662,15 +1523,15 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       runtimeModeDecode(row.host_runtime_mode ?? ""),
       () => "approval-required" as const,
     );
-    const orchestration: RoomOrchestrationPolicy = Option.getOrElse(
+    const orchestration = Option.getOrElse(
       orchestrationDecode(parseJson(row.orchestration_json)),
-      (): RoomOrchestrationPolicy => ({
-        mode: "router",
-        replyPolicy,
-        handoffLimit: row.handoff_limit,
-      }),
+      () =>
+        ({
+          mode: "router",
+          replyPolicy,
+          handoffLimit: row.handoff_limit,
+        }) satisfies RoomOrchestrationPolicy,
     );
-    const allowHandoffWithinCeiling = orchestration.allowHandoffWithinCeiling ?? true;
     return {
       id: RoomId.make(row.room_id),
       name: row.name,
@@ -1686,7 +1547,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       runtimeModeCeiling,
       hostThreadRuntimeMode,
       orchestration,
-      allowHandoffWithinCeiling,
       routeGeneration: row.route_generation,
       metadataVersion: row.metadata_version,
       isZeroFolder,
@@ -2407,90 +2267,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         ? { ceiling: rows[rows.length - 1]!.event_sequence }
         : {}),
     });
-    const assistantRunIds = [
-      ...new Set(
-        decoded.flatMap(({ message }) =>
-          message.role === "assistant" && !message.streaming && message.runId !== null
-            ? [message.runId]
-            : [],
-        ),
-      ),
-    ];
-    const runSummaries = new Map<string, import("@n9tools/contracts").RoomTimelineRunSummary>();
-    if (assistantRunIds.length > 0) {
-      const [runRows, turnItemRows] = yield* Effect.all([
-        sql<{
-          readonly run_id: string;
-          readonly requested_at: string;
-          readonly completed_at: string | null;
-          readonly started_at: string | null;
-        }>`
-          SELECT
-            run_id,
-            requested_at,
-            completed_at,
-            json_extract(payload_json, '$.startedAt') AS started_at
-          FROM orchestration_v2_projection_runs
-          WHERE run_id IN ${sql.in(assistantRunIds)}
-        `.pipe(Effect.mapError(toRoomError("read room run timings"))),
-        sql<{
-          readonly run_id: string;
-          readonly type: string;
-          readonly started_at: string | null;
-          readonly completed_at: string | null;
-          readonly file_name: string | null;
-          readonly changes_json: string | null;
-        }>`
-          SELECT
-            run_id,
-            type,
-            json_extract(payload_json, '$.startedAt') AS started_at,
-            json_extract(payload_json, '$.completedAt') AS completed_at,
-            json_extract(payload_json, '$.fileName') AS file_name,
-            json_extract(payload_json, '$.changes') AS changes_json
-          FROM orchestration_v2_projection_turn_items
-          WHERE run_id IN ${sql.in(assistantRunIds)}
-            AND type IN ('reasoning', 'command_execution', 'file_change', 'file_search', 'web_search', 'dynamic_tool', 'subagent')
-          ORDER BY ordinal ASC
-        `.pipe(Effect.mapError(toRoomError("read room run item summaries"))),
-      ]);
-      const itemsByRun = new Map<string, Array<RoomRunTurnItemMeta>>();
-      for (const itemRow of turnItemRows) {
-        const changePaths: string[] = [];
-        if (itemRow.changes_json !== null) {
-          const parsedChanges = parseJson(itemRow.changes_json);
-          if (Array.isArray(parsedChanges)) {
-            for (const entry of parsedChanges) {
-              const path = recordOf(entry)?.path;
-              if (typeof path === "string" && path.trim().length > 0) changePaths.push(path);
-            }
-          }
-        }
-        const list = itemsByRun.get(itemRow.run_id) ?? [];
-        list.push({
-          type: itemRow.type,
-          startedAt: itemRow.started_at,
-          completedAt: itemRow.completed_at,
-          fileName: itemRow.file_name,
-          ...(changePaths.length > 0 ? { changePaths } : {}),
-        });
-        itemsByRun.set(itemRow.run_id, list);
-      }
-      const runById = new Map(runRows.map((row) => [row.run_id, row]));
-      for (const runId of assistantRunIds) {
-        const runRow = runById.get(runId);
-        const summarized = summarizeRunWork(
-          {
-            runId,
-            startedAt: runRow?.started_at ?? null,
-            requestedAt: runRow?.requested_at ?? null,
-            completedAt: runRow?.completed_at ?? null,
-          },
-          itemsByRun.get(runId) ?? [],
-        );
-        if (summarized !== null) runSummaries.set(runId, summarized);
-      }
-    }
     const items = projectRoomTimeline({
       room: loaded.room,
       members: loaded.members,
@@ -2500,7 +2276,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ringUtteranceNumbers,
       seenBotSourceIds,
       posts,
-      ...(runSummaries.size > 0 ? { runSummaries } : {}),
     });
     return {
       items,
@@ -3066,45 +2841,10 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       ...deliveredAsks.map((ask) => ask.askId),
       ...deliveredTells.map((tell) => tell.tellId),
     ]);
-    const rosterMembers = yield* Effect.forEach(loaded.members, (candidate) =>
-      Effect.gen(function* () {
-        if (candidate.kind !== "bot") {
-          return {
-            memberId: candidate.memberId,
-            name: candidate.name,
-            kind: candidate.kind,
-          };
-        }
-        const config =
-          candidate.memberId === member.memberId
-            ? instanceConfig
-            : yield* loadInstanceEffectiveConfig(
-                loaded.room.id,
-                candidate.memberId,
-                roomCeiling,
-                bounds,
-              );
-        return {
-          memberId: candidate.memberId,
-          name: candidate.name,
-          kind: candidate.kind,
-          ...(config === null
-            ? {}
-            : {
-                persona: config.effective.persona,
-                runtimeModeLimit: config.effective.effectiveRuntimeModeLimit,
-              }),
-        };
-      }),
-    );
-    const ledgerProjection = yield* readRoomContextLedgerProjection(sql, loaded.room.id).pipe(
-      Effect.orElseSucceed(() => ({ activeTasks: [], openDecisions: [] })),
-    );
     return renderRoomContextBlock({
       identity: {
         roomId: loaded.room.id,
         roomName: loaded.room.name,
-        orchestrationMode: loaded.room.orchestration?.mode ?? "router",
         replyPolicy: loaded.room.replyPolicy,
         handoffLimit: loaded.room.handoffLimit,
         epoch: loaded.state.epoch,
@@ -3115,7 +2855,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         runtimeModeLimit:
           instanceConfig?.effective.effectiveRuntimeModeLimit ?? effectiveRoomCeiling,
         memberId: member.memberId,
-        members: rosterMembers,
+        members: loaded.members.map((candidate) => ({
+          memberId: candidate.memberId,
+          name: candidate.name,
+          kind: candidate.kind,
+        })),
         folders,
         admin: false,
       },
@@ -3125,8 +2869,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
       pointers,
       pins,
       summary: summary === null ? null : { text: summary.text, watermark: summary.watermark },
-      activeTasks: ledgerProjection.activeTasks,
-      openDecisions: ledgerProjection.openDecisions,
       roomMessageIds,
     });
   });
@@ -3975,23 +3717,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             senderMemberId === undefined
               ? undefined
               : loaded.routeMembers.find((candidate) => candidate.memberId === senderMemberId);
-          const effectiveRoomCeiling = memberThreadRuntimeCeiling(
-            loaded.room.runtimeModeCeiling,
-            loaded.room.hostThreadRuntimeMode,
-          );
-          const allowWithinCeiling = loaded.room.allowHandoffWithinCeiling ?? true;
-          const proposalPolicy = {
-            allowHandoffWithinCeiling: allowWithinCeiling,
-            roomRuntimeModeCeiling: effectiveRoomCeiling,
-          };
-          if (
-            requiresProposal(
-              pendingEntry,
-              placement.runtimeMode,
-              sender?.runtimeMode ?? null,
-              proposalPolicy,
-            )
-          ) {
+          if (requiresProposal(pendingEntry, placement.runtimeMode, sender?.runtimeMode ?? null)) {
             state = demoteToProposal(state, pendingEntry.deliveryId);
             progressed = true;
             entry = nextPendingForMember(state, routeMember.memberId);
@@ -4011,7 +3737,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
                 pendingEntry,
                 refreshedShell.runtimeMode,
                 sender?.runtimeMode ?? null,
-                proposalPolicy,
               )
             ) {
               state = demoteToProposal(state, pendingEntry.deliveryId);
@@ -4208,7 +3933,7 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             const corrections = countTellCorrection(correctionKey);
             return yield* fail(
               "invalid_request",
-              `Correction ${corrections}: a handoff must include done and nextStep.`,
+              `Correction ${corrections}: a handoff must include done, nextStep and at least one evidence pointer.`,
             );
           }
           handoff = decoded.value;
@@ -4223,29 +3948,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
               ? null
               : "a handoff's evidence pointers must name messages in this room's member threads. Every other member can only read what the room timeline shows.";
           if (problem === null) {
-            const hasWorkspaceFiles = handoff.evidence.some(
-              (evidence) => evidence.kind === "workspace_file",
-            );
-            let workspaceRoot: string | undefined;
-            if (hasWorkspaceFiles) {
-              const projectRows = yield* sql<{ readonly workspace_root: string }>`
-                SELECT workspace_root FROM projection_projects
-                WHERE project_id = ${projectId ?? callerFolder} AND deleted_at IS NULL
-                LIMIT 1
-              `.pipe(Effect.orElseSucceed(() => []));
-              workspaceRoot = projectRows[0]?.workspace_root;
-            }
             for (const evidence of handoff.evidence) {
-              if (evidence.kind === "file") {
-                if (!(yield* commitExists(callerFolder, evidence.commit))) {
-                  problem = `commit ${evidence.commit} for ${evidence.path} does not exist in this project's repository. Commit the evidence before handing it off.`;
-                  break;
-                }
-              } else if (evidence.kind === "workspace_file") {
-                if (!isSafeWorkspaceFileEvidencePath(evidence.path, workspaceRoot)) {
-                  problem = `workspace_file path ${evidence.path} must stay inside this room's bound project directory.`;
-                  break;
-                }
+              if (evidence.kind !== "file") continue;
+              if (!(yield* commitExists(callerFolder, evidence.commit))) {
+                problem = `commit ${evidence.commit} for ${evidence.path} does not exist in this project's repository. Commit the evidence before handing it off.`;
+                break;
               }
             }
           }
@@ -4267,20 +3974,18 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         });
         const sourceKey = yield* random.uuidV4();
         const sourceMessageId = MessageId.make(`room:${sourceKey}`);
-        const effectiveRoomCeiling = memberThreadRuntimeCeiling(
-          loaded.room.runtimeModeCeiling,
-          loaded.room.hostThreadRuntimeMode,
-        );
-        const allowHandoffWithinCeiling = loaded.room.allowHandoffWithinCeiling ?? true;
-        const authorPublic = loaded.members.find(
-          (candidate) => candidate.memberId === author.memberId,
-        );
         const routed = applyBotDelivery(loaded.state, {
           tool,
           sourceKey,
           sourceMessageId,
           target,
-          author: botAuthorOf(author, authorPublic),
+          author: {
+            kind: "bot",
+            instanceId: RoomMemberInstanceId.make(author.memberId),
+            templateId: BotTemplateId.make(author.botId ?? author.memberId),
+            name: author.name,
+            botId: author.botId ?? BotId.make(author.memberId),
+          },
           authorMemberId: author.memberId,
           authorRuntimeMode: author.runtimeMode,
           text,
@@ -4290,8 +3995,6 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           epoch: loaded.state.epoch,
           projectId,
           allowSelf: self,
-          allowHandoffWithinCeiling,
-          roomRuntimeModeCeiling: effectiveRoomCeiling,
           ...(tool === "ask"
             ? {
                 deadlineAt: isoAfter(
@@ -5361,19 +5064,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     const replyPolicy = input.replyPolicy ?? "mentions";
     const handoffLimit = input.handoffLimit ?? 4;
     const runtimeModeCeiling: RuntimeMode = input.runtimeModeCeiling ?? "full-access";
-    const allowHandoffWithinCeiling = input.allowHandoffWithinCeiling ?? true;
-    const orchestration: RoomOrchestrationPolicy =
-      input.orchestration !== undefined
-        ? input.orchestration.allowHandoffWithinCeiling === undefined &&
-          input.allowHandoffWithinCeiling !== undefined
-          ? { ...input.orchestration, allowHandoffWithinCeiling }
-          : input.orchestration
-        : {
-            mode: "router",
-            replyPolicy,
-            handoffLimit,
-            ...(input.allowHandoffWithinCeiling === undefined ? {} : { allowHandoffWithinCeiling }),
-          };
+    const orchestration: RoomOrchestrationPolicy = input.orchestration ?? {
+      mode: "router",
+      replyPolicy,
+      handoffLimit,
+    };
 
     // Hash ONLY deterministic caller inputs (input.hostThreadId ?? null, never a server-generated UUID).
     const requestPayload = {
@@ -6911,20 +6606,12 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
           SELECT COALESCE(MAX(sequence), 0) AS seq FROM orchestration_events
         `.pipe(Effect.orElseSucceed(() => [{ seq: 0 }]));
         const postMessageId = MessageId.make(`room-round-${kind}:${yield* random.uuidV4()}`);
-        const author: RoomMessageAuthor =
-          modMember?.templateId !== undefined
-            ? {
-                kind: "bot",
-                instanceId: moderatorInstanceId,
-                templateId: modMember.templateId,
-                name: modMember.name,
-                ...(modMember.botId === null ? {} : { botId: modMember.botId }),
-              }
-            : {
-                kind: "bot",
-                botId: modMember?.botId ?? BotId.make(moderatorInstanceId),
-                name: modMember?.name ?? "Moderator",
-              };
+        const author = {
+          kind: "bot" as const,
+          instanceId: moderatorInstanceId,
+          templateId: BotTemplateId.make(modMember?.templateId ?? (moderatorInstanceId as string)),
+          name: modMember?.name ?? "Moderator",
+        };
         yield* sql`
           INSERT INTO room_posts (
             room_id, message_id, member_id, instance_id, author_json, text, event_sequence, created_at
@@ -7948,14 +7635,11 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
         const stamp = `${String(DateTime.toEpochMillis(createdAt)).padStart(15, "0")}.${String(postCounter).padStart(6, "0")}`;
         const messageId = MessageId.make(`room:post:${stamp}:${yield* random.uuidV4()}`);
         const eventSequence = yield* currentEventSequence;
-        const authorPublic = loaded.members.find(
-          (candidate) => candidate.memberId === author.memberId,
-        );
         yield* sql`
           INSERT INTO room_posts (
             room_id, message_id, member_id, author_json, text, event_sequence, created_at
           ) VALUES (
-            ${roomId}, ${messageId}, ${author.memberId}, ${json(botAuthorOf(author, authorPublic))},
+            ${roomId}, ${messageId}, ${author.memberId}, ${json(botAuthorOf(author))},
             ${text}, ${eventSequence}, ${DateTime.formatIso(createdAt)}
           )
         `.pipe(Effect.mapError(toRoomError("save a status post")));
@@ -7964,31 +7648,13 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
     );
   });
 
-  const botAuthorOf = (
-    member: RoomRouteMember,
-    publicMember?: RoomMember | undefined,
-  ): RoomMessageAuthor => {
-    const templateIdCandidate =
-      publicMember?.templateId ??
-      (member.botId !== null && (member.botId as string).startsWith("tpl:")
-        ? BotTemplateId.make(member.botId)
-        : undefined);
-    const botId = member.botId ?? BotId.make(member.memberId);
-    if (templateIdCandidate !== undefined) {
-      return {
-        kind: "bot",
-        instanceId: RoomMemberInstanceId.make(member.memberId),
-        templateId: templateIdCandidate,
-        name: member.name,
-        botId,
-      };
-    }
-    return {
-      kind: "bot",
-      botId,
-      name: member.name,
-    };
-  };
+  const botAuthorOf = (member: RoomRouteMember): RoomMessageAuthor => ({
+    kind: "bot",
+    instanceId: RoomMemberInstanceId.make(member.memberId),
+    templateId: BotTemplateId.make(member.botId ?? member.memberId),
+    name: member.name,
+    botId: member.botId ?? BotId.make(member.memberId),
+  });
 
   /**
    * Asks still open when this server started. The restart killed any turn answering them, and
@@ -8666,23 +8332,21 @@ const make = Effect.fn("RoomService.make")(function* (options: ResolvedRoomServi
             kind: "answer",
             text: input.text,
           });
-          const targetPublic = loaded.members.find(
-            (candidate) => candidate.memberId === target.memberId,
-          );
           const routed = applyAnswer(loaded.state, {
             askId: ask.askId,
             targetMemberId: memberId,
             asker,
-            author: botAuthorOf(target, targetPublic),
+            author: {
+              kind: "bot",
+              instanceId: RoomMemberInstanceId.make(target.memberId),
+              templateId: BotTemplateId.make(target.botId ?? target.memberId),
+              name: target.name,
+              botId: target.botId ?? BotId.make(target.memberId),
+            },
             authorRuntimeMode: target.runtimeMode,
             answerText: input.text,
             envelopeText: envelope,
             createdAt,
-            allowHandoffWithinCeiling: loaded.room.allowHandoffWithinCeiling ?? true,
-            roomRuntimeModeCeiling: memberThreadRuntimeCeiling(
-              loaded.room.runtimeModeCeiling,
-              loaded.room.hostThreadRuntimeMode,
-            ),
           });
           if (routed.refusal === "paused" || routed.refusal === "stale") {
             yield* saveRouteState(routed.state, createdAt);

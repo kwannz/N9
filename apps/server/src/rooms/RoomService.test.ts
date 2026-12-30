@@ -687,25 +687,19 @@ const tempDatabase = () => {
   return { dir, file: NodePath.join(dir, "statev2.sqlite") };
 };
 
-const roomInput = (
-  handoffLimit: number,
-  replyPolicy: "mentions" | "all" = "all",
-  allowHandoffWithinCeiling?: boolean,
-) => ({
+const roomInput = (handoffLimit: number, replyPolicy: "mentions" | "all" = "all") => ({
   name: "daily",
   projectId,
   hostThreadId: hostThread,
   replyPolicy,
   handoffLimit,
   runtimeModeCeiling: "full-access" as const,
-  ...(allowHandoffWithinCeiling === undefined ? {} : { allowHandoffWithinCeiling }),
 });
 
 const seed = (
   rooms: RoomService.RoomService["Service"],
   handoffLimit: number,
   replyPolicy: "mentions" | "all" = "all",
-  allowHandoffWithinCeiling?: boolean,
 ) =>
   Effect.gen(function* () {
     const red = yield* rooms.createBot({
@@ -720,9 +714,7 @@ const seed = (
       defaultModel: model,
       runtimeModeLimit: "full-access",
     });
-    const room = yield* rooms.createRoom(
-      roomInput(handoffLimit, replyPolicy, allowHandoffWithinCeiling),
-    );
+    const room = yield* rooms.createRoom(roomInput(handoffLimit, replyPolicy));
     const afterRed = yield* rooms.addMember({
       roomId: room.room.id,
       botId: red.id,
@@ -959,7 +951,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId } = yield* seed(harness.rooms, 5, "all", false);
+          const { roomId } = yield* seed(harness.rooms, 5);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -1740,7 +1732,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId } = yield* seed(harness.rooms, 10, "all", false);
+          const { roomId } = yield* seed(harness.rooms, 10);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "auto",
@@ -1791,7 +1783,7 @@ describe("RoomService", () => {
       const db = tempDatabase();
       yield* withHarness(db.file, (harness) =>
         Effect.gen(function* () {
-          const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "all", false);
+          const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
           yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
             ...current,
             [redThread]: "approval-required",
@@ -2489,7 +2481,7 @@ it.effect("refuses a stale proposal whose author was removed and drops its index
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, redMemberId } = yield* seed(harness.rooms, 10, "all", false);
+        const { roomId, redMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "approval-required",
@@ -2562,7 +2554,7 @@ it.effect("rejects a stale answer proposal whose author was removed", () =>
     const db = tempDatabase();
     yield* withHarness(db.file, (harness) =>
       Effect.gen(function* () {
-        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10, "all", false);
+        const { roomId, blue, blueMemberId } = yield* seed(harness.rooms, 10);
         yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
           ...current,
           [redThread]: "full-access",
@@ -3483,20 +3475,9 @@ describe("structured handoff schema", () => {
   it.effect("accepts a complete handoff and rejects every way of being incomplete", () =>
     Effect.sync(() => {
       assert.isTrue(Option.isSome(decode(base)));
-      // 缺必填项；空 evidence 与 workspace_file 证据已允许用于调研/未提交文件交接。
+      // 缺必填项。
       assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, done: "" } })));
-      assert.isTrue(Option.isSome(decode({ ...base, handoff: { ...base.handoff, evidence: [] } })));
-      assert.isTrue(
-        Option.isSome(
-          decode({
-            ...base,
-            handoff: {
-              ...base.handoff,
-              evidence: [{ kind: "workspace_file", path: "src/parser.ts", line: 42 }],
-            },
-          }),
-        ),
-      );
+      assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, evidence: [] } })));
       assert.isTrue(Option.isNone(decode({ ...base, handoff: { ...base.handoff, nextStep: "" } })));
       // 证据指针类型不对：短提交号、空网址、未知 kind。
       assert.isTrue(
@@ -9918,405 +9899,5 @@ describe("RoomService wakeMember", () => {
       );
       NodeFS.rmSync(db.dir, { recursive: true, force: true });
     }),
-  );
-
-  it.effect(
-    "Slice 4 + R2: enforces I7 & host ceiling on handoffs, hardens workspace_file evidence, preserves group_engine allowHandoffWithinCeiling, and clears Lead on removal",
-    () =>
-      Effect.gen(function* () {
-        const db = tempDatabase();
-        yield* withHarness(db.file, (harness) =>
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const now = "2026-12-13T00:00:00.000Z";
-            // Seed workspace_root for projectId so workspace_file evidence can be validated.
-            yield* sql`
-              INSERT INTO projection_projects (
-                project_id, title, workspace_root, default_model_selection_json, scripts_json,
-                created_at, updated_at, deleted_at
-              ) VALUES (
-                ${projectId}, 'Daily Project', '/tmp/n9-workspace', NULL, '[]',
-                ${now}, ${now}, NULL
-              )
-              ON CONFLICT(project_id) DO UPDATE SET
-                workspace_root = excluded.workspace_root,
-                deleted_at = NULL
-            `;
-
-            // 1. I7 boundary: approval-required -> full-access MUST still yield proposal even with allowHandoffWithinCeiling=true.
-            const { roomId } = yield* seed(harness.rooms, 6);
-            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
-              ...current,
-              [hostThread]: "full-access",
-              [redThread]: "approval-required",
-              [blueThread]: "full-access",
-            }));
-            const cautiousProposal = yield* harness.rooms.tell({
-              room: "daily",
-              target: "blue",
-              threadId: redThread,
-              handoff: {
-                done: "Cautious bot proposing elevated work",
-                evidence: [{ kind: "workspace_file", path: "src/index.ts", line: 12 }],
-                openQuestions: [],
-                nextStep: "Run tests",
-              },
-            });
-            assert.strictEqual(cautiousProposal.status, "proposal");
-
-            // 2. Non-approval-required (auto) -> full-access within effective ceiling (full-access) delivers directly.
-            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
-              ...current,
-              [hostThread]: "full-access",
-              [redThread]: "auto",
-              [blueThread]: "full-access",
-            }));
-            const toldWorkspace = yield* harness.rooms.tell({
-              room: "daily",
-              target: "blue",
-              threadId: redThread,
-              handoff: {
-                done: "Drafted changes in workspace",
-                evidence: [{ kind: "workspace_file", path: "src/index.ts", line: 12 }],
-                openQuestions: [],
-                nextStep: "Run tests",
-              },
-            });
-            assert.strictEqual(toldWorkspace.status, "delivered");
-
-            // 3. Empty evidence array succeeds for planning/research handoffs.
-            const toldEmpty = yield* harness.rooms.tell({
-              room: "daily",
-              target: "blue",
-              threadId: redThread,
-              handoff: {
-                done: "Outlined architecture options",
-                evidence: [],
-                openQuestions: ["Pick option A or B"],
-                nextStep: "Confirm choice",
-              },
-            });
-            assert.strictEqual(toldEmpty.status, "delivered");
-
-            // 4. Effective ceiling respects hostThreadRuntimeMode: host=auto downgrades auto -> full-access to proposal.
-            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
-              ...current,
-              [hostThread]: "auto",
-              [redThread]: "auto",
-              [blueThread]: "full-access",
-            }));
-            const hostCapped = yield* harness.rooms.tell({
-              room: "daily",
-              target: "blue",
-              threadId: redThread,
-              handoff: {
-                done: "Should respect host thread auto ceiling",
-                evidence: [],
-                openQuestions: [],
-                nextStep: "Needs approval",
-              },
-            });
-            assert.strictEqual(hostCapped.status, "proposal");
-            yield* Ref.update(harness.modes, (current): Readonly<Record<string, RuntimeMode>> => ({
-              ...current,
-              [hostThread]: "full-access",
-            }));
-
-            // 5. Escaping and lexically obfuscated secret workspace_file paths are rejected.
-            for (const badPath of [
-              "../outside.txt",
-              "secrets/./files/0123456789abcdef0123456789abcdef",
-              "secrets/x/../files/0123456789abcdef0123456789abcdef",
-              "/tmp/n9-workspace/secrets/./files/0123456789abcdef0123456789abcdef",
-            ]) {
-              const rejected = yield* harness.rooms
-                .tell({
-                  room: "daily",
-                  target: "blue",
-                  threadId: redThread,
-                  handoff: {
-                    done: "Bad path",
-                    evidence: [{ kind: "workspace_file", path: badPath }],
-                    openQuestions: [],
-                    nextStep: "Should fail",
-                  },
-                })
-                .pipe(Effect.flip);
-              assert.strictEqual(errorCode(rejected), "invalid_request", badPath);
-            }
-
-            // 6. Missing workspace_root rejects even relative workspace_file paths.
-            yield* sql`DELETE FROM projection_projects WHERE project_id = ${projectId}`;
-            const missingRoot = yield* harness.rooms
-              .tell({
-                room: "daily",
-                target: "blue",
-                threadId: redThread,
-                handoff: {
-                  done: "No root",
-                  evidence: [{ kind: "workspace_file", path: "src/index.ts" }],
-                  openQuestions: [],
-                  nextStep: "Should fail",
-                },
-              })
-              .pipe(Effect.flip);
-            assert.strictEqual(errorCode(missingRoot), "invalid_request");
-            // Restore projection_projects row for step 7 room creation.
-            yield* sql`
-              INSERT INTO projection_projects (
-                project_id, title, workspace_root, default_model_selection_json, scripts_json,
-                created_at, updated_at, deleted_at
-              ) VALUES (
-                ${projectId}, 'Daily Project', '/tmp/n9-workspace', NULL, '[]',
-                ${now}, ${now}, NULL
-              )
-            `;
-
-            // 7. Moderated room preserves explicit allowHandoffWithinCeiling: false, auto-promotes first bot as Lead,
-            //    allows n9_room_post, and clears Lead when removed so a new bot can take over.
-            const leadBot = yield* harness.bots.create({
-              name: "LeadBot",
-              spec: {
-                persona: "Coordinates the team",
-                defaultModel: model,
-                runtimeModeLimit: "full-access",
-                allowMcp: true,
-                skills: [],
-                seedNotes: [],
-              },
-            });
-            const backupBot = yield* harness.bots.create({
-              name: "BackupLead",
-              spec: {
-                persona: "Takes over if Lead leaves",
-                defaultModel: model,
-                runtimeModeLimit: "full-access",
-                allowMcp: true,
-                skills: [],
-                seedNotes: [],
-              },
-            });
-            const secondRoom = yield* harness.rooms.createRoom({
-              name: "coordinated",
-              projectId,
-              replyPolicy: "mentions",
-              handoffLimit: 6,
-              runtimeModeCeiling: "full-access",
-              allowHandoffWithinCeiling: false,
-              orchestration: {
-                mode: "group_engine",
-                engineMode: "moderated",
-                moderatorInstanceId: null,
-                maxTurnsPerRound: 4,
-              },
-            });
-            assert.strictEqual(secondRoom.room.allowHandoffWithinCeiling, false);
-            const added = yield* harness.members.addBotMember({
-              roomId: secondRoom.room.id,
-              botId: leadBot.botId as BotId,
-            });
-            const refreshed = yield* harness.rooms.getRoom(secondRoom.room.id);
-            assert.strictEqual(refreshed.room.allowHandoffWithinCeiling, false);
-            assert.strictEqual(refreshed.room.orchestration?.mode, "group_engine");
-            if (refreshed.room.orchestration?.mode === "group_engine") {
-              assert.strictEqual(
-                refreshed.room.orchestration.moderatorInstanceId,
-                added.instanceId,
-              );
-            }
-            // Verify n9_room_post works in group_engine rooms once the member has a bound thread.
-            const groupThreadId = ThreadId.make("thread:group-lead");
-            yield* sql`
-              INSERT INTO room_instance_threads (
-                room_id, instance_id, project_id, thread_id, binding_kind, binding_status, created_at
-              ) VALUES (
-                ${secondRoom.room.id}, ${added.instanceId}, ${projectId}, ${groupThreadId}, 'mounted', 'active', ${now}
-              )
-            `;
-            const posted = yield* harness.rooms.post({
-              room: secondRoom.room.id,
-              threadId: groupThreadId,
-              text: "Progress update from group_engine member",
-            });
-            assert.strictEqual(posted.roomId, secondRoom.room.id);
-
-            // P3-1: Removing current Lead clears moderatorInstanceId and lets next added Bot take Lead.
-            yield* harness.members.removeInstance({
-              roomId: secondRoom.room.id,
-              instanceId: added.instanceId,
-            });
-            const afterRemove = yield* harness.rooms.getRoom(secondRoom.room.id);
-            assert.strictEqual(afterRemove.room.orchestration?.mode, "group_engine");
-            if (afterRemove.room.orchestration?.mode === "group_engine") {
-              assert.isNull(afterRemove.room.orchestration.moderatorInstanceId);
-            }
-            const replacement = yield* harness.members.addBotMember({
-              roomId: secondRoom.room.id,
-              botId: backupBot.botId as BotId,
-            });
-            const afterReplace = yield* harness.rooms.getRoom(secondRoom.room.id);
-            if (afterReplace.room.orchestration?.mode === "group_engine") {
-              assert.strictEqual(
-                afterReplace.room.orchestration.moderatorInstanceId,
-                replacement.instanceId,
-              );
-            }
-            assert.isTrue(roomId.length > 0);
-          }),
-        );
-        NodeFS.rmSync(db.dir, { recursive: true, force: true });
-      }),
-  );
-
-  it.effect(
-    "rejects tilde (~ / ~/...) paths, out-of-root absolute paths, and symlinks escaping workspaceRoot in workspace_file evidence",
-    () =>
-      Effect.gen(function* () {
-        const tempRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "n9-evidence-bounds-"));
-        const workspaceDir = NodePath.join(tempRoot, "workspace");
-        const srcDir = NodePath.join(workspaceDir, "src");
-        const secretsDir = NodePath.join(workspaceDir, "secrets", "files");
-        const outsideDir = NodePath.join(tempRoot, "outside");
-        const insideFile = NodePath.join(srcDir, "index.ts");
-        const insideSecret = NodePath.join(secretsDir, "0123456789abcdef0123456789abcdef");
-        const outsideSecret = NodePath.join(outsideDir, "secret.txt");
-        const insideLink = NodePath.join(srcDir, "alias.ts");
-        const escapeFileLink = NodePath.join(srcDir, "escape-file.ts");
-        const escapeDirLink = NodePath.join(workspaceDir, "escape-dir");
-        const danglingEscapeLink = NodePath.join(srcDir, "dangling-escape.ts");
-        const secretTargetLink = NodePath.join(srcDir, "secret-link.txt");
-        const secretDirLink = NodePath.join(srcDir, "sec-dir-link");
-        const danglingSecretLink = NodePath.join(srcDir, "dangling-sec-link");
-        NodeFS.mkdirSync(srcDir, { recursive: true });
-        NodeFS.mkdirSync(secretsDir, { recursive: true });
-        NodeFS.mkdirSync(outsideDir, { recursive: true });
-        NodeFS.writeFileSync(insideFile, "export const ok = true;\n");
-        NodeFS.writeFileSync(insideSecret, "secret-token\n");
-        NodeFS.writeFileSync(outsideSecret, "outside-secret\n");
-        NodeFS.symlinkSync(insideFile, insideLink);
-        NodeFS.symlinkSync(outsideSecret, escapeFileLink);
-        NodeFS.symlinkSync(outsideDir, escapeDirLink);
-        NodeFS.symlinkSync(NodePath.join(outsideDir, "missing.txt"), danglingEscapeLink);
-        NodeFS.symlinkSync(insideSecret, secretTargetLink);
-        NodeFS.symlinkSync(secretsDir, secretDirLink);
-        NodeFS.symlinkSync(
-          NodePath.join(secretsDir, "fedcba9876543210fedcba9876543210"),
-          danglingSecretLink,
-        );
-
-        const db = tempDatabase();
-        try {
-          // Pure helper boundary checks
-          assert.isTrue(RoomService.isSafeWorkspaceFileEvidencePath("src/index.ts", workspaceDir));
-          assert.isTrue(RoomService.isSafeWorkspaceFileEvidencePath("src/alias.ts", workspaceDir));
-          assert.isTrue(RoomService.isSafeWorkspaceFileEvidencePath(insideFile, workspaceDir));
-
-          for (const badPath of [
-            "~",
-            "~/.ssh/id_rsa",
-            "~\\.ssh\\id_rsa",
-            "~root/.bashrc",
-            "./~/.ssh/config",
-            "src/../~/.ssh/config",
-            "/etc/passwd",
-            `${workspaceDir}-other/file.ts`,
-            "//fileserver/share/file.ts",
-            "\\\\fileserver\\share\\file.ts",
-            "C:secret.txt",
-            "src/escape-file.ts",
-            escapeFileLink,
-            "escape-dir/secret.txt",
-            "escape-dir/future.ts",
-            "src/dangling-escape.ts",
-            "src/secret-link.txt",
-            // P1-4: POSIX backslashes must never bypass symlink containment.
-            "src\\escape-file.ts",
-            "escape-dir\\secret.txt",
-            "escape-dir\\future.ts",
-            `${workspaceDir}/src\\escape-file.ts`,
-            // P2-1: uncreated leaf or dangling symlink resolving to secrets/files/<32hex>.
-            "src/sec-dir-link/fedcba9876543210fedcba9876543210",
-            "src/dangling-sec-link",
-          ]) {
-            assert.isFalse(
-              RoomService.isSafeWorkspaceFileEvidencePath(badPath, workspaceDir),
-              `expected isSafeWorkspaceFileEvidencePath to reject ${badPath}`,
-            );
-          }
-
-          // End-to-end RoomService.tell enforcement against real workspace_root with symlinks
-          yield* withHarness(db.file, (harness) =>
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient;
-              const now = "2026-12-13T00:00:00.000Z";
-              yield* sql`
-                INSERT INTO projection_projects (
-                  project_id, title, workspace_root, default_model_selection_json, scripts_json,
-                  created_at, updated_at, deleted_at
-                ) VALUES (
-                  ${projectId}, 'Real Workspace Project', ${workspaceDir}, NULL, '[]',
-                  ${now}, ${now}, NULL
-                )
-                ON CONFLICT(project_id) DO UPDATE SET
-                  workspace_root = excluded.workspace_root,
-                  deleted_at = NULL
-              `;
-              yield* seed(harness.rooms, 6);
-              yield* Ref.update(
-                harness.modes,
-                (current): Readonly<Record<string, RuntimeMode>> => ({
-                  ...current,
-                  [hostThread]: "full-access",
-                  [redThread]: "auto",
-                  [blueThread]: "full-access",
-                }),
-              );
-
-              const validTell = yield* harness.rooms.tell({
-                room: "daily",
-                target: "blue",
-                threadId: redThread,
-                handoff: {
-                  done: "Valid in-root symlink and file",
-                  evidence: [{ kind: "workspace_file", path: "src/alias.ts", line: 1 }],
-                  openQuestions: [],
-                  nextStep: "Review",
-                },
-              });
-              assert.strictEqual(validTell.status, "delivered");
-
-              for (const rejectedPath of [
-                "~/.ssh/config",
-                "src/escape-file.ts",
-                "escape-dir/secret.txt",
-                "src/dangling-escape.ts",
-                "src/secret-link.txt",
-                "src\\escape-file.ts",
-                "escape-dir\\future.ts",
-                "src/sec-dir-link/fedcba9876543210fedcba9876543210",
-                "src/dangling-sec-link",
-              ]) {
-                const failure = yield* harness.rooms
-                  .tell({
-                    room: "daily",
-                    target: "blue",
-                    threadId: redThread,
-                    handoff: {
-                      done: "Escaping evidence",
-                      evidence: [{ kind: "workspace_file", path: rejectedPath }],
-                      openQuestions: [],
-                      nextStep: "Should fail",
-                    },
-                  })
-                  .pipe(Effect.flip);
-                assert.strictEqual(errorCode(failure), "invalid_request", rejectedPath);
-              }
-            }),
-          );
-        } finally {
-          NodeFS.rmSync(tempRoot, { recursive: true, force: true });
-          NodeFS.rmSync(db.dir, { recursive: true, force: true });
-        }
-      }),
   );
 });

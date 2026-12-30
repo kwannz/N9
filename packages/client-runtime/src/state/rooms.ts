@@ -179,7 +179,6 @@ export function createRoomEnvironmentAtoms<R, E>(
       onSettled: (target, registry) =>
         Effect.sync(() => refreshRoom(registry, target.environmentId, target.input.roomId)),
     }),
-    /** @deprecated Kept temporarily for backward compatibility with older clients. */
     wakeMember: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:rooms:wake-member",
       tag: WS_METHODS.roomsWakeMember,

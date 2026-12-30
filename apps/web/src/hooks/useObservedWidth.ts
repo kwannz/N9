@@ -4,6 +4,8 @@ import { observeResize } from "../lib/observeResize";
 
 /** Below this room content width the context panel overlays instead of squeezing the timeline. */
 export const ROOM_COMPACT_MAX_WIDTH = 860;
+/** Below this rooms-page width the room list sidebar becomes an overlay drawer. */
+export const ROOMS_SIDEBAR_COMPACT_MAX_WIDTH = 820;
 
 /**
  * Tracks an element's width through ResizeObserver so layout responds to its container, not the viewport.

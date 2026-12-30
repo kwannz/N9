@@ -234,9 +234,8 @@ describe("BotsPage navigation", () => {
       isPending: false,
       refresh: () => {},
     };
-    await using screen = await render(<BotContentPage />);
+    await using _screen = await render(<BotContentPage />);
     await expect.element(page.getByTestId("bot-conversation")).toHaveTextContent("bot:scout");
-    expect(screen.container.querySelector('aside[aria-label="Bots"]')).toBeNull();
   });
 
   it("shows the disconnected notice and preserves search.env on narrow detail routes", async () => {

@@ -325,33 +325,6 @@ describe("handoff folding", () => {
     expect(handoffLines(parsed!).at(-1)).toBe("Pin: parser lands first");
   });
 
-  it("formats workspace_file evidence entries with optional line numbers and supports empty evidence", () => {
-    expect(
-      handoffLines({
-        done: "Drafted changes",
-        evidence: [
-          { kind: "workspace_file", path: "src/index.ts", line: 42 },
-          { kind: "workspace_file", path: "README.md" },
-        ],
-        openQuestions: [],
-        nextStep: "Run tests",
-      }),
-    ).toEqual([
-      "Drafted changes",
-      "Evidence: src/index.ts:42",
-      "Evidence: README.md",
-      "Next step: Run tests",
-    ]);
-    expect(
-      handoffLines({
-        done: "Completed research",
-        evidence: [],
-        openQuestions: [],
-        nextStep: "Pick approach",
-      }),
-    ).toEqual(["Completed research", "Next step: Pick approach"]);
-  });
-
   it("never folds ordinary chat, even chat shaped like one handoff line", () => {
     fc.assert(
       fc.property(fc.string(), (text) => {

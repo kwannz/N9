@@ -34,7 +34,6 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { DelayedSurfaceSkeleton } from "./DelayedSurfaceSkeleton";
-import { RightPanelExtensionHost } from "../../extensions/rightPanelRegistry";
 import {
   loadDiffPanel,
   loadFilePreviewPanel,
@@ -276,17 +275,6 @@ export function RightPanelSurfaceContent(props: {
         <Suspense fallback={fallback}>
           <ThreadN9BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
         </Suspense>
-      );
-    case "extension":
-      return (
-        <RightPanelExtensionHost
-          key={surface.id}
-          surface={surface}
-          threadRef={threadRef}
-          environmentId={props.environmentId}
-          visible={visible && props.activeSurfaceId === surface.id}
-          onClose={() => onCloseSurface(surface)}
-        />
       );
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.

@@ -8,21 +8,11 @@ import { RoomGroupEngineMode, RoomMemberInstanceId } from "./roomAccess.ts";
 
 export { RoomGroupEngineMode };
 
-export const ModeratorDecisionSpeakerTarget = Schema.Struct({
-  instanceId: RoomMemberInstanceId,
-  instruction: Schema.optional(Schema.String),
-});
-export type ModeratorDecisionSpeakerTarget = typeof ModeratorDecisionSpeakerTarget.Type;
-
 export const ModeratorDecision = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("next_speaker"),
     instanceId: RoomMemberInstanceId,
     instruction: Schema.optional(Schema.String),
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("next_speakers"),
-    speakers: Schema.Array(ModeratorDecisionSpeakerTarget).check(Schema.isMinLength(1)),
   }),
   Schema.Struct({
     kind: Schema.Literal("conclude"),
@@ -41,13 +31,3 @@ export const IsolatedReadOnlyPolicy = Schema.Struct({
   allowedReadRoots: Schema.Array(TrimmedNonEmptyString),
 });
 export type IsolatedReadOnlyPolicy = typeof IsolatedReadOnlyPolicy.Type;
-
-/** Provider drivers certified for launch-enforced isolated read-only moderator turns. */
-export const CERTIFIED_ISOLATED_MODERATOR_DRIVERS = ["claudeAgent", "codex"] as const;
-export type CertifiedIsolatedModeratorDriver =
-  (typeof CERTIFIED_ISOLATED_MODERATOR_DRIVERS)[number];
-
-export const isCertifiedIsolatedModeratorDriver = (
-  driver: string,
-): driver is CertifiedIsolatedModeratorDriver =>
-  (CERTIFIED_ISOLATED_MODERATOR_DRIVERS as ReadonlyArray<string>).includes(driver);

@@ -1,5 +1,4 @@
 // oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 query/command 原子替身隔离 WebSocket 运行时，真实渲染 RoomView、RoomContextPanel 与 RoomComposer。
-import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   BotId,
   BotTemplateId,
@@ -193,7 +192,6 @@ vi.mock(
   () => ({ useManagedPolicy: () => undefined }) as never,
 );
 import "~/index.css";
-import { useRightPanelStore } from "../../rightPanelStore";
 import { render } from "../../../test/render";
 import { RoomView } from "./RoomView";
 
@@ -375,65 +373,5 @@ describe("RoomView narrow integration", () => {
     state.room = { ...(state.room as Record<string, unknown>), replyPolicy: "mentions" };
     await screen.rerender(ui());
     expect(page.getByRole("status").elements()).toHaveLength(0);
-  });
-
-  it("renders the live task strip in RoomView and opens the harness:room-tasks ledger drawer", async () => {
-    configure();
-    const container = document.createElement("div");
-    container.style.width = "1024px";
-    container.style.height = "700px";
-    await using _screen = await render(
-      <RoomView
-        environmentId={environmentId}
-        roomId={roomId}
-        onAddMember={() => {}}
-        onDeleted={() => {}}
-      />,
-      { container },
-    );
-
-    const strip = page.getByTestId("room-live-task-strip");
-    await expect.element(strip).toBeVisible();
-    await userEvent.click(strip.getByRole("button", { name: "Tasks & Decisions" }));
-    const drawer = page.getByTestId("room-right-drawer");
-    await expect.element(drawer).toHaveAttribute("data-active-tab", "tasks");
-    await expect.element(page.getByTestId("room-task-ledger-panel")).toBeVisible();
-
-    // Verify P2-1: 4-tab drawer header never clips the Close button even in a narrow 320px/360px layout.
-    await userEvent.click(drawer.getByRole("tab", { name: "Context" }));
-    const drawerRect = drawer.element().getBoundingClientRect();
-    const closeRect = drawer
-      .getByRole("button", { name: "Close" })
-      .element()
-      .getBoundingClientRect();
-    expect(closeRect.right).toBeLessThanOrEqual(drawerRect.right + 1);
-  });
-
-  it("opens harness:room-tasks via rightPanelStore extension surface when hosted inside ChatRightPanel", async () => {
-    configure();
-    const hostPanelRef = scopeThreadRef(environmentId, ThreadId.make("thread:host-panel"));
-    useRightPanelStore.getState().closeAllSurfaces(hostPanelRef);
-    const container = document.createElement("div");
-    container.style.width = "600px";
-    container.style.height = "650px";
-    await using _screen = await render(
-      <RoomView
-        environmentId={environmentId}
-        roomId={roomId}
-        compact
-        hostPanelRef={hostPanelRef}
-        onAddMember={() => {}}
-        onDeleted={() => {}}
-      />,
-      { container },
-    );
-
-    const strip = page.getByTestId("room-live-task-strip");
-    await expect.element(strip).toBeVisible();
-    await userEvent.click(strip.getByRole("button", { name: "Tasks & Decisions" }));
-    const panelState =
-      useRightPanelStore.getState().byThreadKey[`${environmentId}:${hostPanelRef.threadId}`];
-    expect(panelState?.isOpen).toBe(true);
-    expect(panelState?.activeSurfaceId).toBe(`ext:harness:room-tasks:${roomId}`);
   });
 });

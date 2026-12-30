@@ -72,7 +72,6 @@ import { workflowPermissionReminder } from "../dynamicWorkflows/permissionRemind
 import { resultEnvelope } from "../dynamicWorkflows/projection.ts";
 import { RoomService } from "../rooms/RoomService.ts";
 import { ContextHubService } from "../contextHub/ContextHubService.ts";
-import { RoomTaskLedgerService } from "../rooms/kernel/RoomTaskLedgerService.ts";
 import { DispatchService } from "../dispatch/DispatchService.ts";
 import { CanvasBridge } from "../mcp/CanvasBridge.ts";
 import { renderRoomContextBlock, type RoomContextBlockInput } from "../rooms/roomContextBlock.ts";
@@ -284,7 +283,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(IssueService)({}),
   Layer.mock(RoomService)({}),
   Layer.mock(ContextHubService)({}),
-  Layer.mock(RoomTaskLedgerService)({}),
   Layer.mock(DispatchService)({}),
   Layer.mock(CanvasBridge)({ isOpen: () => false, offersTools: () => false }),
   Layer.mock(ManagedProjectFolders)({ namedProjectsRoot: "" }),
