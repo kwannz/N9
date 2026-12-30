@@ -17042,13 +17042,11 @@
   "113ba0909ca4c919": "The pin board is full. Remove one first.",
   "9f20632581a1de90": "Pin",
   "bb2eceefd20d0422": "Read-only connection: pins cannot be changed here.",
-  "7e9f65b891c6a8ea": "Tasks & Decisions",
   "7faed4608c2e269c": "File preview",
   "7cbb077c92b90863": "Members",
   "4f59456655fc20c4": "Room context",
   "815af5404d58c8ac": "Room inspector tabs",
   "e5dfb1819167686f": "Member settings",
-  "fb976abe5b22bbe6": "Tasks",
   "0511e49eb98b9c05": "File preview",
   "e398ffac9e373fe3": "Context",
   "63e24637545e3d9d": "No bot members in this room yet.",
@@ -24843,166 +24841,6 @@
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",
   "ebf27184a7061aab": "No Bot selected.",
-  "181aa54670764f25": "Title and completion criteria are required.",
-  "0325345a208bc875": "Active",
-  "46366402c08bdd2a": "This room is archived. Restore it to modify tasks or answer decisions.",
-  "e788eeafd034a042": "This connection has read-only access to the room task ledger.",
-  "455470ce655e920a": "Refresh task ledger",
-  "016657ef142a490c": "Filter tasks",
-  "e0fee468937fdb90": "What needs to be done?",
-  "f4dc3ef1e0376691": "Clear verification criteria",
-  "1fa49a0e1cd5edc9": "Context, links, or constraints…",
-  "0aebbf7a229d7d03": "Blocker reason",
-  "5b8411ad1ebcfd9d": "Why is this task blocked?",
-  "28befbffe9e8b836": "Task created",
-  "b0beac02122551f6": "Task updated",
-  "af109cf8c5b5e92a": "Task claimed",
-  "5d7ab4378a9dede0": "Decision requested",
-  "9306554bf666ffbb": "Decision answered",
-  "27ca2b5cb29a14f6": "Planned",
-  "ff1728d6a7065373": "Working",
-  "9b2d6f361b377b4a": "Waiting member",
-  "578ea760e6faca9b": "Waiting owner",
-  "1168d0b54232a485": "Failed",
-  "671ef13d4a629883": "Canceled",
-  "99538afc39234a23": "No room selected.",
-  "870a73bacfdedb3d": "Tasks & Decisions",
-  "87ecf659e6ff56af": "Task state changed elsewhere. Refresh before retrying.",
-  "7a9b9fbbf4627e43": "Refresh latest",
-  "f15ca1e0edf624e9": "Needs your decision",
-  "f3a554b557472d7e": "Hide history",
-  "78a456b973e04b4c": [
-    "History (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "8325459f75449d09": "No pending decisions.",
-  "9e42e48fac4270d1": "Task title",
-  "68e208c812d19ecd": "Done means",
-  "f2f4908da660546c": "Details (optional)",
-  "eecefdbee8435729": "Create task",
-  "adae883fd7189da7": "Loading tasks…",
-  "6a0e0018051abaa4": "No tasks in this room yet.",
-  "cfc91e456124c36b": "No active tasks.",
-  "6695809f8757ea82": "No completed tasks.",
-  "89a029aa46de4000": [
-    "Done when: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7721ffb60b5a9e1f": [
-    "Owner: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d27f13e1e62caffb": "Unassigned",
-  "2c7d91aef999ae08": [
-    "Lease: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d3b12bb9ad55d5bd": "Lease expired",
-  "89c584765ea05c43": "Mark blocked",
-  "7a4e5e17bc86fd03": "Start",
-  "a3fee823234684b4": "Block",
-  "04cfc0a0f896cfa6": "Complete",
-  "caddf9a0e10ab9a3": "Claim",
-  "e2ea9d4a30a0dcf1": "Release lease",
-  "17c77fec56ac8639": "Recent events",
-  "cf0afd388414216b": "No ledger events recorded yet.",
-  "75e1af7123c32781": "Decision options",
-  "6ff3329200b6683f": "Decision answer",
-  "cab7bad6cb4a7ead": "Optional note or custom decision…",
-  "9b086e845a57854b": "Write your decision…",
-  "868cf870dcb75675": "Answered",
-  "cc56385c4822c684": "Expired",
-  "37e48c17552b2bf5": [
-    "Asked by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e972a0add2b8819d": [
-    "Task: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "25f457f910ba96b7": "Recommended",
-  "70d87fcc35127504": "Approve recommended",
-  "ca18927b3e95d65c": "Submitting…",
-  "20fe4d614b001bfb": "Submit decision",
-  "829a11c43341f2d5": [
-    "Answered by ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "4d2e986559dfbf21": "Restore this room to answer decisions.",
-  "7bd2ac1b1d781b77": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " active task"],
-        "other": [["count"], " active tasks"]
-      }
-    ]
-  ],
-  "2c7ba6b0fd6e3e06": "No tasks or pending decisions yet.",
-  "35fb1b5917d49de0": [
-    "Needs you ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e4da5b135313dd2d": [
-    "In progress ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "ed0af8413aa59097": [
-    "Blocked ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "f32d0c75109cec0b": [
-    "Completed ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a7c506efe2ef16ef": [
-    "Closed ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d95c0ec500affcbd": "Hide",
-  "cfe0d0bee48b8ebe": "Answer now",
-  "f42a5fba5083ce7e": "Open ledger",
-  "65a2e6aa3da3b5d5": "The task ledger request failed.",
-  "1d31a685b540c51f": "This room is archived and its task ledger is read-only.",
-  "dd14da4d166552fd": "Restore the room before modifying tasks or answering decisions.",
   "79183ccad52902e4": "Terminal input",
   "44d5235a44eca3e1": "Terminal scrollback",
   "b10c32722fb81062": ["Slide ", ["number"]],

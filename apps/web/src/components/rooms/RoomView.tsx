@@ -47,14 +47,7 @@ import {
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { registerDefaultHarnessExtensions } from "../../harness";
-import {
-  buildRoomTaskLedgerExtensionTarget,
-  ROOM_TASK_LEDGER_EXTENSION_ID,
-  roomTaskLedgerSurfaceId,
-} from "../../harness/inspector/RoomTaskLedgerPanel";
-import { RoomLiveTaskStrip } from "../../harness/tasks/RoomLiveTaskStrip";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { COYOTE_UNDO_GRACE_MS, useCoyoteUndo } from "../../hooks/useCoyoteUndo";
 import { ROOM_COMPACT_MAX_WIDTH, useObservedWidth } from "../../hooks/useObservedWidth";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
@@ -211,10 +204,6 @@ export function RoomView(props: {
     () => props.openContextForMemberId !== undefined && props.openContextForMemberId !== null,
   );
   const [drawerTab, setDrawerTab] = useState<RoomRightDrawerTab>("context");
-  const [tasksFocus, setTasksFocus] = useState<"decisions" | "tasks">("tasks");
-  const hostRightPanelState = useRightPanelStore((store) =>
-    selectThreadRightPanelState(store.byThreadKey, props.hostPanelRef ?? null),
-  );
   const [filePreviewTarget, setFilePreviewTarget] = useState<RoomFilePreviewTarget | null>(null);
   const filePreviewRequestIdRef = useRef(0);
   const [focusMemberId, setFocusMemberId] = useState<string | null>(
@@ -675,44 +664,6 @@ export function RoomView(props: {
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
   const backgroundInert = (compactLayout && drawerOpen) || drawerSession !== null;
   const currentSummary = { room, members, state };
-  const tasksPanelTitle = m(msg("Tasks & Decisions"));
-  const tasksSurfaceId = roomTaskLedgerSurfaceId(props.roomId);
-  const tasksPanelOpen =
-    props.hostPanelRef !== undefined
-      ? hostRightPanelState.isOpen && hostRightPanelState.activeSurfaceId === tasksSurfaceId
-      : drawerOpen && drawerTab === "tasks";
-  const tasksDrawerSurface = {
-    id: tasksSurfaceId,
-    kind: "extension" as const,
-    extensionId: ROOM_TASK_LEDGER_EXTENSION_ID,
-    title: tasksPanelTitle,
-    params: {
-      environmentId: props.environmentId,
-      roomId: props.roomId,
-      focus: tasksFocus,
-      ...(archived ? { archived: "true" } : {}),
-    },
-  };
-  const openTasksPanel = (focus: "decisions" | "tasks" = "tasks") => {
-    registerDefaultHarnessExtensions();
-    if (props.hostPanelRef !== undefined) {
-      useRightPanelStore.getState().openExtensionSurface(
-        props.hostPanelRef,
-        buildRoomTaskLedgerExtensionTarget({
-          environmentId: props.environmentId,
-          roomId: props.roomId,
-          title: tasksPanelTitle,
-          focus,
-          archived,
-        }),
-      );
-      return;
-    }
-    setDrawerSession(null);
-    setTasksFocus(focus);
-    setDrawerTab("tasks");
-    setDrawerOpen(true);
-  };
 
   return (
     <div ref={roomRootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1003,16 +954,6 @@ export function RoomView(props: {
             </button>
           )}
         </div>
-        <RoomLiveTaskStrip
-          environmentId={props.environmentId}
-          roomId={props.roomId}
-          archived={archived}
-          compact={props.compact}
-          members={visibleMembers}
-          refreshSignal={roomTimelineSignature(snapshot, members)}
-          panelOpen={tasksPanelOpen}
-          onOpenPanel={openTasksPanel}
-        />
         <RoomActiveRosterStrip
           environmentId={props.environmentId}
           room={room}
@@ -1186,11 +1127,7 @@ export function RoomView(props: {
             pending={state.pending}
             moderatorInstanceId={moderatorInstanceId}
             activeTab={drawerTab}
-            onTabChange={(tab) => {
-              if (tab === "tasks") registerDefaultHarnessExtensions();
-              setDrawerTab(tab);
-            }}
-            tasksSurface={tasksDrawerSurface}
+            onTabChange={setDrawerTab}
             fileTarget={filePreviewTarget}
             onOpenFileInPanel={openFileInDrawer}
             onQuoteFileSelection={canChange ? insertFileQuote : undefined}

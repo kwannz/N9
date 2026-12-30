@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { registerDefaultHarnessExtensions } from "../harness";
 import { BOT_MEMORY_EXTENSION_ID } from "../harness/inspector/BotMemoryPanel";
-import { ROOM_TASK_LEDGER_EXTENSION_ID } from "../harness/inspector/RoomTaskLedgerPanel";
 import {
   getRightPanelExtension,
   listRightPanelExtensions,
@@ -57,16 +56,12 @@ describe("rightPanelRegistry", () => {
     expect(getRightPanelExtension(id)).toBeUndefined();
   });
 
-  it("registers built-in harness:bot-memory and harness:room-tasks idempotently via registerDefaultHarnessExtensions", () => {
+  it("registers built-in harness:bot-memory idempotently via registerDefaultHarnessExtensions", () => {
     registerDefaultHarnessExtensions();
     registerDefaultHarnessExtensions();
-    const botMemory = listRightPanelExtensions().filter(
+    const matching = listRightPanelExtensions().filter(
       (entry) => entry.id === BOT_MEMORY_EXTENSION_ID,
     );
-    const roomTasks = listRightPanelExtensions().filter(
-      (entry) => entry.id === ROOM_TASK_LEDGER_EXTENSION_ID,
-    );
-    expect(botMemory).toHaveLength(1);
-    expect(roomTasks).toHaveLength(1);
+    expect(matching).toHaveLength(1);
   });
 });
