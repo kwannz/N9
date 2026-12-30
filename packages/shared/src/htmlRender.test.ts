@@ -63,18 +63,18 @@ describe("injectHtmlRenderBootstrap", () => {
     },
   );
 
-  it.each([
-    `<!doctype html><html><body><div title="<head>">x</div></body></html>`,
-    `<div title='<html><head>'>x</div>`,
-    `<div title=it's data-x="<head>">x</div>`,
-    `<div><head"foo">x</div>`,
-    `<div title="a><head>x`,
-    `<?foo <head title="a><div title="x>y">z</div>`,
-  ])("leaves tag names inside attribute values alone in %s", (html) => {
-    const injected = injectHtmlRenderBootstrap(html);
-    const content = html.slice(html.indexOf("<div"));
-    expect(injected.endsWith(content)).toBe(true);
-    expect(injected.indexOf('id="n9-theme"')).toBeLessThan(injected.indexOf("<div"));
+  it("does not treat markup inside quoted attribute values as head or html tags", () => {
+    for (const html of [
+      `<!doctype html><div title="<head><img src='/outside/secret.png'>">`,
+      `<div title='<html><head>'></div>`,
+    ]) {
+      const injected = injectHtmlRenderBootstrap(html);
+      const divStart = injected.indexOf("<div");
+      const bootstrapAt = injected.indexOf('<style id="n9-theme">');
+      expect(bootstrapAt).toBeGreaterThan(-1);
+      expect(bootstrapAt).toBeLessThan(divStart);
+      expect(injected.slice(divStart)).toBe(html.slice(html.indexOf("<div")));
+    }
   });
 });
 

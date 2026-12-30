@@ -121,17 +121,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.runId === "string" &&
         typeof surface.title === "string"
       );
-    case "extension":
-      return (
-        surface.id.startsWith("ext:") &&
-        typeof surface.extensionId === "string" &&
-        surface.extensionId.length > 0 &&
-        typeof surface.title === "string" &&
-        typeof surface.params === "object" &&
-        surface.params !== null &&
-        !Array.isArray(surface.params) &&
-        Object.values(surface.params).every((value) => typeof value === "string")
-      );
     default:
       return false;
   }
@@ -142,15 +131,6 @@ const renamedSideChatTab = (entry: unknown): unknown => {
   const view = entry as { kind?: unknown; surface?: { kind?: unknown } | null } | null;
   if (view?.kind !== "panel-tab" || view.surface?.kind !== "side-chat") return entry;
   return { ...view, surface: decodeThreadSurface(view.surface) };
-};
-
-const sanitizeClosedViewState = (persisted: unknown) => {
-  const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)?.entries;
-  return {
-    entries: Array.isArray(entries)
-      ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
-      : [],
-  };
 };
 
 export const useClosedViewStore = create<ClosedViewStoreState>()(
@@ -191,12 +171,16 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 4,
-      migrate: sanitizeClosedViewState,
-      merge: (persistedState, currentState) => ({
-        ...currentState,
-        ...sanitizeClosedViewState(persistedState),
-      }),
+      version: 3,
+      migrate: (persisted) => {
+        const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
+          ?.entries;
+        return {
+          entries: Array.isArray(entries)
+            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            : [],
+        };
+      },
       partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
     },
   ),

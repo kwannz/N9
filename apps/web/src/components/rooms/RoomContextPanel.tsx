@@ -97,11 +97,8 @@ export function RoomContextPanel(props: {
   readonly members: ReadonlyArray<RoomMember>;
   readonly items: ReadonlyArray<RoomTimelineItem>;
   readonly canEdit: boolean;
-  readonly embedded?: boolean | undefined;
-  readonly discardPendingPinRemoval?:
-    | RefObject<((roomId: RoomId) => (() => void) | null) | null>
-    | undefined;
-  readonly compact?: boolean | undefined;
+  readonly discardPendingPinRemoval?: RefObject<((roomId: RoomId) => (() => void) | null) | null>;
+  readonly compact?: boolean;
   readonly fallbackFocusRef?: RefObject<HTMLElement | null> | undefined;
   readonly onClose: () => void;
   readonly onJumpToTimeline: (messageId: string) => void;
@@ -122,7 +119,7 @@ export function RoomContextPanel(props: {
   const closePanel = useStableCallback(props.onClose);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the compact drawer on open, closes it on Escape, and restores focus to its trigger
   useEffect(() => {
-    if (!props.compact || props.embedded) return;
+    if (!props.compact) return;
     const panel = panelRef.current;
     if (panel === null) return;
     const previousFocus = panel.ownerDocument.activeElement;
@@ -172,7 +169,7 @@ export function RoomContextPanel(props: {
         props.fallbackFocusRef?.current?.focus();
       }
     };
-  }, [closePanel, ownerWindow, props.compact, props.embedded, props.fallbackFocusRef]);
+  }, [closePanel, ownerWindow, props.compact, props.fallbackFocusRef]);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the member editor that the member session's settings action requested
   useEffect(() => {
     if (props.focusMemberId === undefined || props.focusMemberId === null) return;
@@ -272,8 +269,28 @@ export function RoomContextPanel(props: {
     else props.onOpenThread(target.threadId);
   };
 
-  const body = (
-    <>
+  return (
+    <aside
+      ref={panelRef}
+      id={props.id}
+      role={props.compact ? "dialog" : undefined}
+      aria-modal={props.compact ? true : undefined}
+      aria-labelledby={props.compact ? titleId : undefined}
+      tabIndex={props.compact ? -1 : undefined}
+      className={
+        props.compact
+          ? "flex w-80 max-w-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background outline-none"
+          : "flex w-80 min-w-64 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
+      }
+    >
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+        <h2 id={titleId} className="font-semibold text-sm">
+          <T>Room context</T>
+        </h2>
+        <Button size="compact" variant="ghost" onClick={props.onClose}>
+          <T>Close</T>
+        </Button>
+      </div>
       {contextQuery.error === null ? null : (
         <p role="alert" className="px-4 py-2 text-xs text-destructive">
           {contextQuery.error}
@@ -390,36 +407,6 @@ export function RoomContextPanel(props: {
           ))
         )}
       </section>
-    </>
-  );
-
-  if (props.embedded) {
-    return <div className="flex min-w-0 flex-1 flex-col">{body}</div>;
-  }
-
-  return (
-    <aside
-      ref={panelRef}
-      id={props.id}
-      role={props.compact ? "dialog" : undefined}
-      aria-modal={props.compact ? true : undefined}
-      aria-labelledby={props.compact ? titleId : undefined}
-      tabIndex={props.compact ? -1 : undefined}
-      className={
-        props.compact
-          ? "flex w-80 max-w-full min-w-0 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background outline-none"
-          : "flex w-80 min-w-64 shrink-0 flex-col overflow-y-auto border-l border-border/60 bg-background"
-      }
-    >
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-        <h2 id={titleId} className="font-semibold text-sm">
-          <T>Room context</T>
-        </h2>
-        <Button size="compact" variant="ghost" onClick={props.onClose}>
-          <T>Close</T>
-        </Button>
-      </div>
-      {body}
     </aside>
   );
 }

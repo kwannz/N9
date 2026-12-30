@@ -61,14 +61,12 @@ export const RoomOrchestrationPolicy = Schema.Union([
     mode: Schema.Literal("router"),
     replyPolicy: RoomReplyPolicy,
     handoffLimit: NonNegativeInt,
-    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     mode: Schema.Literal("group_engine"),
     engineMode: RoomGroupEngineMode,
     moderatorInstanceId: Schema.NullOr(RoomMemberInstanceId),
     maxTurnsPerRound: Schema.Int.check(Schema.isGreaterThan(0)),
-    allowHandoffWithinCeiling: Schema.optional(Schema.Boolean),
   }),
 ]);
 export type RoomOrchestrationPolicy = typeof RoomOrchestrationPolicy.Type;
@@ -544,41 +542,6 @@ export const ROOM_ACTIONS = {
     allowBotCaller: false,
   },
   "rooms.rotateMemberSession": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.list": {
-    requiredScopes: [AuthOrchestrationReadScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.create": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.update": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.tasks.claim": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.list": {
-    requiredScopes: [AuthOrchestrationReadScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.create": {
-    requiredScopes: [AuthOrchestrationOperateScope],
-    destructive: false,
-    allowBotCaller: false,
-  },
-  "rooms.decisions.answer": {
     requiredScopes: [AuthOrchestrationOperateScope],
     destructive: false,
     allowBotCaller: false,

@@ -40,7 +40,6 @@ import {
 import {
   type AgentFeedbackMode,
   CodexSettings,
-  type IsolatedReadOnlyPolicy,
   isOrchestrationV2WorkActive,
   type OrchestrationV2GoalCommand,
   mcpServerVariableRecord,
@@ -154,7 +153,6 @@ import {
 } from "@n9tools/provider-core/server/instanceEnvironment";
 import * as McpProviderSession from "@n9tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@n9tools/provider-core/server/McpProviderSessions";
-import { validateIsolatedReadOnlyPolicy } from "../../rooms/round/IsolatedTurnSessionPort.ts";
 import {
   MCP_APP_EXTENSION_ID,
   MCP_APP_MIME_TYPE,
@@ -1780,125 +1778,19 @@ function codexMcpServerNames(mcpServers: unknown): CodexMcpServerNames {
 const isCanvasOpen = (session: McpProviderSession.McpProviderSessionConfig | undefined) =>
   session?.canvasOpen ?? Effect.succeed(false);
 
-// Launch-enforced overrides for isolated read-only Codex sessions: disable plugins/apps/connectors
-// (which auto-mount MCP servers), hooks, shell_tool, subagents (multi_agent/agents), and web_search.
-const CODEX_ISOLATED_DISABLED_FEATURES_CONFIG = {
-  "features.connectors": false,
-  "features.plugins": false,
-  "features.apps": false,
-  "features.hooks": false,
-  "features.codex_hooks": false,
-  "features.shell_tool": false,
-  "features.multi_agent": false,
-  "features.multi_agent_v2": false,
-  "agents.enabled": false,
-  web_search: "disabled",
-} as const;
-
-const CODEX_ISOLATED_LAUNCH_ARGS = [
-  "--config",
-  "features.connectors=false",
-  "--config",
-  "features.plugins=false",
-  "--config",
-  "features.apps=false",
-  "--config",
-  "features.hooks=false",
-  "--config",
-  "features.codex_hooks=false",
-  "--config",
-  "features.shell_tool=false",
-  "--config",
-  "features.multi_agent=false",
-  "--config",
-  "features.multi_agent_v2=false",
-  "--config",
-  "agents.enabled=false",
-  "--config",
-  'web_search="disabled"',
-].join(" ");
-
-function sanitizeIsolatedCodexEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const sanitized: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) {
-    if (key.toUpperCase() === "N9CODE_CODEX_LAUNCH_ARGS") continue;
-    sanitized[key] = value;
-  }
-  return sanitized;
-}
-
-/** Collects every configured MCP server name (including dotted or `=` names) for fail-closed isolation. */
-function codexAllMcpServerNamesForIsolation(
-  mcpServers: unknown,
-):
-  | { readonly ok: true; readonly names: ReadonlyArray<string> }
-  | { readonly ok: false; readonly reason: string } {
-  if (mcpServers === undefined || mcpServers === null) {
-    return { ok: true, names: [] };
-  }
-  if (typeof mcpServers !== "object" || Array.isArray(mcpServers)) {
-    return { ok: false, reason: "Codex config.mcp_servers has an unexpected non-object shape." };
-  }
-  const names: Array<string> = [];
-  for (const [name, server] of Object.entries(mcpServers)) {
-    if (name.length === 0) {
-      return { ok: false, reason: "Codex config.mcp_servers contains an empty server name." };
-    }
-    if (server === null || typeof server !== "object" || Array.isArray(server)) {
-      return {
-        ok: false,
-        reason: `Codex config.mcp_servers entry '${name}' is not a valid server definition.`,
-      };
-    }
-    names.push(name);
-  }
-  return { ok: true, names };
-}
-
-function codexIsolatedDeveloperInstructions(): string {
-  return "Isolated reply-only moderator session: do not run shell commands, read or modify files, or invoke tools. Respond strictly with the requested JSON decision.";
-}
-
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly mcpServerNames?: CodexMcpServerNames;
-  readonly isolatedDisabledMcpServerNames?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
-  readonly isolatedReadOnly?: IsolatedReadOnlyPolicy;
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
-  const isolated = input.isolatedReadOnly !== undefined;
-  if (isolated) {
-    const allMcpNames = input.isolatedDisabledMcpServerNames ?? input.mcpServerNames?.all ?? [];
-    const plainMcpOverrides: Array<readonly [string, boolean]> = [];
-    const tableMcpOverrides: Record<string, { readonly enabled: false }> = {};
-    for (const name of allMcpNames) {
-      tableMcpOverrides[name] = { enabled: false };
-      if (!name.includes(".") && !name.includes("=")) {
-        plainMcpOverrides.push([`mcp_servers.${name}.enabled`, false]);
-      }
-    }
-    return {
-      ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
-      ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
-      config: {
-        "features.concurrent_reasoning_summaries": true,
-        ...CODEX_ISOLATED_DISABLED_FEATURES_CONFIG,
-        ...(input.reasoningEffort === undefined
-          ? {}
-          : { model_reasoning_effort: input.reasoningEffort }),
-        ...(Object.keys(tableMcpOverrides).length === 0 ? {} : { mcp_servers: tableMcpOverrides }),
-        ...Object.fromEntries(plainMcpOverrides),
-      },
-    };
-  }
   const { mcpSession } = input;
   const n9Server =
     mcpSession === undefined
@@ -1932,11 +1824,6 @@ function codexThreadRuntimeParams(input: {
             omit_tools_from: ["code_mode", "deferred"],
           },
         };
-  const disabledMcpServers = (tools.disabledAgentMcpServers ?? []).filter(
-    (name) =>
-      (input.mcpServerNames?.all ?? []).includes(name) &&
-      !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`),
-  );
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
@@ -1966,7 +1853,13 @@ function codexThreadRuntimeParams(input: {
       // A partial entry for a server Codex has no definition of fails the thread, so only the
       // names its config defines are switched off.
       ...Object.fromEntries(
-        disabledMcpServers.map((name) => [`mcp_servers.${name}.enabled`, false]),
+        (tools.disabledAgentMcpServers ?? [])
+          .filter(
+            (name) =>
+              (input.mcpServerNames?.all ?? []).includes(name) &&
+              !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`),
+          )
+          .map((name) => [`mcp_servers.${name}.enabled`, false]),
       ),
       // Thread config is Codex's session-flags layer, which its skill rules
       // read alongside the user's config.toml; a later name rule wins.
@@ -2411,7 +2304,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
-    supportsIsolatedReadOnly: true,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     getCapabilities: Effect.fn("CodexAdapterV2.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilitiesV2);
@@ -2421,61 +2313,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     }),
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
-        const isolatedReadOnly =
-          input.isolatedReadOnly === undefined
-            ? undefined
-            : yield* validateIsolatedReadOnlyPolicy({
-                policy: input.isolatedReadOnly,
-                requireMountedRootContainment: false,
-              }).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterOpenSessionError({
-                      driver: CODEX_PROVIDER,
-                      providerSessionId: input.providerSessionId,
-                      cause,
-                    }),
-                ),
-              );
-        let isolatedSessionCwd: string | null = null;
-        if (isolatedReadOnly !== undefined) {
-          if (isolatedReadOnly.mode !== "reply_only") {
-            return yield* new ProviderAdapter.ProviderAdapterOpenSessionError({
-              driver: CODEX_PROVIDER,
-              providerSessionId: input.providerSessionId,
-              cause: new Error(
-                "Codex isolated read-only sessions only support 'reply_only' mode because the Codex protocol cannot launch-enforce scoped allowedReadRoots.",
-              ),
-            });
-          }
-          const rawTempDir = yield* fileSystem
-            .makeTempDirectoryScoped({ prefix: "n9-codex-iso-reply-" })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterOpenSessionError({
-                    driver: CODEX_PROVIDER,
-                    providerSessionId: input.providerSessionId,
-                    cause,
-                  }),
-              ),
-            );
-          isolatedSessionCwd = yield* fileSystem
-            .realPath(rawTempDir)
-            .pipe(Effect.orElseSucceed(() => rawTempDir));
-        }
-        const isolatedRuntimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined =
-          isolatedReadOnly === undefined
-            ? undefined
-            : {
-                runtimeMode: "approval-required",
-                interactionMode: "default",
-                cwd: isolatedSessionCwd,
-                approvalPolicy: "untrusted",
-                sandboxPolicy: { type: "readOnly", networkAccess: false },
-                maxRuntimeMode: "approval-required",
-              };
-        const effectiveOpenRuntimePolicy = isolatedRuntimePolicy ?? input.runtimePolicy;
         const scope = yield* Scope.Scope;
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
@@ -2490,34 +2327,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-        const baseSettings = resolvedRuntime?.config ?? adapterOptions.settings;
-        const baseEnvironment = resolvedRuntime?.environment ?? adapterOptions.environment;
-        // Preserve trusted managed-runtime auth/token-broker launchArgs while still dropping
-        // user-supplied adapterOptions.settings.launchArgs and N9CODE_CODEX_LAUNCH_ARGS.
-        const isolatedLaunchArgs =
-          resolvedRuntime !== undefined && resolvedRuntime.config.launchArgs.trim().length > 0
-            ? `${resolvedRuntime.config.launchArgs} ${CODEX_ISOLATED_LAUNCH_ARGS}`
-            : CODEX_ISOLATED_LAUNCH_ARGS;
-        const effectiveSettings =
-          isolatedReadOnly === undefined
-            ? baseSettings
-            : { ...baseSettings, launchArgs: isolatedLaunchArgs };
-        const effectiveEnvironment =
-          isolatedReadOnly === undefined
-            ? baseEnvironment
-            : sanitizeIsolatedCodexEnvironment(baseEnvironment);
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
-          runtimePolicy: effectiveOpenRuntimePolicy,
-          settings: effectiveSettings,
-          environment: effectiveEnvironment,
+          runtimePolicy: input.runtimePolicy,
+          settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
-        const backgroundCompactionEnabled =
-          isolatedReadOnly !== undefined
-            ? Effect.succeed(false)
-            : (input.backgroundCompaction ?? Effect.succeed(false));
+        const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
@@ -2673,24 +2491,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               }),
             );
-        // Fail-closed MCP discovery for isolated sessions: any config/read error or malformed
-        // mcp_servers table aborts ensureThread before thread/start.
-        const readIsolatedMcpServerNames = (cwd: string | null | undefined) =>
-          ensureInitialized.pipe(
-            Effect.andThen(
-              client.request("config/read", {
-                ...(cwd == null ? {} : { cwd }),
-                includeLayers: false,
-              }),
-            ),
-            Effect.flatMap((response) => {
-              const collected = codexAllMcpServerNamesForIsolation(response.config.mcp_servers);
-              return collected.ok
-                ? Effect.succeed(collected.names)
-                : Effect.fail(toProtocolError(collected.reason));
-            }),
-            withAppServerDeadline("config/read"),
-          );
         // Read per thread: a workspace's project config can add its own servers.
         const readMcpServerNames = (cwd: string | null | undefined) =>
           ensureInitialized.pipe(
@@ -2712,7 +2512,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const session = providerSession({
           providerSessionId: input.providerSessionId,
           providerInstanceId: adapterOptions.instanceId,
-          cwd: effectiveOpenRuntimePolicy.cwd,
+          cwd: input.runtimePolicy.cwd,
           model: input.modelSelection.model,
           now,
         });
@@ -7086,11 +6886,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("item/commandExecution/requestApproval", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                decision: "decline",
-              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
-            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -7177,11 +6972,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("item/fileChange/requestApproval", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                decision: "decline",
-              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
-            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -7255,12 +7045,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("item/permissions/requestApproval", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return permissionsResponseFromDecision({
-                decision: "decline",
-                permissions: payload.permissions,
-              });
-            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -7323,11 +7107,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                action: "cancel",
-              } satisfies CodexSchema.McpServerElicitationRequestResponse;
-            }
             const acceptance = toMcpElicitationResponse(payload, "accept");
             if (acceptance.action !== "accept") {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
@@ -7437,11 +7216,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("execCommandApproval", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                decision: approvalDecisionToLegacyReviewDecision("decline"),
-              } satisfies CodexSchema.ExecCommandApprovalResponse;
-            }
             const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -7516,11 +7290,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("applyPatchApproval", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                decision: approvalDecisionToLegacyReviewDecision("decline"),
-              } satisfies CodexSchema.ApplyPatchApprovalResponse;
-            }
             const context = yield* findActiveTurnByNativeThreadId(payload.conversationId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -7590,11 +7359,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerRequest("item/tool/requestUserInput", (payload) =>
           Effect.gen(function* () {
-            if (isolatedReadOnly !== undefined) {
-              return {
-                answers: {},
-              } satisfies CodexSchema.ToolRequestUserInputResponse;
-            }
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return yield* toProtocolError(
@@ -8997,27 +8761,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               appThreadByNativeThread.set(threadId, turnInput.threadId);
               yield* reportStartupPhase();
             }
-            const effectiveTurnRuntimePolicy = isolatedRuntimePolicy ?? turnInput.runtimePolicy;
-            const mcpSession =
-              isolatedReadOnly !== undefined
-                ? undefined
-                : yield* mcpSessions.read(turnInput.threadId);
+            const mcpSession = yield* mcpSessions.read(turnInput.threadId);
             const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-            const config =
-              isolatedReadOnly !== undefined
-                ? undefined
-                : yield* client
-                    .request("config/read", {
-                      cwd: effectiveTurnRuntimePolicy.cwd,
-                      includeLayers: false,
-                    })
-                    .pipe(
-                      Effect.map((response) => response.config),
-                      Effect.catch(() =>
-                        Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-                      ),
-                      withAppServerDeadline("config/read"),
-                    );
+            const config = yield* client
+              .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
+              .pipe(
+                Effect.map((response) => response.config),
+                Effect.catch(() =>
+                  Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+                ),
+                withAppServerDeadline("config/read"),
+              );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames =
               config === undefined ? undefined : codexMcpServerNames(config.mcp_servers);
@@ -9027,7 +8781,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // does. A thread that has not run has nothing saved to resume, and a load ends its
             // background work, so either waits for a later turn.
             const canvasOpened =
-              isolatedReadOnly === undefined &&
               pinned?.canvasOpen === false &&
               (yield* isCanvasOpen(mcpSession)) &&
               (turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1) &&
@@ -9037,7 +8790,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ));
             // Reloading without the server list would lose the user's disabled MCP overrides.
             if (
-              isolatedReadOnly === undefined &&
               pinned !== undefined &&
               mcpServerNames !== undefined &&
               (canvasOpened ||
@@ -9065,27 +8817,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               models,
               nativeThreadId: threadId,
               codexInput,
-              runtimePolicy: effectiveTurnRuntimePolicy,
+              runtimePolicy: turnInput.runtimePolicy,
               modelSelection: turnInput.modelSelection,
-              hasN9Mcp: isolatedReadOnly === undefined && mcpSession !== undefined,
-              agentFeedback:
-                isolatedReadOnly !== undefined ? "off" : (turnInput.agentFeedback ?? "off"),
-              browserToolsAvailable:
-                isolatedReadOnly !== undefined
-                  ? false
-                  : (mcpSession?.browserToolsAvailable ?? true),
-              deviceToolsAvailable:
-                isolatedReadOnly !== undefined
-                  ? false
-                  : (mcpSession?.capabilities?.has("device") ?? false),
-              computerToolsAvailable:
-                isolatedReadOnly !== undefined
-                  ? false
-                  : (mcpSession?.capabilities?.has("computer") ?? false),
+              hasN9Mcp: mcpSession !== undefined,
+              agentFeedback: turnInput.agentFeedback ?? "off",
+              browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
+              deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              computerToolsAvailable: mcpSession?.capabilities?.has("computer") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
-              ...(isolatedReadOnly !== undefined || turnInput.appContext === undefined
-                ? {}
-                : { appContext: turnInput.appContext }),
+              ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
@@ -9522,11 +9262,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
           listTools: Effect.fn("CodexAdapterV2.listTools")(
             function* (toolsInput) {
-              if (isolatedReadOnly !== undefined) {
-                return yield* toProtocolError(
-                  "MCP app operations are forbidden in isolated read-only Codex sessions.",
-                );
-              }
               const threadId = yield* getNativeThreadId(toolsInput.providerThread);
               const response = yield* withLoadedThread(
                 toolsInput.providerThread,
@@ -9548,11 +9283,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
           callTool: Effect.fn("CodexAdapterV2.callTool")(
             function* (callInput) {
-              if (isolatedReadOnly !== undefined) {
-                return yield* toProtocolError(
-                  "MCP app operations are forbidden in isolated read-only Codex sessions.",
-                );
-              }
               const threadId = yield* getNativeThreadId(callInput.providerThread);
               const response = yield* withLoadedThread(
                 callInput.providerThread,
@@ -9581,11 +9311,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
           readResource: Effect.fn("CodexAdapterV2.readResource")(
             function* (readInput) {
-              if (isolatedReadOnly !== undefined) {
-                return yield* toProtocolError(
-                  "MCP app operations are forbidden in isolated read-only Codex sessions.",
-                );
-              }
               const threadId = yield* getNativeThreadId(readInput.providerThread);
               const response = yield* withLoadedThread(
                 readInput.providerThread,
@@ -9693,73 +9418,62 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             return false;
           }),
-          ensureThread: (threadInput) => {
-            const effectiveThreadRuntimePolicy = isolatedRuntimePolicy ?? threadInput.runtimePolicy;
-            return Effect.gen(function* () {
-              yield* rejectIfRetired;
-              yield* ensureInitialized;
-              const models =
-                adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-              let mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
-              let mcpServerNames = NO_CODEX_MCP_SERVER_NAMES;
-              let isolatedDisabledMcpServerNames: ReadonlyArray<string> | undefined;
-              let backgroundCompaction = false;
-              let canvasOpen = false;
-              if (isolatedReadOnly !== undefined) {
-                isolatedDisabledMcpServerNames = yield* readIsolatedMcpServerNames(
-                  effectiveThreadRuntimePolicy.cwd,
-                );
-              } else {
-                const [loadedMcpSession, loadedMcpServerNames, loadedCompaction, loadedCanvasOpen] =
-                  yield* Effect.all([
-                    mcpSessions.read(threadInput.threadId),
-                    readMcpServerNames(effectiveThreadRuntimePolicy.cwd),
-                    backgroundCompactionEnabled,
-                    Effect.flatMap(mcpSessions.read(threadInput.threadId), isCanvasOpen),
-                  ]);
-                mcpSession = loadedMcpSession;
-                mcpServerNames = loadedMcpServerNames;
-                backgroundCompaction = loadedCompaction;
-                canvasOpen = loadedCanvasOpen;
-              }
-              const response = yield* client.request("thread/start", {
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction,
-                  threadId: threadInput.threadId,
-                  mcpSession,
-                  mcpServerNames,
-                  ...(isolatedDisabledMcpServerNames === undefined
-                    ? {}
-                    : { isolatedDisabledMcpServerNames }),
-                  modelSelection: threadInput.modelSelection,
-                  runtimePolicy: effectiveThreadRuntimePolicy,
-                  reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                  ...(isolatedReadOnly === undefined ? {} : { isolatedReadOnly }),
+          ensureThread: (threadInput) =>
+            rejectIfRetired.pipe(
+              Effect.andThen(ensureInitialized),
+              Effect.andThen(
+                Effect.all([
+                  mcpSessions.read(threadInput.threadId),
+                  readMcpServerNames(threadInput.runtimePolicy.cwd),
+                  adapterOptions.models ?? Effect.succeed([]),
+                  backgroundCompactionEnabled,
+                  Effect.flatMap(mcpSessions.read(threadInput.threadId), isCanvasOpen),
+                ]),
+              ),
+              Effect.flatMap(
+                ([mcpSession, mcpServerNames, models, backgroundCompaction, canvasOpen]) =>
+                  client
+                    .request("thread/start", {
+                      ...codexThreadRuntimeParams({
+                        backgroundCompaction,
+                        threadId: threadInput.threadId,
+                        mcpSession,
+                        mcpServerNames,
+                        modelSelection: threadInput.modelSelection,
+                        runtimePolicy: threadInput.runtimePolicy,
+                        reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                      }),
+                      threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                        ? "subagent"
+                        : "user",
+                    })
+                    .pipe(
+                      Effect.tap((response) =>
+                        Effect.sync(() => {
+                          recordLoad(
+                            response.thread.id,
+                            mcpServerNames,
+                            backgroundCompaction,
+                            canvasOpen,
+                          );
+                        }),
+                      ),
+                    ),
+              ),
+              Effect.tap((response) => {
+                appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
+                return reportStartupPhase();
+              }),
+              Effect.map((response): OrchestrationV2ProviderThread =>
+                providerThreadFromCodexThread({
+                  appThreadId: threadInput.threadId,
+                  idAllocator,
+                  ownerNodeId: null,
+                  providerSessionId: input.providerSessionId,
+                  providerInstanceId: adapterOptions.instanceId,
+                  thread: response.thread,
                 }),
-                ...(isolatedReadOnly === undefined
-                  ? {}
-                  : {
-                      ephemeral: true,
-                      sandbox: "read-only" as const,
-                      approvalPolicy: "untrusted" as const,
-                      developerInstructions: codexIsolatedDeveloperInstructions(),
-                    }),
-                threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                  ? "subagent"
-                  : "user",
-              });
-              recordLoad(response.thread.id, mcpServerNames, backgroundCompaction, canvasOpen);
-              appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
-              yield* reportStartupPhase();
-              return providerThreadFromCodexThread({
-                appThreadId: threadInput.threadId,
-                idAllocator,
-                ownerNodeId: null,
-                providerSessionId: input.providerSessionId,
-                providerInstanceId: adapterOptions.instanceId,
-                thread: response.thread,
-              });
-            }).pipe(
+              ),
               withAppServerDeadline("thread/start"),
               Effect.mapError(
                 (cause) =>
@@ -9769,15 +9483,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     cause,
                   }),
               ),
-            );
-          },
+            ),
           resumeThread: Effect.fn("CodexAdapterV2.resumeThread")(
             function* (threadInput) {
-              if (isolatedReadOnly !== undefined) {
-                return yield* toProtocolError(
-                  "Resuming threads is forbidden in isolated read-only Codex sessions.",
-                );
-              }
               yield* rejectIfRetired;
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
@@ -9994,7 +9702,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
-              if (isolatedReadOnly === undefined && nativeThreadId != null) {
+              if (nativeThreadId != null) {
                 yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
               }
               yield* startNativeTurn(
@@ -11077,11 +10785,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           ),
           forkThread: Effect.fn("CodexAdapterV2.forkThread")(
             function* (threadInput) {
-              if (isolatedReadOnly !== undefined) {
-                return yield* toProtocolError(
-                  "Forking threads is forbidden in isolated read-only Codex sessions.",
-                );
-              }
               const threadId = yield* getNativeThreadId(threadInput.sourceProviderThread);
               const boundary = yield* resolveCodexForkBoundary(threadInput);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);

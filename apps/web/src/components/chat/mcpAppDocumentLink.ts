@@ -2,13 +2,29 @@ import { MCP_APP_DOCUMENT_MESSAGE, MCP_APP_DOCUMENT_TIMEOUT_MS } from "@n9tools/
 
 const MAX_UNCONFIRMED_MESSAGES = 256;
 
+const readableOrigin = (target: Window): string | undefined => {
+  try {
+    const origin = target.location.origin;
+    return origin !== "" && origin !== "null" ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const mainOrigin = (): string => {
+  try {
+    return window.location.origin;
+  } catch {
+    return "null";
+  }
+};
+
 export function attachMcpAppDocumentLink(
   frame: HTMLIFrameElement,
   proof: string,
   deliver: (data: unknown) => void,
   onStop: (reason: "missing" | "navigated") => void,
 ) {
-  // In a thread pop-out the app posts to that window, not to the page that draws it.
   const view = frame.ownerDocument.defaultView ?? window;
   let port: MessagePort | undefined;
   let disposed = false;
@@ -82,7 +98,7 @@ export function attachMcpAppDocumentLink(
   return {
     dispose,
     post: (message: unknown) => {
-      port?.postMessage({ message, origin: window.location.origin });
+      port?.postMessage({ message, origin: readableOrigin(view) ?? mainOrigin() });
     },
   };
 }

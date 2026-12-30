@@ -1,15 +1,7 @@
 // 职责：由落库状态确定性生成房间上下文块（身份、房间、未完成事项、置顶记事、摘要增量与指针），并做字节预算裁剪。
 // 边界：纯函数，不读时钟、随机数、数据库或模型输出；调用方传入已落库的房间、成员、账本、记事、置顶与摘要。
 // 不变量：同一输入两次生成逐字节相同；固定与增量两部分各不超预算；数据信封整块保留或整块丢弃，正文里的伪信封被转义（I37、I40、I41）。
-import {
-  ROOM_ACTIVE_TASK_STATUSES,
-  type RoomBotNote,
-  type RoomDecision,
-  type RoomPin,
-  type RoomTask,
-  type RoomWorkItem,
-  type RoomWorkLedger,
-} from "@n9tools/contracts";
+import type { RoomBotNote, RoomPin, RoomWorkItem, RoomWorkLedger } from "@n9tools/contracts";
 
 import budget from "../provider/agentContextBudget.json" with { type: "json" };
 
@@ -36,7 +28,6 @@ export interface RoomContextFolder {
 export interface RoomContextIdentity {
   readonly roomId: string;
   readonly roomName: string;
-  readonly orchestrationMode?: "router" | "group_engine";
   readonly replyPolicy: string;
   readonly handoffLimit: number;
   readonly epoch: number;
@@ -97,10 +88,6 @@ export interface RoomContextBlockInput {
   readonly pins?: ReadonlyArray<RoomPin>;
   /** The deterministic rolling summary through its watermark, if one has been generated yet. */
   readonly summary?: RoomContextSummary | null;
-  /** Active room tasks (planned/working/waiting_member/waiting_owner/blocked) from the task ledger. */
-  readonly activeTasks?: ReadonlyArray<RoomTask>;
-  /** Open Needs-you decisions awaiting an answer from the task ledger. */
-  readonly openDecisions?: ReadonlyArray<RoomDecision>;
   /** Every message id in the room timeline; pointers or conclusions outside it are dropped. */
   readonly roomMessageIds: ReadonlySet<string>;
   readonly budget?: RoomContextBudget;
@@ -150,7 +137,7 @@ export function compareText(left: string, right: string): number {
  */
 export function escapeEnvelopeBody(text: string): string {
   return text.replace(
-    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)|open_decisions|active_tasks))/giu,
+    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)))/giu,
     "&lt;",
   );
 }
@@ -251,56 +238,6 @@ function renderPin(pin: RoomPin): string {
   ].join("\n");
 }
 
-function renderActiveTask(identity: RoomContextIdentity, task: RoomTask, short = false): string {
-  const owner =
-    task.ownerMemberId === null
-      ? "unassigned"
-      : escapeContextText(memberName(identity, task.ownerMemberId));
-  const lease =
-    task.leaseOwner === null
-      ? ""
-      : `; lease=${escapeContextText(memberName(identity, task.leaseOwner))}`;
-  const author =
-    task.ownerMemberId === null ? identity.roomName : memberName(identity, task.ownerMemberId);
-  const bodyLines = [
-    `title: ${task.title}`,
-    `done_means: ${task.doneMeans}`,
-    ...(task.blockerReason !== null && task.blockerReason.trim().length > 0
-      ? [`blocker: ${task.blockerReason}`]
-      : []),
-  ];
-  const rawBody = bodyLines.join("\n");
-  const body = short ? shortenContextText(rawBody, SHORT_WORK_BYTES) : rawBody;
-  return [
-    `- task ${escapeContextText(task.taskId)} [${task.status}, v${task.version}, owner=${owner}${lease}]:`,
-    roomDataEnvelope({ kind: "task", author, text: body }),
-  ].join("\n");
-}
-
-function renderOpenDecision(
-  identity: RoomContextIdentity,
-  decision: RoomDecision,
-  short = false,
-): string {
-  const asker =
-    decision.askerMemberId === null
-      ? identity.roomName
-      : memberName(identity, decision.askerMemberId);
-  const taskSuffix = decision.taskId === null ? "" : `, task=${escapeContextText(decision.taskId)}`;
-  const optionLines = decision.options.map(
-    (option, index) => `${index === decision.recommendedIndex ? "*" : "-"} [${index}] ${option}`,
-  );
-  const rawBody = [
-    `question: ${decision.question}`,
-    ...(optionLines.length > 0 ? ["options:", ...optionLines] : []),
-  ].join("\n");
-  const body = short ? shortenContextText(rawBody, SHORT_WORK_BYTES) : rawBody;
-  return [
-    `- decision ${escapeContextText(decision.decisionId)} [open, asker=${escapeContextText(asker)}${taskSuffix}]:`,
-    roomDataEnvelope({ kind: "decision", author: asker, text: body }),
-  ].join("\n");
-}
-
 /** Home first, then the current folder, so trimming the tail never hides either. */
 function orderedFolders(identity: RoomContextIdentity): ReadonlyArray<RoomContextFolder> {
   const folders = identity.folders ?? [];
@@ -333,45 +270,10 @@ function renderFolders(identity: RoomContextIdentity, shown: number): ReadonlyAr
   ];
 }
 
-const ROSTER_PERSONA_SUMMARY_BYTES = 120;
-
-const ROUTER_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
-  "<room_collaboration_rules>",
-  "Use n9_room_post to share brief progress updates in the room.",
-  "Use n9_room_ask to request an answer from a teammate by name.",
-  "Use n9_room_tell to hand off work (workspace_file evidence or empty evidence is allowed).",
-  "Do not rely on plain-text @mentions to wake teammates; use room tools or finish your turn.",
-  "</room_collaboration_rules>",
-];
-
-const GROUP_ENGINE_COLLABORATION_RULES_LINES: ReadonlyArray<string> = [
-  "<room_collaboration_rules>",
-  "Use n9_room_post to share brief progress updates in the room and n9_room_members to inspect teammates.",
-  "When your turn is done, write your concise response and finish your turn so the coordinator or round engine schedules the next step.",
-  "Do not rely on plain-text @mentions to wake teammates.",
-  "</room_collaboration_rules>",
-];
-
-/** Extracts the first meaningful line of a bot's persona for the teammate roster (max 120 bytes). */
-function firstPersonaSummary(persona: string | undefined): string | null {
-  if (persona === undefined) return null;
-  for (const rawLine of persona.split(/\r?\n/u)) {
-    const cleaned = rawLine
-      .trim()
-      .replace(/^(?:#{1,6}\s+|[-*•>]\s+)/u, "")
-      .trim();
-    if (cleaned.length > 0) {
-      return shortenContextText(cleaned, ROSTER_PERSONA_SUMMARY_BYTES);
-    }
-  }
-  return null;
-}
-
 function renderFixed(
   identity: RoomContextIdentity,
   shownFolders = identity.folders?.length ?? 0,
   shownMembers = identity.members.length,
-  includeCollaborationRules = true,
 ): string {
   const roster = identity.members
     .toSorted(
@@ -384,9 +286,7 @@ function renderFixed(
         member.kind === "bot" && member.runtimeModeLimit !== undefined
           ? `, mode limit ${member.runtimeModeLimit}`
           : "";
-      const summary = member.kind === "bot" ? firstPersonaSummary(member.persona) : null;
-      const suffix = summary === null ? "" : `: ${escapeContextText(summary)}`;
-      return `- ${escapeContextText(member.name)} (${member.memberId}, ${member.kind}${limit})${suffix}`;
+      return `- ${escapeContextText(member.name)} (${member.memberId}, ${member.kind}${limit})`;
     });
   return [
     "<room_context>",
@@ -403,25 +303,12 @@ function renderFixed(
       ? [`- +${identity.members.length - roster.length} more; n9_room_members lists everyone`]
       : []),
     "</room_roster>",
-    ...(includeCollaborationRules
-      ? identity.orchestrationMode === "group_engine"
-        ? GROUP_ENGINE_COLLABORATION_RULES_LINES
-        : ROUTER_COLLABORATION_RULES_LINES
-      : []),
     ...renderFolders(identity, shownFolders),
     "</room_context>",
   ].join("\n");
 }
 
-type IncrementalSection =
-  | "open_decisions"
-  | "active_tasks"
-  | "unfinished"
-  | "pins"
-  | "notes"
-  | "bot_memory"
-  | "pointers"
-  | "summary";
+type IncrementalSection = "unfinished" | "pins" | "notes" | "bot_memory" | "pointers" | "summary";
 
 interface IncrementalUnit {
   readonly section: IncrementalSection;
@@ -435,8 +322,6 @@ const SHORT_WORK_BYTES = 800;
 
 /** Render order is fixed; priority only decides what survives the byte budget (summary early). */
 const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, string]> = [
-  ["open_decisions", "<open_decisions>", "</open_decisions>"],
-  ["active_tasks", "<active_tasks>", "</active_tasks>"],
   ["unfinished", "<unfinished_work>", "</unfinished_work>"],
   ["pins", "<room_pins>", "</room_pins>"],
   ["notes", "<bot_notes>", "</bot_notes>"],
@@ -447,31 +332,6 @@ const INCREMENTAL_SECTIONS: ReadonlyArray<readonly [IncrementalSection, string, 
 
 function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<IncrementalUnit> {
   const { identity, ledger } = input;
-  const openDecisions = (input.openDecisions ?? [])
-    .filter((decision) => decision.status === "open")
-    .toSorted(
-      (left, right) =>
-        compareText(left.createdAt, right.createdAt) ||
-        compareText(left.decisionId, right.decisionId),
-    )
-    .map((decision) => ({
-      section: "open_decisions" as const,
-      priority: 0,
-      text: renderOpenDecision(identity, decision, false),
-      short: renderOpenDecision(identity, decision, true),
-    }));
-  const activeTasks = (input.activeTasks ?? [])
-    .filter((task) => ROOM_ACTIVE_TASK_STATUSES.has(task.status))
-    .toSorted(
-      (left, right) =>
-        compareText(left.createdAt, right.createdAt) || compareText(left.taskId, right.taskId),
-    )
-    .map((task) => ({
-      section: "active_tasks" as const,
-      priority: 1,
-      text: renderActiveTask(identity, task, false),
-      short: renderActiveTask(identity, task, true),
-    }));
   // The ledger is room-wide; a rendered block must only claim the reader's own unfinished work.
   const ownItems =
     identity.memberId === undefined
@@ -529,16 +389,7 @@ function incrementalUnits(input: RoomContextBlockInput): ReadonlyArray<Increment
       priority: 5,
       text: renderPointer(pointer),
     }));
-  return [
-    ...openDecisions,
-    ...activeTasks,
-    ...unfinished,
-    ...summary,
-    ...pins,
-    ...notes,
-    ...botMemory,
-    ...pointers,
-  ];
+  return [...unfinished, ...summary, ...pins, ...notes, ...botMemory, ...pointers];
 }
 
 function renderIncremental(units: ReadonlyArray<IncrementalUnit>, droppedItems: number): string {
@@ -627,11 +478,9 @@ function renderFixedWithinBudget(input: RoomContextIdentity, maxBytes: number): 
     if (utf8Bytes(candidate) <= maxBytes) return candidate;
     keep -= Math.max(1, Math.floor((utf8Bytes(candidate) - maxBytes) / 4));
   }
-  const minimal = renderFixed({ ...identity, persona: "", members: [] }, shown, 0, true);
-  if (utf8Bytes(minimal) <= maxBytes) return minimal;
-  const bare = renderFixed({ ...identity, persona: "", members: [] }, shown, 0, false);
+  const minimal = renderFixed({ ...identity, persona: "", members: [] }, shown);
   // An absurd budget below even the skeleton yields no block rather than a split envelope.
-  return utf8Bytes(bare) <= maxBytes ? bare : "";
+  return utf8Bytes(minimal) <= maxBytes ? minimal : "";
 }
 
 /** The frozen identity slice of the fixed part, inclusive of its wrapper tags. */

@@ -219,12 +219,11 @@ function BotsSurface(props: {
     >
       <div ref={layoutRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <WorkspacePageHeader electron={isElectron} className="border-b">
-          {routeBotId !== undefined ? (
+          {compact && routeBotId !== undefined ? (
             <Button
               size="icon-sm"
               variant="ghost"
               aria-label={gt`All bots`}
-              title={gt`All bots`}
               render={<Link to="/bots" search={{ env: environmentId ?? search.env }} />}
             >
               <ArrowLeftIcon />
@@ -291,6 +290,173 @@ function BotsSurface(props: {
           </Button>
         </WorkspacePageHeader>
         <div className="flex min-h-0 min-w-0 flex-1">
+          <aside
+            aria-label={gt`Bots`}
+            className={cn(
+              "min-h-0 shrink-0 flex-col border-border/60",
+              // A narrow page shows the list or one bot, never both squeezed side by side.
+              !compact ? "flex w-60 border-e" : routeBotId === undefined ? "flex w-full" : "hidden",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+              <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
+                <T>Bots</T>
+              </span>
+              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-muted-foreground text-xs">
+                <Checkbox
+                  checked={showDeleted}
+                  onCheckedChange={(checked) => setShowDeleted(checked === true)}
+                />
+                <T>Show deleted</T>
+              </label>
+            </div>
+            {actionError === null ? null : (
+              <p
+                role="alert"
+                className="border-b border-border/60 px-3 py-2 text-destructive text-xs"
+              >
+                {actionError}
+              </p>
+            )}
+            <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
+              {environmentId === null ? (
+                <p className="p-2 text-muted-foreground text-sm">
+                  {asked === null ? (
+                    <T>Connect an environment to use N9 Bots.</T>
+                  ) : (
+                    <T>This environment is not connected.</T>
+                  )}
+                </p>
+              ) : botsQuery.error !== null ? (
+                <>
+                  <p role="alert" className="p-2 text-destructive text-sm">
+                    {botsQuery.error}
+                  </p>
+                  <Button size="compact" variant="outline" onClick={() => botsQuery.refresh()}>
+                    <T>Retry</T>
+                  </Button>
+                </>
+              ) : botsLoading ? (
+                <p role="status" className="p-2 text-muted-foreground text-sm">
+                  <T>Loading Bots…</T>
+                </p>
+              ) : bots.length === 0 ? (
+                <p className="p-2 text-muted-foreground text-sm">
+                  {compact ? (
+                    <T>Create a Bot to chat with it outside rooms.</T>
+                  ) : (
+                    <T>No Bots yet.</T>
+                  )}
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {bots.map((bot) => {
+                    const deleted = bot.status === "deleted";
+                    const selected = bot.botId === routeBotId;
+                    const menuOpen = openMenuBotId === bot.botId;
+                    return (
+                      <li
+                        key={bot.botId}
+                        className="group/bot flex items-center gap-0.5 rounded-md hover:bg-accent data-[selected=true]:bg-accent"
+                        data-selected={selected ? "true" : undefined}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setOpenMenuBotId(bot.botId);
+                        }}
+                      >
+                        <Link
+                          to={activeView === "settings" ? "/bots/$botId/settings" : "/bots/$botId"}
+                          params={{ botId: bot.botId }}
+                          search={{ env: environmentId ?? undefined }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-start"
+                          data-selected={selected ? "true" : undefined}
+                        >
+                          <span className="min-w-0 flex-1 truncate font-medium text-sm">
+                            {bot.name}
+                          </span>
+                          {deleted ? (
+                            <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
+                              <T>Deleted</T>
+                            </span>
+                          ) : null}
+                        </Link>
+                        <Menu
+                          open={menuOpen}
+                          onOpenChange={(open) => setOpenMenuBotId(open ? bot.botId : null)}
+                        >
+                          <MenuTrigger
+                            aria-label={gt`More actions for ${{ name: bot.name }}`}
+                            title={gt`More actions for ${{ name: bot.name }}`}
+                            className={cn(
+                              "me-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden ring-ring transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset",
+                              menuOpen ? "opacity-100" : "opacity-0 group-hover/bot:opacity-100",
+                            )}
+                          >
+                            <MoreHorizontalIcon className="size-3.5" aria-hidden />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            <MenuItem
+                              onClick={() =>
+                                void navigate({
+                                  to: "/bots/$botId",
+                                  params: { botId: bot.botId },
+                                  search: { env: environmentId },
+                                })
+                              }
+                            >
+                              <MessageSquareIcon aria-hidden />
+                              <T>Open conversation</T>
+                            </MenuItem>
+                            <MenuItem
+                              onClick={() =>
+                                void navigate({
+                                  to: "/bots/$botId/settings",
+                                  params: { botId: bot.botId },
+                                  search: { env: environmentId },
+                                })
+                              }
+                            >
+                              <SettingsIcon aria-hidden />
+                              <T>Bot settings</T>
+                            </MenuItem>
+                            <MenuSeparator />
+                            {deleted ? (
+                              <>
+                                <MenuItem
+                                  disabled={!canRestoreBot}
+                                  onClick={() => void restoreBot(bot)}
+                                >
+                                  <ArchiveRestoreIcon aria-hidden />
+                                  <T>Restore</T>
+                                </MenuItem>
+                                <MenuItem
+                                  variant="destructive"
+                                  disabled={!canRemoveBot}
+                                  onClick={() => void hardDeleteBot(bot)}
+                                >
+                                  <Trash2Icon aria-hidden />
+                                  <T>Delete permanently</T>
+                                </MenuItem>
+                              </>
+                            ) : (
+                              <MenuItem
+                                variant="destructive"
+                                disabled={!canRemoveBot}
+                                onClick={() => void softDeleteBot(bot)}
+                              >
+                                <Trash2Icon aria-hidden />
+                                <T>Delete</T>
+                              </MenuItem>
+                            )}
+                          </MenuPopup>
+                        </Menu>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </aside>
           {routeBotId !== undefined && environmentId !== null ? (
             activeView === "settings" ? (
               <BotSettingsView
@@ -305,185 +471,54 @@ function BotsSurface(props: {
                 botId={routeBotId}
               />
             )
-          ) : routeBotId !== undefined && environmentId === null ? (
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-              <p className="font-medium">
-                {asked === null ? (
-                  <T>Connect an environment to use N9 Bots.</T>
-                ) : (
-                  <T>This environment is not connected.</T>
-                )}
-              </p>
-              <p className="max-w-sm text-muted-foreground text-sm">
-                <T>Connect an environment in Settings to start using N9 Bots.</T>
-              </p>
-            </div>
           ) : (
-            <aside
-              aria-label={gt`Bots`}
-              className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col"
-            >
-              <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
-                <span className="min-w-0 truncate whitespace-nowrap font-medium text-sm">
-                  <T>Bots</T>
-                </span>
-                <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-muted-foreground text-xs">
-                  <Checkbox
-                    checked={showDeleted}
-                    onCheckedChange={(checked) => setShowDeleted(checked === true)}
-                  />
-                  <T>Show deleted</T>
-                </label>
-              </div>
-              {actionError === null ? null : (
-                <p
-                  role="alert"
-                  className="border-b border-border/60 px-3 py-2 text-destructive text-xs"
-                >
-                  {actionError}
-                </p>
+            <div
+              className={cn(
+                "min-h-0 min-w-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center",
+                compact && routeBotId === undefined ? "hidden" : "flex",
               )}
-              <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto p-2">
-                {environmentId === null ? (
-                  <p className="p-2 text-muted-foreground text-sm">
+            >
+              {environmentId === null ? (
+                <>
+                  <p className="font-medium">
                     {asked === null ? (
                       <T>Connect an environment to use N9 Bots.</T>
                     ) : (
                       <T>This environment is not connected.</T>
                     )}
                   </p>
-                ) : botsQuery.error !== null ? (
-                  <>
-                    <p role="alert" className="p-2 text-destructive text-sm">
-                      {botsQuery.error}
-                    </p>
-                    <Button size="compact" variant="outline" onClick={() => botsQuery.refresh()}>
-                      <T>Retry</T>
-                    </Button>
-                  </>
-                ) : botsLoading ? (
-                  <p role="status" className="p-2 text-muted-foreground text-sm">
-                    <T>Loading Bots…</T>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Connect an environment in Settings to start using N9 Bots.</T>
                   </p>
-                ) : bots.length === 0 ? (
-                  <p className="p-2 text-muted-foreground text-sm">
-                    {compact ? (
-                      <T>Create a Bot to chat with it outside rooms.</T>
-                    ) : (
-                      <T>No Bots yet.</T>
-                    )}
+                </>
+              ) : botsQuery.error !== null ? (
+                <>
+                  <p role="alert" className="text-destructive text-sm">
+                    {botsQuery.error}
                   </p>
-                ) : (
-                  <ul className="flex flex-col gap-1">
-                    {bots.map((bot) => {
-                      const deleted = bot.status === "deleted";
-                      const selected = bot.botId === routeBotId;
-                      const menuOpen = openMenuBotId === bot.botId;
-                      return (
-                        <li
-                          key={bot.botId}
-                          className="group/bot flex items-center gap-0.5 rounded-md hover:bg-accent data-[selected=true]:bg-accent"
-                          data-selected={selected ? "true" : undefined}
-                          onContextMenu={(event) => {
-                            event.preventDefault();
-                            setOpenMenuBotId(bot.botId);
-                          }}
-                        >
-                          <Link
-                            to={
-                              activeView === "settings" ? "/bots/$botId/settings" : "/bots/$botId"
-                            }
-                            params={{ botId: bot.botId }}
-                            search={{ env: environmentId ?? undefined }}
-                            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-start"
-                            data-selected={selected ? "true" : undefined}
-                          >
-                            <span className="min-w-0 flex-1 truncate font-medium text-sm">
-                              {bot.name}
-                            </span>
-                            {deleted ? (
-                              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-3xs text-muted-foreground">
-                                <T>Deleted</T>
-                              </span>
-                            ) : null}
-                          </Link>
-                          <Menu
-                            open={menuOpen}
-                            onOpenChange={(open) => setOpenMenuBotId(open ? bot.botId : null)}
-                          >
-                            <MenuTrigger
-                              aria-label={gt`More actions for ${{ name: bot.name }}`}
-                              title={gt`More actions for ${{ name: bot.name }}`}
-                              className={cn(
-                                "me-1 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-hidden ring-ring transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset",
-                                menuOpen ? "opacity-100" : "opacity-0 group-hover/bot:opacity-100",
-                              )}
-                            >
-                              <MoreHorizontalIcon className="size-3.5" aria-hidden />
-                            </MenuTrigger>
-                            <MenuPopup align="end">
-                              <MenuItem
-                                onClick={() =>
-                                  void navigate({
-                                    to: "/bots/$botId",
-                                    params: { botId: bot.botId },
-                                    search: { env: environmentId },
-                                  })
-                                }
-                              >
-                                <MessageSquareIcon aria-hidden />
-                                <T>Open conversation</T>
-                              </MenuItem>
-                              <MenuItem
-                                onClick={() =>
-                                  void navigate({
-                                    to: "/bots/$botId/settings",
-                                    params: { botId: bot.botId },
-                                    search: { env: environmentId },
-                                  })
-                                }
-                              >
-                                <SettingsIcon aria-hidden />
-                                <T>Bot settings</T>
-                              </MenuItem>
-                              <MenuSeparator />
-                              {deleted ? (
-                                <>
-                                  <MenuItem
-                                    disabled={!canRestoreBot}
-                                    onClick={() => void restoreBot(bot)}
-                                  >
-                                    <ArchiveRestoreIcon aria-hidden />
-                                    <T>Restore</T>
-                                  </MenuItem>
-                                  <MenuItem
-                                    variant="destructive"
-                                    disabled={!canRemoveBot}
-                                    onClick={() => void hardDeleteBot(bot)}
-                                  >
-                                    <Trash2Icon aria-hidden />
-                                    <T>Delete permanently</T>
-                                  </MenuItem>
-                                </>
-                              ) : (
-                                <MenuItem
-                                  variant="destructive"
-                                  disabled={!canRemoveBot}
-                                  onClick={() => void softDeleteBot(bot)}
-                                >
-                                  <Trash2Icon aria-hidden />
-                                  <T>Delete</T>
-                                </MenuItem>
-                              )}
-                            </MenuPopup>
-                          </Menu>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </aside>
+                  <Button size="compact" variant="outline" onClick={() => botsQuery.refresh()}>
+                    <T>Retry</T>
+                  </Button>
+                </>
+              ) : botsLoading ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  <T>Loading Bots…</T>
+                </p>
+              ) : bots.length === 0 ? (
+                <>
+                  <p className="font-medium">
+                    <T>No Bots yet.</T>
+                  </p>
+                  <p className="max-w-sm text-muted-foreground text-sm">
+                    <T>Create a Bot to chat with it outside rooms.</T>
+                  </p>
+                </>
+              ) : (
+                <p className="font-medium">
+                  <T>Pick a Bot</T>
+                </p>
+              )}
+            </div>
           )}
         </div>
         {environmentId === null ? null : (

@@ -13,8 +13,7 @@ Any one of these is enough:
 - `n9 telemetry off` in a terminal. `n9 telemetry` shows the current state.
 - `DO_NOT_TRACK=1`, `OTEL_SDK_DISABLED=true`, `N9CODE_OTEL_SDK_DISABLED=1` or
   `N9CODE_TELEMETRY_ENABLED=false` in the server's environment. N9 then does not show the notice
-  either, and Settings hides **Share usage data** for that server. Older servers that do not report
-  this capability keep the switch visible so you can still turn it off. CI runs are off by default.
+  either. CI runs are off by default.
 - A [managed policy](./managed-policy.md#other-capabilities) with `telemetry: false`.
 
 The desktop app, the `n9` command and the web app share one switch per N9 data directory. Turning it

@@ -130,7 +130,10 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
-/** The model Codex is configured to send to a non-OpenAI provider, if any. */
+/**
+ * The model Codex's own config names for a route that is not OpenAI's. `model/list` only knows
+ * OpenAI's catalog, so this is the one model N9 can be sure that route serves.
+ */
 export function codexConfiguredRouteModel(config: unknown): string | undefined {
   const decoded = decodeCodexRoutingConfig(config);
   if (Option.isNone(decoded) || routesToNativeOpenai(config)) return undefined;

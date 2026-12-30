@@ -36,7 +36,6 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
-  "extension",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -127,24 +126,7 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    }
-  /** A registered Harness or plugin right-panel extension surface. */
-  | {
-      id: `ext:${string}`;
-      kind: "extension";
-      extensionId: string;
-      title: string;
-      params: Readonly<Record<string, string>>;
     };
-
-export type ExtensionSurface = Extract<RightPanelSurface, { kind: "extension" }>;
-
-export interface ExtensionSurfaceTarget {
-  readonly id?: `ext:${string}` | undefined;
-  readonly extensionId: string;
-  readonly title: string;
-  readonly params?: Readonly<Record<string, string>> | undefined;
-}
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -165,7 +147,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "n9code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 18;
+const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -230,18 +212,9 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      | "file"
-      | "terminal"
-      | "pull-request"
-      | "issue"
-      | "thread"
-      | "linked-thread"
-      | "workflow-run"
-      | "extension"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
     >,
   ) => void;
-  /** Opens or focuses a registered extension panel tab. */
-  openExtensionSurface: (ref: ScopedThreadRef, target: ExtensionSurfaceTarget) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
@@ -369,7 +342,6 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
-    | "extension"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -440,29 +412,6 @@ const terminalSurface = (terminalId: string): RightPanelSurface => ({
   terminalIds: [terminalId],
   activeTerminalId: terminalId,
 });
-
-function extensionSurfaceId(
-  extensionId: string,
-  params: Readonly<Record<string, string>>,
-): ExtensionSurface["id"] {
-  const entries = Object.entries(params).toSorted(([left], [right]) => left.localeCompare(right));
-  if (entries.length === 0) return `ext:${encodeURIComponent(extensionId)}`;
-  const suffix = entries
-    .map(([key, value]) => `${encodeURIComponent(key)}=${encodeURIComponent(value)}`)
-    .join("&");
-  return `ext:${encodeURIComponent(extensionId)}:${suffix}`;
-}
-
-function extensionSurface(target: ExtensionSurfaceTarget): ExtensionSurface {
-  const params = target.params ?? {};
-  return {
-    id: target.id ?? extensionSurfaceId(target.extensionId, params),
-    kind: "extension",
-    extensionId: target.extensionId,
-    title: target.title,
-    params,
-  };
-}
 
 export type PullRequestSurface = Extract<RightPanelSurface, { kind: "pull-request" }>;
 
@@ -824,34 +773,6 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     if (surface.kind === "n9-bots") {
                       return surface.id === "n9-bots" ? [surface] : [];
                     }
-                    if (surface.kind === "extension") {
-                      if (
-                        typeof surface.id !== "string" ||
-                        !surface.id.startsWith("ext:") ||
-                        typeof surface.extensionId !== "string" ||
-                        surface.extensionId.length === 0 ||
-                        typeof surface.title !== "string" ||
-                        typeof surface.params !== "object" ||
-                        surface.params === null ||
-                        Array.isArray(surface.params)
-                      ) {
-                        return [];
-                      }
-                      const params = Object.fromEntries(
-                        Object.entries(surface.params).filter(
-                          (entry): entry is [string, string] => typeof entry[1] === "string",
-                        ),
-                      );
-                      return [
-                        {
-                          id: surface.id as `ext:${string}`,
-                          kind: "extension",
-                          extensionId: surface.extensionId,
-                          title: surface.title,
-                          params,
-                        },
-                      ];
-                    }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&
                       "folderTrail" in surface &&
@@ -1171,19 +1092,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, existing ?? browserSurface(null));
             }
             return upsertSurface(current, singletonSurface(kind));
-          }),
-        ),
-      openExtensionSurface: (ref, target) =>
-        set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
-            const surface = extensionSurface(target);
-            const next = upsertSurface(current, surface);
-            return {
-              ...next,
-              surfaces: next.surfaces.map((entry) =>
-                entry.id === surface.id && entry.kind === "extension" ? surface : entry,
-              ),
-            };
           }),
         ),
       openDevice: (ref, target, automatic = false) =>
@@ -1844,40 +1752,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
-      merge: (persistedState, currentState) => {
-        const migrated = migratePersistedRightPanelState(persistedState);
-        const terminalObservationsByThreadKey =
-          persistedState &&
-          typeof persistedState === "object" &&
-          "terminalObservationsByThreadKey" in persistedState &&
-          persistedState.terminalObservationsByThreadKey &&
-          typeof persistedState.terminalObservationsByThreadKey === "object"
-            ? Object.fromEntries(
-                Object.entries(
-                  persistedState.terminalObservationsByThreadKey as Record<string, unknown>,
-                ).flatMap(([threadKey, observation]) => {
-                  if (
-                    !observation ||
-                    typeof observation !== "object" ||
-                    !("snapshotId" in observation) ||
-                    typeof observation.snapshotId !== "string" ||
-                    !("ids" in observation) ||
-                    !Array.isArray(observation.ids)
-                  ) {
-                    return [];
-                  }
-                  const ids = observation.ids.filter((id): id is string => typeof id === "string");
-                  return [[threadKey, { ids, snapshotId: observation.snapshotId }]];
-                }),
-              )
-            : {};
-        return {
-          ...currentState,
-          byThreadKey: migrated.byThreadKey,
-          threadPanelVisibilityByThreadKey: migrated.threadPanelVisibilityByThreadKey,
-          terminalObservationsByThreadKey,
-        };
-      },
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {

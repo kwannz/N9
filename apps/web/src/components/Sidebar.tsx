@@ -268,7 +268,6 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { setThreadWorkspaceMode } from "./chat/workspaceModeStore";
 import { SidebarBotCard } from "./sidebar/SidebarBotCard";
 import { SidebarFunctionCard } from "./sidebar/SidebarFunctionCard";
-import { SidebarExtensionSlot } from "../extensions/sidebarSlotRegistry";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3696,7 +3695,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   return (
     <SidebarFolderDrop>
       <SidebarChromeHeader isElectron={isElectron} />
-      <SidebarExtensionSlot slot="top-nav" />
+      <SidebarFunctionCard />
       <SidebarBotCard />
       <SidebarContent
         ref={sidebarContentRef}
@@ -4481,8 +4480,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ) : null}
         </SidebarGroup>
       </SidebarContent>
-      <SidebarFunctionCard />
-      <SidebarExtensionSlot slot="bottom-nav" />
       <SidebarChromeFooter />
       {groupDialog ? (
         <SidebarGroupDialog

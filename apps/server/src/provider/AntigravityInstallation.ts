@@ -1054,7 +1054,6 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     );
     return resource.executable;
   });
-
   const withValidationTimeout = Effect.timeoutOrElse({
     duration: VALIDATION_TIMEOUT,
     orElse: () =>

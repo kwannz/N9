@@ -1,7 +1,6 @@
 // 职责：房间编排配置节：查看并编辑 router / group_engine 策略与 group_engine 参数。
 // 边界：只调用 rooms.updateOrchestration；权限由 permissionAtom 门控。
 import {
-  isCertifiedIsolatedModeratorDriver,
   roomProjectBinding,
   type EnvironmentId,
   type Room,
@@ -18,7 +17,6 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-import { cn } from "../../lib/utils";
 import {
   runtimeModeConfig,
   runtimeModeDenial,
@@ -28,13 +26,11 @@ import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useManagedPolicy } from "../../state/managedPolicy";
-import { serverEnvironment } from "../../state/server";
 
 interface OrchestrationPolicyDraft {
   readonly mode: "router" | "group_engine";
   readonly replyPolicy: RoomReplyPolicy;
   readonly handoffLimit: string;
-  readonly allowHandoffWithinCeiling: boolean;
   readonly engineMode: "free_form" | "moderated" | "round_robin";
   readonly moderatorInstanceId: RoomMemberInstanceId | null;
   readonly maxTurnsPerRound: string;
@@ -49,7 +45,6 @@ function policyDraftFromRoom(
         mode: "router",
         replyPolicy: policy.replyPolicy,
         handoffLimit: String(policy.handoffLimit),
-        allowHandoffWithinCeiling: policy.allowHandoffWithinCeiling ?? true,
         engineMode: "free_form",
         moderatorInstanceId: null,
         maxTurnsPerRound: "4",
@@ -58,7 +53,6 @@ function policyDraftFromRoom(
         mode: "group_engine",
         replyPolicy: room.replyPolicy,
         handoffLimit: String(room.handoffLimit),
-        allowHandoffWithinCeiling: true,
         engineMode: policy.engineMode,
         moderatorInstanceId: policy.moderatorInstanceId,
         maxTurnsPerRound: String(policy.maxTurnsPerRound),
@@ -70,7 +64,6 @@ function samePolicyDraft(left: OrchestrationPolicyDraft, right: OrchestrationPol
     left.mode === right.mode &&
     left.replyPolicy === right.replyPolicy &&
     left.handoffLimit === right.handoffLimit &&
-    left.allowHandoffWithinCeiling === right.allowHandoffWithinCeiling &&
     left.engineMode === right.engineMode &&
     left.moderatorInstanceId === right.moderatorInstanceId &&
     left.maxTurnsPerRound === right.maxTurnsPerRound
@@ -111,14 +104,6 @@ export function RoomOrchestrationSection(props: {
 }) {
   const m = useMessages();
   const managedPolicy = useManagedPolicy(props.environmentId);
-  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const isMemberUnsupportedAsModerator = (member: RoomInstanceMember | undefined): boolean => {
-    const providerInstanceId =
-      member?.defaultModel?.instanceId ?? member?.baselineDefaultModel?.instanceId;
-    if (providerInstanceId === undefined) return false;
-    const provider = providers.find((candidate) => candidate.instanceId === providerInstanceId);
-    return provider !== undefined && !isCertifiedIsolatedModeratorDriver(provider.driver);
-  };
   const runtimeModeChoices = runtimeModeOptions.map((mode) => ({
     mode,
     label: m(runtimeModeConfig[mode].label),
@@ -152,15 +137,11 @@ export function RoomOrchestrationSection(props: {
   const dirty = !samePolicyDraft(policyDraft, savedPolicy) || runtimeModeCeiling !== savedCeiling;
   const handoffLimit = parseInteger(draft.handoffLimit, 0);
   const maxTurnsPerRound = parseInteger(draft.maxTurnsPerRound, 1);
-  const moderatorMember =
-    draft.moderatorInstanceId === null
-      ? undefined
-      : props.members.find((member) => member.instanceId === draft.moderatorInstanceId);
-  const moderatorActive = moderatorMember !== undefined;
+  const moderatorActive =
+    draft.moderatorInstanceId !== null &&
+    props.members.some((member) => member.instanceId === draft.moderatorInstanceId);
   const moderatorRemoved = draft.moderatorInstanceId !== null && !moderatorActive;
   const moderated = draft.mode === "group_engine" && draft.engineMode === "moderated";
-  const moderatorUnsupported =
-    moderated && moderatorActive && isMemberUnsupportedAsModerator(moderatorMember);
   const valid =
     draft.mode === "router"
       ? handoffLimit !== null
@@ -185,12 +166,7 @@ export function RoomOrchestrationSection(props: {
     setError(null);
     const orchestration: RoomOrchestrationPolicy =
       draft.mode === "router"
-        ? {
-            mode: "router",
-            replyPolicy: draft.replyPolicy,
-            handoffLimit: handoffLimit ?? 0,
-            ...(draft.allowHandoffWithinCeiling ? {} : { allowHandoffWithinCeiling: false }),
-          }
+        ? { mode: "router", replyPolicy: draft.replyPolicy, handoffLimit: handoffLimit ?? 0 }
         : {
             mode: "group_engine",
             engineMode: draft.engineMode,
@@ -220,51 +196,6 @@ export function RoomOrchestrationSection(props: {
       <h3 className="font-medium text-sm">
         <T>Orchestration</T>
       </h3>
-      <div
-        role="group"
-        aria-label={m(msg("Quick collaboration presets"))}
-        className="grid grid-cols-3 gap-1"
-      >
-        {(
-          [
-            { mode: "moderated" as const, label: m(msg("Coordinator-led")) },
-            { mode: "free_form" as const, label: m(msg("Free form")) },
-            { mode: "round_robin" as const, label: m(msg("Round robin")) },
-          ] as const
-        ).map((preset) => {
-          const active = draft.mode === "group_engine" && draft.engineMode === preset.mode;
-          return (
-            <button
-              key={preset.mode}
-              type="button"
-              disabled={!canEdit || busy}
-              className={cn(
-                "cursor-pointer rounded-md border px-2 py-1 text-center text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                active
-                  ? "border-primary bg-primary/10 font-medium text-foreground"
-                  : "border-border/60 bg-background text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-              )}
-              onClick={() => {
-                const defaultMod =
-                  draft.moderatorInstanceId !== null &&
-                  props.members.some((member) => member.instanceId === draft.moderatorInstanceId)
-                    ? draft.moderatorInstanceId
-                    : ((
-                        props.members.find((member) => !isMemberUnsupportedAsModerator(member)) ??
-                        props.members[0]
-                      )?.instanceId ?? null);
-                updatePolicyDraft({
-                  mode: "group_engine",
-                  engineMode: preset.mode,
-                  moderatorInstanceId: preset.mode === "moderated" ? defaultMod : null,
-                });
-              }}
-            >
-              {preset.label}
-            </button>
-          );
-        })}
-      </div>
       {legacy ? (
         <p className="text-xs text-muted-foreground" role="status">
           <T>This room is not bound to a project yet. Bind it to a project before continuing.</T>
@@ -368,21 +299,6 @@ export function RoomOrchestrationSection(props: {
               onChange={(event) => updatePolicyDraft({ handoffLimit: event.currentTarget.value })}
             />
           </label>
-          <label className="flex items-center justify-between gap-2 text-xs">
-            <span className="text-muted-foreground">
-              <T>Allow same-ceiling handoffs without confirmation</T>
-            </span>
-            <input
-              type="checkbox"
-              aria-label={m(msg("Allow same-ceiling handoffs without confirmation"))}
-              className="size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-              checked={draft.allowHandoffWithinCeiling}
-              disabled={!canEdit || busy}
-              onChange={(event) =>
-                updatePolicyDraft({ allowHandoffWithinCeiling: event.currentTarget.checked })
-              }
-            />
-          </label>
         </>
       ) : (
         <>
@@ -453,13 +369,6 @@ export function RoomOrchestrationSection(props: {
               ) : (
                 <T>Pick an active room member as moderator.</T>
               )}
-            </p>
-          ) : moderatorUnsupported ? (
-            <p role="status" className="text-xs text-muted-foreground">
-              <T>
-                This member's provider does not support isolated Coordinator-led mode. Choose a
-                Claude or Codex member as moderator, or switch to Free form or Round robin.
-              </T>
             </p>
           ) : null}
           <label className="flex flex-col gap-1.5 text-sm">

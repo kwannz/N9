@@ -56,10 +56,11 @@ const DEFAULT_IDLE_EXECUTION_LIMIT_MS = 10_000;
  * 返回/抛出的值因此改由 prelude 里的单遍迭代序列化处理：读一次属性、同步量深度与环。
  */
 const MAX_SERIALIZED_DEPTH = 1000;
+/** 取消后等待在飞宿主任务自然收尾的有界宽限；超过即从等待集合摘除，避免永不返回的 stub 卡死 finalize。 */
 const CANCELLATION_GRACE_MS = 50;
-// Bound alternate guest-microtask / host-drain finalize loops so self-rearming chains cannot livelock.
+/** finalize 交替排空 guest 微任务与宿主任务的最大轮数，防止活锁。 */
 const MAX_FINALIZE_QUIESCE_ROUNDS = 4096;
-// Clamp wall-clock delays to Node's 32-bit signed setTimeout ceiling and re-arm on wake.
+/** setTimeout 的 32 位有符号延迟上限；更长的墙钟截止分段重武装。 */
 const MAX_TIMEOUT_MS = 2_147_483_647;
 const QUIESCENCE_ERROR: DynamicWorkflowError = {
   name: "Error",
@@ -104,7 +105,7 @@ export interface DynamicWorkflowRunOptions {
   readonly deadlineMs?: number;
   /** 访客代码在无宿主回调落地时的最长连续执行时间；默认 10 秒，测试可调小。 */
   readonly idleExecutionLimitMs?: number;
-  /** Maximum alternate finalize drain rounds before failing with quiescence error (default 4096). */
+  /** finalize 交替静默收口的轮次上限；默认 4096，测试可调小以覆盖护栏。 */
   readonly finalizeQuiesceLimit?: number;
 }
 
@@ -566,6 +567,7 @@ class AgentScheduler {
     this.checkOwnedIdle();
     for (const job of Array.from(this.active)) job.cancel(`${reason} while the agent was running`);
     if (this.active.size > 0 && this.cancelTimer === undefined) {
+      // 永不 settle 的 agentPort 不再阻塞 drain：宽限后把这些任务从等待集合摘除。
       this.cancelTimer = setTimeout(() => {
         this.cancelTimer = undefined;
         for (const job of Array.from(this.active)) {
@@ -649,6 +651,7 @@ class HostTaskRegistry {
   cancelAll(reason: string): void {
     for (const task of Array.from(this.cancelables)) task.cancel(reason);
     if (this.inFlight.size === 0 || this.graceTimer !== undefined) return;
+    // 忽略 abort 的 loader/嵌套运行不可能永远占住收尾等待。
     this.graceTimer = setTimeout(() => {
       this.graceTimer = undefined;
       this.inFlight.clear();
@@ -710,7 +713,7 @@ interface SharedRun {
   /** 墙钟截止时刻（绝对时间）；undefined 表示调用方没给 deadlineMs。模块加载后写入。 */
   deadlineAt: number | undefined;
   deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Explicit finalize failure preserved across subsequent progress.interrupted checks. */
+  /** 记录静默超限的显式错误，避免被后续 progress.interrupted 分支覆写。 */
   finalizeError: DynamicWorkflowError | undefined;
   activeContexts: number;
   readonly contextWaiters: Array<() => void>;
@@ -737,7 +740,7 @@ function abortRun(shared: SharedRun): void {
   if (!shared.abort.signal.aborted) shared.abort.abort();
 }
 
-// Runs inside QuickJS's interrupt hook: latch and abort only, defer host cancellation until yield.
+/** 中断钩子在 QuickJS 执行期间运行：只锁存并发 abort，宿主任务取消留到解释器让出后处理。 */
 function latchRunInterrupt(shared: SharedRun): void {
   shared.progress.interrupted = true;
   abortRun(shared);
@@ -772,6 +775,7 @@ function armDeadlineTimer(shared: SharedRun): void {
     if (shared.lifecycle.terminal) return;
     const left = shared.deadlineAt === undefined ? -1 : shared.deadlineAt - monotonicNow();
     if (left > 0) {
+      // 定时器提前触发（例如超长延迟被 32 位上限分段，或暂停期间的分段）时继续武装。
       armDeadlineTimer(shared);
       return;
     }
@@ -1171,7 +1175,7 @@ class GuestSession {
     return this.shared.scheduler.size > 0 || this.shared.hostTasks.size > 0;
   }
 
-  /** Enforce wall-clock deadlines even while host work is pending; apply idle timeout only when idle. */
+  /** 等待宿主落地时只按显式墙钟截止唤醒；没有宿主任务时再按空闲看门狗安排唤醒。 */
   private hostWaitTimeoutMs(now: number): number | undefined {
     if (this.shared.lifecycle.state === "paused") return undefined;
     let wait =
@@ -2084,8 +2088,8 @@ async function executeGuestScript(
       );
     }
     if (!finalize && nestedSeq !== null) {
-      // Alternate guest microtask pumping and owned-agent drains until both sides quiesce,
-      // so agents started inside .then() continuations are waited for too.
+      // 嵌套脚本返回时，它启动的未 await 代理可能仍在飞。交替泵微任务与宿主等待，
+      // 直到本会话拥有的代理和 guest 微任务都真正静默（暂停时等 Resume）。
       let rounds = 0;
       while (!shared.lifecycle.terminal) {
         if (shared.progress.interrupted) {
@@ -2130,8 +2134,8 @@ async function executeGuestScript(
       }
     }
     if (finalize) {
-      // Alternate guest microtask pumping and host drains until both sides quiesce, so
-      // .then(() => agent("B")) continuations launched during finalize are not stranded.
+      // 顶层收尾：交替泵 guest 微任务与宿主任务直到两侧都静默；
+      // 这样 .then(() => agent("B")) 这类微任务里新起的代理不会被漏等。
       let rounds = 0;
       while (!shared.lifecycle.terminal) {
         if (shared.progress.interrupted) {
@@ -2390,7 +2394,7 @@ export function startWorkflow(options: DynamicWorkflowRunOptions): DynamicWorkfl
           armDeadlineTimer(shared);
         }
       }
-      // Do not count paused time against the guest idle watchdog window.
+      // 暂停期间不累计访客空闲时间：恢复后从当前时刻重新计看门狗窗口，避免误杀正常脚本。
       shared.progress.lastHostSettleAt = monotonicNow();
       shared.scheduler.pump();
       shared.notifier.notify();

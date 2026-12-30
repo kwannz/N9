@@ -141,7 +141,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[var(--workspace-titlebar-content-left)] flex items-center gap-1">
-        <SidebarBrandMark onBackdrop={false} animated={false} />
+        <SidebarBrandMark onBackdrop={false} />
         <SidebarVersionTagPreview />
         {isElectron ? (
           <>
@@ -214,20 +214,9 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   );
 }
 
-function SidebarBrandMark({
-  onBackdrop,
-  animated = true,
-}: {
-  onBackdrop: boolean;
-  animated?: boolean;
-}) {
+function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
-    <span
-      className={cn(
-        animated && "n9-brand",
-        "inline-flex min-w-0 items-center gap-1.5 text-base font-semibold tracking-tight",
-      )}
-    >
+    <span className="n9-brand inline-flex min-w-0 items-center gap-1.5 text-base font-semibold tracking-tight">
       <N9Wordmark aria-hidden className={cn("size-7 shrink-0", !onBackdrop && "text-primary")} />
       {"N9"}
     </span>

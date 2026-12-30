@@ -213,12 +213,6 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
         replyPolicy: "mentions",
         handoffLimit: ROOM_DEFAULT_HANDOFF_LIMIT,
         hostName: shell.title,
-        orchestration: {
-          mode: "group_engine",
-          engineMode: "moderated",
-          moderatorInstanceId: null,
-          maxTurnsPerRound: 4,
-        },
       },
     });
     const createdFailure = roomCommandFailure(created);
