@@ -612,22 +612,40 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     if (
       onSendMessage !== undefined &&
-      !directAnnotation &&
       !queuedRunEdit.isEditing &&
       !answeringQuestion &&
       !sideChatCommand
     ) {
+      const draftReplyTo =
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+      if (
+        Boolean(directAnnotation) ||
+        draftReplyTo !== null ||
+        draftHasNonPromptContent(composerDraftTarget)
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Attachments and context are not supported here")),
+            description: m(msg("Remove attachments, replies, or annotations, then send again.")),
+          }),
+        );
+        return;
+      }
       const trimmed = promptAtSend.trim();
       if (trimmed.length === 0) return;
       sendInFlightRef.current = true;
+      beginLocalDispatch({ submissionIntent });
       const outcome = await settlePromise(() =>
         onSendMessage({
           environmentId,
           threadId: activeThread.id,
           text: trimmed,
         }),
-      );
-      sendInFlightRef.current = false;
+      ).finally(() => {
+        sendInFlightRef.current = false;
+        resetLocalDispatch();
+      });
       const failure =
         outcome._tag === "Success"
           ? typeof outcome.value === "string" && outcome.value.length > 0
@@ -650,8 +668,7 @@ export function useComposerSend(input: ComposerSendInput) {
         currentRouteThreadKeyRef.current === routeThreadKey &&
         promptRef.current === promptAtSend
       ) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
+        writeToEditor("");
       }
       return;
     }

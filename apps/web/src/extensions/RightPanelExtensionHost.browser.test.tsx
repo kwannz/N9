@@ -2,10 +2,11 @@ import "~/index.css";
 
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@n9tools/contracts";
+import { msg } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { render } from "../../test/render";
 import {
   RightPanelExtensionHost,
   registerRightPanelExtension,
@@ -25,12 +26,16 @@ function EchoPanel(props: ExtensionPanelProps) {
   );
 }
 
+function CrashingPanel(): never {
+  throw new Error("Simulated extension render crash");
+}
+
 describe("RightPanelExtensionHost", () => {
   it("renders a registered extension component with surface params and visibility", async () => {
     const extensionId = "test:echo-browser-panel";
     const dispose = registerRightPanelExtension({
       id: extensionId,
-      title: "Echo",
+      title: msg("Echo"),
       component: EchoPanel,
     });
     using _cleanup = { [Symbol.dispose]: dispose };
@@ -90,16 +95,53 @@ describe("RightPanelExtensionHost", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("isolates extension render crashes inside RenderErrorBoundary and exposes Close", async () => {
+    const onClose = vi.fn();
+    const extensionId = "test:crashing-panel";
+    const dispose = registerRightPanelExtension({
+      id: extensionId,
+      title: msg("Crashing"),
+      component: CrashingPanel,
+    });
+    using _cleanup = { [Symbol.dispose]: dispose };
+    using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const surface: RightPanelExtensionSurface = {
+      id: "ext:test:crashing-panel",
+      kind: "extension",
+      extensionId,
+      title: "Crashing",
+      params: {},
+    };
+
+    await using _screen = await render(
+      <RightPanelExtensionHost
+        surface={surface}
+        threadRef={threadRef}
+        environmentId={environmentId}
+        visible
+        onClose={onClose}
+      />,
+      { router: false }, // Renders standalone panel host without router links.
+    );
+
+    await expect.element(page.getByTestId("right-panel-extension-error")).toBeVisible();
+    await expect.element(page.getByText("Extension panel crashed")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps rendering cleanly after idempotent re-registration", async () => {
     const extensionId = "test:re-register-panel";
+    const title = msg("Echo");
     const disposeA = registerRightPanelExtension({
       id: extensionId,
-      title: "Echo",
+      title,
       component: EchoPanel,
     });
     const disposeB = registerRightPanelExtension({
       id: extensionId,
-      title: "Echo",
+      title,
       component: EchoPanel,
     });
     using _cleanup = {

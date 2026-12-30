@@ -52,14 +52,16 @@ describe("sidebarSlotRegistry", () => {
     expect(getSidebarSlotContributions("bottom-nav")).toEqual([]);
   });
 
-  it("is idempotent when re-registering the same contribution id", () => {
+  it("ref-counts idempotent duplicate registrations so disposing one handle preserves the other", () => {
     const render = () => "same";
     const disposeA = registerSidebarSlot({ id: "dup", slot: "top-nav", order: 5, render });
     const disposeB = registerSidebarSlot({ id: "dup", slot: "top-nav", order: 5, render });
     try {
       expect(getSidebarSlotContributions("top-nav")).toHaveLength(1);
-    } finally {
       disposeB();
+      disposeB();
+      expect(getSidebarSlotContributions("top-nav")).toHaveLength(1);
+    } finally {
       disposeA();
     }
     expect(getSidebarSlotContributions("top-nav")).toEqual([]);

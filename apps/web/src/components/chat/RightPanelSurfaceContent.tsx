@@ -34,7 +34,7 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import { DelayedSurfaceSkeleton } from "./DelayedSurfaceSkeleton";
-import { RightPanelExtensionHost } from "../../harness/registries/rightPanelRegistry";
+import { RightPanelExtensionHost } from "../../extensions/rightPanelRegistry";
 import {
   loadDiffPanel,
   loadFilePreviewPanel,

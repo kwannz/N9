@@ -3,10 +3,12 @@ import { msg, T } from "gt-react";
 import { StickyNoteIcon } from "lucide-react";
 
 import { BotMemoryEditor } from "../../components/rooms/BotMemoryEditor";
+import { botEnvironment } from "../../components/rooms/roomAtoms";
 import {
   registerRightPanelExtension,
   type ExtensionPanelProps,
-} from "../registries/rightPanelRegistry";
+} from "../../extensions/rightPanelRegistry";
+import { useEnvironmentQuery } from "../../state/query";
 
 export const BOT_MEMORY_EXTENSION_ID = "harness:bot-memory";
 
@@ -15,8 +17,17 @@ export function botMemorySurfaceId(botId: string): `ext:${string}` {
 }
 
 function BotMemoryPanel(props: ExtensionPanelProps) {
-  const botId = props.surface.params.botId;
-  if (!botId) {
+  const params = props.surface.params;
+  const hasParams = typeof params === "object" && params !== null;
+  const botId = hasParams && typeof params.botId === "string" ? params.botId : "";
+  const environmentId =
+    hasParams && typeof params.environmentId === "string" && params.environmentId.length > 0
+      ? (params.environmentId as EnvironmentId)
+      : props.environmentId;
+  const botQuery = useEnvironmentQuery(
+    botId.length > 0 ? botEnvironment.get({ environmentId, input: { botId } }) : null,
+  );
+  if (botId.length === 0) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-6 text-center">
         <p className="text-muted-foreground text-sm">
@@ -25,9 +36,8 @@ function BotMemoryPanel(props: ExtensionPanelProps) {
       </div>
     );
   }
-  const environmentId =
-    (props.surface.params.environmentId as EnvironmentId | undefined) ?? props.environmentId;
-  const readOnly = props.surface.params.readOnly === "true";
+  const forcedReadOnly = hasParams && params.readOnly === "true";
+  const readOnly = forcedReadOnly || botQuery.data?.status === "deleted";
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-3" data-testid="bot-memory-extension-panel">
       <BotMemoryEditor environmentId={environmentId} botId={botId} readOnly={readOnly} />

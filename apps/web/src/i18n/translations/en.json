@@ -9045,6 +9045,24 @@
   "95f022c48452dc26": "Unknown IndexedDB remove error",
   "209af684ae725118": "Unknown IndexedDB cursor error",
   "3d972ff4e82a7a4a": "Desktop secure storage is unavailable in this system context.",
+  "4ee5cb2a88138d68": "Extension panel unavailable",
+  "dc867e963a2b393d": [
+    "No panel is registered for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "82fdeb016f7ffdb4": "Extension panel crashed",
+  "e4ce1921fb54dfee": [
+    "Something went wrong while rendering ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "fc37d0dc21caa8aa": [
     "Settled ",
     [
@@ -12339,6 +12357,8 @@
   "5646c41fc4410bc4": "Not connected: message not sent",
   "9bdfe3b2dfeb36f3": "Reconnecting to the environment. Try again once it is connected.",
   "13e193600720c760": "Side chat not started",
+  "7cc35ad7ca6ae7f8": "Attachments and context are not supported here",
+  "e75c90165fda9fa8": "Remove attachments, replies, or annotations, then send again.",
   "ea46833a09cc8dd7": "Remove the attachments and context, then send it again.",
   "53bbab975e3f3870": "Bot not summoned",
   "730c223883093527": "Attached thread is on another machine",
@@ -16525,6 +16545,7 @@
   "d283c9861e0bef80": "Delete permanently",
   "9276cb2fb401bb92": "Delete Bot",
   "fdf1e853ab05372b": "This Bot has been deleted. Restore it to send new messages.",
+  "d762b44b9dfa697e": "Loading conversation…",
   "5221819052662aa3": [
     "Start a conversation with ",
     {
@@ -24820,15 +24841,6 @@
   "aee0d3fc14ca731a": "Enter a pairing token to continue.",
   "819c3ca502415a0b": "The local environment is disabled.",
   "ebf27184a7061aab": "No Bot selected.",
-  "4ee5cb2a88138d68": "Extension panel unavailable",
-  "dc867e963a2b393d": [
-    "No panel is registered for ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "79183ccad52902e4": "Terminal input",
   "44d5235a44eca3e1": "Terminal scrollback",
   "b10c32722fb81062": ["Slide ", ["number"]],

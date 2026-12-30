@@ -2324,6 +2324,17 @@ export default function ChatView(props: ChatViewProps) {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
+    if (conversationAdapter?.onSendMessage !== undefined) {
+      const failure = await conversationAdapter.onSendMessage({
+        environmentId,
+        threadId: activeThreadId,
+        text,
+      });
+      if (typeof failure === "string" && failure.length > 0) {
+        throw new Error(failure);
+      }
+      return;
+    }
     const result = await startThreadTurn({
       environmentId,
       input: {

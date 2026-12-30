@@ -17,6 +17,7 @@ import {
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { RightPanelExtensionHost } from "../../extensions/rightPanelRegistry";
 import {
   buildBotMemoryExtensionTarget,
   createBotChatAdapter,
@@ -26,11 +27,11 @@ import {
   BOT_MEMORY_EXTENSION_ID,
   botMemorySurfaceId,
 } from "../../harness/inspector/BotMemoryPanel";
-import { RightPanelExtensionHost } from "../../harness/registries/rightPanelRegistry";
 import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import ChatView from "../ChatView";
@@ -43,13 +44,31 @@ import { roomCommandFailure } from "./roomCommandResult";
 
 const ALWAYS_ALLOWED = Atom.make(true);
 
-interface InitialConversationState {
+interface BotViewLocalState {
   readonly draft: string;
   readonly sending: boolean;
   readonly error: string | null;
+  readonly preThreadMemoryOpen: boolean;
+  readonly pendingThreadId: ThreadId | null;
+  readonly lifecycleBusy: boolean;
+  readonly lifecycleError: string | null;
 }
 
-const EMPTY_INITIAL_STATE: InitialConversationState = { draft: "", sending: false, error: null };
+const EMPTY_LOCAL_STATE: BotViewLocalState = {
+  draft: "",
+  sending: false,
+  error: null,
+  preThreadMemoryOpen: false,
+  pendingThreadId: null,
+  lifecycleBusy: false,
+  lifecycleError: null,
+};
+
+function extractCreatedThreadId(value: unknown): ThreadId | null {
+  if (typeof value !== "object" || value === null || !("threadId" in value)) return null;
+  const threadId = (value as { readonly threadId?: unknown }).threadId;
+  return typeof threadId === "string" && threadId.length > 0 ? ThreadId.make(threadId) : null;
+}
 
 export function BotConversationView(props: {
   readonly environmentId: EnvironmentId;
@@ -60,9 +79,20 @@ export function BotConversationView(props: {
   const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
   const [rootRef, compactLayout] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
-  const [preThreadMemoryOpen, setPreThreadMemoryOpen] = useState(false);
-  const [lifecycleBusy, setLifecycleBusy] = useState(false);
-  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
+  const scopeKey = `${props.environmentId}\u0000${props.botId}`;
+  const [stored, setStored] = useState<{
+    readonly scope: string;
+    readonly state: BotViewLocalState;
+  }>(() => ({ scope: scopeKey, state: EMPTY_LOCAL_STATE }));
+  const local = stored.scope === scopeKey ? stored.state : EMPTY_LOCAL_STATE;
+  const activeScopeRef = useRef(scopeKey);
+  const initialSendInFlightScopeRef = useRef<string | null>(null);
+  const migratedPreThreadMemoryKeyRef = useRef<string | null>(null);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores late async results after the window switches Bot
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -72,9 +102,12 @@ export function BotConversationView(props: {
       : null,
   );
   const bot = botQuery.data;
-  const standaloneThreadId = bot?.standaloneThreadId ?? null;
+  const effectiveThreadId = bot?.standaloneThreadId ?? local.pendingThreadId;
   const standaloneThreadRef =
-    standaloneThreadId === null ? null : scopeThreadRef(props.environmentId, standaloneThreadId);
+    effectiveThreadId === null ? null : scopeThreadRef(props.environmentId, effectiveThreadId);
+  const threadShell = useQuietThreadShell(standaloneThreadRef);
+  const threadProjection = useQuietThreadProjection(standaloneThreadRef);
+  const threadReady = threadShell !== null || threadProjection?.projection != null;
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, standaloneThreadRef),
   );
@@ -90,24 +123,38 @@ export function BotConversationView(props: {
   const canRestore = useAtomValue(
     botEnvironment.restore?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const scopeKey = `${props.environmentId}\u0000${props.botId}`;
-  const [stored, setStored] = useState<{
-    readonly scope: string;
-    readonly state: InitialConversationState;
-  }>(() => ({ scope: scopeKey, state: EMPTY_INITIAL_STATE }));
-  const local = stored.scope === scopeKey ? stored.state : EMPTY_INITIAL_STATE;
-  const activeScopeRef = useRef(scopeKey);
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores late async results after the window switches Bot
-  useEffect(() => {
-    activeScopeRef.current = scopeKey;
-  }, [scopeKey]);
+  const memoryTabTitle = m(msg("Bot notes"));
 
-  const updateInitialState = (patch: Partial<InitialConversationState>) => {
+  const updateLocalState = (patch: Partial<BotViewLocalState>) => {
     setStored((current) => {
-      const base = current.scope === scopeKey ? current.state : EMPTY_INITIAL_STATE;
+      const base = current.scope === scopeKey ? current.state : EMPTY_LOCAL_STATE;
       return { scope: scopeKey, state: { ...base, ...patch } };
     });
   };
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- migrates an open pre-thread memory panel into rightPanelStore when standaloneThreadId arrives
+  useEffect(() => {
+    if (effectiveThreadId === null || !local.preThreadMemoryOpen || bot === null) return;
+    const migrationKey = `${scopeKey}\u0000${effectiveThreadId}`;
+    if (migratedPreThreadMemoryKeyRef.current === migrationKey) return;
+    migratedPreThreadMemoryKeyRef.current = migrationKey;
+    registerDefaultHarnessExtensions();
+    useRightPanelStore.getState().openExtensionSurface(
+      scopeThreadRef(props.environmentId, effectiveThreadId),
+      buildBotMemoryExtensionTarget({
+        botId: bot.botId,
+        environmentId: props.environmentId,
+        title: memoryTabTitle,
+      }),
+    );
+  }, [
+    bot,
+    effectiveThreadId,
+    local.preThreadMemoryOpen,
+    memoryTabTitle,
+    props.environmentId,
+    scopeKey,
+  ]);
 
   if (botQuery.error !== null) {
     return (
@@ -135,9 +182,8 @@ export function BotConversationView(props: {
   const memorySurfaceId = botMemorySurfaceId(bot.botId);
   const memoryPanelOpen =
     standaloneThreadRef === null
-      ? preThreadMemoryOpen
+      ? local.preThreadMemoryOpen
       : rightPanelState.isOpen && rightPanelState.activeSurfaceId === memorySurfaceId;
-  const memoryTabTitle = m(msg("Bot notes"));
   const activeRoomCount = (roomsQuery?.data?.rooms ?? []).filter(
     (summary) =>
       summary.room.archivedAt === null &&
@@ -152,13 +198,12 @@ export function BotConversationView(props: {
   const toggleMemoryPanel = () => {
     registerDefaultHarnessExtensions();
     if (standaloneThreadRef === null) {
-      setPreThreadMemoryOpen((open) => !open);
+      updateLocalState({ preThreadMemoryOpen: !local.preThreadMemoryOpen });
       return;
     }
     const store = useRightPanelStore.getState();
     if (memoryPanelOpen) {
-      store.setMaximized(standaloneThreadRef, false);
-      store.close(standaloneThreadRef);
+      store.closeSurface(standaloneThreadRef, memorySurfaceId);
       return;
     }
     store.openExtensionSurface(
@@ -167,90 +212,119 @@ export function BotConversationView(props: {
         botId: bot.botId,
         environmentId: props.environmentId,
         title: memoryTabTitle,
-        readOnly: isDeleted,
       }),
     );
   };
 
   const sendInitialMessage = async () => {
     const text = local.draft.trim();
-    if (text.length === 0 || local.sending || !canSend || isDeleted) return;
+    if (
+      text.length === 0 ||
+      local.sending ||
+      initialSendInFlightScopeRef.current === scopeKey ||
+      !canSend ||
+      isDeleted
+    ) {
+      return;
+    }
     const submitScope = scopeKey;
-    updateInitialState({ sending: true, error: null });
+    const migrateMemory = local.preThreadMemoryOpen;
+    initialSendInFlightScopeRef.current = submitScope;
+    updateLocalState({ sending: true, error: null });
     const result = await sendMessage({
       environmentId: props.environmentId,
       input: { botId: props.botId, text },
+    }).finally(() => {
+      if (initialSendInFlightScopeRef.current === submitScope) {
+        initialSendInFlightScopeRef.current = null;
+      }
     });
     if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      updateInitialState({ sending: false, error: failure });
+      updateLocalState({ sending: false, error: failure });
       return;
     }
-    updateInitialState({ sending: false, draft: "" });
+    const createdThreadId = result._tag === "Success" ? extractCreatedThreadId(result.value) : null;
+    if (createdThreadId !== null && migrateMemory) {
+      registerDefaultHarnessExtensions();
+      useRightPanelStore.getState().openExtensionSurface(
+        scopeThreadRef(props.environmentId, createdThreadId),
+        buildBotMemoryExtensionTarget({
+          botId: bot.botId,
+          environmentId: props.environmentId,
+          title: memoryTabTitle,
+        }),
+      );
+    }
+    updateLocalState({
+      sending: false,
+      draft: "",
+      ...(createdThreadId === null
+        ? {}
+        : {
+            pendingThreadId: createdThreadId,
+            preThreadMemoryOpen: false,
+          }),
+    });
     botQuery.refresh();
   };
 
   const softDeleteNow = async () => {
-    if (!canRemove || lifecycleBusy) return;
+    if (!canRemove || local.lifecycleBusy) return;
     const confirmMessage =
       activeRoomCount > 0
         ? gt`Delete ${{ name: bot.name }}? Active runs will be stopped and this Bot will be removed from ${plural({ count: activeRoomCount }, { one: part`${{ count: activeRoomCount }} active room`, other: part`${{ count: activeRoomCount }} active rooms` })}. You can restore it later from the deleted Bots view.`
         : gt`Delete ${{ name: bot.name }}? Active runs will be stopped. You can restore it later from the deleted Bots view.`;
+    const submitScope = scopeKey;
     const confirmed = await (requestConfirmDialog(
       confirmMessage,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setLifecycleBusy(true);
-    setLifecycleError(null);
+    if (!confirmed || activeScopeRef.current !== submitScope) return;
+    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "soft", removeFromRooms: true },
     });
-    setLifecycleBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setLifecycleError(failure);
-      return;
-    }
-    roomsQuery?.refresh();
+    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
+    if (failure === null) roomsQuery?.refresh();
   };
 
   const restoreNow = async () => {
-    if (!canRestore || lifecycleBusy) return;
-    setLifecycleBusy(true);
-    setLifecycleError(null);
+    if (!canRestore || local.lifecycleBusy) return;
+    const submitScope = scopeKey;
+    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
     const result = await restoreBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId },
     });
-    setLifecycleBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) setLifecycleError(failure);
+    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
   };
 
   const hardDeleteNow = async () => {
-    if (!canRemove || lifecycleBusy) return;
+    if (!canRemove || local.lifecycleBusy) return;
+    const submitScope = scopeKey;
     const confirmed = await (requestConfirmDialog(
       gt`Permanently delete ${{ name: bot.name }}? Its shared memory and settings will be removed for good and cannot be restored.`,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    setLifecycleBusy(true);
-    setLifecycleError(null);
+    if (!confirmed || activeScopeRef.current !== submitScope) return;
+    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "hard" },
     });
-    setLifecycleBusy(false);
+    if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
-    if (failure !== null) {
-      setLifecycleError(failure);
-      return;
-    }
+    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
+    if (failure !== null) return;
     roomsQuery?.refresh();
     void navigate({ to: "/bots", search: { env: props.environmentId }, replace: true });
   };
@@ -267,7 +341,7 @@ export function BotConversationView(props: {
     sendMessage,
   });
 
-  const preThreadMemorySurface = {
+  const inlineMemorySurface = {
     id: memorySurfaceId,
     kind: "extension" as const,
     extensionId: BOT_MEMORY_EXTENSION_ID,
@@ -275,7 +349,6 @@ export function BotConversationView(props: {
     params: {
       botId: bot.botId,
       environmentId: props.environmentId,
-      ...(isDeleted ? { readOnly: "true" } : {}),
     },
   };
 
@@ -341,7 +414,7 @@ export function BotConversationView(props: {
                   variant="outline"
                   aria-label={gt`More Bot actions`}
                   title={gt`More Bot actions`}
-                  disabled={lifecycleBusy || (!canRemove && !canRestore)}
+                  disabled={local.lifecycleBusy || (!canRemove && !canRestore)}
                 />
               }
             >
@@ -354,7 +427,7 @@ export function BotConversationView(props: {
               {isDeleted ? (
                 <>
                   <MenuItem
-                    disabled={!canRestore || lifecycleBusy}
+                    disabled={!canRestore || local.lifecycleBusy}
                     onClick={() => void restoreNow()}
                   >
                     <ArchiveRestoreIcon aria-hidden />
@@ -362,7 +435,7 @@ export function BotConversationView(props: {
                   </MenuItem>
                   <MenuItem
                     variant="destructive"
-                    disabled={!canRemove || lifecycleBusy}
+                    disabled={!canRemove || local.lifecycleBusy}
                     onClick={() => void hardDeleteNow()}
                   >
                     <Trash2Icon aria-hidden />
@@ -372,7 +445,7 @@ export function BotConversationView(props: {
               ) : (
                 <MenuItem
                   variant="destructive"
-                  disabled={!canRemove || lifecycleBusy}
+                  disabled={!canRemove || local.lifecycleBusy}
                   onClick={() => void softDeleteNow()}
                 >
                   <Trash2Icon aria-hidden />
@@ -396,7 +469,7 @@ export function BotConversationView(props: {
             <Button
               type="button"
               size="compact"
-              disabled={!canRestore || lifecycleBusy}
+              disabled={!canRestore || local.lifecycleBusy}
               onClick={() => void restoreNow()}
             >
               <ArchiveRestoreIcon aria-hidden />
@@ -406,7 +479,7 @@ export function BotConversationView(props: {
               type="button"
               size="compact"
               variant="destructive-outline"
-              disabled={!canRemove || lifecycleBusy}
+              disabled={!canRemove || local.lifecycleBusy}
               onClick={() => void hardDeleteNow()}
             >
               <Trash2Icon aria-hidden />
@@ -415,22 +488,51 @@ export function BotConversationView(props: {
           </div>
         </div>
       ) : null}
-      {lifecycleError === null ? null : (
+      {local.lifecycleError === null ? null : (
         <p role="alert" className="border-b border-border/60 px-4 py-2 text-destructive text-xs">
-          {lifecycleError}
+          {local.lifecycleError}
         </p>
       )}
-      {standaloneThreadId !== null ? (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <ChatView
-            environmentId={props.environmentId}
-            threadId={standaloneThreadId}
-            routeKind="server"
-            reserveTitleBarControlInset={false}
-            composerDisabledReason={composerDisabledReason}
-            conversationAdapter={botAdapter}
-          />
-        </div>
+      {effectiveThreadId !== null ? (
+        threadReady ? (
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <ChatView
+              environmentId={props.environmentId}
+              threadId={effectiveThreadId}
+              routeKind="server"
+              reserveTitleBarControlInset={false}
+              composerDisabledReason={composerDisabledReason}
+              conversationAdapter={botAdapter}
+            />
+          </div>
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1">
+            <div
+              data-testid="bot-thread-loading"
+              className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-8 text-center"
+            >
+              <p role="status" className="text-muted-foreground text-sm">
+                <T>Loading conversation…</T>
+              </p>
+            </div>
+            {memoryPanelOpen && standaloneThreadRef !== null ? (
+              <aside
+                aria-label={memoryTabTitle}
+                className="flex w-80 max-w-full shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background"
+              >
+                <RightPanelExtensionHost
+                  surface={inlineMemorySurface}
+                  threadRef={standaloneThreadRef}
+                  environmentId={props.environmentId}
+                  visible
+                  onClose={() =>
+                    useRightPanelStore.getState().closeSurface(standaloneThreadRef, memorySurfaceId)
+                  }
+                />
+              </aside>
+            ) : null}
+          </div>
+        )
       ) : (
         <div className="flex min-h-0 min-w-0 flex-1">
           <div data-testid="bot-initial-composer" className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -471,7 +573,7 @@ export function BotConversationView(props: {
                       ? m(msg("Restore this Bot to send a message."))
                       : m(msg("Send this Bot a message."))
                   }
-                  onChange={(event) => updateInitialState({ draft: event.currentTarget.value })}
+                  onChange={(event) => updateLocalState({ draft: event.currentTarget.value })}
                   onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
                     if (
                       event.key === "Enter" &&
@@ -495,17 +597,17 @@ export function BotConversationView(props: {
               </div>
             </div>
           </div>
-          {preThreadMemoryOpen ? (
+          {local.preThreadMemoryOpen ? (
             <aside
               aria-label={memoryTabTitle}
               className="flex w-80 max-w-full shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background"
             >
               <RightPanelExtensionHost
-                surface={preThreadMemorySurface}
+                surface={inlineMemorySurface}
                 threadRef={scopeThreadRef(props.environmentId, ThreadId.make(`bot:${bot.botId}`))}
                 environmentId={props.environmentId}
                 visible
-                onClose={() => setPreThreadMemoryOpen(false)}
+                onClose={() => updateLocalState({ preThreadMemoryOpen: false })}
               />
             </aside>
           ) : null}

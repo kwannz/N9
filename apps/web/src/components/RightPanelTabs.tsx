@@ -94,7 +94,7 @@ import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore"
 import {
   getRightPanelExtension,
   subscribeRightPanelExtensions,
-} from "~/harness/registries/rightPanelRegistry";
+} from "~/extensions/rightPanelRegistry";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -744,8 +744,11 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
-    case "extension":
-      return surface.title;
+    case "extension": {
+      if (surface.title.trim().length > 0) return surface.title;
+      const registered = getRightPanelExtension(surface.extensionId);
+      return registered ? resolve(registered.title) : surface.extensionId;
+    }
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {

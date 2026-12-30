@@ -133,4 +133,65 @@ describe("closedViewStore file tabMode", () => {
       }),
     ]);
   });
+
+  it("drops corrupted same-version extension entries during persist.rehydrate()", async () => {
+    const { storage, name, version } = useClosedViewStore.persist.getOptions();
+    useClosedViewStore.setState({ entries: [] });
+    await storage!.setItem(name!, {
+      version: version ?? 4,
+      state: {
+        entries: [
+          {
+            id: "bad-null-params",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "ext:broken",
+              kind: "extension",
+              extensionId: "harness:bot-memory",
+              title: "Broken",
+              params: null,
+            },
+          },
+          {
+            id: "bad-prefix",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "not-ext:1",
+              kind: "extension",
+              extensionId: "harness:bot-memory",
+              title: "Bad prefix",
+              params: {},
+            },
+          },
+          {
+            id: "valid-ext",
+            kind: "panel-tab",
+            threadRef: refA,
+            surface: {
+              id: "ext:harness:bot-memory:bot:1",
+              kind: "extension",
+              extensionId: "harness:bot-memory",
+              title: "Bot notes",
+              params: { botId: "bot:1" },
+            },
+          },
+        ] as unknown as ClosedViewEntry[],
+      },
+    });
+    await useClosedViewStore.persist.rehydrate();
+    expect(useClosedViewStore.getState().entries).toEqual([
+      expect.objectContaining({
+        id: "valid-ext",
+        surface: {
+          id: "ext:harness:bot-memory:bot:1",
+          kind: "extension",
+          extensionId: "harness:bot-memory",
+          title: "Bot notes",
+          params: { botId: "bot:1" },
+        },
+      }),
+    ]);
+  });
 });

@@ -165,7 +165,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "n9code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -1844,6 +1844,40 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      merge: (persistedState, currentState) => {
+        const migrated = migratePersistedRightPanelState(persistedState);
+        const terminalObservationsByThreadKey =
+          persistedState &&
+          typeof persistedState === "object" &&
+          "terminalObservationsByThreadKey" in persistedState &&
+          persistedState.terminalObservationsByThreadKey &&
+          typeof persistedState.terminalObservationsByThreadKey === "object"
+            ? Object.fromEntries(
+                Object.entries(
+                  persistedState.terminalObservationsByThreadKey as Record<string, unknown>,
+                ).flatMap(([threadKey, observation]) => {
+                  if (
+                    !observation ||
+                    typeof observation !== "object" ||
+                    !("snapshotId" in observation) ||
+                    typeof observation.snapshotId !== "string" ||
+                    !("ids" in observation) ||
+                    !Array.isArray(observation.ids)
+                  ) {
+                    return [];
+                  }
+                  const ids = observation.ids.filter((id): id is string => typeof id === "string");
+                  return [[threadKey, { ids, snapshotId: observation.snapshotId }]];
+                }),
+              )
+            : {};
+        return {
+          ...currentState,
+          byThreadKey: migrated.byThreadKey,
+          threadPanelVisibilityByThreadKey: migrated.threadPanelVisibilityByThreadKey,
+          terminalObservationsByThreadKey,
+        };
+      },
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {

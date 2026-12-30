@@ -1,9 +1,10 @@
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 query/command/ChatView 替身隔离 WebSocket 运行时，验证 Bot 复用 ChatView、首条懒建线程、适配器拦截发送、harness:bot-memory 右侧扩展与设置跳转。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 query/command/ChatView 替身隔离 WebSocket 运行时，验证 Bot 复用 ChatView、首条懒建线程防双发与迁移、壳就绪加载态、live readOnly、多 Tab 关闭与 scope 隔离。
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   BotId,
   BotTemplateId,
   EnvironmentId,
+  MessageId,
   ProviderInstanceId,
   ThreadId,
   type Bot,
@@ -23,6 +24,12 @@ const state = vi.hoisted(() => ({
   links: [] as Array<{ readonly to: unknown; readonly params: unknown; readonly search: unknown }>,
   sendFailure: null as string | null,
   onSendCreateThreadId: null as ThreadId | null,
+  sendDeferred: null as {
+    readonly promise: Promise<void>;
+    readonly resolve: () => void;
+  } | null,
+  readyThreadIds: new Set<string>(),
+  botSubscribers: new Set<() => void>(),
   lastAdapter: null as {
     readonly onSendMessage?:
       | ((payload: {
@@ -39,11 +46,37 @@ const state = vi.hoisted(() => ({
   } | null,
 }));
 
+vi.mock(import("../../state/entities"), async () => {
+  const React = await import("react");
+  return {
+    useQuietThreadShell: (ref: { readonly threadId: string } | null) => {
+      const [, setTick] = React.useState(0);
+      React.useEffect(() => {
+        const listener = () => setTick((version) => version + 1);
+        state.botSubscribers.add(listener);
+        return () => {
+          state.botSubscribers.delete(listener);
+        };
+      }, []);
+      if (ref === null) return null;
+      return state.readyThreadIds.has(ref.threadId) ? { id: ref.threadId } : null;
+    },
+    useQuietThreadProjection: () => null,
+  } as never;
+});
+
 vi.mock(import("../../state/query"), async () => {
   const React = await import("react");
   return {
     useEnvironmentQuery: (atom: { readonly __key?: string } | null) => {
       const [, refresh] = React.useState(0);
+      React.useEffect(() => {
+        const listener = () => refresh((version) => version + 1);
+        state.botSubscribers.add(listener);
+        return () => {
+          state.botSubscribers.delete(listener);
+        };
+      }, []);
       if (atom?.__key === "bot-get") {
         return {
           data: state.bot,
@@ -85,23 +118,29 @@ vi.mock(
     ({
       useAtomCommand:
         (command: { readonly __key: string }) =>
-        (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
+        async (value: unknown): Promise<AsyncResult.AsyncResult<unknown, never>> => {
           state.calls.push({ command: command.__key, value });
+          if (command.__key === "sendMessage" && state.sendDeferred !== null) {
+            await state.sendDeferred.promise;
+          }
           if (command.__key === "sendMessage" && state.sendFailure !== null) {
-            return Promise.resolve(
-              AsyncResult.failure(
-                Cause.fail(new Error(state.sendFailure)),
-              ) as AsyncResult.AsyncResult<unknown, never>,
-            );
+            return AsyncResult.failure(
+              Cause.fail(new Error(state.sendFailure)),
+            ) as AsyncResult.AsyncResult<unknown, never>;
           }
           if (
             command.__key === "sendMessage" &&
             state.onSendCreateThreadId !== null &&
             state.bot !== null
           ) {
-            state.bot = { ...state.bot, standaloneThreadId: state.onSendCreateThreadId };
+            const threadId = state.onSendCreateThreadId;
+            return AsyncResult.success({
+              botId: state.bot.botId,
+              threadId,
+              messageId: MessageId.make("msg:1"),
+            });
           }
-          return Promise.resolve(AsyncResult.success(undefined));
+          return AsyncResult.success(undefined);
         },
     }) as never,
 );
@@ -162,7 +201,7 @@ vi.mock(import("../ChatView"), async () => {
   const React = await import("react");
   const { selectActiveRightPanelSurface, useRightPanelStore } =
     await import("../../rightPanelStore");
-  const { RightPanelExtensionHost } = await import("../../harness/registries/rightPanelRegistry");
+  const { RightPanelExtensionHost } = await import("../../extensions/rightPanelRegistry");
   const { scopeThreadRef: makeRef } = await import("@n9tools/client-runtime/environment");
 
   return {
@@ -254,7 +293,7 @@ import {
   botMemorySurfaceId,
 } from "../../harness/inspector/BotMemoryPanel";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { BotConversationView } from "./BotConversationView";
 
 const environmentId = EnvironmentId.make("env");
@@ -290,7 +329,11 @@ const note: BotNote = {
   createdAt: "2026-01-01T00:00:00.000Z",
 };
 
-function setup(bot: Bot | null = scout) {
+function notifyBotState() {
+  for (const listener of state.botSubscribers) listener();
+}
+
+function setup(bot: Bot | null = scout, readyThreads: ReadonlyArray<string> = [existingThreadId]) {
   state.bot = bot;
   state.botError = null;
   state.botPending = false;
@@ -299,6 +342,8 @@ function setup(bot: Bot | null = scout) {
   state.links = [];
   state.sendFailure = null;
   state.onSendCreateThreadId = null;
+  state.sendDeferred = null;
+  state.readyThreadIds = new Set(readyThreads);
   state.lastAdapter = null;
   useRightPanelStore.getState().removeThread(scopeThreadRef(environmentId, existingThreadId));
 }
@@ -336,29 +381,67 @@ describe("BotConversationView", () => {
     });
   });
 
-  it("handles first message for a brand-new Bot with standaloneThreadId === null and transitions seamlessly into ChatView", async () => {
-    setup({ ...scout, standaloneThreadId: null });
+  it("prevents same-frame double-send, uses returned threadId, migrates pre-thread memory panel, and waits for thread shell before mounting ChatView", async () => {
     const createdThreadId = ThreadId.make("thread:created");
+    const createdThreadRef = scopeThreadRef(environmentId, createdThreadId);
+    useRightPanelStore.getState().removeThread(createdThreadRef);
+    setup({ ...scout, standaloneThreadId: null }, []);
     state.onSendCreateThreadId = createdThreadId;
+
+    let releaseSend = () => {};
+    state.sendDeferred = {
+      promise: new Promise<void>((resolve) => {
+        releaseSend = resolve;
+      }),
+      resolve: () => releaseSend(),
+    };
 
     await using _screen = await render(
       <BotConversationView environmentId={environmentId} botId={botId} />,
     );
 
     await expect.element(page.getByTestId("bot-initial-composer")).toBeVisible();
-    await expect.element(page.getByText("Start a conversation with Scout")).toBeVisible();
+    // Open Bot notes before sending first message.
+    await userEvent.click(page.getByRole("button", { name: "Bot notes" }));
+    await expect.element(page.getByTestId("bot-memory-extension-panel")).toBeVisible();
 
     const input = page.getByRole("textbox", { name: "Message Scout" });
     await userEvent.type(input, "first message");
-    await userEvent.click(page.getByRole("button", { name: "Send" }));
+
+    // Trigger Enter + Send button synchronously in the same frame before React disables controls.
+    const sendButton = page.getByRole("button", { name: "Send" }).element() as HTMLButtonElement;
+    input.element().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    sendButton.click();
 
     await expect
-      .poll(() => state.calls.find((call) => call.command === "sendMessage")?.value)
-      .toEqual({ environmentId, input: { botId, text: "first message" } });
+      .poll(() => state.calls.filter((call) => call.command === "sendMessage").length)
+      .toBe(1);
+
+    releaseSend();
+
+    // Immediately transitions out of initial composer into thread loading state using returned threadId.
+    await expect.element(page.getByTestId("bot-thread-loading")).toBeVisible();
+    expect(page.getByTestId("bot-initial-composer").elements()).toHaveLength(0);
+
+    // Pre-thread memory panel must have migrated into rightPanelStore for the new threadRef.
+    const migratedPanel = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      createdThreadRef,
+    );
+    expect(migratedPanel.isOpen).toBe(true);
+    expect(migratedPanel.activeSurfaceId).toBe(botMemorySurfaceId(botId));
+    await expect.element(page.getByTestId("bot-memory-extension-panel")).toBeVisible();
+
+    // Once the thread shell arrives, ChatView mounts seamlessly with the migrated memory tab open.
+    await act(() => {
+      state.readyThreadIds.add(createdThreadId);
+      notifyBotState();
+    });
     await expect.element(page.getByTestId("reused-chat-view")).toBeVisible();
     await expect
       .element(page.getByTestId("reused-chat-view"))
       .toHaveAttribute("data-thread", createdThreadId);
+    await expect.element(page.getByTestId("bot-memory-extension-panel")).toBeVisible();
   });
 
   it("renders send failures and keeps the draft on the initial composer", async () => {
@@ -378,9 +461,10 @@ describe("BotConversationView", () => {
     await expect.element(input).toHaveValue("keep me");
   });
 
-  it("opens and toggles the harness:bot-memory Extension Tab in rightPanelStore and supports full memory CRUD", async () => {
+  it("opens Bot notes, syncs live readOnly on Bot delete/restore, and closes only the Bot notes tab when sibling tabs exist", async () => {
     setup(scout);
     const threadRef = scopeThreadRef(environmentId, existingThreadId);
+    useRightPanelStore.getState().open(threadRef, "files");
 
     await using _screen = await render(
       <BotConversationView environmentId={environmentId} botId={botId} />,
@@ -405,7 +489,21 @@ describe("BotConversationView", () => {
 
     await expect.element(page.getByTestId("bot-memory-extension-panel")).toBeVisible();
     await expect.element(page.getByTestId("bot-memory-budget")).toBeVisible();
-    await expect.element(page.getByText("keep this")).toBeVisible();
+    await expect.element(page.getByRole("textbox", { name: "New Bot note" })).toBeVisible();
+
+    // Deleting the Bot while the panel is open flips BotMemoryPanel to read-only immediately.
+    await act(() => {
+      state.bot = { ...scout, status: "deleted", deletedAt: "2026-01-02T00:00:00.000Z" };
+      notifyBotState();
+    });
+    expect(page.getByRole("textbox", { name: "New Bot note" }).elements()).toHaveLength(0);
+
+    // Restoring the Bot immediately re-enables editing without reopening the tab.
+    await act(() => {
+      state.bot = scout;
+      notifyBotState();
+    });
+    await expect.element(page.getByRole("textbox", { name: "New Bot note" })).toBeVisible();
 
     await userEvent.type(page.getByRole("textbox", { name: "New Bot note" }), "remember");
     await userEvent.click(page.getByRole("button", { name: "Add note" }));
@@ -428,10 +526,33 @@ describe("BotConversationView", () => {
       .poll(() => state.calls.find((call) => call.command === "removeNote")?.value)
       .toEqual({ environmentId, input: { botId, noteId: note.noteId } });
 
+    // Toggling Bot notes off when a sibling `files` tab exists must close only the Bot notes tab.
     await userEvent.click(toggle);
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef).isOpen,
-    ).toBe(false);
+    const afterToggle = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    expect(afterToggle.isOpen).toBe(true);
+    expect(afterToggle.activeSurfaceId).toBe("files");
+    expect(afterToggle.surfaces.map((surface) => surface.id)).toEqual(["files"]);
+  });
+
+  it("resets scope-isolated pre-thread memory state when switching botId", async () => {
+    setup({ ...scout, standaloneThreadId: null });
+    await using screen = await render(
+      <BotConversationView environmentId={environmentId} botId={botId} />,
+    );
+    await userEvent.click(page.getByRole("button", { name: "Bot notes" }));
+    await expect.element(page.getByTestId("bot-memory-extension-panel")).toBeVisible();
+
+    state.bot = {
+      ...scout,
+      botId: BotId.make("bot:other"),
+      name: "Other",
+      standaloneThreadId: null,
+    };
+    await screen.rerender(<BotConversationView environmentId={environmentId} botId="bot:other" />);
+    expect(page.getByTestId("bot-memory-extension-panel").elements()).toHaveLength(0);
   });
 
   it("shows deleted-bot banner, disables ChatView composer, and supports Restore", async () => {

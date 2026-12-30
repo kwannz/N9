@@ -1,7 +1,8 @@
 import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
+import type { Msg } from "gt-react";
 import type { ComponentType } from "react";
 
-import type { RightPanelSurface } from "../../rightPanelStore";
+import type { RightPanelSurface } from "../rightPanelStore";
 
 export type RightPanelExtensionSurface = Extract<RightPanelSurface, { kind: "extension" }>;
 
@@ -15,17 +16,23 @@ export interface ExtensionPanelProps {
 
 export interface RightPanelExtensionDefinition {
   readonly id: string;
-  readonly title: string;
+  /** Translatable message descriptor created with msg(...); resolve via useMessages() or m() when rendering. */
+  readonly title: string | Msg;
   readonly icon?: ComponentType<{ readonly className?: string }> | undefined;
   readonly component: ComponentType<ExtensionPanelProps>;
 }
 
-const extensions = new Map<string, RightPanelExtensionDefinition>();
+interface RegisteredExtensionEntry {
+  readonly definition: RightPanelExtensionDefinition;
+  refCount: number;
+}
+
+const extensions = new Map<string, RegisteredExtensionEntry>();
 const listeners = new Set<() => void>();
 let cachedList: ReadonlyArray<RightPanelExtensionDefinition> = [];
 
 function notifyListeners(): void {
-  cachedList = [...extensions.values()];
+  cachedList = [...extensions.values()].map((entry) => entry.definition);
   for (const listener of listeners) {
     listener();
   }
@@ -35,21 +42,35 @@ export function registerRightPanelExtension(definition: RightPanelExtensionDefin
   const existing = extensions.get(definition.id);
   if (
     existing !== undefined &&
-    existing.title === definition.title &&
-    existing.icon === definition.icon &&
-    existing.component === definition.component
+    existing.definition.title === definition.title &&
+    existing.definition.icon === definition.icon &&
+    existing.definition.component === definition.component
   ) {
+    existing.refCount += 1;
+    let disposed = false;
     return () => {
-      if (extensions.get(definition.id) === existing) {
+      if (disposed) return;
+      disposed = true;
+      const current = extensions.get(definition.id);
+      if (current !== existing) return;
+      current.refCount -= 1;
+      if (current.refCount <= 0) {
         extensions.delete(definition.id);
         notifyListeners();
       }
     };
   }
-  extensions.set(definition.id, definition);
+  const entry: RegisteredExtensionEntry = { definition, refCount: 1 };
+  extensions.set(definition.id, entry);
   notifyListeners();
+  let disposed = false;
   return () => {
-    if (extensions.get(definition.id) === definition) {
+    if (disposed) return;
+    disposed = true;
+    const current = extensions.get(definition.id);
+    if (current !== entry) return;
+    current.refCount -= 1;
+    if (current.refCount <= 0) {
       extensions.delete(definition.id);
       notifyListeners();
     }
@@ -59,7 +80,7 @@ export function registerRightPanelExtension(definition: RightPanelExtensionDefin
 export function getRightPanelExtension(
   extensionId: string,
 ): RightPanelExtensionDefinition | undefined {
-  return extensions.get(extensionId);
+  return extensions.get(extensionId)?.definition;
 }
 
 export function listRightPanelExtensions(): ReadonlyArray<RightPanelExtensionDefinition> {

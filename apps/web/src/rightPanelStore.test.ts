@@ -1169,4 +1169,59 @@ describe("rightPanelStore", () => {
       },
     ]);
   });
+
+  it("sanitizes corrupted same-version extension surfaces during persist.rehydrate()", async () => {
+    const { storage, name, version } = useRightPanelStore.persist.getOptions();
+    const threadKey = `${refA.environmentId}:${refA.threadId}`;
+    useRightPanelStore.setState(useRightPanelStore.getInitialState());
+    await storage!.setItem(name!, {
+      version: version ?? 18,
+      state: {
+        byThreadKey: {
+          [threadKey]: {
+            isOpen: true,
+            activeSurfaceId: "ext:corrupted",
+            surfaces: [
+              {
+                id: "ext:corrupted",
+                kind: "extension",
+                extensionId: "harness:bot-memory",
+                title: "Broken",
+                params: null,
+              },
+              {
+                id: "ext:empty-id",
+                kind: "extension",
+                extensionId: "",
+                title: "Empty",
+                params: {},
+              },
+              {
+                id: "ext:good",
+                kind: "extension",
+                extensionId: "harness:bot-memory",
+                title: "Good",
+                params: { botId: "bot:1", bad: 42 },
+              },
+            ],
+          },
+        },
+        threadPanelVisibilityByThreadKey: {},
+        terminalObservationsByThreadKey: {},
+      } as never,
+    });
+    await useRightPanelStore.persist.rehydrate();
+    const hydrated = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(hydrated.isOpen).toBe(true);
+    expect(hydrated.activeSurfaceId).toBe("ext:good");
+    expect(hydrated.surfaces).toEqual([
+      {
+        id: "ext:good",
+        kind: "extension",
+        extensionId: "harness:bot-memory",
+        title: "Good",
+        params: { botId: "bot:1" },
+      },
+    ]);
+  });
 });

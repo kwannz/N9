@@ -345,7 +345,7 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {hideModelPicker ? null : composerModelPicker}
-      {composerControlsCollapsed ? null : (
+      {composerControlsCollapsed || hideModelPicker ? null : (
         <ComposerSubagentModelPicker
           environmentId={environmentId}
           projectId={props.projectId}

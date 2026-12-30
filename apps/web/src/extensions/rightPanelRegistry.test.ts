@@ -1,7 +1,8 @@
+import { msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
-import { registerDefaultHarnessExtensions } from "../index";
-import { BOT_MEMORY_EXTENSION_ID } from "../inspector/BotMemoryPanel";
+import { registerDefaultHarnessExtensions } from "../harness";
+import { BOT_MEMORY_EXTENSION_ID } from "../harness/inspector/BotMemoryPanel";
 import {
   getRightPanelExtension,
   listRightPanelExtensions,
@@ -18,7 +19,7 @@ describe("rightPanelRegistry", () => {
     const id = "test:dummy-panel";
     const unregister = registerRightPanelExtension({
       id,
-      title: "Dummy",
+      title: msg("Dummy"),
       component: DummyPanel,
     });
     try {
@@ -30,23 +31,26 @@ describe("rightPanelRegistry", () => {
     expect(getRightPanelExtension(id)).toBeUndefined();
   });
 
-  it("is idempotent when registering the same extension repeatedly", () => {
+  it("ref-counts idempotent duplicate registrations so disposing one handle keeps the other active", () => {
     const id = "test:idempotent-panel";
+    const title = msg("Idempotent");
     const disposeA = registerRightPanelExtension({
       id,
-      title: "Idempotent",
+      title,
       component: DummyPanel,
     });
     const disposeB = registerRightPanelExtension({
       id,
-      title: "Idempotent",
+      title,
       component: DummyPanel,
     });
     try {
-      const matching = listRightPanelExtensions().filter((entry) => entry.id === id);
-      expect(matching).toHaveLength(1);
-    } finally {
+      expect(listRightPanelExtensions().filter((entry) => entry.id === id)).toHaveLength(1);
+      // Disposing B (even twice) must not remove A's active registration.
       disposeB();
+      disposeB();
+      expect(getRightPanelExtension(id)?.id).toBe(id);
+    } finally {
       disposeA();
     }
     expect(getRightPanelExtension(id)).toBeUndefined();

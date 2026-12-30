@@ -8,7 +8,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { act, render } from "../../test/render";
-import { registerRightPanelExtension } from "~/harness/registries/rightPanelRegistry";
+import { registerRightPanelExtension } from "~/extensions/rightPanelRegistry";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -265,5 +265,35 @@ describe("extension right panel tabs", () => {
 
     await expect.element(screen.getByRole("button", { name: "Bot notes" })).toBeVisible();
     await expect.element(screen.getByTestId("custom-extension-tab-icon")).toBeVisible();
+  });
+
+  it("falls back to resolving the registered extension title descriptor when surface.title is blank", async () => {
+    const extensionId = "test:tab-title-fallback-extension";
+    const dispose = registerRightPanelExtension({
+      id: extensionId,
+      title: "Bot notes",
+      component: () => null,
+    });
+    using _cleanup = { [Symbol.dispose]: dispose };
+
+    const extSurface: RightPanelSurface = {
+      id: "ext:test:tab-title-fallback-extension",
+      kind: "extension",
+      extensionId,
+      title: "",
+      params: {},
+    };
+
+    await using screen = await render(
+      <RightPanelTabs
+        {...(panel(extSurface).props as RightPanelTabsProps)}
+        surfaces={[extSurface]}
+        activeSurfaceId={extSurface.id}
+      >
+        <div data-testid="ext-tab-body">body</div>
+      </RightPanelTabs>,
+    );
+
+    await expect.element(screen.getByRole("button", { name: "Bot notes" })).toBeVisible();
   });
 });

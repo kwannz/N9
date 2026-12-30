@@ -3,12 +3,14 @@ import "~/index.css";
 
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@n9tools/contracts/settings";
+import { msg } from "gt-react";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import ChatView, { type ChatConversationAdapter } from "~/components/ChatView";
-import { registerRightPanelExtension } from "~/harness/registries/rightPanelRegistry";
+import { useComposerDraftStore } from "~/composerDraftStore";
+import { registerRightPanelExtension } from "~/extensions/rightPanelRegistry";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -37,7 +39,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("intercepts sends, renders context banner, hides disabled controls, and hosts extension tabs in real ChatView", async () => {
+it("intercepts sends, blocks unsupported attachments/replies without falling through, renders banner, hides model pickers, and hosts extension tabs in real ChatView", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1280, 800);
   await using _viewport = {
@@ -67,7 +69,7 @@ it("intercepts sends, renders context banner, hides disabled controls, and hosts
   const extensionId = "test:chatview-seam-ext";
   const disposeExtension = registerRightPanelExtension({
     id: extensionId,
-    title: "Seam Panel",
+    title: msg("Seam Panel"),
     component: ({ surface }) => (
       <div data-testid="chatview-extension-panel">Param: {surface.params.botId}</div>
     ),
@@ -107,6 +109,23 @@ it("intercepts sends, renders context banner, hides disabled controls, and hosts
     .poll(() => sentPayloads)
     .toEqual([{ text: "hello through adapter", threadId: thread.id }]);
   expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
+
+  // Non-prompt content (e.g., replyTo) must be blocked with a warning and must not dispatch standard turns.
+  useComposerDraftStore.getState().setReplyTo(threadRef, {
+    contextId: "ctx-reply-1" as never,
+    kind: "response",
+    citation: {
+      messageId: "msg-0" as never,
+      text: "Answer 0",
+    } as never,
+    excerpt: "Answer 0",
+  } as never);
+  await userEvent.click(editor);
+  await cdp().send("Input.insertText", { text: "with reply" });
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => sentPayloads.length).toBe(1);
+  expect(dispatchedCommands().map((command) => command.type)).not.toContain("message.dispatch");
+  useComposerDraftStore.getState().setReplyTo(threadRef, null);
 
   useRightPanelStore.getState().openExtensionSurface(threadRef, {
     id: "ext:test:chatview-seam-ext",
