@@ -1,74 +1,50 @@
-// 职责：Bot 主独立会话窗口：已有 standaloneThreadId 时直接复用 ChatView 与右侧 harness:bot-memory Extension Tab；首条消息前提供欢迎发送框懒建线程。
-// 边界：只调用 bots.get / bots.sendMessage / bots.remove / bots.restore 与 rooms.list；不复制消息列表或手写记忆抽屉。
-// 不变量：发送中禁止重复提交；失败保留草稿并显示原因；已删 Bot 展示横幅并禁用发送。
-import { scopeThreadRef } from "@n9tools/client-runtime/environment";
-import { ThreadId, type EnvironmentId } from "@n9tools/contracts";
+// 职责：Bot 主独立会话窗口：按 Bot id 读取配置与记事，渲染线程历史并通过 bots.sendMessage 发送；提供设置直达与删除/恢复操作。
+// 边界：只调用 bots.get / bots.listNotes / bots.sendMessage / bots.remove / bots.restore；不创建房间，不轮询。
+// 不变量：发送中禁止重复提交；失败保留草稿并显示原因；已删 Bot 展示横幅并禁用发送框。
+import type { EnvironmentId, ThreadId } from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
+import * as Option from "effect/Option";
 import {
   ArchiveRestoreIcon,
   MoreHorizontalIcon,
   PanelRightIcon,
   SettingsIcon,
   Trash2Icon,
+  UserIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { RightPanelExtensionHost } from "../../extensions/rightPanelRegistry";
-import {
-  buildBotMemoryExtensionTarget,
-  createBotChatAdapter,
-} from "../../harness/adapters/botChatAdapter";
-import { registerDefaultHarnessExtensions } from "../../harness";
-import {
-  BOT_MEMORY_EXTENSION_ID,
-  botMemorySurfaceId,
-} from "../../harness/inspector/BotMemoryPanel";
 import { useObservedWidth, ROOM_COMPACT_MAX_WIDTH } from "../../hooks/useObservedWidth";
-import { useOwnerWindow } from "../../lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
+import { useEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import ChatView from "../ChatView";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
+import { BotMemoryEditor } from "./BotMemoryEditor";
+import { RoomFilePreviewPane, type RoomFilePreviewTarget } from "./RoomFilePreviewPane";
 import { botEnvironment, roomEnvironment } from "./roomAtoms";
 import { memberAvatarInitial, memberAvatarTone } from "./roomBubble.logic";
 import { roomCommandFailure } from "./roomCommandResult";
+import { formatQuotedFileSnippet, type RoomFileQuoteSelection } from "./roomFilePath.logic";
 
 const ALWAYS_ALLOWED = Atom.make(true);
 
-interface BotViewLocalState {
+interface ConversationState {
   readonly draft: string;
   readonly sending: boolean;
   readonly error: string | null;
-  readonly preThreadMemoryOpen: boolean;
-  readonly pendingThreadId: ThreadId | null;
-  readonly lifecycleBusy: boolean;
-  readonly lifecycleError: string | null;
 }
 
-const EMPTY_LOCAL_STATE: BotViewLocalState = {
-  draft: "",
-  sending: false,
-  error: null,
-  preThreadMemoryOpen: false,
-  pendingThreadId: null,
-  lifecycleBusy: false,
-  lifecycleError: null,
-};
-
-function extractCreatedThreadId(value: unknown): ThreadId | null {
-  if (typeof value !== "object" || value === null || !("threadId" in value)) return null;
-  const threadId = (value as { readonly threadId?: unknown }).threadId;
-  return typeof threadId === "string" && threadId.length > 0 ? ThreadId.make(threadId) : null;
-}
+const EMPTY_STATE: ConversationState = { draft: "", sending: false, error: null };
 
 export function BotConversationView(props: {
   readonly environmentId: EnvironmentId;
@@ -79,20 +55,15 @@ export function BotConversationView(props: {
   const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
   const [rootRef, compactLayout] = useObservedWidth<HTMLDivElement>(ROOM_COMPACT_MAX_WIDTH);
-  const scopeKey = `${props.environmentId}\u0000${props.botId}`;
-  const [stored, setStored] = useState<{
-    readonly scope: string;
-    readonly state: BotViewLocalState;
-  }>(() => ({ scope: scopeKey, state: EMPTY_LOCAL_STATE }));
-  const local = stored.scope === scopeKey ? stored.state : EMPTY_LOCAL_STATE;
-  const activeScopeRef = useRef(scopeKey);
-  const initialSendInFlightScopeRef = useRef<string | null>(null);
-  const migratedPreThreadMemoryKeyRef = useRef<string | null>(null);
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores late async results after the window switches Bot
-  useEffect(() => {
-    activeScopeRef.current = scopeKey;
-  }, [scopeKey]);
-
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [filePreviewTarget, setFilePreviewTarget] = useState<RoomFilePreviewTarget | null>(null);
+  const filePreviewRequestIdRef = useRef(0);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const notesDrawerId = useId();
+  const notesToggleRef = useRef<HTMLButtonElement | null>(null);
+  const notesPanelRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
   );
@@ -102,14 +73,9 @@ export function BotConversationView(props: {
       : null,
   );
   const bot = botQuery.data;
-  const effectiveThreadId = bot?.standaloneThreadId ?? local.pendingThreadId;
-  const standaloneThreadRef =
-    effectiveThreadId === null ? null : scopeThreadRef(props.environmentId, effectiveThreadId);
-  const threadShell = useQuietThreadShell(standaloneThreadRef);
-  const threadProjection = useQuietThreadProjection(standaloneThreadRef);
-  const threadReady = threadShell !== null || threadProjection?.projection != null;
-  const rightPanelState = useRightPanelStore((state) =>
-    selectThreadRightPanelState(state.byThreadKey, standaloneThreadRef),
+  const threadState = useEnvironmentThread(
+    props.environmentId,
+    (bot?.standaloneThreadId ?? null) as ThreadId | null,
   );
   const sendMessage = useAtomCommand(botEnvironment.sendMessage, { reportFailure: false });
   const removeBot = useAtomCommand(botEnvironment.remove, { reportFailure: false });
@@ -123,38 +89,78 @@ export function BotConversationView(props: {
   const canRestore = useAtomValue(
     botEnvironment.restore?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-  const memoryTabTitle = m(msg("Bot notes"));
+  const scopeKey = `${props.environmentId}\u0000${props.botId}`;
+  const [stored, setStored] = useState<{
+    readonly scope: string;
+    readonly state: ConversationState;
+  }>(() => ({ scope: scopeKey, state: EMPTY_STATE }));
+  const local = stored.scope === scopeKey ? stored.state : EMPTY_STATE;
+  const activeScopeRef = useRef(scopeKey);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- ignores late async results after the window switches Bot
+  useEffect(() => {
+    activeScopeRef.current = scopeKey;
+  }, [scopeKey]);
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the notes drawer on open, traps Tab/Escape, and restores trigger focus
+  useEffect(() => {
+    if (!compactLayout || !notesOpen) return;
+    const panel = notesPanelRef.current;
+    if (panel === null) return;
+    const document = panel.ownerDocument;
+    const previousFocus = document.activeElement;
+    panel.focus();
+    const focusableElements = () => [
+      ...panel.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ];
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setNotesOpen(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = focusableElements();
+      if (focusable.length === 0) {
+        event.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || active === panel)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    ownerWindow.addEventListener("keydown", onKeyDown);
+    return () => {
+      ownerWindow.removeEventListener("keydown", onKeyDown);
+      if (
+        previousFocus !== null &&
+        isElementOfAnyWindow(previousFocus) &&
+        previousFocus.isConnected &&
+        "focus" in previousFocus &&
+        typeof previousFocus.focus === "function"
+      ) {
+        previousFocus.focus();
+      } else {
+        (notesToggleRef.current ?? headingRef.current)?.focus();
+      }
+    };
+  }, [compactLayout, notesOpen, ownerWindow]);
 
-  const updateLocalState = (patch: Partial<BotViewLocalState>) => {
+  const update = (patch: Partial<ConversationState>) => {
     setStored((current) => {
-      const base = current.scope === scopeKey ? current.state : EMPTY_LOCAL_STATE;
+      const base = current.scope === scopeKey ? current.state : EMPTY_STATE;
       return { scope: scopeKey, state: { ...base, ...patch } };
     });
   };
-
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- migrates an open pre-thread memory panel into rightPanelStore when standaloneThreadId arrives
-  useEffect(() => {
-    if (effectiveThreadId === null || !local.preThreadMemoryOpen || bot === null) return;
-    const migrationKey = `${scopeKey}\u0000${effectiveThreadId}`;
-    if (migratedPreThreadMemoryKeyRef.current === migrationKey) return;
-    migratedPreThreadMemoryKeyRef.current = migrationKey;
-    registerDefaultHarnessExtensions();
-    useRightPanelStore.getState().openExtensionSurface(
-      scopeThreadRef(props.environmentId, effectiveThreadId),
-      buildBotMemoryExtensionTarget({
-        botId: bot.botId,
-        environmentId: props.environmentId,
-        title: memoryTabTitle,
-      }),
-    );
-  }, [
-    bot,
-    effectiveThreadId,
-    local.preThreadMemoryOpen,
-    memoryTabTitle,
-    props.environmentId,
-    scopeKey,
-  ]);
 
   if (botQuery.error !== null) {
     return (
@@ -179,11 +185,34 @@ export function BotConversationView(props: {
   }
 
   const isDeleted = bot.status === "deleted";
-  const memorySurfaceId = botMemorySurfaceId(bot.botId);
-  const memoryPanelOpen =
-    standaloneThreadRef === null
-      ? local.preThreadMemoryOpen
-      : rightPanelState.isOpen && rightPanelState.activeSurfaceId === memorySurfaceId;
+  const standaloneThreadProjectId = Option.getOrNull(threadState.data)?.thread?.projectId ?? null;
+  const botWorkspaceRoot =
+    standaloneThreadProjectId === null
+      ? undefined
+      : snapshot?.projects.find((project) => project.id === standaloneThreadProjectId)
+          ?.workspaceRoot;
+  const openFileInBotDrawer =
+    botWorkspaceRoot === undefined
+      ? undefined
+      : (target: {
+          readonly path: string;
+          readonly line?: number | undefined;
+          readonly endLine?: number | undefined;
+        }) => {
+          filePreviewRequestIdRef.current += 1;
+          setFilePreviewTarget({
+            path: target.path,
+            ...(target.line === undefined ? {} : { line: target.line }),
+            ...(target.endLine === undefined ? {} : { endLine: target.endLine }),
+            requestId: filePreviewRequestIdRef.current,
+          });
+          setNotesOpen(true);
+        };
+  const quoteIntoBotDraft = (quote: RoomFileQuoteSelection) => {
+    const snippet = formatQuotedFileSnippet(quote);
+    const separator = local.draft.trim().length > 0 ? "\n\n" : "";
+    update({ draft: `${local.draft.trimEnd()}${separator}${snippet}\n` });
+  };
   const activeRoomCount = (roomsQuery?.data?.rooms ?? []).filter(
     (summary) =>
       summary.room.archivedAt === null &&
@@ -195,423 +224,429 @@ export function BotConversationView(props: {
       ),
   ).length;
 
-  const toggleMemoryPanel = () => {
-    registerDefaultHarnessExtensions();
-    if (standaloneThreadRef === null) {
-      updateLocalState({ preThreadMemoryOpen: !local.preThreadMemoryOpen });
-      return;
-    }
-    const store = useRightPanelStore.getState();
-    if (memoryPanelOpen) {
-      store.closeSurface(standaloneThreadRef, memorySurfaceId);
-      return;
-    }
-    store.openExtensionSurface(
-      standaloneThreadRef,
-      buildBotMemoryExtensionTarget({
-        botId: bot.botId,
-        environmentId: props.environmentId,
-        title: memoryTabTitle,
-      }),
-    );
-  };
-
-  const sendInitialMessage = async () => {
+  const send = async () => {
     const text = local.draft.trim();
-    if (
-      text.length === 0 ||
-      local.sending ||
-      initialSendInFlightScopeRef.current === scopeKey ||
-      !canSend ||
-      isDeleted
-    ) {
-      return;
-    }
+    if (text.length === 0 || local.sending || !canSend || isDeleted) return;
     const submitScope = scopeKey;
-    const migrateMemory = local.preThreadMemoryOpen;
-    initialSendInFlightScopeRef.current = submitScope;
-    updateLocalState({ sending: true, error: null });
+    update({ sending: true, error: null });
     const result = await sendMessage({
       environmentId: props.environmentId,
       input: { botId: props.botId, text },
-    }).finally(() => {
-      if (initialSendInFlightScopeRef.current === submitScope) {
-        initialSendInFlightScopeRef.current = null;
-      }
     });
     if (activeScopeRef.current !== submitScope) return;
     const failure = roomCommandFailure(result);
     if (failure !== null) {
-      updateLocalState({ sending: false, error: failure });
+      update({ sending: false, error: failure });
       return;
     }
-    const createdThreadId = result._tag === "Success" ? extractCreatedThreadId(result.value) : null;
-    if (createdThreadId !== null && migrateMemory) {
-      registerDefaultHarnessExtensions();
-      useRightPanelStore.getState().openExtensionSurface(
-        scopeThreadRef(props.environmentId, createdThreadId),
-        buildBotMemoryExtensionTarget({
-          botId: bot.botId,
-          environmentId: props.environmentId,
-          title: memoryTabTitle,
-        }),
-      );
-    }
-    updateLocalState({
-      sending: false,
-      draft: "",
-      ...(createdThreadId === null
-        ? {}
-        : {
-            pendingThreadId: createdThreadId,
-            preThreadMemoryOpen: false,
-          }),
-    });
-    botQuery.refresh();
+    update({ sending: false, draft: "" });
   };
 
   const softDeleteNow = async () => {
-    if (!canRemove || local.lifecycleBusy) return;
+    if (!canRemove || lifecycleBusy) return;
     const confirmMessage =
       activeRoomCount > 0
         ? gt`Delete ${{ name: bot.name }}? Active runs will be stopped and this Bot will be removed from ${plural({ count: activeRoomCount }, { one: part`${{ count: activeRoomCount }} active room`, other: part`${{ count: activeRoomCount }} active rooms` })}. You can restore it later from the deleted Bots view.`
         : gt`Delete ${{ name: bot.name }}? Active runs will be stopped. You can restore it later from the deleted Bots view.`;
-    const submitScope = scopeKey;
     const confirmed = await (requestConfirmDialog(
       confirmMessage,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed || activeScopeRef.current !== submitScope) return;
-    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
+    if (!confirmed) return;
+    setLifecycleBusy(true);
+    update({ error: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "soft", removeFromRooms: true },
     });
-    if (activeScopeRef.current !== submitScope) return;
+    setLifecycleBusy(false);
     const failure = roomCommandFailure(result);
-    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
-    if (failure === null) roomsQuery?.refresh();
+    if (failure !== null) {
+      update({ error: failure });
+      return;
+    }
+    roomsQuery?.refresh();
   };
 
   const restoreNow = async () => {
-    if (!canRestore || local.lifecycleBusy) return;
-    const submitScope = scopeKey;
-    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
+    if (!canRestore || lifecycleBusy) return;
+    setLifecycleBusy(true);
+    update({ error: null });
     const result = await restoreBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId },
     });
-    if (activeScopeRef.current !== submitScope) return;
+    setLifecycleBusy(false);
     const failure = roomCommandFailure(result);
-    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
+    if (failure !== null) update({ error: failure });
   };
 
   const hardDeleteNow = async () => {
-    if (!canRemove || local.lifecycleBusy) return;
-    const submitScope = scopeKey;
+    if (!canRemove || lifecycleBusy) return;
     const confirmed = await (requestConfirmDialog(
       gt`Permanently delete ${{ name: bot.name }}? Its shared memory and settings will be removed for good and cannot be restored.`,
       { variant: "destructive" },
       ownerWindow,
     ) ?? Promise.resolve(false));
-    if (!confirmed || activeScopeRef.current !== submitScope) return;
-    updateLocalState({ lifecycleBusy: true, lifecycleError: null });
+    if (!confirmed) return;
+    setLifecycleBusy(true);
+    update({ error: null });
     const result = await removeBot({
       environmentId: props.environmentId,
       input: { botId: bot.botId, mode: "hard" },
     });
-    if (activeScopeRef.current !== submitScope) return;
+    setLifecycleBusy(false);
     const failure = roomCommandFailure(result);
-    updateLocalState({ lifecycleBusy: false, lifecycleError: failure });
-    if (failure !== null) return;
+    if (failure !== null) {
+      update({ error: failure });
+      return;
+    }
     roomsQuery?.refresh();
     void navigate({ to: "/bots", search: { env: props.environmentId }, replace: true });
   };
 
-  const composerDisabledReason = isDeleted
-    ? gt`Restore this Bot to send a message.`
-    : !canSend
-      ? gt`This connection cannot send messages to this Bot.`
-      : null;
-
-  const botAdapter = createBotChatAdapter({
-    environmentId: props.environmentId,
-    botId: props.botId,
-    sendMessage,
-  });
-
-  const inlineMemorySurface = {
-    id: memorySurfaceId,
-    kind: "extension" as const,
-    extensionId: BOT_MEMORY_EXTENSION_ID,
-    title: memoryTabTitle,
-    params: {
-      botId: bot.botId,
-      environmentId: props.environmentId,
-    },
-  };
+  const messages = Option.getOrNull(threadState.data)?.messages ?? [];
+  const visibleMessages = messages.filter((message) => message.role !== "system");
 
   return (
-    <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <span
-            aria-hidden
-            className={cn(
-              "flex size-7 shrink-0 items-center justify-center rounded-full font-semibold text-xs",
-              memberAvatarTone(bot.botId),
-            )}
-          >
-            {memberAvatarInitial(bot.name)}
-          </span>
-          <h2 tabIndex={-1} className="min-w-0 truncate font-semibold text-lg outline-none">
-            {bot.name}
-          </h2>
-          {isDeleted ? (
-            <span className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-3xs font-medium text-destructive">
-              <T>Deleted</T>
-            </span>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button
-            size="compact"
-            variant={memoryPanelOpen ? "secondary" : "outline"}
-            aria-pressed={memoryPanelOpen}
-            aria-label={memoryTabTitle}
-            title={memoryTabTitle}
-            onClick={toggleMemoryPanel}
-          >
-            <PanelRightIcon aria-hidden />
-            <span className={compactLayout ? "sr-only" : undefined}>
-              <T>Bot notes</T>
-            </span>
-          </Button>
-          <Button
-            size="compact"
-            variant="outline"
-            aria-label={gt`Bot settings`}
-            title={gt`Bot settings`}
-            render={
-              <Link
-                to="/bots/$botId/settings"
-                params={{ botId: bot.botId }}
-                search={{ env: props.environmentId }}
-              />
-            }
-          >
-            <SettingsIcon aria-hidden />
-            <span className={compactLayout ? "sr-only" : undefined}>
-              <T>Settings</T>
-            </span>
-          </Button>
-          <Menu>
-            <MenuTrigger
+    <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1">
+      <div inert={compactLayout && notesOpen} className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="min-w-0 truncate font-semibold text-lg outline-none"
+            >
+              {bot.name}
+            </h2>
+            {isDeleted ? (
+              <span className="shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-3xs font-medium text-destructive">
+                <T>Deleted</T>
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              size="compact"
+              variant="outline"
+              aria-label={gt`Bot settings`}
+              title={gt`Bot settings`}
               render={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  aria-label={gt`More Bot actions`}
-                  title={gt`More Bot actions`}
-                  disabled={local.lifecycleBusy || (!canRemove && !canRestore)}
+                <Link
+                  to="/bots/$botId/settings"
+                  params={{ botId: bot.botId }}
+                  search={{ env: props.environmentId }}
                 />
               }
             >
-              <MoreHorizontalIcon aria-hidden />
-              <span className="sr-only">
-                <T>More Bot actions</T>
+              <SettingsIcon aria-hidden />
+              <span className={compactLayout ? "sr-only" : undefined}>
+                <T>Settings</T>
               </span>
-            </MenuTrigger>
-            <MenuPopup align="end">
-              {isDeleted ? (
-                <>
-                  <MenuItem
-                    disabled={!canRestore || local.lifecycleBusy}
-                    onClick={() => void restoreNow()}
-                  >
-                    <ArchiveRestoreIcon aria-hidden />
-                    <T>Restore</T>
-                  </MenuItem>
+            </Button>
+            {compactLayout ? (
+              <Button
+                ref={notesToggleRef}
+                size="compact"
+                variant={notesOpen ? "secondary" : "outline"}
+                aria-expanded={notesOpen}
+                aria-controls={notesOpen ? notesDrawerId : undefined}
+                aria-label={m(msg("Bot notes"))}
+                title={m(msg("Bot notes"))}
+                onClick={() => setNotesOpen((open) => !open)}
+              >
+                <PanelRightIcon aria-hidden />
+                <span className="sr-only">
+                  <T>Bot notes</T>
+                </span>
+              </Button>
+            ) : null}
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="compact"
+                    variant="outline"
+                    aria-label={gt`More Bot actions`}
+                    title={gt`More Bot actions`}
+                    disabled={lifecycleBusy || (!canRemove && !canRestore)}
+                  />
+                }
+              >
+                <MoreHorizontalIcon aria-hidden />
+                <span className="sr-only">
+                  <T>More Bot actions</T>
+                </span>
+              </MenuTrigger>
+              <MenuPopup align="end">
+                {isDeleted ? (
+                  <>
+                    <MenuItem
+                      disabled={!canRestore || lifecycleBusy}
+                      onClick={() => void restoreNow()}
+                    >
+                      <ArchiveRestoreIcon aria-hidden />
+                      <T>Restore</T>
+                    </MenuItem>
+                    <MenuItem
+                      variant="destructive"
+                      disabled={!canRemove || lifecycleBusy}
+                      onClick={() => void hardDeleteNow()}
+                    >
+                      <Trash2Icon aria-hidden />
+                      <T>Delete permanently</T>
+                    </MenuItem>
+                  </>
+                ) : (
                   <MenuItem
                     variant="destructive"
-                    disabled={!canRemove || local.lifecycleBusy}
-                    onClick={() => void hardDeleteNow()}
+                    disabled={!canRemove || lifecycleBusy}
+                    onClick={() => void softDeleteNow()}
                   >
                     <Trash2Icon aria-hidden />
-                    <T>Delete permanently</T>
+                    <T>Delete Bot</T>
                   </MenuItem>
-                </>
-              ) : (
-                <MenuItem
-                  variant="destructive"
-                  disabled={!canRemove || local.lifecycleBusy}
-                  onClick={() => void softDeleteNow()}
+                )}
+              </MenuPopup>
+            </Menu>
+          </div>
+        </div>
+        {isDeleted ? (
+          <div
+            role="status"
+            data-testid="deleted-bot-banner"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs"
+          >
+            <span className="text-destructive">
+              <T>This Bot has been deleted. Restore it to send new messages.</T>
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                size="compact"
+                disabled={!canRestore || lifecycleBusy}
+                onClick={() => void restoreNow()}
+              >
+                <ArchiveRestoreIcon aria-hidden />
+                <T>Restore</T>
+              </Button>
+              <Button
+                type="button"
+                size="compact"
+                variant="destructive-outline"
+                disabled={!canRemove || lifecycleBusy}
+                onClick={() => void hardDeleteNow()}
+              >
+                <Trash2Icon aria-hidden />
+                <T>Delete permanently</T>
+              </Button>
+            </div>
+          </div>
+        ) : null}
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
+          {visibleMessages.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              <T>No messages yet.</T>
+            </p>
+          ) : (
+            visibleMessages.map((message) => {
+              const isUser = message.role === "user";
+              return (
+                <div
+                  key={message.id}
+                  data-message-side={isUser ? "right" : "left"}
+                  className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}
                 >
-                  <Trash2Icon aria-hidden />
-                  <T>Delete Bot</T>
-                </MenuItem>
-              )}
-            </MenuPopup>
-          </Menu>
+                  <div
+                    className={cn(
+                      "flex min-w-0 items-start gap-2.5",
+                      isUser
+                        ? "max-w-[min(78%,42rem)] flex-row-reverse"
+                        : "max-w-[min(85%,48rem)] flex-row",
+                    )}
+                  >
+                    {isUser ? (
+                      <span
+                        aria-hidden
+                        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary"
+                      >
+                        <UserIcon className="size-4" />
+                      </span>
+                    ) : (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full font-semibold text-xs",
+                          memberAvatarTone(bot.botId),
+                        )}
+                      >
+                        {memberAvatarInitial(bot.name)}
+                      </span>
+                    )}
+                    <div
+                      className={cn(
+                        "flex min-w-0 flex-1 flex-col gap-1",
+                        isUser ? "items-end" : "items-start",
+                      )}
+                    >
+                      <span className="font-medium text-muted-foreground text-xs">
+                        {isUser ? m(msg("You")) : bot.name}
+                      </span>
+                      <div
+                        className={cn(
+                          "min-w-0 max-w-full border px-3.5 py-2 text-foreground",
+                          isUser
+                            ? "rounded-2xl rounded-tr-sm border-primary/20 bg-primary/10"
+                            : "rounded-2xl rounded-tl-sm border-border/70 bg-card shadow-2xs",
+                        )}
+                      >
+                        <ChatMarkdown
+                          text={message.text}
+                          cwd={botWorkspaceRoot}
+                          environmentId={props.environmentId}
+                          isStreaming={message.streaming === true}
+                          streamingId={message.id}
+                          mentionNames={[bot.name]}
+                          onOpenFileInPanel={openFileInBotDrawer}
+                          className="text-foreground"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+        <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
+          {local.error === null ? null : (
+            <p role="alert" className="text-sm text-destructive">
+              {local.error}
+            </p>
+          )}
+          <div className="flex min-w-0 items-end gap-2">
+            <Textarea
+              className="min-w-0 flex-1"
+              rows={2}
+              value={local.draft}
+              disabled={local.sending || isDeleted}
+              aria-label={m(msg`Message ${{ name: bot.name }}`)}
+              placeholder={
+                isDeleted
+                  ? m(msg("Restore this Bot to send a message."))
+                  : m(msg("Send this Bot a message."))
+              }
+              onChange={(event) => update({ draft: event.currentTarget.value })}
+              onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <Button
+              size="sm"
+              onClick={() => void send()}
+              disabled={!canSend || isDeleted || local.sending || local.draft.trim().length === 0}
+            >
+              <T>Send</T>
+            </Button>
+          </div>
         </div>
       </div>
-      {isDeleted ? (
-        <div
-          role="status"
-          data-testid="deleted-bot-banner"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs"
-        >
-          <span className="text-destructive">
-            <T>This Bot has been deleted. Restore it to send new messages.</T>
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              size="compact"
-              disabled={!canRestore || local.lifecycleBusy}
-              onClick={() => void restoreNow()}
-            >
-              <ArchiveRestoreIcon aria-hidden />
-              <T>Restore</T>
-            </Button>
-            <Button
-              type="button"
-              size="compact"
-              variant="destructive-outline"
-              disabled={!canRemove || local.lifecycleBusy}
-              onClick={() => void hardDeleteNow()}
-            >
-              <Trash2Icon aria-hidden />
-              <T>Delete permanently</T>
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {local.lifecycleError === null ? null : (
-        <p role="alert" className="border-b border-border/60 px-4 py-2 text-destructive text-xs">
-          {local.lifecycleError}
-        </p>
-      )}
-      {effectiveThreadId !== null ? (
-        threadReady ? (
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <ChatView
-              environmentId={props.environmentId}
-              threadId={effectiveThreadId}
-              routeKind="server"
-              reserveTitleBarControlInset={false}
-              composerDisabledReason={composerDisabledReason}
-              conversationAdapter={botAdapter}
-            />
-          </div>
-        ) : (
-          <div className="flex min-h-0 min-w-0 flex-1">
-            <div
-              data-testid="bot-thread-loading"
-              className="flex min-h-0 min-w-0 flex-1 items-center justify-center p-8 text-center"
-            >
-              <p role="status" className="text-muted-foreground text-sm">
-                <T>Loading conversation…</T>
-              </p>
-            </div>
-            {memoryPanelOpen && standaloneThreadRef !== null ? (
-              <aside
-                aria-label={memoryTabTitle}
-                className="flex w-80 max-w-full shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background"
-              >
-                <RightPanelExtensionHost
-                  surface={inlineMemorySurface}
-                  threadRef={standaloneThreadRef}
-                  environmentId={props.environmentId}
-                  visible
-                  onClose={() =>
-                    useRightPanelStore.getState().closeSurface(standaloneThreadRef, memorySurfaceId)
-                  }
-                />
-              </aside>
-            ) : null}
-          </div>
-        )
-      ) : (
-        <div className="flex min-h-0 min-w-0 flex-1">
-          <div data-testid="bot-initial-composer" className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-12 items-center justify-center rounded-full font-semibold text-base",
-                  memberAvatarTone(bot.botId),
-                )}
-              >
-                {memberAvatarInitial(bot.name)}
-              </span>
-              <p className="font-medium text-sm">
-                <T>
-                  Start a conversation with <Var>{bot.name}</Var>
-                </T>
-              </p>
-              <p className="max-w-sm text-muted-foreground text-xs">
-                <T>Sending your first message creates a conversation thread for this Bot.</T>
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
-              {local.error === null ? null : (
-                <p role="alert" className="text-sm text-destructive">
-                  {local.error}
-                </p>
-              )}
-              <div className="flex min-w-0 items-end gap-2">
-                <Textarea
-                  className="min-w-0 flex-1"
-                  rows={2}
-                  value={local.draft}
-                  disabled={local.sending || isDeleted || !canSend}
-                  aria-label={m(msg`Message ${{ name: bot.name }}`)}
-                  placeholder={
-                    isDeleted
-                      ? m(msg("Restore this Bot to send a message."))
-                      : m(msg("Send this Bot a message."))
-                  }
-                  onChange={(event) => updateLocalState({ draft: event.currentTarget.value })}
-                  onKeyDown={(event: KeyboardEvent<HTMLTextAreaElement>) => {
-                    if (
-                      event.key === "Enter" &&
-                      !event.shiftKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      event.preventDefault();
-                      void sendInitialMessage();
-                    }
-                  }}
-                />
-                <Button
-                  size="sm"
-                  onClick={() => void sendInitialMessage()}
-                  disabled={
-                    !canSend || isDeleted || local.sending || local.draft.trim().length === 0
-                  }
-                >
-                  <T>Send</T>
-                </Button>
-              </div>
-            </div>
-          </div>
-          {local.preThreadMemoryOpen ? (
+      {compactLayout ? (
+        notesOpen ? (
+          <div
+            className="absolute inset-0 z-20 flex justify-end bg-background/40"
+            onClick={() => {
+              setNotesOpen(false);
+              setFilePreviewTarget(null);
+            }}
+          >
             <aside
-              aria-label={memoryTabTitle}
-              className="flex w-80 max-w-full shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background"
+              ref={notesPanelRef}
+              id={notesDrawerId}
+              role="dialog"
+              aria-modal="true"
+              aria-label={filePreviewTarget !== null ? m(msg("File preview")) : m(msg("Bot notes"))}
+              tabIndex={-1}
+              className="flex h-full w-[min(36rem,92%)] max-w-full flex-col overflow-hidden border-s border-border/60 bg-background shadow-2xl outline-none"
+              onClick={(event) => event.stopPropagation()}
             >
-              <RightPanelExtensionHost
-                surface={inlineMemorySurface}
-                threadRef={scopeThreadRef(props.environmentId, ThreadId.make(`bot:${bot.botId}`))}
-                environmentId={props.environmentId}
-                visible
-                onClose={() => updateLocalState({ preThreadMemoryOpen: false })}
-              />
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+                <span className="font-medium text-xs">
+                  {filePreviewTarget !== null ? <T>File preview</T> : <T>Notes</T>}
+                </span>
+                <div className="flex items-center gap-1">
+                  {filePreviewTarget !== null ? (
+                    <Button
+                      size="compact"
+                      variant="ghost"
+                      onClick={() => setFilePreviewTarget(null)}
+                    >
+                      <T>Notes</T>
+                    </Button>
+                  ) : null}
+                  <Button
+                    size="compact"
+                    variant="ghost"
+                    onClick={() => {
+                      setNotesOpen(false);
+                      setFilePreviewTarget(null);
+                    }}
+                  >
+                    <T>Close</T>
+                  </Button>
+                </div>
+              </div>
+              {filePreviewTarget !== null ? (
+                <RoomFilePreviewPane
+                  environmentId={props.environmentId}
+                  cwd={botWorkspaceRoot}
+                  target={filePreviewTarget}
+                  onQuoteSelection={!isDeleted && canSend ? quoteIntoBotDraft : undefined}
+                  onOpenFileInPanel={openFileInBotDrawer}
+                />
+              ) : (
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  <BotMemoryEditor
+                    environmentId={props.environmentId}
+                    botId={props.botId}
+                    readOnly={isDeleted}
+                  />
+                </div>
+              )}
             </aside>
-          ) : null}
-        </div>
+          </div>
+        ) : null
+      ) : filePreviewTarget !== null ? (
+        <aside className="flex w-[min(36rem,46vw)] min-w-80 shrink-0 flex-col overflow-hidden border-s border-border/60 bg-background">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+            <span className="font-medium text-xs">
+              <T>File preview</T>
+            </span>
+            <Button size="compact" variant="ghost" onClick={() => setFilePreviewTarget(null)}>
+              <T>Back to notes</T>
+            </Button>
+          </div>
+          <RoomFilePreviewPane
+            environmentId={props.environmentId}
+            cwd={botWorkspaceRoot}
+            target={filePreviewTarget}
+            onQuoteSelection={!isDeleted && canSend ? quoteIntoBotDraft : undefined}
+            onOpenFileInPanel={openFileInBotDrawer}
+          />
+        </aside>
+      ) : (
+        <aside className="flex w-72 shrink-0 flex-col overflow-y-auto border-s border-border/60 p-3">
+          <BotMemoryEditor
+            environmentId={props.environmentId}
+            botId={props.botId}
+            readOnly={isDeleted}
+          />
+        </aside>
       )}
     </div>
   );

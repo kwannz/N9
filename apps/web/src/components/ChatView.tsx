@@ -57,7 +57,6 @@ import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnviron
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
-import type { ChatConversationAdapter, ChatSendPayload } from "./chat/conversationAdapter";
 import {
   filterNonRolledBackSubagentShells,
   hasAnyThreadSubagents,
@@ -508,8 +507,6 @@ const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
 
-export type { ChatConversationAdapter, ChatSendPayload };
-
 type ChatViewProps =
   | {
       environmentId: EnvironmentId;
@@ -521,8 +518,6 @@ type ChatViewProps =
       embedded?: SideChatParentPanel | undefined;
       /** Room member sessions pass a reason here to block direct messages. */
       composerDisabledReason?: string | null | undefined;
-      /** Optional narrow adapter overriding send dispatch, context banner, and worktree capabilities. */
-      conversationAdapter?: ChatConversationAdapter | undefined;
       routeKind: "server";
       draftId?: never;
     }
@@ -534,7 +529,6 @@ type ChatViewProps =
       forceExpandedMobileComposer?: boolean;
       embedded?: never;
       composerDisabledReason?: string | null | undefined;
-      conversationAdapter?: ChatConversationAdapter | undefined;
       routeKind: "draft";
       draftId: DraftId;
     };
@@ -615,7 +609,6 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
     composerDisabledReason = null,
-    conversationAdapter,
     embedded: parentPanel,
   } = props;
   const embedded = parentPanel !== undefined;
@@ -1712,7 +1705,6 @@ export default function ChatView(props: ChatViewProps) {
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
   const supportsConversationRollback =
-    conversationAdapter?.capabilities?.revert !== false &&
     canOperateThread &&
     conversationProviderStatus !== null &&
     conversationProviderStatus.supportsConversationRollback !== false;
@@ -2212,7 +2204,6 @@ export default function ChatView(props: ChatViewProps) {
         );
   const showComposerContextStrip =
     !embedded &&
-    conversationAdapter?.capabilities?.branchToolbar !== false &&
     shouldShowComposerContextStrip({
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
@@ -2323,17 +2314,6 @@ export default function ChatView(props: ChatViewProps) {
   const sendAppMessage = async (text: string) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
-    }
-    if (conversationAdapter?.onSendMessage !== undefined) {
-      const failure = await conversationAdapter.onSendMessage({
-        environmentId,
-        threadId: activeThreadId,
-        text,
-      });
-      if (typeof failure === "string" && failure.length > 0) {
-        throw new Error(failure);
-      }
-      return;
     }
     const result = await startThreadTurn({
       environmentId,
@@ -3634,7 +3614,6 @@ export default function ChatView(props: ChatViewProps) {
     onSideChat: sideChat.available ? sendSideChatStable : undefined,
     sideChatDisabledReason,
     botSummon,
-    onSendMessage: conversationAdapter?.onSendMessage,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -4214,7 +4193,6 @@ export default function ChatView(props: ChatViewProps) {
               setThreadError={setThreadError}
               setThreadErrorBannerDismissTick={setThreadErrorBannerDismissTick}
             />
-            {conversationAdapter?.renderContextBanner?.()}
             <div
               {...conversationArea}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
@@ -4528,9 +4506,6 @@ export default function ChatView(props: ChatViewProps) {
                                 runtimeMode={runtimeMode}
                                 defaultRuntimeMode={defaultRuntimeMode}
                                 lockedProvider={modelPickerLockedProvider}
-                                hideModelPicker={
-                                  conversationAdapter?.capabilities?.modelPicker === false
-                                }
                                 providerStatuses={providerStatuses as ServerProvider[]}
                                 providerCatalogKnown={serverConfig !== null}
                                 activeProjectDefaultModelSelection={
@@ -4561,9 +4536,7 @@ export default function ChatView(props: ChatViewProps) {
                                   showComposerContextStrip && !isServerThread
                                 }
                                 branchControl={
-                                  isGitRepo &&
-                                  !showComposerContextStrip &&
-                                  conversationAdapter?.capabilities?.branchToolbar !== false ? (
+                                  isGitRepo && !showComposerContextStrip ? (
                                     <BranchToolbarBranchSelector
                                       displayMode="composer"
                                       className="min-w-7"
