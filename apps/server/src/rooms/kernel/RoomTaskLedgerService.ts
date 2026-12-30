@@ -1,9 +1,11 @@
-// 职责：实现房间任务账本与 Needs-you 决策卡的事件溯源内核服务（串行写锁、事务单调序、CAS、幂等重放、租约认领与回收、决策闭环与跨房间 ACL）。
+// 职责：实现房间任务账本与 Needs-you 决策卡的事件溯源内核服务（串行写锁、事务单调序、CAS、指纹校验幂等重放、租约认领与回收、决策闭环与跨房间 ACL）。
 // 边界：只依赖 SqlClient、RoomWriteLock 与共享契约；不直接触发 provider turn 或修改现有 router/group_engine 状态机。
 // 不变量：同一房间所有写操作经 RoomWriteLock + SQLite 事务串行执行，(room_id, seq) 严格单调无空洞；归档房间只读；跨房间 memberId/taskId/decisionId 必被拒绝。
 import {
   IsoDateTime,
   PositiveInt,
+  ROOM_TASK_EVENTS_MAX_LIMIT,
+  ROOM_TERMINAL_TASK_STATUSES,
   RoomDecision,
   RoomDecisionId,
   RoomEventId,
@@ -47,13 +49,18 @@ import {
   applyTaskClaim,
   applyTaskUpdate,
   buildCreatedTask,
+  collectTaskUpdateChangedFields,
+  computeRequestFingerprint,
   ledgerError,
   validateDecisionAnswer,
   validateDecisionOptions,
+  validateLeaseSeconds,
 } from "./roomTaskLedgerReducer.ts";
 import {
   HUMAN_ROOM_MEMBER_ID,
+  cancelOpenDecisionsForTask,
   findEventByIdempotencyKey,
+  hasOtherOpenDecisionsForTask,
   insertDecision,
   insertRoomEvent,
   insertTask,
@@ -65,6 +72,7 @@ import {
   readLatestRoomSeq,
   readRoomContextLedgerProjection,
   readRoomGuard,
+  readRoomMemberExists,
   readTaskById,
   saveDecision,
   saveTask,
@@ -137,6 +145,7 @@ const defaultHumanActor = (humanName: string): RoomLedgerActor => ({
 const replayTaskResult = Effect.fnUntraced(function* (
   existingEvent: RoomTaskEvent,
   expectedKind: RoomTaskEventKind,
+  expectedFingerprint: string,
   expectedTaskId?: RoomTaskId,
 ): Effect.fn.Return<RoomTaskMutationResult, RoomTaskLedgerError> {
   if (existingEvent.kind !== expectedKind) {
@@ -154,6 +163,16 @@ const replayTaskResult = Effect.fnUntraced(function* (
       `Idempotency key '${existingEvent.idempotencyKey}' was already used for a different task.`,
       {
         howToFix: "Use a fresh idempotencyKey when targeting another task.",
+      },
+    );
+  }
+  if (existingEvent.payload.requestFingerprint !== expectedFingerprint) {
+    return yield* ledgerError(
+      "INVALID_REQUEST",
+      `Idempotency key '${existingEvent.idempotencyKey}' was already used with a different request payload or actor.`,
+      {
+        howToFix:
+          "Use a new idempotencyKey for a modified request or another member, or resend the exact original request parameters.",
       },
     );
   }
@@ -175,6 +194,7 @@ const replayTaskResult = Effect.fnUntraced(function* (
 const replayDecisionResult = Effect.fnUntraced(function* (
   existingEvent: RoomTaskEvent,
   expectedKind: "decision.created" | "decision.answered",
+  expectedFingerprint: string,
   expectedDecisionId?: RoomDecisionId,
 ): Effect.fn.Return<RoomDecisionMutationResult, RoomTaskLedgerError> {
   if (existingEvent.kind !== expectedKind) {
@@ -202,6 +222,16 @@ const replayDecisionResult = Effect.fnUntraced(function* (
       `Idempotency key '${existingEvent.idempotencyKey}' was already used for a different decision.`,
       {
         howToFix: "Use a fresh idempotencyKey when answering another decision.",
+      },
+    );
+  }
+  if (existingEvent.payload.requestFingerprint !== expectedFingerprint) {
+    return yield* ledgerError(
+      "INVALID_REQUEST",
+      `Idempotency key '${existingEvent.idempotencyKey}' was already used with a different request payload or actor.`,
+      {
+        howToFix:
+          "Use a new idempotencyKey for a modified request or another member, or resend the exact original request parameters.",
       },
     );
   }
@@ -270,6 +300,23 @@ const make = Effect.gen(function* () {
     return name;
   });
 
+  const requireHistoricalOrActiveMemberInRoom = Effect.fnUntraced(function* (
+    roomId: RoomId,
+    memberId: RoomMemberId,
+    fieldName: string,
+  ) {
+    const exists = yield* readRoomMemberExists(sql, roomId, memberId, { includeRemoved: true });
+    if (!exists) {
+      return yield* ledgerError(
+        "FORBIDDEN",
+        `${fieldName} '${memberId}' does not belong to room ${roomId}.`,
+        {
+          howToFix: `Pass a memberId belonging to room ${roomId}, or omit ${fieldName}.`,
+        },
+      );
+    }
+  });
+
   const requireTaskInRoom = Effect.fnUntraced(function* (roomId: RoomId, taskId: RoomTaskId) {
     const task = yield* readTaskById(sql, taskId);
     if (task === null) {
@@ -329,7 +376,25 @@ const make = Effect.gen(function* () {
   ) {
     yield* requireRoomReadable(input.roomId);
     if (input.ownerMemberId !== undefined) {
-      yield* requireMemberInRoom(input.roomId, input.ownerMemberId, "ownerMemberId");
+      yield* requireHistoricalOrActiveMemberInRoom(
+        input.roomId,
+        input.ownerMemberId,
+        "ownerMemberId",
+      );
+    }
+    if (
+      input.eventsLimit !== undefined &&
+      (!Number.isInteger(input.eventsLimit) ||
+        input.eventsLimit < 1 ||
+        input.eventsLimit > ROOM_TASK_EVENTS_MAX_LIMIT)
+    ) {
+      return yield* ledgerError(
+        "INVALID_REQUEST",
+        `eventsLimit must be an integer between 1 and ${ROOM_TASK_EVENTS_MAX_LIMIT} (got ${input.eventsLimit}).`,
+        {
+          howToFix: `Pass eventsLimit as an integer between 1 and ${ROOM_TASK_EVENTS_MAX_LIMIT}, or omit it.`,
+        },
+      );
     }
     const [latestSeq, tasks, events] = yield* Effect.all([
       readLatestRoomSeq(sql, input.roomId),
@@ -357,6 +422,25 @@ const make = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         const room = yield* requireRoomWritable(input.roomId);
+        if (input.ownerMemberId !== undefined && input.ownerMemberId !== null) {
+          yield* requireMemberInRoom(input.roomId, input.ownerMemberId, "ownerMemberId");
+        }
+        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
+        const requestFingerprint = computeRequestFingerprint({
+          op: "task.created",
+          roomId: input.roomId,
+          actor: resolvedActor,
+          payload: {
+            title: input.title,
+            doneMeans: input.doneMeans,
+            description: input.description ?? null,
+            ownerMemberId: input.ownerMemberId ?? null,
+            status: input.status ?? "planned",
+            blockerReason: input.blockerReason ?? null,
+            deliverableSummary: input.deliverableSummary ?? null,
+            deliverableRefs: input.deliverableRefs ?? [],
+          },
+        });
         if (input.idempotencyKey !== undefined) {
           const existing = yield* findEventByIdempotencyKey(
             sql,
@@ -364,11 +448,8 @@ const make = Effect.gen(function* () {
             input.idempotencyKey,
           );
           if (existing !== null) {
-            return yield* replayTaskResult(existing, "task.created");
+            return yield* replayTaskResult(existing, "task.created", requestFingerprint);
           }
-        }
-        if (input.ownerMemberId !== undefined && input.ownerMemberId !== null) {
-          yield* requireMemberInRoom(input.roomId, input.ownerMemberId, "ownerMemberId");
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = formatIsoFromMs(nowMs);
@@ -376,7 +457,6 @@ const make = Effect.gen(function* () {
         const eventId = RoomEventId.make(yield* makeId("revt"));
         const seq = yield* allocateNextSeq(input.roomId);
         const task = buildCreatedTask({ taskId, eventId, nowIso, params: input });
-        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
         const event: RoomTaskEvent = {
           eventId,
           roomId: input.roomId,
@@ -384,7 +464,7 @@ const make = Effect.gen(function* () {
           seq,
           kind: "task.created",
           actor: resolvedActor,
-          payload: { task },
+          payload: { requestFingerprint, task },
           idempotencyKey: input.idempotencyKey ?? null,
           createdAt: nowIso,
         };
@@ -403,6 +483,39 @@ const make = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         const room = yield* requireRoomWritable(input.roomId);
+        const current = yield* requireTaskInRoom(input.roomId, input.taskId);
+        if (input.ownerMemberId !== undefined && input.ownerMemberId !== null) {
+          yield* requireMemberInRoom(input.roomId, input.ownerMemberId, "ownerMemberId");
+        }
+        if (collectTaskUpdateChangedFields(input).length === 0) {
+          return yield* ledgerError(
+            "INVALID_REQUEST",
+            "No fields were provided to update on the task.",
+            {
+              howToFix:
+                "Specify at least one field to change (such as status, title, doneMeans, ownerMemberId, blockerReason, deliverableSummary, deliverableRefs, or releaseLease).",
+            },
+          );
+        }
+        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
+        const requestFingerprint = computeRequestFingerprint({
+          op: "task.updated",
+          roomId: input.roomId,
+          actor: resolvedActor,
+          payload: {
+            taskId: input.taskId,
+            expectedVersion: input.expectedVersion,
+            title: input.title,
+            doneMeans: input.doneMeans,
+            description: input.description,
+            ownerMemberId: input.ownerMemberId,
+            status: input.status,
+            blockerReason: input.blockerReason,
+            deliverableSummary: input.deliverableSummary,
+            deliverableRefs: input.deliverableRefs,
+            releaseLease: input.releaseLease ?? false,
+          },
+        });
         if (input.idempotencyKey !== undefined) {
           const existing = yield* findEventByIdempotencyKey(
             sql,
@@ -410,22 +523,32 @@ const make = Effect.gen(function* () {
             input.idempotencyKey,
           );
           if (existing !== null) {
-            return yield* replayTaskResult(existing, "task.updated", input.taskId);
+            return yield* replayTaskResult(
+              existing,
+              "task.updated",
+              requestFingerprint,
+              input.taskId,
+            );
           }
-        }
-        const current = yield* requireTaskInRoom(input.roomId, input.taskId);
-        if (input.ownerMemberId !== undefined && input.ownerMemberId !== null) {
-          yield* requireMemberInRoom(input.roomId, input.ownerMemberId, "ownerMemberId");
         }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = formatIsoFromMs(nowMs);
         const eventId = RoomEventId.make(yield* makeId("revt"));
-        const reduced = applyTaskUpdate({ current, params: input, eventId, nowIso });
+        const reduced = applyTaskUpdate({
+          current,
+          params: input,
+          actor: resolvedActor,
+          nowMs,
+          eventId,
+          nowIso,
+        });
         if (!reduced.ok) {
           return yield* reduced.error;
         }
+        const canceledDecisionIds = ROOM_TERMINAL_TASK_STATUSES.has(reduced.task.status)
+          ? yield* cancelOpenDecisionsForTask(sql, input.roomId, current.taskId, nowIso)
+          : [];
         const seq = yield* allocateNextSeq(input.roomId);
-        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
         const event: RoomTaskEvent = {
           eventId,
           roomId: input.roomId,
@@ -434,15 +557,19 @@ const make = Effect.gen(function* () {
           kind: "task.updated",
           actor: resolvedActor,
           payload: {
+            requestFingerprint,
             previousVersion: current.version,
             nextVersion: reduced.task.version,
             changedFields: [...reduced.changedFields],
+            ...(canceledDecisionIds.length === 0
+              ? {}
+              : { canceledDecisionIds: [...canceledDecisionIds] }),
             task: reduced.task,
           },
           idempotencyKey: input.idempotencyKey ?? null,
           createdAt: nowIso,
         };
-        yield* saveTask(sql, reduced.task);
+        yield* saveTask(sql, reduced.task, current.version);
         yield* insertRoomEvent(sql, event);
         return { task: reduced.task, event, replayed: false } satisfies RoomTaskMutationResult;
       }),
@@ -457,6 +584,25 @@ const make = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         const room = yield* requireRoomWritable(input.roomId);
+        yield* requireMemberInRoom(input.roomId, input.memberId, "memberId");
+        const current = yield* requireTaskInRoom(input.roomId, input.taskId);
+        const leaseCheck = validateLeaseSeconds(input.leaseSeconds);
+        if (!leaseCheck.ok) {
+          return yield* leaseCheck.error;
+        }
+        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
+        const requestFingerprint = computeRequestFingerprint({
+          op: "task.claimed",
+          roomId: input.roomId,
+          actor: resolvedActor,
+          payload: {
+            taskId: input.taskId,
+            expectedVersion: input.expectedVersion,
+            memberId: input.memberId,
+            leaseSeconds: leaseCheck.value,
+            takeOwnership: input.takeOwnership !== false,
+          },
+        });
         if (input.idempotencyKey !== undefined) {
           const existing = yield* findEventByIdempotencyKey(
             sql,
@@ -464,11 +610,14 @@ const make = Effect.gen(function* () {
             input.idempotencyKey,
           );
           if (existing !== null) {
-            return yield* replayTaskResult(existing, "task.claimed", input.taskId);
+            return yield* replayTaskResult(
+              existing,
+              "task.claimed",
+              requestFingerprint,
+              input.taskId,
+            );
           }
         }
-        yield* requireMemberInRoom(input.roomId, input.memberId, "memberId");
-        const current = yield* requireTaskInRoom(input.roomId, input.taskId);
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = formatIsoFromMs(nowMs);
         const eventId = RoomEventId.make(yield* makeId("revt"));
@@ -477,7 +626,6 @@ const make = Effect.gen(function* () {
           return yield* reduced.error;
         }
         const seq = yield* allocateNextSeq(input.roomId);
-        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
         const { transition } = reduced;
         const event: RoomTaskEvent = {
           eventId,
@@ -487,6 +635,7 @@ const make = Effect.gen(function* () {
           kind: "task.claimed",
           actor: resolvedActor,
           payload: {
+            requestFingerprint,
             memberId: input.memberId,
             leaseSeconds: transition.leaseSeconds,
             leaseExpiresAt: transition.task.leaseExpiresAt,
@@ -499,7 +648,7 @@ const make = Effect.gen(function* () {
           idempotencyKey: input.idempotencyKey ?? null,
           createdAt: nowIso,
         };
-        yield* saveTask(sql, transition.task);
+        yield* saveTask(sql, transition.task, current.version);
         yield* insertRoomEvent(sql, event);
         return { task: transition.task, event, replayed: false } satisfies RoomTaskMutationResult;
       }),
@@ -535,16 +684,6 @@ const make = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         const room = yield* requireRoomWritable(input.roomId);
-        if (input.idempotencyKey !== undefined) {
-          const existing = yield* findEventByIdempotencyKey(
-            sql,
-            input.roomId,
-            input.idempotencyKey,
-          );
-          if (existing !== null) {
-            return yield* replayDecisionResult(existing, "decision.created");
-          }
-        }
         const validated = validateDecisionOptions(input.options, input.recommendedIndex);
         if (!validated.ok) {
           return yield* validated.error;
@@ -552,15 +691,42 @@ const make = Effect.gen(function* () {
         if (input.askerMemberId !== undefined && input.askerMemberId !== null) {
           yield* requireMemberInRoom(input.roomId, input.askerMemberId, "askerMemberId");
         }
+        const existingTask =
+          input.taskId !== undefined && input.taskId !== null
+            ? yield* requireTaskInRoom(input.roomId, input.taskId)
+            : null;
+        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
+        const requestFingerprint = computeRequestFingerprint({
+          op: "decision.created",
+          roomId: input.roomId,
+          actor: resolvedActor,
+          payload: {
+            taskId: input.taskId ?? null,
+            askerMemberId: input.askerMemberId ?? null,
+            question: input.question,
+            options: validated.options,
+            recommendedIndex: validated.recommendedIndex,
+          },
+        });
+        if (input.idempotencyKey !== undefined) {
+          const existing = yield* findEventByIdempotencyKey(
+            sql,
+            input.roomId,
+            input.idempotencyKey,
+          );
+          if (existing !== null) {
+            return yield* replayDecisionResult(existing, "decision.created", requestFingerprint);
+          }
+        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = formatIsoFromMs(nowMs);
         const decisionId = RoomDecisionId.make(yield* makeId("rdec"));
         const eventId = RoomEventId.make(yield* makeId("revt"));
 
         let updatedTask: RoomTask | null = null;
+        let taskChanged = false;
         let taskTransition: { readonly from: string; readonly to: string } | null = null;
-        if (input.taskId !== undefined && input.taskId !== null) {
-          const existingTask = yield* requireTaskInRoom(input.roomId, input.taskId);
+        if (existingTask !== null) {
           const taskResult = applyDecisionCreateToTask({
             current: existingTask,
             eventId,
@@ -570,7 +736,10 @@ const make = Effect.gen(function* () {
             return yield* taskResult.error;
           }
           updatedTask = taskResult.task;
-          taskTransition = { from: taskResult.previousStatus, to: updatedTask.status };
+          taskChanged = taskResult.changed;
+          if (taskChanged) {
+            taskTransition = { from: taskResult.previousStatus, to: updatedTask.status };
+          }
         }
 
         const seq = yield* allocateNextSeq(input.roomId);
@@ -590,7 +759,6 @@ const make = Effect.gen(function* () {
           createdAt: nowIso,
           updatedAt: nowIso,
         };
-        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
         const event: RoomTaskEvent = {
           eventId,
           roomId: input.roomId,
@@ -599,6 +767,7 @@ const make = Effect.gen(function* () {
           kind: "decision.created",
           actor: resolvedActor,
           payload: {
+            requestFingerprint,
             decision,
             task: updatedTask,
             ...(taskTransition === null ? {} : { taskStatusTransition: taskTransition }),
@@ -606,8 +775,8 @@ const make = Effect.gen(function* () {
           idempotencyKey: input.idempotencyKey ?? null,
           createdAt: nowIso,
         };
-        if (updatedTask !== null) {
-          yield* saveTask(sql, updatedTask);
+        if (updatedTask !== null && taskChanged && existingTask !== null) {
+          yield* saveTask(sql, updatedTask, existingTask.version);
         }
         yield* insertDecision(sql, decision);
         yield* insertRoomEvent(sql, event);
@@ -629,6 +798,26 @@ const make = Effect.gen(function* () {
       input.roomId,
       Effect.gen(function* () {
         const room = yield* requireRoomWritable(input.roomId);
+        const existingDecision = yield* requireDecisionInRoom(input.roomId, input.decisionId);
+        const validated = validateDecisionAnswer(
+          existingDecision,
+          input.answerText,
+          input.selectedOptionIndex,
+        );
+        if (!validated.ok) {
+          return yield* validated.error;
+        }
+        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
+        const requestFingerprint = computeRequestFingerprint({
+          op: "decision.answered",
+          roomId: input.roomId,
+          actor: resolvedActor,
+          payload: {
+            decisionId: input.decisionId,
+            answerText: validated.answerText,
+            selectedOptionIndex: validated.selectedOptionIndex,
+          },
+        });
         if (input.idempotencyKey !== undefined) {
           const existing = yield* findEventByIdempotencyKey(
             sql,
@@ -636,10 +825,14 @@ const make = Effect.gen(function* () {
             input.idempotencyKey,
           );
           if (existing !== null) {
-            return yield* replayDecisionResult(existing, "decision.answered", input.decisionId);
+            return yield* replayDecisionResult(
+              existing,
+              "decision.answered",
+              requestFingerprint,
+              input.decisionId,
+            );
           }
         }
-        const existingDecision = yield* requireDecisionInRoom(input.roomId, input.decisionId);
         if (existingDecision.status !== "open") {
           return yield* ledgerError(
             "DECISION_ALREADY_CLOSED",
@@ -650,18 +843,9 @@ const make = Effect.gen(function* () {
             },
           );
         }
-        const validated = validateDecisionAnswer(
-          existingDecision,
-          input.answerText,
-          input.selectedOptionIndex,
-        );
-        if (!validated.ok) {
-          return yield* validated.error;
-        }
         const nowMs = yield* Clock.currentTimeMillis;
         const nowIso = formatIsoFromMs(nowMs);
         const eventId = RoomEventId.make(yield* makeId("revt"));
-        const resolvedActor = actor ?? defaultHumanActor(room.human_name);
         const answeredDecision = applyDecisionAnswer({
           decision: existingDecision,
           answerText: validated.answerText,
@@ -671,16 +855,25 @@ const make = Effect.gen(function* () {
         });
 
         let updatedTask: RoomTask | null = null;
+        let previousTaskVersion: number | null = null;
         let resumedTask = false;
         if (answeredDecision.taskId !== null) {
           const linkedTask = yield* readTaskById(sql, answeredDecision.taskId);
           if (linkedTask !== null && linkedTask.roomId === input.roomId) {
+            const hasOtherOpen = yield* hasOtherOpenDecisionsForTask(
+              sql,
+              input.roomId,
+              answeredDecision.taskId,
+              answeredDecision.decisionId,
+            );
             const taskTransition = applyDecisionAnswerToTask({
               current: linkedTask,
               eventId,
               nowIso,
+              hasOtherOpenDecisions: hasOtherOpen,
             });
             updatedTask = taskTransition.task;
+            previousTaskVersion = linkedTask.version;
             resumedTask = taskTransition.transitionedToWorking;
           }
         }
@@ -694,6 +887,7 @@ const make = Effect.gen(function* () {
           kind: "decision.answered",
           actor: resolvedActor,
           payload: {
+            requestFingerprint,
             decision: answeredDecision,
             task: updatedTask,
             ...(resumedTask
@@ -703,8 +897,8 @@ const make = Effect.gen(function* () {
           idempotencyKey: input.idempotencyKey ?? null,
           createdAt: nowIso,
         };
-        if (updatedTask !== null && resumedTask) {
-          yield* saveTask(sql, updatedTask);
+        if (updatedTask !== null && resumedTask && previousTaskVersion !== null) {
+          yield* saveTask(sql, updatedTask, previousTaskVersion);
         }
         yield* saveDecision(sql, answeredDecision);
         yield* insertRoomEvent(sql, event);

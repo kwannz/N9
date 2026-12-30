@@ -1,6 +1,6 @@
-// 职责：房间任务账本与 Needs-you 决策卡的纯状态机、CAS 校验、租约判定与参数校验函数。
+// 职责：房间任务账本与 Needs-you 决策卡的纯状态机、CAS 校验、租约判定、规范化请求指纹与参数校验函数。
 // 边界：纯函数，不访问数据库、时钟或锁；调用方传入当前状态、请求参数与时间戳。
-// 不变量：冲突与参数错误均返回带 howToFix 的 RoomTaskLedgerError；租约未过期时禁止他人覆盖。
+// 不变量：冲突与参数错误均返回带 howToFix 的 RoomTaskLedgerError；租约未过期时禁止非持租 Bot 覆盖或强制释放。
 import * as DateTime from "effect/DateTime";
 import {
   IsoDateTime,
@@ -8,6 +8,7 @@ import {
   PositiveInt,
   ROOM_TERMINAL_TASK_STATUSES,
   RoomTaskLedgerError,
+  canonicalJsonDigest,
   type RoomDecision,
   type RoomEventId,
   type RoomLedgerActor,
@@ -44,7 +45,48 @@ export const ledgerError = (
     ...(extra?.leaseExpiresAt === undefined ? {} : { leaseExpiresAt: extra.leaseExpiresAt }),
   });
 
-const validateLeaseSeconds = (
+const canonicalActorIdentity = (actor: RoomLedgerActor) => {
+  switch (actor.kind) {
+    case "bot":
+      return {
+        kind: "bot",
+        memberId: actor.memberId,
+        instanceId: actor.instanceId ?? null,
+        name: actor.name,
+      } as const;
+    case "human":
+      return {
+        kind: "human",
+        memberId: actor.memberId ?? null,
+        name: actor.name,
+      } as const;
+    case "system":
+      return {
+        kind: "system",
+        name: actor.name,
+      } as const;
+  }
+};
+
+export const computeRequestFingerprint = (input: {
+  readonly op:
+    | "task.created"
+    | "task.updated"
+    | "task.claimed"
+    | "decision.created"
+    | "decision.answered";
+  readonly roomId: string;
+  readonly actor: RoomLedgerActor;
+  readonly payload: Readonly<Record<string, unknown>>;
+}): string =>
+  canonicalJsonDigest({
+    op: input.op,
+    roomId: input.roomId,
+    actor: canonicalActorIdentity(input.actor),
+    payload: input.payload,
+  });
+
+export const validateLeaseSeconds = (
   leaseSeconds: number | undefined,
 ):
   | { readonly ok: true; readonly value: number }
@@ -63,6 +105,22 @@ const validateLeaseSeconds = (
     };
   }
   return { ok: true, value };
+};
+
+export const collectTaskUpdateChangedFields = (
+  params: RoomTaskUpdateInput,
+): ReadonlyArray<string> => {
+  const changedFields: Array<string> = [];
+  if (params.title !== undefined) changedFields.push("title");
+  if (params.doneMeans !== undefined) changedFields.push("doneMeans");
+  if (params.description !== undefined) changedFields.push("description");
+  if (params.ownerMemberId !== undefined) changedFields.push("ownerMemberId");
+  if (params.status !== undefined) changedFields.push("status");
+  if (params.blockerReason !== undefined) changedFields.push("blockerReason");
+  if (params.deliverableSummary !== undefined) changedFields.push("deliverableSummary");
+  if (params.deliverableRefs !== undefined) changedFields.push("deliverableRefs");
+  if (params.releaseLease === true) changedFields.push("releaseLease");
+  return changedFields;
 };
 
 export const validateDecisionOptions = (
@@ -206,12 +264,25 @@ export const buildCreatedTask = (input: {
 export const applyTaskUpdate = (input: {
   readonly current: RoomTask;
   readonly params: RoomTaskUpdateInput;
+  readonly actor: RoomLedgerActor;
+  readonly nowMs: number;
   readonly eventId: RoomEventId;
   readonly nowIso: IsoDateTime;
 }):
   | { readonly ok: true; readonly task: RoomTask; readonly changedFields: ReadonlyArray<string> }
   | { readonly ok: false; readonly error: RoomTaskLedgerError } => {
-  const { current, params, eventId, nowIso } = input;
+  const { current, params, actor, nowMs, eventId, nowIso } = input;
+  const changedFields = collectTaskUpdateChangedFields(params);
+  if (changedFields.length === 0) {
+    return {
+      ok: false,
+      error: ledgerError("INVALID_REQUEST", "No fields were provided to update on the task.", {
+        howToFix:
+          "Specify at least one field to change (such as status, title, doneMeans, ownerMemberId, blockerReason, deliverableSummary, deliverableRefs, or releaseLease).",
+      }),
+    };
+  }
+
   if (current.version !== params.expectedVersion) {
     return {
       ok: false,
@@ -226,25 +297,34 @@ export const applyTaskUpdate = (input: {
     };
   }
 
-  const changedFields: Array<string> = [];
-  if (params.title !== undefined) changedFields.push("title");
-  if (params.doneMeans !== undefined) changedFields.push("doneMeans");
-  if (params.description !== undefined) changedFields.push("description");
-  if (params.ownerMemberId !== undefined) changedFields.push("ownerMemberId");
-  if (params.status !== undefined) changedFields.push("status");
-  if (params.blockerReason !== undefined) changedFields.push("blockerReason");
-  if (params.deliverableSummary !== undefined) changedFields.push("deliverableSummary");
-  if (params.deliverableRefs !== undefined) changedFields.push("deliverableRefs");
-  if (params.releaseLease === true) changedFields.push("releaseLease");
-
-  if (changedFields.length === 0) {
-    return {
-      ok: false,
-      error: ledgerError("INVALID_REQUEST", "No fields were provided to update on the task.", {
-        howToFix:
-          "Specify at least one field to change (such as status, title, doneMeans, ownerMemberId, blockerReason, deliverableSummary, deliverableRefs, or releaseLease).",
-      }),
-    };
+  // Non-holding bots cannot steal/override status, owner, or release another member's active lease.
+  if (actor.kind === "bot") {
+    const existingExpiryMs =
+      current.leaseExpiresAt === null ? null : Date.parse(current.leaseExpiresAt);
+    const hasActiveOtherLease =
+      current.leaseOwner !== null &&
+      existingExpiryMs !== null &&
+      existingExpiryMs > nowMs &&
+      current.leaseOwner !== actor.memberId;
+    if (
+      hasActiveOtherLease &&
+      (params.releaseLease === true ||
+        params.ownerMemberId !== undefined ||
+        params.status !== undefined)
+    ) {
+      return {
+        ok: false,
+        error: ledgerError(
+          "LEASE_HELD",
+          `Task ${current.taskId} has an active lease held by ${current.leaseOwner} until ${current.leaseExpiresAt}.`,
+          {
+            leaseOwner: current.leaseOwner!,
+            leaseExpiresAt: current.leaseExpiresAt!,
+            howToFix: `Wait until ${current.leaseExpiresAt} for the lease to expire, ask ${current.leaseOwner} to release/update it, or ask the room owner to override.`,
+          },
+        ),
+      };
+    }
   }
 
   const nextStatus: RoomTaskStatus = params.status ?? current.status;
@@ -388,7 +468,12 @@ export const applyDecisionCreateToTask = (input: {
   readonly eventId: RoomEventId;
   readonly nowIso: IsoDateTime;
 }):
-  | { readonly ok: true; readonly task: RoomTask; readonly previousStatus: RoomTaskStatus }
+  | {
+      readonly ok: true;
+      readonly task: RoomTask;
+      readonly previousStatus: RoomTaskStatus;
+      readonly changed: boolean;
+    }
   | { readonly ok: false; readonly error: RoomTaskLedgerError } => {
   const { current, eventId, nowIso } = input;
   if (ROOM_TERMINAL_TASK_STATUSES.has(current.status)) {
@@ -403,9 +488,18 @@ export const applyDecisionCreateToTask = (input: {
       ),
     };
   }
+  if (current.status === "waiting_owner") {
+    return {
+      ok: true,
+      previousStatus: "waiting_owner",
+      task: current,
+      changed: false,
+    };
+  }
   return {
     ok: true,
     previousStatus: current.status,
+    changed: true,
     task: {
       ...current,
       status: "waiting_owner",
@@ -436,8 +530,9 @@ export const applyDecisionAnswerToTask = (input: {
   readonly current: RoomTask;
   readonly eventId: RoomEventId;
   readonly nowIso: IsoDateTime;
+  readonly hasOtherOpenDecisions: boolean;
 }): { readonly task: RoomTask; readonly transitionedToWorking: boolean } => {
-  if (input.current.status !== "waiting_owner") {
+  if (input.current.status !== "waiting_owner" || input.hasOtherOpenDecisions) {
     return { task: input.current, transitionedToWorking: false };
   }
   return {

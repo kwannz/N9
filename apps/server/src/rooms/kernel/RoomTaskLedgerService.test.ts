@@ -30,6 +30,7 @@ import { runMigrations } from "../../persistence/Migrations.ts";
 import * as RoomAccessPolicy from "../access/RoomAccessPolicy.ts";
 import * as RoomService from "../RoomService.ts";
 import * as RoomWriteLock from "../RoomWriteLock.ts";
+import { saveTask } from "./roomTaskLedgerStore.ts";
 import * as RoomTaskLedgerService from "./RoomTaskLedgerService.ts";
 
 const NOW = "2026-12-29T12:00:00.000Z";
@@ -329,17 +330,44 @@ describe("RoomTaskLedgerService", () => {
         assert.strictEqual(conflict.currentVersion, 2);
         assert.include(conflict.howToFix ?? "", "expectedVersion=2");
 
-        // Replaying idem-update-1 with expectedVersion=1 STILL replays cleanly even though version is now 2.
+        // Replaying idem-update-1 with the exact original payload STILL replays cleanly even though version is now 2.
         const replayedUpdate = yield* ledger.updateTask({
           roomId: room.roomId,
           taskId: firstCreate.task.taskId,
           expectedVersion: PositiveInt.make(1),
           status: "working",
+          deliverableSummary: "Initial reducer committed",
           idempotencyKey: TrimmedNonEmptyString.make("idem-update-1"),
         });
         assert.isTrue(replayedUpdate.replayed);
         assert.strictEqual(replayedUpdate.task.version, 2);
         assert.strictEqual(replayedUpdate.event.seq, 2);
+
+        // P1-4: reusing idem-update-1 with a modified payload is rejected with INVALID_REQUEST + howToFix.
+        const mutatedReplay = yield* ledger
+          .updateTask({
+            roomId: room.roomId,
+            taskId: firstCreate.task.taskId,
+            expectedVersion: PositiveInt.make(1),
+            status: "done",
+            deliverableSummary: "Tampered payload",
+            idempotencyKey: TrimmedNonEmptyString.make("idem-update-1"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(mutatedReplay.code, "INVALID_REQUEST");
+        assert.isDefined(mutatedReplay.howToFix);
+
+        // P1-4: reusing idem-create-1 with a different title is also rejected.
+        const mutatedCreateReplay = yield* ledger
+          .createTask({
+            roomId: room.roomId,
+            title: TrimmedNonEmptyString.make("Different title"),
+            doneMeans: TrimmedNonEmptyString.make("All tests green"),
+            idempotencyKey: TrimmedNonEmptyString.make("idem-create-1"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(mutatedCreateReplay.code, "INVALID_REQUEST");
+        assert.isDefined(mutatedCreateReplay.howToFix);
 
         // Reusing an existing idempotency key for a different operation fails cleanly.
         const wrongKind = yield* ledger
@@ -485,15 +513,40 @@ describe("RoomTaskLedgerService", () => {
         assert.strictEqual(answered.task?.status, "working");
         assert.strictEqual(answered.task?.version, 3);
 
-        // Replaying with the same idempotencyKey returns original answer cleanly.
+        // Replaying with the exact original payload returns the original answer cleanly.
         const replayedAnswer = yield* ledger.answerDecision({
           roomId: room.roomId,
           decisionId: decisionRes.decision.decisionId,
           selectedOptionIndex: NonNegativeInt.make(0),
+          answerText: "Yes, enforce expectedVersion on every mutation.",
           idempotencyKey: TrimmedNonEmptyString.make("dec-ans-1"),
         });
         assert.isTrue(replayedAnswer.replayed);
         assert.strictEqual(replayedAnswer.event.eventId, answered.event.eventId);
+
+        // P1-4: answering with different payload or out-of-range option reusing dec-ans-1 is rejected.
+        const tamperedAnswer = yield* ledger
+          .answerDecision({
+            roomId: room.roomId,
+            decisionId: decisionRes.decision.decisionId,
+            selectedOptionIndex: NonNegativeInt.make(1),
+            answerText: "Different answer",
+            idempotencyKey: TrimmedNonEmptyString.make("dec-ans-1"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(tamperedAnswer.code, "INVALID_REQUEST");
+        assert.isDefined(tamperedAnswer.howToFix);
+
+        const invalidOptionReplay = yield* ledger
+          .answerDecision({
+            roomId: room.roomId,
+            decisionId: decisionRes.decision.decisionId,
+            selectedOptionIndex: NonNegativeInt.make(99),
+            idempotencyKey: TrimmedNonEmptyString.make("dec-ans-1"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(invalidOptionReplay.code, "INVALID_REQUEST");
+        assert.isDefined(invalidOptionReplay.howToFix);
 
         // Answering again without the same idempotencyKey fails with DECISION_ALREADY_CLOSED.
         const doubleAnswer = yield* ledger
@@ -865,6 +918,321 @@ describe("RoomTaskLedgerService", () => {
           groupRoom.memberB,
         );
         assert.isTrue(tombstonedCall.isError);
+
+        // P2-2: eventsLimit > 500 is rejected via MCP with structured howToFix.
+        const overLimit = yield* callTool(
+          "n9_room_task_list",
+          { includeEvents: true, eventsLimit: 501 },
+          groupRoom.threadA,
+          groupRoom.roomId,
+          groupRoom.memberA,
+        );
+        assert.isTrue(overLimit.isError);
+        const overLimitBody = parseMcpJson(overLimit);
+        assert.strictEqual(overLimitBody.code, "INVALID_REQUEST");
+        assert.isString(overLimitBody.howToFix);
       }).pipe(Effect.provide(makeMcpHarnessLayer())),
+  );
+
+  it.effect(
+    "keeps task in waiting_owner until all open decisions are answered and auto-cancels open decisions on terminal task status (P1-3, P2-3)",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const room = yield* seedRoomWithMembers({
+          roomId: "room:multi-dec",
+          orchestrationMode: "router",
+          prefix: "mdec",
+        });
+        const ledger = yield* RoomTaskLedgerService.RoomTaskLedgerService;
+
+        const created = yield* ledger.createTask({
+          roomId: room.roomId,
+          title: TrimmedNonEmptyString.make("Multi-decision task"),
+          doneMeans: TrimmedNonEmptyString.make("Both questions resolved"),
+          status: "working",
+          ownerMemberId: room.memberA,
+        });
+        assert.strictEqual(created.task.version, 1);
+
+        // First decision moves task working -> waiting_owner and bumps version 1 -> 2.
+        const dec1 = yield* ledger.createDecision({
+          roomId: room.roomId,
+          taskId: created.task.taskId,
+          askerMemberId: room.memberA,
+          question: TrimmedNonEmptyString.make("Question 1?"),
+          options: [TrimmedNonEmptyString.make("A"), TrimmedNonEmptyString.make("B")],
+          recommendedIndex: NonNegativeInt.make(0),
+        });
+        assert.strictEqual(dec1.task?.status, "waiting_owner");
+        assert.strictEqual(dec1.task?.version, 2);
+
+        // P2-3: second decision on already waiting_owner task does NOT bump version needlessly.
+        const dec2 = yield* ledger.createDecision({
+          roomId: room.roomId,
+          taskId: created.task.taskId,
+          askerMemberId: room.memberA,
+          question: TrimmedNonEmptyString.make("Question 2?"),
+          options: [TrimmedNonEmptyString.make("X"), TrimmedNonEmptyString.make("Y")],
+        });
+        assert.strictEqual(dec2.task?.status, "waiting_owner");
+        assert.strictEqual(dec2.task?.version, 2);
+
+        // P1-3: answering dec1 while dec2 is still open MUST keep task in waiting_owner.
+        const ans1 = yield* ledger.answerDecision({
+          roomId: room.roomId,
+          decisionId: dec1.decision.decisionId,
+          selectedOptionIndex: NonNegativeInt.make(0),
+        });
+        assert.strictEqual(ans1.decision.status, "answered");
+        assert.strictEqual(ans1.task?.status, "waiting_owner");
+        assert.strictEqual(ans1.task?.version, 2);
+
+        // Answering the final open decision dec2 transitions task waiting_owner -> working.
+        const ans2 = yield* ledger.answerDecision({
+          roomId: room.roomId,
+          decisionId: dec2.decision.decisionId,
+          selectedOptionIndex: NonNegativeInt.make(1),
+        });
+        assert.strictEqual(ans2.decision.status, "answered");
+        assert.strictEqual(ans2.task?.status, "working");
+        assert.strictEqual(ans2.task?.version, 3);
+
+        // P2-3: creating another open decision then moving the task to terminal auto-cancels it.
+        const dec3 = yield* ledger.createDecision({
+          roomId: room.roomId,
+          taskId: created.task.taskId,
+          askerMemberId: room.memberA,
+          question: TrimmedNonEmptyString.make("Question 3 before cancel?"),
+        });
+        assert.strictEqual(dec3.task?.status, "waiting_owner");
+        assert.strictEqual(dec3.task?.version, 4);
+
+        const canceledTask = yield* ledger.updateTask({
+          roomId: room.roomId,
+          taskId: created.task.taskId,
+          expectedVersion: PositiveInt.make(4),
+          status: "canceled",
+        });
+        assert.strictEqual(canceledTask.task.status, "canceled");
+        assert.deepStrictEqual(canceledTask.event.payload.canceledDecisionIds, [
+          dec3.decision.decisionId,
+        ]);
+
+        const dec3After = yield* ledger.listDecisions({
+          roomId: room.roomId,
+          taskId: created.task.taskId,
+          statuses: ["canceled"],
+        });
+        assert.strictEqual(dec3After.decisions.length, 1);
+        assert.strictEqual(dec3After.decisions[0]?.decisionId, dec3.decision.decisionId);
+
+        const answerCanceled = yield* ledger
+          .answerDecision({
+            roomId: room.roomId,
+            decisionId: dec3.decision.decisionId,
+            answerText: "Too late",
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(answerCanceled.code, "DECISION_ALREADY_CLOSED");
+      }).pipe(Effect.provide(makeLedgerLayer())),
+  );
+
+  it.effect(
+    "rejects cross-member/cross-room idempotency reuse, enforces bot lease protection on updateTask, bounds eventsLimit, allows historical removed member filter, and checks SQL version CAS (P1-4, P2-1, P2-2, P3-2, P3-3)",
+    () =>
+      Effect.gen(function* () {
+        yield* runMigrations();
+        const sql = yield* SqlClient.SqlClient;
+        const roomA = yield* seedRoomWithMembers({
+          roomId: "room:hardening-a",
+          orchestrationMode: "router",
+          prefix: "hrda",
+        });
+        const roomB = yield* seedRoomWithMembers({
+          roomId: "room:hardening-b",
+          orchestrationMode: "router",
+          prefix: "hrdb",
+        });
+        const ledger = yield* RoomTaskLedgerService.RoomTaskLedgerService;
+
+        const botActorA = {
+          kind: "bot" as const,
+          memberId: roomA.memberA,
+          instanceId: RoomMemberInstanceId.make(roomA.memberA),
+          name: TrimmedNonEmptyString.make("Alpha-hrda"),
+        };
+        const botActorB = {
+          kind: "bot" as const,
+          memberId: roomA.memberB,
+          instanceId: RoomMemberInstanceId.make(roomA.memberB),
+          name: TrimmedNonEmptyString.make("Beta-hrda"),
+        };
+
+        const task = yield* ledger.createTask(
+          {
+            roomId: roomA.roomId,
+            title: TrimmedNonEmptyString.make("Leased task"),
+            doneMeans: TrimmedNonEmptyString.make("Protected"),
+          },
+          botActorA,
+        );
+
+        // Member A claims with idempotencyKey.
+        const claimA = yield* ledger.claimTask(
+          {
+            roomId: roomA.roomId,
+            taskId: task.task.taskId,
+            expectedVersion: PositiveInt.make(1),
+            memberId: roomA.memberA,
+            leaseSeconds: 300,
+            idempotencyKey: TrimmedNonEmptyString.make("claim-k1"),
+          },
+          botActorA,
+        );
+        assert.isFalse(claimA.replayed);
+
+        // Exact retry by Member A replays cleanly.
+        const claimAReplay = yield* ledger.claimTask(
+          {
+            roomId: roomA.roomId,
+            taskId: task.task.taskId,
+            expectedVersion: PositiveInt.make(1),
+            memberId: roomA.memberA,
+            leaseSeconds: 300,
+            idempotencyKey: TrimmedNonEmptyString.make("claim-k1"),
+          },
+          botActorA,
+        );
+        assert.isTrue(claimAReplay.replayed);
+
+        // P1-4: Member B reusing claim-k1 is rejected with INVALID_REQUEST + howToFix (not dirty replay).
+        const crossMemberReplay = yield* ledger
+          .claimTask(
+            {
+              roomId: roomA.roomId,
+              taskId: task.task.taskId,
+              expectedVersion: PositiveInt.make(1),
+              memberId: roomA.memberB,
+              leaseSeconds: 300,
+              idempotencyKey: TrimmedNonEmptyString.make("claim-k1"),
+            },
+            botActorB,
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(crossMemberReplay.code, "INVALID_REQUEST");
+        assert.isDefined(crossMemberReplay.howToFix);
+
+        // P1-4: foreign member from Room B reusing claim-k1 is rejected with FORBIDDEN BEFORE replay.
+        const foreignMemberReplay = yield* ledger
+          .claimTask({
+            roomId: roomA.roomId,
+            taskId: task.task.taskId,
+            expectedVersion: PositiveInt.make(1),
+            memberId: roomB.memberA,
+            leaseSeconds: 300,
+            idempotencyKey: TrimmedNonEmptyString.make("claim-k1"),
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(foreignMemberReplay.code, "FORBIDDEN");
+
+        // P1-4: createDecision with different payload/task reusing idempotencyKey is rejected.
+        const decFirst = yield* ledger.createDecision(
+          {
+            roomId: roomA.roomId,
+            taskId: task.task.taskId,
+            askerMemberId: roomA.memberA,
+            question: TrimmedNonEmptyString.make("Original question?"),
+            idempotencyKey: TrimmedNonEmptyString.make("dec-k1"),
+          },
+          botActorA,
+        );
+        assert.isFalse(decFirst.replayed);
+        const decTampered = yield* ledger
+          .createDecision(
+            {
+              roomId: roomA.roomId,
+              taskId: null,
+              askerMemberId: roomA.memberA,
+              question: TrimmedNonEmptyString.make("Different question?"),
+              idempotencyKey: TrimmedNonEmptyString.make("dec-k1"),
+            },
+            botActorA,
+          )
+          .pipe(Effect.flip);
+        assert.strictEqual(decTampered.code, "INVALID_REQUEST");
+        assert.isDefined(decTampered.howToFix);
+
+        // P2-1: Bot B cannot releaseLease, hijack owner, or change status while Bot A holds active lease.
+        for (const forbiddenPatch of [
+          { releaseLease: true },
+          { status: "canceled" as const },
+          { ownerMemberId: roomA.memberB },
+        ]) {
+          const leaseDenied = yield* ledger
+            .updateTask(
+              {
+                roomId: roomA.roomId,
+                taskId: task.task.taskId,
+                expectedVersion: PositiveInt.make(3),
+                ...forbiddenPatch,
+              },
+              botActorB,
+            )
+            .pipe(Effect.flip);
+          assert.strictEqual(leaseDenied.code, "LEASE_HELD");
+          assert.strictEqual(leaseDenied.leaseOwner, roomA.memberA);
+          assert.isDefined(leaseDenied.howToFix);
+        }
+
+        // P2-1: Human owner can override an active bot lease.
+        const humanOverride = yield* ledger.updateTask({
+          roomId: roomA.roomId,
+          taskId: task.task.taskId,
+          expectedVersion: PositiveInt.make(3),
+          deliverableSummary: "Owner stepped in",
+          releaseLease: true,
+        });
+        assert.strictEqual(humanOverride.task.leaseOwner, null);
+        assert.strictEqual(humanOverride.task.version, 4);
+
+        // P2-2: eventsLimit > 500 fails with INVALID_REQUEST + howToFix.
+        const badLimit = yield* ledger
+          .listTasks({
+            roomId: roomA.roomId,
+            includeEvents: true,
+            eventsLimit: 501,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(badLimit.code, "INVALID_REQUEST");
+        assert.isDefined(badLimit.howToFix);
+
+        // P3-2: removing Member A still lets listTasks filter historical tasks owned by Member A,
+        // while rejecting Room B's foreign member.
+        yield* sql`
+          UPDATE room_member_instances
+          SET status = 'removed', removed_at = ${NOW}
+          WHERE instance_id = ${roomA.memberA}
+        `;
+        const historicalList = yield* ledger.listTasks({
+          roomId: roomA.roomId,
+          ownerMemberId: roomA.memberA,
+        });
+        assert.strictEqual(historicalList.tasks.length, 1);
+        assert.strictEqual(historicalList.tasks[0]?.taskId, task.task.taskId);
+
+        const foreignFilter = yield* ledger
+          .listTasks({
+            roomId: roomA.roomId,
+            ownerMemberId: roomB.memberA,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(foreignFilter.code, "FORBIDDEN");
+
+        // P3-3: SQL-level saveTask CAS rejects stale expectedVersion directly.
+        const sqlCasConflict = yield* saveTask(sql, humanOverride.task, 1).pipe(Effect.flip);
+        assert.strictEqual(sqlCasConflict.code, "VERSION_CONFLICT");
+        assert.strictEqual(sqlCasConflict.currentVersion, 4);
+      }).pipe(Effect.provide(makeLedgerLayer())),
   );
 });

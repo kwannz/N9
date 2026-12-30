@@ -177,12 +177,19 @@ export const ROOM_TASK_LEDGER_WS_METHODS = {
   roomsDecisionsAnswer: "rooms.decisions.answer",
 } as const;
 
+export const ROOM_TASK_EVENTS_MAX_LIMIT = 500;
+
 export const RoomTaskListInput = Schema.Struct({
   roomId: RoomId,
   statuses: Schema.optional(Schema.Array(RoomTaskStatus)),
   ownerMemberId: Schema.optional(RoomMemberId),
   includeEvents: Schema.optional(Schema.Boolean),
-  eventsLimit: Schema.optional(PositiveInt),
+  eventsLimit: Schema.optional(
+    Schema.Int.check(
+      Schema.isGreaterThanOrEqualTo(1),
+      Schema.isLessThanOrEqualTo(ROOM_TASK_EVENTS_MAX_LIMIT),
+    ),
+  ),
 });
 export type RoomTaskListInput = typeof RoomTaskListInput.Type;
 

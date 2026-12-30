@@ -1,11 +1,12 @@
 // 职责：封装 room_events、room_tasks、room_decisions 的 SQLite 读写、编解码与房间/成员归属校验查询。
 // 边界：只依赖 SqlClient 与共享契约，不持有写锁或事务边界（由 RoomTaskLedgerService 统一编排）。
-// 不变量：所有行解码均经过 Schema 校验；房间/成员/任务/决策归属严格按 room_id 隔离。
+// 不变量：所有行解码均经过 Schema 校验；saveTask 在 SQL 层二次校验 version；房间/成员/任务/决策归属严格按 room_id 隔离。
 import {
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
   ROOM_ACTIVE_TASK_STATUSES,
+  ROOM_TASK_EVENTS_MAX_LIMIT,
   RoomDecisionId,
   RoomDecisionStatus,
   RoomEventId,
@@ -204,6 +205,38 @@ export const readActiveRoomMemberName = Effect.fn("roomTaskLedgerStore.readActiv
   },
 );
 
+export const readRoomMemberExists = Effect.fn("roomTaskLedgerStore.readRoomMemberExists")(
+  function* (
+    sql: SqlClient.SqlClient,
+    roomId: RoomId,
+    memberId: RoomMemberId,
+    options?: { readonly includeRemoved?: boolean },
+  ) {
+    if (memberId === HUMAN_ROOM_MEMBER_ID) {
+      const room = yield* readRoomGuard(sql, roomId);
+      return room !== null;
+    }
+    const rows =
+      options?.includeRemoved === true
+        ? yield* sql<{ readonly present: number }>`
+            SELECT 1 AS present
+            FROM room_member_instances
+            WHERE room_id = ${roomId}
+              AND instance_id = ${memberId}
+            LIMIT 1
+          `.pipe(Effect.mapError(toStoreError("check room member membership")))
+        : yield* sql<{ readonly present: number }>`
+            SELECT 1 AS present
+            FROM room_member_instances
+            WHERE room_id = ${roomId}
+              AND instance_id = ${memberId}
+              AND status <> 'removed'
+            LIMIT 1
+          `.pipe(Effect.mapError(toStoreError("check active room member membership")));
+    return rows.length > 0;
+  },
+);
+
 export const readLatestRoomSeq = (sql: SqlClient.SqlClient, roomId: RoomId) =>
   sql<{ readonly max_seq: number }>`
     SELECT COALESCE(MAX(seq), 0) AS max_seq
@@ -328,8 +361,12 @@ export const insertTask = (sql: SqlClient.SqlClient, task: RoomTask) =>
     )
   `.pipe(Effect.mapError(toStoreError("insert room task")), Effect.asVoid);
 
-export const saveTask = (sql: SqlClient.SqlClient, task: RoomTask) =>
-  sql`
+export const saveTask = Effect.fn("roomTaskLedgerStore.saveTask")(function* (
+  sql: SqlClient.SqlClient,
+  task: RoomTask,
+  expectedVersion: number,
+) {
+  const updated = yield* sql<{ readonly task_id: string }>`
     UPDATE room_tasks
     SET
       title = ${task.title},
@@ -347,7 +384,24 @@ export const saveTask = (sql: SqlClient.SqlClient, task: RoomTask) =>
       updated_at = ${task.updatedAt}
     WHERE task_id = ${task.taskId}
       AND room_id = ${task.roomId}
-  `.pipe(Effect.mapError(toStoreError("update room task")), Effect.asVoid);
+      AND version = ${expectedVersion}
+    RETURNING task_id
+  `.pipe(Effect.mapError(toStoreError("update room task")));
+  if (updated.length === 0) {
+    const latest = yield* readTaskById(sql, task.taskId);
+    return yield* ledgerError(
+      "VERSION_CONFLICT",
+      `Task ${task.taskId} version conflict during persistence: expected ${expectedVersion}${latest === null ? "" : `, current version is ${latest.version}`}.`,
+      {
+        ...(latest === null ? {} : { currentVersion: latest.version }),
+        howToFix:
+          latest === null
+            ? "Re-read tasks in this room; the task may have been deleted."
+            : `Read the latest task state and retry with expectedVersion=${latest.version}.`,
+      },
+    );
+  }
+});
 
 export const listRoomTasks = (
   sql: SqlClient.SqlClient,
@@ -396,8 +450,9 @@ export const listRoomTasks = (
     }),
   );
 
-export const listRoomEvents = (sql: SqlClient.SqlClient, roomId: RoomId, limit = 100) =>
-  sql<RoomEventRow>`
+export const listRoomEvents = (sql: SqlClient.SqlClient, roomId: RoomId, limit = 100) => {
+  const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), ROOM_TASK_EVENTS_MAX_LIMIT);
+  return sql<RoomEventRow>`
     SELECT
       event_id,
       room_id,
@@ -411,11 +466,12 @@ export const listRoomEvents = (sql: SqlClient.SqlClient, roomId: RoomId, limit =
     FROM room_events
     WHERE room_id = ${roomId}
     ORDER BY seq DESC
-    LIMIT ${limit}
+    LIMIT ${safeLimit}
   `.pipe(
     Effect.mapError(toStoreError("list room events")),
     Effect.map((rows) => rows.map(decodeEventRow).reverse()),
   );
+};
 
 export const readDecisionById = (sql: SqlClient.SqlClient, decisionId: RoomDecisionId) =>
   sql<RoomDecisionRow>`
@@ -439,6 +495,45 @@ export const readDecisionById = (sql: SqlClient.SqlClient, decisionId: RoomDecis
   `.pipe(
     Effect.mapError(toStoreError("read room decision")),
     Effect.map((rows) => (rows[0] === undefined ? null : decodeDecisionRow(rows[0]))),
+  );
+
+export const hasOtherOpenDecisionsForTask = (
+  sql: SqlClient.SqlClient,
+  roomId: RoomId,
+  taskId: RoomTaskId,
+  excludeDecisionId: RoomDecisionId,
+) =>
+  sql<{ readonly present: number }>`
+    SELECT 1 AS present
+    FROM room_decisions
+    WHERE room_id = ${roomId}
+      AND task_id = ${taskId}
+      AND status = 'open'
+      AND decision_id <> ${excludeDecisionId}
+    LIMIT 1
+  `.pipe(
+    Effect.mapError(toStoreError("check remaining open decisions for task")),
+    Effect.map((rows) => rows.length > 0),
+  );
+
+export const cancelOpenDecisionsForTask = (
+  sql: SqlClient.SqlClient,
+  roomId: RoomId,
+  taskId: RoomTaskId,
+  nowIso: IsoDateTime,
+) =>
+  sql<{ readonly decision_id: string }>`
+    UPDATE room_decisions
+    SET
+      status = 'canceled',
+      updated_at = ${nowIso}
+    WHERE room_id = ${roomId}
+      AND task_id = ${taskId}
+      AND status = 'open'
+    RETURNING decision_id
+  `.pipe(
+    Effect.mapError(toStoreError("cancel open decisions for terminal task")),
+    Effect.map((rows) => rows.map((row) => RoomDecisionId.make(row.decision_id))),
   );
 
 export const insertDecision = (sql: SqlClient.SqlClient, decision: RoomDecision) =>

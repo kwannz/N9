@@ -150,7 +150,7 @@ export function compareText(left: string, right: string): number {
  */
 export function escapeEnvelopeBody(text: string): string {
   return text.replace(
-    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)))/giu,
+    /<(?=\/?(?:room-(?:data|context)|room_(?:identity|roster|folders|state|summary)|open_decisions|active_tasks))/giu,
     "&lt;",
   );
 }

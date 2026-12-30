@@ -5,6 +5,7 @@ import {
   NonNegativeInt,
   OrchestratorMcpFailure,
   PositiveInt,
+  ROOM_TASK_EVENTS_MAX_LIMIT,
   RoomMemberId,
   RoomTaskLedgerError,
   TrimmedNonEmptyString,
@@ -184,14 +185,23 @@ const handlers = {
   n9_room_task_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const caller = yield* resolveLedgerCaller("n9_room_task_list", input.roomId);
-      const eventsLimit =
-        input.eventsLimit === undefined
-          ? undefined
-          : yield* requirePositiveInt(
-              input.eventsLimit,
-              "eventsLimit",
-              "Pass eventsLimit as a positive integer (e.g. 50) or omit it.",
-            );
+      let eventsLimit: number | undefined;
+      if (input.eventsLimit !== undefined) {
+        if (
+          !Number.isInteger(input.eventsLimit) ||
+          input.eventsLimit < 1 ||
+          input.eventsLimit > ROOM_TASK_EVENTS_MAX_LIMIT
+        ) {
+          return yield* ledgerError(
+            "INVALID_REQUEST",
+            `eventsLimit must be an integer between 1 and ${ROOM_TASK_EVENTS_MAX_LIMIT} (got ${input.eventsLimit}).`,
+            {
+              howToFix: `Pass eventsLimit as an integer between 1 and ${ROOM_TASK_EVENTS_MAX_LIMIT}, or omit it.`,
+            },
+          );
+        }
+        eventsLimit = input.eventsLimit;
+      }
       const ledger = yield* RoomTaskLedgerService.RoomTaskLedgerService;
       return yield* ledger.listTasks({
         roomId: caller.roomId,
