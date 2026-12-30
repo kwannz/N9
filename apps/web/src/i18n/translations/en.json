@@ -24950,6 +24950,7 @@
       "v": "v"
     }
   ],
+  "4d2e986559dfbf21": "Restore this room to answer decisions.",
   "7bd2ac1b1d781b77": [
     [
       "count",
@@ -24960,7 +24961,6 @@
       }
     ]
   ],
-  "4d2e986559dfbf21": "Restore this room to answer decisions.",
   "2c7ba6b0fd6e3e06": "No tasks or pending decisions yet.",
   "35fb1b5917d49de0": [
     "Needs you ",
@@ -24985,6 +24985,13 @@
   ],
   "f32d0c75109cec0b": [
     "Completed ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a7c506efe2ef16ef": [
+    "Closed ",
     {
       "i": 1,
       "v": "v"

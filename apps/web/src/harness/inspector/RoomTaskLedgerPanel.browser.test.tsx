@@ -13,6 +13,7 @@ import {
   RoomMemberId,
   RoomMemberInstanceId,
   RoomTaskId,
+  RoomTaskLedgerError,
   ThreadId,
   TrimmedNonEmptyString,
   type RoomDecision,
@@ -20,6 +21,7 @@ import {
   type RoomTask,
   type RoomTaskEvent,
 } from "@n9tools/contracts";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -31,6 +33,8 @@ const mockState = vi.hoisted(() => ({
   decisions: [] as Array<RoomDecision>,
   events: [] as Array<RoomTaskEvent>,
   latestSeq: 1,
+  failNextAnswer: false,
+  failNextUpdate: false,
 }));
 
 vi.mock(
@@ -162,6 +166,20 @@ vi.mock(
             );
           }
           if (command.__key === "updateTask") {
+            if (mockState.failNextUpdate) {
+              mockState.failNextUpdate = false;
+              return Promise.resolve(
+                AsyncResult.failure(
+                  Cause.fail(
+                    new RoomTaskLedgerError({
+                      code: "LEASE_HELD",
+                      message: "Task lease is held by another member.",
+                      howToFix: "Wait for lease expiry or ask the owner to release it.",
+                    }),
+                  ),
+                ),
+              );
+            }
             const taskId = String(target.input.taskId);
             mockState.tasks = mockState.tasks.map((task) =>
               task.taskId === taskId
@@ -198,6 +216,20 @@ vi.mock(
             );
           }
           if (command.__key === "answerDecision") {
+            if (mockState.failNextAnswer) {
+              mockState.failNextAnswer = false;
+              return Promise.resolve(
+                AsyncResult.failure(
+                  Cause.fail(
+                    new RoomTaskLedgerError({
+                      code: "DECISION_ALREADY_CLOSED",
+                      message: "Decision is already closed.",
+                      howToFix: "Refresh decisions before answering.",
+                    }),
+                  ),
+                ),
+              );
+            }
             const decisionId = String(target.input.decisionId);
             let linkedTaskId: RoomTaskId | null = null;
             mockState.decisions = mockState.decisions.map((decision) => {
@@ -248,6 +280,8 @@ function setup() {
   registerDefaultHarnessExtensions();
   mockState.archivedAt = null;
   mockState.latestSeq = 2;
+  mockState.failNextAnswer = false;
+  mockState.failNextUpdate = false;
   mockState.members = [
     {
       roomId,
@@ -432,9 +466,48 @@ describe("RoomTaskLedgerPanel", () => {
     await expect.element(page.getByTestId("room-task-item-rtask:1")).not.toBeInTheDocument();
   });
 
-  it("disables all write actions and displays read-only banner when room is archived", async () => {
+  it("disables all write actions when archived and unlocks automatically once the room is restored", async () => {
     setup();
     mockState.archivedAt = "2026-01-02T00:00:00.000Z";
+    const renderPanel = (extraParams: Record<string, string> = { archived: "true" }) => (
+      <RightPanelExtensionHost
+        surface={{
+          id: roomTaskLedgerSurfaceId(roomId),
+          kind: "extension",
+          extensionId: ROOM_TASK_LEDGER_EXTENSION_ID,
+          title: "Tasks & Decisions",
+          params: { environmentId: envId, roomId, ...extraParams },
+        }}
+        threadRef={threadRef}
+        environmentId={envId}
+        visible
+        onClose={() => {}}
+      />
+    );
+    await using screen = await render(renderPanel({ archived: "true" }));
+
+    await expect.element(page.getByTestId("room-task-ledger-readonly-banner")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "New task" })).toBeDisabled();
+    await expect.element(page.getByRole("button", { name: "Approve recommended" })).toBeDisabled();
+
+    // Even with stale persisted params.archived="true", live roomQuery.data.room.archivedAt === null unlocks writes.
+    mockState.archivedAt = null;
+    await screen.rerender(renderPanel({ archived: "true" }));
+    expect(page.getByTestId("room-task-ledger-readonly-banner").elements()).toHaveLength(0);
+    await expect.element(page.getByRole("button", { name: "New task" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Approve recommended" })).toBeEnabled();
+
+    // Explicit params.readOnly="true" still keeps the panel read-only.
+    await screen.rerender(renderPanel({ readOnly: "true" }));
+    await expect.element(page.getByTestId("room-task-ledger-readonly-banner")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "New task" })).toBeDisabled();
+  });
+
+  it("shows decision errors only inside the card and clears task mutation errors on Refresh or Dismiss", async () => {
+    setup();
+    mockState.failNextAnswer = true;
+    mockState.failNextUpdate = true;
+
     await using _screen = await render(
       <RightPanelExtensionHost
         surface={{
@@ -442,7 +515,7 @@ describe("RoomTaskLedgerPanel", () => {
           kind: "extension",
           extensionId: ROOM_TASK_LEDGER_EXTENSION_ID,
           title: "Tasks & Decisions",
-          params: { environmentId: envId, roomId, archived: "true" },
+          params: { environmentId: envId, roomId },
         }}
         threadRef={threadRef}
         environmentId={envId}
@@ -451,8 +524,16 @@ describe("RoomTaskLedgerPanel", () => {
       />,
     );
 
-    await expect.element(page.getByTestId("room-task-ledger-readonly-banner")).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "New task" })).toBeDisabled();
-    await expect.element(page.getByRole("button", { name: "Approve recommended" })).toBeDisabled();
+    // Decision answer failure must appear only inside RoomDecisionCard (not duplicated in top panel error banner).
+    await userEvent.click(page.getByRole("button", { name: "Approve recommended" }));
+    await expect.element(page.getByText("Decision is already closed.")).toBeVisible();
+    expect(page.getByTestId("room-task-ledger-error").elements()).toHaveLength(0);
+
+    // Task update failure appears in top panel error banner and can be cleared by Refresh.
+    const firstTask = page.getByTestId("room-task-item-rtask:1");
+    await userEvent.click(firstTask.getByRole("button", { name: "Complete" }));
+    await expect.element(page.getByTestId("room-task-ledger-error")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Refresh task ledger" }));
+    expect(page.getByTestId("room-task-ledger-error").elements()).toHaveLength(0);
   });
 });

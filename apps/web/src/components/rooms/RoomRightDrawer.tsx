@@ -1,4 +1,4 @@
-// 职责：房间统一右侧抽屉：默认收起，提供「文件预览 | 成员 | 上下文」三标签切换，与右侧宽滑出成员明细抽屉和谐共存。
+// 职责：房间统一右侧抽屉：默认收起，提供「任务 | 文件预览 | 成员 | 上下文」四标签切换，与右侧宽滑出成员明细抽屉和谐共存。
 // 边界：只承载右侧辅助面板；文件预览委托 RoomFilePreviewPane，上下文委托嵌入式 RoomContextPanel。
 // 不变量：支持 Escape 关闭与焦点回退；无持续重绘 CSS 动画。
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
@@ -215,7 +215,7 @@ export function RoomRightDrawer(props: {
         <div
           role="tablist"
           aria-label={gt`Room inspector tabs`}
-          className="flex items-center gap-1"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
         >
           {props.tasksSurface === undefined ? null : (
             <button
@@ -223,7 +223,7 @@ export function RoomRightDrawer(props: {
               role="tab"
               aria-selected={props.activeTab === "tasks"}
               className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 props.activeTab === "tasks"
                   ? "bg-secondary font-medium text-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -239,7 +239,7 @@ export function RoomRightDrawer(props: {
             role="tab"
             aria-selected={props.activeTab === "file"}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.activeTab === "file"
                 ? "bg-secondary font-medium text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -254,7 +254,7 @@ export function RoomRightDrawer(props: {
             role="tab"
             aria-selected={props.activeTab === "members"}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.activeTab === "members"
                 ? "bg-secondary font-medium text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -270,7 +270,7 @@ export function RoomRightDrawer(props: {
             role="tab"
             aria-selected={props.activeTab === "context"}
             className={cn(
-              "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
               props.activeTab === "context"
                 ? "bg-secondary font-medium text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
@@ -281,12 +281,14 @@ export function RoomRightDrawer(props: {
             <T>Context</T>
           </button>
         </div>
-        <Button size="compact" variant="ghost" aria-label={gt`Close`} onClick={props.onClose}>
-          <XIcon className="size-3.5" aria-hidden />
-          <span className="sr-only">
-            <T>Close</T>
-          </span>
-        </Button>
+        <div className="shrink-0">
+          <Button size="compact" variant="ghost" aria-label={gt`Close`} onClick={props.onClose}>
+            <XIcon className="size-3.5" aria-hidden />
+            <span className="sr-only">
+              <T>Close</T>
+            </span>
+          </Button>
+        </div>
       </div>
 
       {props.activeTab === "tasks" && props.tasksSurface !== undefined ? (

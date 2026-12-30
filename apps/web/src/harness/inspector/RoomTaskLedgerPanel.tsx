@@ -1,6 +1,8 @@
 // 职责：右侧 Extension Tab「harness:room-tasks」：展示待你拍板（open 决策卡）、任务账本（筛选/新建/状态流转/认领与释放租约）与最近事件流。
 // 边界：通过 rightPanelRegistry 注册为扩展面板；只经由 useRoomTaskLedger 与 roomEnvironment.get 读取房间状态；缺参降级优雅空态。
 // 不变量：禁止反向改动核心壳层；已归档或无权限房间禁用写操作并提示原因；无持续重绘 CSS 动画与 backdrop-filter。
+import { useAtomValue } from "@effect/atom-react";
+import { roomTimelineSignature } from "@n9tools/client-runtime/state/rooms";
 import {
   EnvironmentId,
   ROOM_ACTIVE_TASK_STATUSES,
@@ -27,7 +29,7 @@ import {
   UnlockIcon,
   XIcon,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { roomEnvironment } from "../../components/rooms/roomAtoms";
 import { Badge } from "../../components/ui/badge";
@@ -42,8 +44,13 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import type { ExtensionSurfaceTarget } from "../../rightPanelStore";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentSnapshotAtom } from "../../state/shell";
 import { formatShortTimestamp } from "../../timestampFormat";
-import { RoomDecisionCard, type RoomDecisionAnswerPayload } from "../tasks/RoomDecisionCard";
+import {
+  RoomDecisionCard,
+  type RoomDecisionAnswerPayload,
+  type RoomDecisionAnswerResult,
+} from "../tasks/RoomDecisionCard";
 import {
   extractEventSummary,
   filterRoomTasks,
@@ -197,6 +204,7 @@ function emptyBlockerDraft(scope: string): BlockerDraft {
 function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
   const gt = useGT();
   const m = useMessages();
+  const formId = useId();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
 
   const params = props.surface.params;
@@ -207,21 +215,26 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
   const environmentId = rawEnvId.length > 0 ? EnvironmentId.make(rawEnvId) : props.environmentId;
   const roomId = rawRoomId.length > 0 ? RoomId.make(rawRoomId) : null;
   const focusSection = hasParams && params.focus === "decisions" ? "decisions" : "tasks";
-  const paramArchived = hasParams && (params.archived === "true" || params.readOnly === "true");
+  const forcedReadOnly = hasParams && params.readOnly === "true";
+  const paramArchived = hasParams && params.archived === "true";
 
   const roomQuery = useEnvironmentQuery(
     roomId !== null ? roomEnvironment.get({ environmentId, input: { roomId } }) : null,
   );
+  const snapshot = useAtomValue(environmentSnapshotAtom(environmentId));
   const members = roomQuery.data?.members ?? [];
-  const archived = paramArchived || roomQuery.data?.room.archivedAt != null;
+  const archived = roomQuery.data != null ? roomQuery.data.room.archivedAt != null : paramArchived;
+  const refreshSignal = roomTimelineSignature(snapshot, members);
 
   const ledger = useRoomTaskLedger({
     environmentId,
     roomId,
     archived,
+    readOnly: forcedReadOnly,
     includeEvents: true,
     eventsLimit: 50,
     enabled: roomId !== null,
+    refreshSignal,
   });
 
   const scopeKey = roomId === null ? "" : `${environmentId}\u0000${roomId}`;
@@ -294,9 +307,11 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
     }
   };
 
-  const handleAnswerDecision = async (payload: RoomDecisionAnswerPayload) => {
-    const result = await ledger.answerDecision(payload);
-    return result.ok ? null : result.error;
+  const handleAnswerDecision = async (
+    payload: RoomDecisionAnswerPayload,
+  ): Promise<RoomDecisionAnswerResult> => {
+    const result = await ledger.answerDecision(payload, { recordMutationError: false });
+    return { ok: result.ok, error: result.error };
   };
 
   const handleStatusChange = async (task: RoomTask, nextStatus: RoomTaskStatus) => {
@@ -371,7 +386,10 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
           aria-label={gt`Refresh task ledger`}
           title={gt`Refresh task ledger`}
           disabled={ledger.loading}
-          onClick={() => void ledger.refresh()}
+          onClick={() => {
+            ledger.clearMutationError();
+            void ledger.refresh();
+          }}
         >
           <RefreshCwIcon aria-hidden />
           <T>Refresh</T>
@@ -394,8 +412,23 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
           data-testid="room-task-ledger-error"
           className="flex flex-col gap-1.5 border-b border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive text-xs"
         >
-          <p className="font-medium">{activeError.message}</p>
-          {activeError.howToFix ? <p className="opacity-90">{activeError.howToFix}</p> : null}
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <p className="font-medium">{activeError.message}</p>
+              {activeError.howToFix ? <p className="opacity-90">{activeError.howToFix}</p> : null}
+            </div>
+            {ledger.mutationError !== null ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Dismiss error`}
+                title={gt`Dismiss error`}
+                onClick={() => ledger.clearMutationError()}
+              >
+                <XIcon aria-hidden />
+              </Button>
+            ) : null}
+          </div>
           {activeError.isVersionConflict ? (
             <div className="flex items-center gap-2 pt-0.5">
               <span className="text-foreground">
@@ -562,11 +595,11 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
             onSubmit={(event) => void handleCreateSubmit(event)}
           >
             <div className="flex flex-col gap-1">
-              <label className="font-medium text-foreground text-xs" htmlFor="room-task-title">
+              <label className="font-medium text-foreground text-xs" htmlFor={`${formId}-title`}>
                 <T>Task title</T>
               </label>
               <Input
-                id="room-task-title"
+                id={`${formId}-title`}
                 size="compact"
                 value={createDraft.title}
                 disabled={writesDisabled}
@@ -575,11 +608,14 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
               />
             </div>
             <div className="flex flex-col gap-1">
-              <label className="font-medium text-foreground text-xs" htmlFor="room-task-done-means">
+              <label
+                className="font-medium text-foreground text-xs"
+                htmlFor={`${formId}-done-means`}
+              >
                 <T>Done means</T>
               </label>
               <Input
-                id="room-task-done-means"
+                id={`${formId}-done-means`}
                 size="compact"
                 value={createDraft.doneMeans}
                 disabled={writesDisabled}
@@ -590,12 +626,12 @@ function RoomTaskLedgerPanel(props: ExtensionPanelProps) {
             <div className="flex flex-col gap-1">
               <label
                 className="font-medium text-foreground text-xs"
-                htmlFor="room-task-description"
+                htmlFor={`${formId}-description`}
               >
                 <T>Details (optional)</T>
               </label>
               <Textarea
-                id="room-task-description"
+                id={`${formId}-description`}
                 size="sm"
                 rows={2}
                 value={createDraft.description}

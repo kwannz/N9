@@ -1,6 +1,6 @@
-// 职责：房间任务账本与 Needs-you 决策卡的前端状态 Hook：按 environmentId+roomId 作用域隔离、防异步竞态、防同帧并发写锁、处理 VERSION_CONFLICT 与归档只读保护。
+// 职责：房间任务账本与 Needs-you 决策卡的前端状态 Hook：按 environmentId+roomId 作用域与单调 epoch 隔离、防异步竞态与 ABA 写锁穿透、处理 VERSION_CONFLICT 与归档/只读保护。
 // 边界：只通过 roomTaskLedgerCommands 调用 7 条既有 WS RPC；不包含任何 UI 渲染细节。
-// 不变量：切换房间时立即可见空态并忽略旧房间晚到响应；同帧重复写调用会被 ref 锁拒绝；写成功后自动刷新快照并通知同房间兄弟视图。
+// 不变量：切换房间时递增 scopeEpochRef 并立即隔离旧态；写锁与 mutating 覆盖至写后 refresh() 完成并防异常卡死；服务端已落库但本地切房仍通知原房间兄弟视图。
 import type {
   EnvironmentId,
   RoomDecision,
@@ -21,8 +21,11 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   archivedRoomLedgerFailure,
   extractRoomTaskLedgerError,
+  readOnlyRoomLedgerFailure,
+  settleAsync,
   sortRoomEventsDesc,
   summarizeRoomTaskLedger,
+  unexpectedRoomLedgerFailure,
   type RoomTaskLedgerFailure,
   type RoomTaskLedgerSummary,
 } from "./roomTaskLedger.logic";
@@ -66,11 +69,17 @@ export interface UseRoomTaskLedgerOptions {
   readonly environmentId: EnvironmentId | null;
   readonly roomId: RoomId | null;
   readonly archived?: boolean | undefined;
+  readonly readOnly?: boolean | undefined;
   readonly includeEvents?: boolean | undefined;
   readonly eventsLimit?: number | undefined;
   readonly enabled?: boolean | undefined;
   /** Optional external signal (e.g. room snapshot signature) that triggers a lightweight reload. */
   readonly refreshSignal?: string | number | undefined;
+}
+
+export interface RoomTaskLedgerMutationOptions {
+  /** When false, caller displays the returned error inline without duplicating the top-level mutationError. */
+  readonly recordMutationError?: boolean | undefined;
 }
 
 export interface RoomTaskLedgerMutationOutcome<T> {
@@ -111,6 +120,7 @@ export interface UseRoomTaskLedgerResult {
   ) => Promise<RoomTaskLedgerMutationOutcome<RoomDecision>>;
   readonly answerDecision: (
     input: Omit<RoomDecisionAnswerInput, "roomId">,
+    mutationOptions?: RoomTaskLedgerMutationOptions,
   ) => Promise<RoomTaskLedgerMutationOutcome<RoomDecision>>;
 }
 
@@ -159,6 +169,7 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
   const environmentId = options.environmentId;
   const roomId = options.roomId;
   const archived = options.archived === true;
+  const forcedReadOnly = options.readOnly === true;
   const includeEvents = options.includeEvents === true;
   const eventsLimit = options.eventsLimit ?? DEFAULT_EVENTS_LIMIT;
   const enabled = options.enabled !== false && environmentId !== null && roomId !== null;
@@ -191,22 +202,28 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
 
   const state = stored.scope === scopeKey ? stored.state : EMPTY_LEDGER_STATE;
   const activeScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
   const loadSeqRef = useRef(0);
-  const writeLockRef = useRef(false);
+  const nextMutationTokenRef = useRef(0);
+  const activeMutationTokenRef = useRef(0);
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks current room scope so late async responses from a previous room are discarded
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- advances monotonic scope epoch so late responses and A->B->A writes cannot clobber the current room
   useEffect(() => {
     activeScopeRef.current = scopeKey;
+    scopeEpochRef.current += 1;
     loadSeqRef.current += 1;
-    writeLockRef.current = false;
+    activeMutationTokenRef.current = 0;
   }, [scopeKey]);
 
-  const patchState = (
+  const patchStateForEpoch = (
     targetScope: string,
+    targetEpoch: number,
     updater: (current: RoomTaskLedgerState) => RoomTaskLedgerState,
   ) => {
     setStored((current) => {
-      if (activeScopeRef.current !== targetScope) return current;
+      if (activeScopeRef.current !== targetScope || scopeEpochRef.current !== targetEpoch) {
+        return current;
+      }
       const base = current.scope === targetScope ? current.state : EMPTY_LEDGER_STATE;
       return {
         scope: targetScope,
@@ -218,38 +235,56 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
   const refresh = async (): Promise<void> => {
     if (!enabled || environmentId === null || roomId === null) return;
     const requestScope = scopeKey;
+    const requestEpoch = scopeEpochRef.current;
     loadSeqRef.current += 1;
     const requestSeq = loadSeqRef.current;
 
-    patchState(requestScope, (current) => ({
+    patchStateForEpoch(requestScope, requestEpoch, (current) => ({
       ...current,
       loading: true,
       error: null,
     }));
 
-    const [tasksResult, decisionsResult] = await Promise.all([
-      listTasksCmd({
-        environmentId,
-        input: {
-          roomId,
-          ...(includeEvents ? { includeEvents: true, eventsLimit } : {}),
-        },
-      }),
-      listDecisionsCmd({
-        environmentId,
-        input: { roomId },
-      }),
-    ]);
+    const settled = await settleAsync(() =>
+      Promise.all([
+        listTasksCmd({
+          environmentId,
+          input: {
+            roomId,
+            ...(includeEvents ? { includeEvents: true, eventsLimit } : {}),
+          },
+        }),
+        listDecisionsCmd({
+          environmentId,
+          input: { roomId },
+        }),
+      ]),
+    );
 
-    if (activeScopeRef.current !== requestScope || loadSeqRef.current !== requestSeq) {
+    if (
+      activeScopeRef.current !== requestScope ||
+      scopeEpochRef.current !== requestEpoch ||
+      loadSeqRef.current !== requestSeq
+    ) {
       return;
     }
 
+    if (!settled.ok) {
+      patchStateForEpoch(requestScope, requestEpoch, (current) => ({
+        ...current,
+        loading: false,
+        loaded: true,
+        error: unexpectedRoomLedgerFailure(settled.error),
+      }));
+      return;
+    }
+
+    const [tasksResult, decisionsResult] = settled.value;
     const tasksFailure = extractRoomTaskLedgerError(tasksResult);
     const decisionsFailure = extractRoomTaskLedgerError(decisionsResult);
     const combinedFailure = tasksFailure ?? decisionsFailure;
     if (combinedFailure !== null) {
-      patchState(requestScope, (current) => ({
+      patchStateForEpoch(requestScope, requestEpoch, (current) => ({
         ...current,
         loading: false,
         loaded: true,
@@ -268,7 +303,7 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
         : { decisions: [], latestSeq: 0 };
 
     const loadedAtMs = Date.now();
-    patchState(requestScope, (current) => ({
+    patchStateForEpoch(requestScope, requestEpoch, (current) => ({
       ...current,
       tasks: tasksData.tasks,
       decisions: decisionsData.decisions,
@@ -322,53 +357,100 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
       readonly data: T | null;
       readonly error: RoomTaskLedgerFailure | null;
     }>,
+    mutationOptions?: RoomTaskLedgerMutationOptions,
   ): Promise<RoomTaskLedgerMutationOutcome<T>> => {
     if (!enabled || environmentId === null || roomId === null) {
       return { ok: false, data: null, error: null };
     }
+    const recordMutationError = mutationOptions?.recordMutationError !== false;
+    const requestScope = scopeKey;
+    const requestEpoch = scopeEpochRef.current;
+
     if (archived) {
       const failure = archivedRoomLedgerFailure();
-      patchState(scopeKey, (current) => ({ ...current, mutationError: failure }));
+      if (recordMutationError) {
+        patchStateForEpoch(requestScope, requestEpoch, (current) => ({
+          ...current,
+          mutationError: failure,
+        }));
+      }
       return { ok: false, data: null, error: failure };
     }
-    if (writeLockRef.current) {
+    if (forcedReadOnly || !canOperate) {
+      const failure = readOnlyRoomLedgerFailure();
+      if (recordMutationError) {
+        patchStateForEpoch(requestScope, requestEpoch, (current) => ({
+          ...current,
+          mutationError: failure,
+        }));
+      }
+      return { ok: false, data: null, error: failure };
+    }
+    if (activeMutationTokenRef.current !== 0) {
       return { ok: false, data: null, error: null };
     }
-    const requestScope = scopeKey;
-    writeLockRef.current = true;
-    patchState(requestScope, (current) => ({
+
+    nextMutationTokenRef.current += 1;
+    const token = nextMutationTokenRef.current;
+    activeMutationTokenRef.current = token;
+    patchStateForEpoch(requestScope, requestEpoch, (current) => ({
       ...current,
       mutating: true,
       mutationError: null,
     }));
 
-    const outcome = await execute(environmentId, roomId).finally(() => {
-      if (activeScopeRef.current === requestScope) {
-        writeLockRef.current = false;
-      }
-    });
+    const settled = await settleAsync(() => execute(environmentId, roomId));
+    const succeeded = settled.ok && settled.value.error === null;
+    const isStillCurrent =
+      activeScopeRef.current === requestScope &&
+      scopeEpochRef.current === requestEpoch &&
+      activeMutationTokenRef.current === token;
 
-    if (activeScopeRef.current !== requestScope) {
-      return { ok: false, data: null, error: outcome.error };
+    if (!isStillCurrent) {
+      // Server committed the write even though this hook moved to another room or epoch;
+      // still notify any other mounted views of the original room so they refresh.
+      if (succeeded) {
+        notifyRoomTaskLedgerChanged(environmentId, roomId);
+      }
+      return {
+        ok: succeeded,
+        data: succeeded ? settled.value.data : null,
+        error: settled.ok ? settled.value.error : unexpectedRoomLedgerFailure(settled.error),
+      };
     }
 
-    if (outcome.error !== null) {
-      patchState(requestScope, (current) => ({
+    if (!succeeded) {
+      const failure = settled.ok ? settled.value.error : unexpectedRoomLedgerFailure(settled.error);
+      activeMutationTokenRef.current = 0;
+      patchStateForEpoch(requestScope, requestEpoch, (current) => ({
         ...current,
         mutating: false,
-        mutationError: outcome.error,
+        mutationError: recordMutationError ? failure : current.mutationError,
       }));
-      return { ok: false, data: null, error: outcome.error };
+      return { ok: false, data: null, error: failure };
     }
 
-    patchState(requestScope, (current) => ({
-      ...current,
-      mutating: false,
-      mutationError: null,
-    }));
-    await refresh();
-    notifyRoomTaskLedgerChanged(environmentId, roomId, selfListenerRef.current ?? undefined);
-    return { ok: true, data: outcome.data, error: null };
+    // Hold writeLock and mutating: true through refresh() so a rapid follow-up click
+    // never sends a stale expectedVersion before the new task version lands.
+    await settleAsync(() => refresh());
+
+    const stillCurrentAfterRefresh =
+      activeScopeRef.current === requestScope &&
+      scopeEpochRef.current === requestEpoch &&
+      activeMutationTokenRef.current === token;
+    if (stillCurrentAfterRefresh) {
+      activeMutationTokenRef.current = 0;
+      patchStateForEpoch(requestScope, requestEpoch, (current) => ({
+        ...current,
+        mutating: false,
+        mutationError: null,
+      }));
+      notifyRoomTaskLedgerChanged(environmentId, roomId, selfListenerRef.current ?? undefined);
+    } else {
+      notifyRoomTaskLedgerChanged(environmentId, roomId);
+    }
+
+    return { ok: true, data: settled.value.data, error: null };
   };
 
   const createTask = (
@@ -453,6 +535,7 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
 
   const answerDecision = (
     input: Omit<RoomDecisionAnswerInput, "roomId">,
+    mutationOptions?: RoomTaskLedgerMutationOptions,
   ): Promise<RoomTaskLedgerMutationOutcome<RoomDecision>> =>
     runMutation(async (envId, rId) => {
       const result = await answerDecisionCmd({
@@ -469,16 +552,19 @@ export function useRoomTaskLedger(options: UseRoomTaskLedgerOptions): UseRoomTas
           ? (result.value.decision as RoomDecision)
           : null;
       return { data: decision, error: null };
-    });
+    }, mutationOptions);
 
   const clearMutationError = () => {
-    patchState(scopeKey, (current) => ({ ...current, mutationError: null }));
+    patchStateForEpoch(scopeKey, scopeEpochRef.current, (current) => ({
+      ...current,
+      mutationError: null,
+    }));
   };
 
   const openDecisions = state.decisions.filter((decision) => decision.status === "open");
   const closedDecisions = state.decisions.filter((decision) => decision.status !== "open");
   const summary = summarizeRoomTaskLedger(state.tasks, state.decisions);
-  const isReadOnly = archived || !canOperate;
+  const isReadOnly = archived || forcedReadOnly || !canOperate;
 
   return {
     tasks: state.tasks,

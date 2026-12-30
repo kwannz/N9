@@ -395,10 +395,18 @@ describe("RoomView narrow integration", () => {
     const strip = page.getByTestId("room-live-task-strip");
     await expect.element(strip).toBeVisible();
     await userEvent.click(strip.getByRole("button", { name: "Tasks & Decisions" }));
-    await expect
-      .element(page.getByTestId("room-right-drawer"))
-      .toHaveAttribute("data-active-tab", "tasks");
+    const drawer = page.getByTestId("room-right-drawer");
+    await expect.element(drawer).toHaveAttribute("data-active-tab", "tasks");
     await expect.element(page.getByTestId("room-task-ledger-panel")).toBeVisible();
+
+    // Verify P2-1: 4-tab drawer header never clips the Close button even in a narrow 320px/360px layout.
+    await userEvent.click(drawer.getByRole("tab", { name: "Context" }));
+    const drawerRect = drawer.element().getBoundingClientRect();
+    const closeRect = drawer
+      .getByRole("button", { name: "Close" })
+      .element()
+      .getBoundingClientRect();
+    expect(closeRect.right).toBeLessThanOrEqual(drawerRect.right + 1);
   });
 
   it("opens harness:room-tasks via rightPanelStore extension surface when hosted inside ChatRightPanel", async () => {

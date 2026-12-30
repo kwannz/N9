@@ -1,6 +1,6 @@
 // 职责：群聊顶部活体任务/决策汇总条：展示活跃任务与待拍板决策计数，支持一键打开右侧 harness:room-tasks 面板，并在仅有 1 条 open 决策且空间允许时支持内联快速答复。
 // 边界：只读当前房间账本快照并允许对单条 open 决策内联答复；不修改核心壳层或房间时间线。
-// 不变量：无任务且无决策时保持极轻一行入口；无持续重绘 CSS 动画与 backdrop-filter；切换房间立即隔离展开态。
+// 不变量：无任务且无决策时保持极轻一行入口；无持续重绘 CSS 动画与 backdrop-filter；切换房间与切换决策均严格隔离展开态与草稿。
 import type { EnvironmentId, RoomId, RoomMember } from "@n9tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
 import { AlertTriangleIcon, ChevronDownIcon, ChevronUpIcon, ListTodoIcon } from "lucide-react";
@@ -8,17 +8,25 @@ import { useState } from "react";
 
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { RoomDecisionCard, type RoomDecisionAnswerPayload } from "./RoomDecisionCard";
+import {
+  RoomDecisionCard,
+  type RoomDecisionAnswerPayload,
+  type RoomDecisionAnswerResult,
+} from "./RoomDecisionCard";
 import { HUMAN_LEDGER_MEMBER_ID } from "./roomTaskLedger.logic";
 import { useRoomTaskLedger } from "./useRoomTaskLedger";
 
 function resolveMemberName(
   members: ReadonlyArray<RoomMember> | undefined,
   memberId: string | null,
+  gt: ReturnType<typeof useGT>,
 ): string | null {
   if (memberId === null) return null;
-  if (memberId === HUMAN_LEDGER_MEMBER_ID) return null;
-  return members?.find((member) => member.memberId === memberId)?.name ?? memberId;
+  if (memberId === HUMAN_LEDGER_MEMBER_ID) return gt`You`;
+  const matched = members?.find(
+    (member) => member.memberId === memberId || member.instanceId === memberId,
+  );
+  return matched?.name ?? memberId;
 }
 
 export function RoomLiveTaskStrip(props: {
@@ -49,13 +57,14 @@ export function RoomLiveTaskStrip(props: {
   const singleOpenDecision =
     !props.compact && openDecisions.length === 1 ? (openDecisions[0] ?? null) : null;
 
-  const handleInlineAnswer = async (payload: RoomDecisionAnswerPayload) => {
-    const result = await ledger.answerDecision(payload);
+  const handleInlineAnswer = async (
+    payload: RoomDecisionAnswerPayload,
+  ): Promise<RoomDecisionAnswerResult> => {
+    const result = await ledger.answerDecision(payload, { recordMutationError: false });
     if (result.ok) {
       setExpandedScope(null);
-      return null;
     }
-    return result.error;
+    return { ok: result.ok, error: result.error };
   };
 
   if (!hasActivity) {
@@ -88,6 +97,11 @@ export function RoomLiveTaskStrip(props: {
       : null;
 
   const openTarget: "decisions" | "tasks" = summary.openDecisions > 0 ? "decisions" : "tasks";
+  const inlineDisabledReason = props.archived
+    ? gt`Restore this room to answer decisions.`
+    : ledger.isReadOnly
+      ? gt`This connection has read-only access to the room task ledger.`
+      : undefined;
 
   return (
     <div
@@ -138,10 +152,16 @@ export function RoomLiveTaskStrip(props: {
               </T>
             </Badge>
           ) : null}
-          {summary.activeTasks === 0 && summary.completedTasks > 0 ? (
+          {summary.activeTasks === 0 && summary.doneTasks > 0 ? (
             <Badge variant="success" size="sm">
               <T>
-                Completed <Var>{summary.completedTasks}</Var>
+                Completed <Var>{summary.doneTasks}</Var>
+              </T>
+            </Badge>
+          ) : summary.activeTasks === 0 && summary.completedTasks > 0 ? (
+            <Badge variant="secondary" size="sm">
+              <T>
+                Closed <Var>{summary.completedTasks}</Var>
               </T>
             </Badge>
           ) : null}
@@ -181,12 +201,13 @@ export function RoomLiveTaskStrip(props: {
 
       {singleOpenDecision !== null && inlineDecisionExpanded ? (
         <RoomDecisionCard
+          key={singleOpenDecision.decisionId}
           compact
           decision={singleOpenDecision}
           linkedTaskTitle={singleLinkedTask?.title}
-          askerName={resolveMemberName(props.members, singleOpenDecision.askerMemberId)}
+          askerName={resolveMemberName(props.members, singleOpenDecision.askerMemberId, gt)}
           disabled={ledger.isReadOnly || ledger.mutating}
-          disabledReason={props.archived ? gt`Restore this room to answer decisions.` : undefined}
+          disabledReason={inlineDisabledReason}
           onAnswer={handleInlineAnswer}
         />
       ) : null}

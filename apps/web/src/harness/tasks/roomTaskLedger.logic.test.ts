@@ -19,10 +19,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   archivedRoomLedgerFailure,
+  buildDecisionOptionEntries,
   extractEventSummary,
   extractRoomTaskLedgerError,
   filterRoomTasks,
   isTaskLeaseExpired,
+  settleAsync,
   sortRoomEventsDesc,
   summarizeRoomTaskLedger,
 } from "./roomTaskLedger.logic";
@@ -117,6 +119,7 @@ describe("roomTaskLedger.logic", () => {
       workingTasks: 1,
       waitingOwnerTasks: 1,
       blockedTasks: 1,
+      doneTasks: 1,
       completedTasks: 2,
       openDecisions: 1,
       totalDecisions: 2,
@@ -182,5 +185,19 @@ describe("roomTaskLedger.logic", () => {
     expect(sorted.map((event) => event.seq)).toEqual([2, 1]);
     expect(extractEventSummary(sorted[0]!)).toBe("Use SQLite? → Yes");
     expect(extractEventSummary(sorted[1]!)).toBe("Ship UI (planned)");
+  });
+
+  it("assigns distinct keys for duplicate option text and settles rejected promises safely", async () => {
+    const entries = buildDecisionOptionEntries("rdec:dup", ["Repeat", "Repeat"]);
+    expect(entries.map((entry) => entry.key)).toEqual([
+      "rdec:dup:opt:0:Repeat",
+      "rdec:dup:opt:1:Repeat",
+    ]);
+    expect(entries.map((entry) => entry.optionIndex)).toEqual([0, 1]);
+
+    const ok = await settleAsync(async () => 42);
+    expect(ok).toEqual({ ok: true, value: 42 });
+    const failed = await settleAsync(async () => Promise.reject(new Error("boom")));
+    expect(failed.ok).toBe(false);
   });
 });

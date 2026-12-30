@@ -13,7 +13,11 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
-import { RoomDecisionCard, type RoomDecisionAnswerPayload } from "./RoomDecisionCard";
+import {
+  RoomDecisionCard,
+  type RoomDecisionAnswerPayload,
+  type RoomDecisionAnswerResult,
+} from "./RoomDecisionCard";
 import type { RoomTaskLedgerFailure } from "./roomTaskLedger.logic";
 
 function makeDecision(overrides: Partial<RoomDecision> = {}): RoomDecision {
@@ -40,8 +44,13 @@ function makeDecision(overrides: Partial<RoomDecision> = {}): RoomDecision {
 }
 
 describe("RoomDecisionCard", () => {
-  it("highlights the recommended option and submits a selected option", async () => {
-    const onAnswer = vi.fn(async (_payload: RoomDecisionAnswerPayload) => null);
+  it("highlights the recommended option and submits a selected option combined with free text", async () => {
+    const onAnswer = vi.fn(
+      async (_payload: RoomDecisionAnswerPayload): Promise<RoomDecisionAnswerResult> => ({
+        ok: true,
+        error: null,
+      }),
+    );
     await using _screen = await render(
       <RoomDecisionCard
         decision={makeDecision()}
@@ -58,16 +67,23 @@ describe("RoomDecisionCard", () => {
     await expect.element(page.getByText("Task: Implement room ledger")).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: /External Postgres/ }));
+    await userEvent.type(page.getByRole("textbox", { name: "Decision answer" }), "With WAL mode");
     await userEvent.click(page.getByRole("button", { name: "Submit decision" }));
 
     expect(onAnswer).toHaveBeenCalledWith({
       decisionId: RoomDecisionId.make("rdec:1"),
       selectedOptionIndex: NonNegativeInt.make(1),
+      answerText: "With WAL mode",
     });
   });
 
   it("supports one-click approval of the recommended option and free-text submission", async () => {
-    const onAnswer = vi.fn(async (_payload: RoomDecisionAnswerPayload) => null);
+    const onAnswer = vi.fn(
+      async (_payload: RoomDecisionAnswerPayload): Promise<RoomDecisionAnswerResult> => ({
+        ok: true,
+        error: null,
+      }),
+    );
     await using screen = await render(
       <RoomDecisionCard decision={makeDecision()} onAnswer={onAnswer} />,
     );
@@ -100,7 +116,7 @@ describe("RoomDecisionCard", () => {
     });
   });
 
-  it("preserves user input and displays error message when submission fails", async () => {
+  it("preserves both selected option and text on error, on { ok: false, error: null }, and on rejection", async () => {
     const failure: RoomTaskLedgerFailure = {
       code: "DECISION_ALREADY_CLOSED",
       message: "Decision is already closed.",
@@ -109,25 +125,79 @@ describe("RoomDecisionCard", () => {
       isVersionConflict: false,
       isArchived: false,
     };
-    const onAnswer = vi.fn(async (_payload: RoomDecisionAnswerPayload) => failure);
+    const onAnswer = vi
+      .fn<(_payload: RoomDecisionAnswerPayload) => Promise<RoomDecisionAnswerResult>>()
+      .mockResolvedValueOnce({ ok: false, error: failure })
+      .mockResolvedValueOnce({ ok: false, error: null })
+      .mockRejectedValueOnce(new Error("Network dropped"));
 
     await using _screen = await render(
       <RoomDecisionCard decision={makeDecision()} onAnswer={onAnswer} />,
     );
 
+    const optionButton = page.getByRole("button", { name: /External Postgres/ });
     const textarea = page.getByRole("textbox", { name: "Decision answer" });
+    await userEvent.click(optionButton);
     await userEvent.type(textarea, "Keep my draft");
     await userEvent.click(page.getByRole("button", { name: "Submit decision" }));
 
     await expect.element(page.getByRole("alert")).toBeVisible();
     await expect.element(page.getByText("Decision is already closed.")).toBeVisible();
     await expect.element(page.getByText("Refresh decisions before answering.")).toBeVisible();
+    await expect.element(optionButton).toHaveAttribute("aria-pressed", "true");
+    await expect.element(textarea).toHaveValue("Keep my draft");
+
+    // Lock busy ({ ok: false, error: null }) must NOT silently clear the user's draft or selection.
+    await userEvent.click(page.getByRole("button", { name: "Submit decision" }));
+    await expect.element(optionButton).toHaveAttribute("aria-pressed", "true");
+    await expect.element(textarea).toHaveValue("Keep my draft");
+
+    // Unexpected rejection must recover submitting button and keep draft intact.
+    await userEvent.click(page.getByRole("button", { name: "Submit decision" }));
+    await expect.element(page.getByText("Network dropped")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Submit decision" })).toBeEnabled();
     await expect.element(textarea).toHaveValue("Keep my draft");
   });
 
-  it("renders closed decisions in read-only mode without interactive submit controls", async () => {
-    const onAnswer = vi.fn(async (_payload: RoomDecisionAnswerPayload) => null);
+  it("handles out-of-range recommendedIndex and duplicate options safely", async () => {
+    const onAnswer = vi.fn(
+      async (_payload: RoomDecisionAnswerPayload): Promise<RoomDecisionAnswerResult> => ({
+        ok: true,
+        error: null,
+      }),
+    );
     await using _screen = await render(
+      <RoomDecisionCard
+        decision={makeDecision({
+          options: [
+            TrimmedNonEmptyString.make("Same text"),
+            TrimmedNonEmptyString.make("Same text"),
+          ],
+          recommendedIndex: NonNegativeInt.make(99),
+        })}
+        onAnswer={onAnswer}
+      />,
+    );
+
+    expect(page.getByRole("button", { name: "Approve recommended" }).elements()).toHaveLength(0);
+    const optionButtons = page.getByRole("button", { name: "Same text" }).elements();
+    expect(optionButtons).toHaveLength(2);
+    await userEvent.click(optionButtons[1]!);
+    await userEvent.click(page.getByRole("button", { name: "Submit decision" }));
+    expect(onAnswer).toHaveBeenCalledWith({
+      decisionId: RoomDecisionId.make("rdec:1"),
+      selectedOptionIndex: NonNegativeInt.make(1),
+    });
+  });
+
+  it("renders answered summary in read-only mode and omits empty summary box for canceled/expired decisions", async () => {
+    const onAnswer = vi.fn(
+      async (_payload: RoomDecisionAnswerPayload): Promise<RoomDecisionAnswerResult> => ({
+        ok: true,
+        error: null,
+      }),
+    );
+    await using screen = await render(
       <RoomDecisionCard
         decision={makeDecision({
           status: "answered",
@@ -145,5 +215,29 @@ describe("RoomDecisionCard", () => {
     await expect.element(page.getByText("Answered by Owner")).toBeVisible();
     expect(page.getByRole("button", { name: "Submit decision" }).elements()).toHaveLength(0);
     expect(page.getByRole("textbox", { name: "Decision answer" }).elements()).toHaveLength(0);
+
+    await screen.rerender(
+      <RoomDecisionCard
+        decision={makeDecision({
+          decisionId: RoomDecisionId.make("rdec:canceled"),
+          status: "canceled",
+        })}
+        onAnswer={onAnswer}
+      />,
+    );
+    await expect.element(page.getByText("Canceled")).toBeVisible();
+    expect(page.getByTestId("room-decision-summary-rdec:canceled").elements()).toHaveLength(0);
+
+    await screen.rerender(
+      <RoomDecisionCard
+        decision={makeDecision({
+          decisionId: RoomDecisionId.make("rdec:expired"),
+          status: "expired",
+        })}
+        onAnswer={onAnswer}
+      />,
+    );
+    await expect.element(page.getByText("Expired")).toBeVisible();
+    expect(page.getByTestId("room-decision-summary-rdec:expired").elements()).toHaveLength(0);
   });
 });

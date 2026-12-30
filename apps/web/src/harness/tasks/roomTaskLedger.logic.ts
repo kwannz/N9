@@ -36,9 +36,61 @@ export interface RoomTaskLedgerSummary {
   readonly workingTasks: number;
   readonly waitingOwnerTasks: number;
   readonly blockedTasks: number;
+  readonly doneTasks: number;
   readonly completedTasks: number;
   readonly openDecisions: number;
   readonly totalDecisions: number;
+}
+
+export interface DecisionOptionEntry {
+  readonly key: string;
+  readonly option: string;
+  readonly optionIndex: number;
+}
+
+export function buildDecisionOptionEntries(
+  decisionId: string,
+  options: ReadonlyArray<string>,
+): ReadonlyArray<DecisionOptionEntry> {
+  return options.map((option, optionIndex) => ({
+    key: `${decisionId}:opt:${optionIndex}:${option}`,
+    option,
+    optionIndex,
+  }));
+}
+
+export async function settleAsync<T>(
+  operation: () => Promise<T>,
+): Promise<
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown }
+> {
+  try {
+    return { ok: true, value: await operation() };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+export function unexpectedRoomLedgerFailure(error: unknown): RoomTaskLedgerFailure {
+  return {
+    code: null,
+    message: errorDisplayMessage(error, m) ?? m(msg("The task ledger request failed.")),
+    howToFix: null,
+    currentVersion: null,
+    isVersionConflict: false,
+    isArchived: false,
+  };
+}
+
+export function readOnlyRoomLedgerFailure(): RoomTaskLedgerFailure {
+  return {
+    code: "FORBIDDEN",
+    message: m(msg("This connection has read-only access to the room task ledger.")),
+    howToFix: null,
+    currentVersion: null,
+    isVersionConflict: false,
+    isArchived: false,
+  };
 }
 
 const KNOWN_ERROR_CODES = new Set<RoomTaskLedgerErrorCode>([
@@ -120,6 +172,7 @@ export function summarizeRoomTaskLedger(
   let workingTasks = 0;
   let waitingOwnerTasks = 0;
   let blockedTasks = 0;
+  let doneTasks = 0;
   let completedTasks = 0;
   for (const task of tasks) {
     if (ROOM_ACTIVE_TASK_STATUSES.has(task.status)) {
@@ -130,6 +183,7 @@ export function summarizeRoomTaskLedger(
     if (task.status === "working") workingTasks += 1;
     if (task.status === "waiting_owner") waitingOwnerTasks += 1;
     if (task.status === "blocked") blockedTasks += 1;
+    if (task.status === "done") doneTasks += 1;
   }
   let openDecisions = 0;
   for (const decision of decisions) {
@@ -141,6 +195,7 @@ export function summarizeRoomTaskLedger(
     workingTasks,
     waitingOwnerTasks,
     blockedTasks,
+    doneTasks,
     completedTasks,
     openDecisions,
     totalDecisions: decisions.length,

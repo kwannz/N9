@@ -1,4 +1,4 @@
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/只读提示与内联答复交互。
 import {
   EnvironmentId,
   IsoDateTime,
@@ -11,14 +11,12 @@ import {
   type RoomDecision,
   type RoomTask,
 } from "@n9tools/contracts";
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
 import { AsyncResult, Atom } from "effect/reactivity";
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
 import { describe, expect, it, vi } from "vite-plus/test";
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
 import { page, userEvent } from "vite-plus/test/browser";
 
 const mockState = vi.hoisted(() => ({
+  canWrite: true,
   tasks: [] as ReadonlyArray<RoomTask>,
   decisions: [] as ReadonlyArray<RoomDecision>,
   answeredCalls: [] as Array<unknown>,
@@ -27,7 +25,7 @@ const mockState = vi.hoisted(() => ({
 vi.mock(import("./roomTaskLedgerCommands"), () => {
   const makeCmd = (key: string) => ({
     __key: key,
-    permissionAtom: () => Atom.make(true),
+    permissionAtom: () => Atom.make(mockState.canWrite),
   });
   return {
     roomTaskLedgerCommands: {
@@ -82,9 +80,7 @@ vi.mock(
 );
 
 import "~/index.css";
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
 import { render } from "../../../test/render";
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小命令替身隔离 WebSocket 运行时，验证 RoomLiveTaskStrip 空态/计数/内联答复交互。
 import { RoomLiveTaskStrip } from "./RoomLiveTaskStrip";
 
 const envId = EnvironmentId.make("env:1");
@@ -111,13 +107,13 @@ function makeTask(id: string, status: RoomTask["status"]): RoomTask {
   };
 }
 
-function makeDecision(id: string): RoomDecision {
+function makeDecision(id: string, question = "Approve rollout?"): RoomDecision {
   return {
     decisionId: RoomDecisionId.make(id),
     roomId,
     taskId: RoomTaskId.make("rtask:1"),
     askerMemberId: null,
-    question: TrimmedNonEmptyString.make("Approve rollout?"),
+    question: TrimmedNonEmptyString.make(question),
     options: [TrimmedNonEmptyString.make("Ship now"), TrimmedNonEmptyString.make("Hold")],
     recommendedIndex: NonNegativeInt.make(0),
     status: "open",
@@ -131,6 +127,7 @@ function makeDecision(id: string): RoomDecision {
 }
 
 function setup() {
+  mockState.canWrite = true;
   mockState.tasks = [];
   mockState.decisions = [];
   mockState.answeredCalls = [];
@@ -184,5 +181,29 @@ describe("RoomLiveTaskStrip", () => {
     await expect.element(page.getByText("Approve rollout?")).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Approve recommended" }));
     await expect.poll(() => mockState.answeredCalls.length).toBe(1);
+  });
+
+  it("shows neutral Closed badge for failed/canceled-only tasks and shows read-only reason when connection lacks write scope", async () => {
+    setup();
+    mockState.canWrite = false;
+    mockState.tasks = [makeTask("rtask:1", "failed"), makeTask("rtask:2", "canceled")];
+    mockState.decisions = [makeDecision("rdec:ro", "Confirm read-only notice?")];
+
+    await using _screen = await render(
+      <RoomLiveTaskStrip
+        environmentId={envId}
+        roomId={roomId}
+        archived={false}
+        onOpenPanel={() => {}}
+      />,
+    );
+
+    const strip = page.getByTestId("room-live-task-strip");
+    await expect.element(strip.getByText("Closed 2")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Answer now" }));
+    await expect
+      .element(page.getByText("This connection has read-only access to the room task ledger."))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Approve recommended" })).toBeDisabled();
   });
 });
